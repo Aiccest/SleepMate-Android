@@ -76,6 +76,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // Keep every resumed Activity so one Activity pausing cannot hide another
     // still-resumed Activity belonging to the same selected app.
     private val resumedActivities = LinkedHashMap<String, Long>()
+    // The most recently resumed Activity is the best available UsageStats proxy
+    // for the currently foreground app. Older resumed records can become stale
+    // when an OEM/force-stop path omits a matching PAUSED event.
+    private var latestResumedActivityKey: String? = null
     private val processedUsageEvents = LinkedHashSet<String>()
     private var foregroundMonitorJob: Job? = null
     private var lastMonitorHeartbeatAt = 0L
@@ -316,14 +320,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     resumedActivities[activityKey] = event.timeStamp
+                    latestResumedActivityKey = activityKey
                     if (event.timeStamp > lastForegroundEventTimestamp) {
                         lastForegroundEventTimestamp = event.timeStamp
                     }
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED -> {
-                    // A pause applies only to this Activity. Other resumed Activities
-                    // in the same package (or another split-screen app) remain active.
                     resumedActivities.remove(activityKey)
+                    // Do not fall back to an older RESUMED record here: it may be
+                    // stale if Android/OEM lifecycle events were missed. Wait for
+                    // the next RESUMED event to establish the foreground again.
+                    if (latestResumedActivityKey == activityKey) {
+                        latestResumedActivityKey = null
+                    }
                 }
             }
             if (eventTypeName != null) {
@@ -347,13 +356,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         lastUsageEventQueryAt = now
-        val foreground = resumedActivities.maxByOrNull { it.value }
-            ?.key
+        val foreground = latestResumedActivityKey
             ?.substringBefore('\u0000')
         lastForegroundPackage = foreground
-        val selectedAppResumed = resumedActivities.keys.any { key ->
-            key.substringBefore('\u0000') in selected
-        }
+        val selectedAppResumed = foreground in selected
         if (lastLoggedForegroundPackage != foreground) {
             SleepMateLog.add(this, "前台应用识别变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${foreground ?: "无/未知"}；所选应用仍有恢复中的页面=$selectedAppResumed")
             lastLoggedForegroundPackage = foreground
