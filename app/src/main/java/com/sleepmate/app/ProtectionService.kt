@@ -312,7 +312,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
                 else -> null
             }
-            val activityKey = "${event.packageName}\\u0000${className ?: "<unknown-activity>"}"
+            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     resumedActivities[activityKey] = event.timeStamp
@@ -334,9 +334,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     eventPackage == getDefaultLauncherPackage()
                 if (relevant) {
                     val activePages = resumedActivities.entries
-                        .filter { it.key.substringBefore('\\u0000') in selected }
+                        .filter { it.key.substringBefore('\u0000') in selected }
                         .joinToString(",") { entry ->
-                            "${entry.key.substringBefore('\\u0000')}/${entry.key.substringAfter('\\u0000')}@${entry.value}"
+                            "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}@${entry.value}"
                         }
                     SleepMateLog.add(
                         this,
