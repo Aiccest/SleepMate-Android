@@ -307,7 +307,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // ACTIVITY_RESUMED/PAUSED are the API 29+ names for the legacy
             // MOVE_TO_FOREGROUND/BACKGROUND event values. Do not list both aliases
             // in a when branch: they are the same integer constants.
-            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
+            val eventTypeName = when (event.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
+                UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
+                else -> null
+            }
+            val activityKey = "${event.packageName}\\u0000${className ?: "<unknown-activity>"}"
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     resumedActivities[activityKey] = event.timeStamp
@@ -319,6 +324,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // A pause applies only to this Activity. Other resumed Activities
                     // in the same package (or another split-screen app) remain active.
                     resumedActivities.remove(activityKey)
+                }
+            }
+            if (eventTypeName != null) {
+                val eventPackage = event.packageName
+                val relevant = eventPackage in selected ||
+                    eventPackage == lastForegroundPackage ||
+                    eventPackage == packageName ||
+                    eventPackage == getDefaultLauncherPackage()
+                if (relevant) {
+                    val activePages = resumedActivities.entries
+                        .filter { it.key.substringBefore('\\u0000') in selected }
+                        .joinToString(",") { entry ->
+                            "${entry.key.substringBefore('\\u0000')}/${entry.key.substringAfter('\\u0000')}@${entry.value}"
+                        }
+                    SleepMateLog.add(
+                        this,
+                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；timestamp=${event.timeStamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
+                    )
                 }
             }
         }
@@ -337,6 +360,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         setTargetAppForeground(selectedAppResumed)
         return true
+    }
+
+    private fun getDefaultLauncherPackage(): String? {
+        return try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun setTargetAppForeground(active: Boolean) {
