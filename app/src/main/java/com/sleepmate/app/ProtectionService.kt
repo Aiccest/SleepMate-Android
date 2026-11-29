@@ -1386,6 +1386,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val INITIAL_USAGE_EVENT_WINDOW_MS = 10_000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
+        private const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
         private const val CAMERA_WINDOW_MS = 10_000L
         private const val CAMERA_PROVIDER_TIMEOUT_MS = 10_000L
         private const val SENSOR_INITIAL_SAMPLE_TIMEOUT_MS = 10_000L
