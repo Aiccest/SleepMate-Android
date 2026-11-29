@@ -693,3 +693,47 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
+    val versionName = remember {
+        try {
+            @Suppress("DEPRECATION")
+            activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "未知"
+        } catch (_: Exception) { "未知" }
+    }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("关于 SleepMate", onBack)
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_sleepguard_foreground),
+                contentDescription = "SleepMate 正式图标",
+                modifier = Modifier.size(62.dp),
+                contentScale = ContentScale.Fit
+            )
+            Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("让用户安心入睡，让手机及时休息", style = MaterialTheme.typography.bodyMedium)
+            HorizontalDivider()
+            AboutLine("项目用途", "在用户使用指定应用时，尝试识别入睡状态，并在符合条件后直接锁定屏幕，减少不必要的亮屏耗电。")
+            AboutLine("版本", versionName)
+            AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
+            AboutLine("开源协议", "GNU General Public License v3.0 only（GPL-3.0-only）")
+            AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
+            TextButton(onClick = {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Aiccest/SleepMate-Android")))
+            }) { Text("访问 GitHub 项目主页") }
+        }
+    }
+}
+
+@Composable
+private fun AboutLine(title: String, value: String) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
+}
