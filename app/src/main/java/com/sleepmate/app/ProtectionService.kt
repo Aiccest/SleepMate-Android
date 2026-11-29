@@ -1294,7 +1294,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         scope.cancel()
         unregisterMotionSensor()
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
-        cameraWindowId++
+        synchronized(cameraWindowStateLock) {
+            cameraWindowId++
+            resetOpenEyeConfirmationLocked()
+        }
         // Stop new frames before marking the detector as closing. In-flight ML Kit
         // Tasks retain ownership until their completion listener closes each proxy.
         activeImageAnalysis?.clearAnalyzer()
