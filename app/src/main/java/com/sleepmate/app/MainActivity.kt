@@ -653,94 +653,43 @@ private fun StrategyScreen(onBack: () -> Unit) {
 @Composable
 private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     var entries by remember { mutableStateOf(SleepMateLog.read(activity)) }
+    var earOnly by rememberSaveable { mutableStateOf(false) }
+    val visibleEntries = if (earOnly) entries.filter { it.contains("[EAR_TEST]") } else entries
     Column(Modifier.fillMaxSize()) {
         PageHeader("运行日志", onBack)
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(onClick = { entries = SleepMateLog.read(activity) }) { Text("刷新") }
-            Button(
-                onClick = {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { earOnly = false }) { Text("全部日志") }
+                OutlinedButton(onClick = { earOnly = true }) { Text("EAR测试记录") }
+                OutlinedButton(onClick = { entries = SleepMateLog.read(activity) }) { Text("刷新") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
                     val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("SleepMate运行日志", entries.joinToString("\n")))
-                    android.widget.Toast.makeText(activity, "日志已复制", android.widget.Toast.LENGTH_SHORT).show()
-                },
-                enabled = entries.isNotEmpty()
-            ) { Text("复制日志") }
-            OutlinedButton(
-                onClick = {
-                    SleepMateLog.clear(activity)
-                    entries = emptyList()
-                    android.widget.Toast.makeText(activity, "日志已清空", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            ) { Text("清空") }
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("SleepMate完整运行日志", entries.joinToString("\n")))
+                    android.widget.Toast.makeText(activity, "完整日志已复制", android.widget.Toast.LENGTH_SHORT).show()
+                }, enabled = entries.isNotEmpty()) { Text("复制日志") }
+                OutlinedButton(onClick = {
+                    val earEntries = entries.filter { it.contains("[EAR_TEST]") }
+                    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("SleepMate EAR测试记录", earEntries.joinToString("\n")))
+                    android.widget.Toast.makeText(activity, "EAR记录已复制", android.widget.Toast.LENGTH_SHORT).show()
+                }, enabled = entries.any { it.contains("[EAR_TEST]") }) { Text("复制EAR记录") }
+                OutlinedButton(onClick = { SleepMateLog.clear(activity); entries = emptyList() }) { Text("清空") }
+            }
         }
         Text(
-            "本机保存最近300条运行记录。遇到问题后点刷新，再复制日志发给我。",
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (earOnly) "EAR测试记录只采样少量真实摄像头帧，包含左右眼轮廓点坐标和原始EAR值。只用于校验点位与阈值，不参与睡眠判断。"
+            else "日志保存在本机，仅保留最近300条。用于排查前台应用识别、监测循环异常、自动恢复、返回桌面及EAR轮廓数据；复现问题后点刷新，再复制发给我。",
+            Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall
         )
         HorizontalDivider()
-        if (entries.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("暂无运行记录。启用保护后会自动记录关键事件。")
-            }
-        } else {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(12.dp)
-            ) {
-                items(entries.reversed()) { line ->
-                    Text(line, Modifier.fillMaxWidth().padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                }
+        if (visibleEntries.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (earOnly) "暂无EAR测试记录；启动保护并让摄像头识别到人脸后再刷新" else "暂无日志") }
+        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+            items(visibleEntries.reversed()) { line ->
+                Text(line, Modifier.fillMaxWidth().padding(vertical = 5.dp), style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
             }
         }
-    }
-}
-
-@Composable
-private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
-    val versionName = remember {
-        try {
-            @Suppress("DEPRECATION")
-            activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "未知"
-        } catch (_: Exception) { "未知" }
-    }
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("关于 SleepMate", onBack)
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_sleepguard_foreground),
-                contentDescription = "SleepMate 正式图标",
-                modifier = Modifier.size(62.dp),
-                contentScale = ContentScale.Fit
-            )
-            Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text("让用户安心入睡，让手机及时休息", style = MaterialTheme.typography.bodyMedium)
-            HorizontalDivider()
-            AboutLine("项目用途", "在用户使用指定应用时，尝试识别入睡状态，并在符合条件后直接锁定屏幕，减少不必要的亮屏耗电。")
-            AboutLine("版本", versionName)
-            AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
-            AboutLine("开源协议", "GNU General Public License v3.0 only（GPL-3.0-only）")
-            AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
-            TextButton(onClick = {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Aiccest/SleepMate-Android")))
-            }) { Text("访问 GitHub 项目主页") }
-        }
-    }
-}
-
-@Composable
-private fun AboutLine(title: String, value: String) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }
