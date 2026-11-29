@@ -13,15 +13,15 @@ class ProtectionBootReceiver : BroadcastReceiver() {
         ) return
 
         val reason = if (action == Intent.ACTION_MY_PACKAGE_REPLACED) "应用更新完成" else "设备启动完成"
-        SleepMateLog.add(context, "$reason广播已收到；检查更新/开机前保护是否处于开启状态")
+        SleepMateLog.add(context, "${reason}广播已收到；检查更新/开机前保护是否处于开启状态")
         try {
             ProtectionService.restoreIfEnabled(context)
-            SleepMateLog.add(context, "$reason恢复请求已执行；仅在此前保护状态为开启时尝试恢复")
+            SleepMateLog.add(context, "${reason}恢复请求已执行；仅在此前保护状态为开启时尝试恢复")
         } catch (e: Exception) {
             // Some Android/OEM versions may reject starting a camera foreground
             // service from the background. Keep the saved user choice unchanged;
             // MainActivity retries when the user next opens the app.
-            SleepMateLog.add(context, "$reason后自动恢复失败：${e.javaClass.simpleName}: ${e.message}；保留原保护开启状态，等待用户打开应用重试")
+            SleepMateLog.add(context, "${reason}后自动恢复失败：${e.javaClass.simpleName}: ${e.message}；保留原保护开启状态，等待用户打开应用重试")
             Log.w("SleepMate", "$reason recovery deferred: ${e.javaClass.simpleName}: ${e.message}", e)
         }
     }
