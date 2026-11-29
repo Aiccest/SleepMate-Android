@@ -116,31 +116,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private val cameraWindowStateLock = Any()
     private var lastActivityAt = 0L
     private var stillSince = 0L
-    private var eyesClosedSince = 0L
-    @Volatile private var faceDetectedInWindow = false
     @Volatile private var validFrameAnalyzedInWindow = false
-    @Volatile private var eyeStateDetectedInWindow = false
-    @Volatile private var eyesOpenDetectedInWindow = false
-    @Volatile private var eyesClosedDetectedInWindow = false
     @Volatile private var analyzedFrameCount = 0
-    @Volatile private var candidateFaceCount = 0
-    @Volatile private var rejectedCandidateFaceCount = 0
-    @Volatile private var reliableFaceFrameCount = 0
-    @Volatile private var stableOpenEyeFrameCount = 0
     private var consecutiveOpenEyeFrames = 0
-    @Volatile private var stableClosedEyeFrameCount = 0
-    @Volatile private var unknownEyeStateFrameCount = 0
-    @Volatile private var cameraFramesReceived = 0
-    @Volatile private var cameraDuplicateTimestampFrames = 0
-    @Volatile private var cameraLastFrameTimestampNs = -1L
-    @Volatile private var cameraFirstFrameTimestampNs = -1L
-    @Volatile private var cameraLastFrameArrivalElapsedNs = 0L
-    @Volatile private var cameraMaxFrameGapMs = 0L
-    @Volatile private var cameraDiagnosticFrameSaved = false
-    @Volatile private var earDiagnosticSamplesInWindow = 0
-    @Volatile private var faceValidationFailedInWindow = false
     private var serviceCreatedAtElapsed = 0L
-    private var consecutiveOpenEyeChecks = 0
     private val triggered = AtomicBoolean(false)
     @Volatile private var screenInteractive = true
 
@@ -161,7 +140,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     detectionJob = null
                     cameraJob?.cancel()
                     cameraJob = null
-                    eyesClosedSince = 0L
                     stillSince = 0L
                     synchronized(cameraWindowStateLock) {
                         cameraWindowId++
@@ -816,37 +794,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // Reject obvious false-positive boxes without requiring a fixed screen position,
     // frontal pose, or a particular face size. A profile may expose only one eye;
     // at least one eye landmark plus a nose or mouth landmark is therefore enough.
-    private fun isStructurallyPlausibleFace(face: Face, imageWidth: Int, imageHeight: Int): Boolean {
-        val box = face.boundingBox
-        if (imageWidth <= 0 || imageHeight <= 0 || box.width() < 1 || box.height() < 1) return false
-        if (box.width() > imageWidth * 1.05f || box.height() > imageHeight * 1.05f) return false
-        val ratio = box.width().toFloat() / box.height().toFloat()
-        if (ratio !in 0.35f..2.2f) return false
-
-        val leftEye = face.getLandmark(FaceLandmark.LEFT_EYE)?.position
-        val rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
-        val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
-        val mouth = face.getLandmark(FaceLandmark.MOUTH_BOTTOM)?.position
-        val eyePoints = listOfNotNull(leftEye, rightEye)
-        if (eyePoints.isEmpty() || (nose == null && mouth == null)) return false
-
-        val marginX = (box.width() * 0.18f).coerceAtLeast(3f)
-        val marginY = (box.height() * 0.18f).coerceAtLeast(3f)
-        val minX = box.left - marginX
-        val maxX = box.right + marginX
-        val minY = box.top - marginY
-        val maxY = box.bottom + marginY
-        val landmarks = eyePoints + listOfNotNull(nose, mouth)
-        if (landmarks.any { it.x < minX || it.x > maxX || it.y < minY || it.y > maxY }) return false
-
-        // Require the lower-face anchor to sit below the eye line, but allow a
-        // generous range for tilted heads and non-frontal viewing angles.
-        val eyeY = eyePoints.map { it.y }.average().toFloat()
-        val lowerAnchor = nose ?: mouth!!
-        if (lowerAnchor.y <= eyeY - box.height() * 0.08f) return false
-        return true
-    }
-
     private fun finishDetectorTask() {
         val remaining = inFlightDetectorTasks.decrementAndGet()
         if (remaining < 0) {
