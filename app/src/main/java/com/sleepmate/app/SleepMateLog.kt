@@ -9,9 +9,17 @@ object SleepMateLog {
     private const val PREFS = "sleepmate_diagnostic_logs"
     private const val KEY_ENTRIES = "entries"
     private const val MAX_ENTRIES = 300
+    private const val PROTECTION_PREFS = "sleepmate_protection_state"
+    private const val KEY_PROTECTION_ENABLED = "protection_enabled"
 
     @Synchronized
     fun add(context: Context, message: String) {
+        // Diagnostic logging is subordinate to the user-enabled protection switch.
+        // Do not create background/service logs while protection is disabled.
+        val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PROTECTION_ENABLED, false)
+        if (!protectionEnabled) return
+
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
         val entries = prefs.getString(KEY_ENTRIES, "").orEmpty().lines().filter { it.isNotBlank() }.toMutableList()
