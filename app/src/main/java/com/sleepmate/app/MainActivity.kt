@@ -513,9 +513,9 @@ private fun MonitorAppsScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val allApps = activity.installedMonitorApps
-    // Keep a stable alphabetical order so toggling selection never moves rows.
-    val sortedApps = remember(allApps) {
-        allApps.sortedBy { it.label.lowercase() }
+    val sortedApps = remember(allApps, selectedPackages) {
+        allApps.sortedWith(compareByDescending<InstalledMonitorApp> { it.packageName in selectedPackages }
+            .thenBy { it.label.lowercase() })
     }
     val filteredApps = remember(sortedApps, query) {
         if (query.isBlank()) sortedApps
@@ -563,29 +563,15 @@ private fun MonitorAppsScreen(
                 Text(if (allApps.isEmpty()) "没有读取到可启动的应用，请刷新。" else "没有找到匹配的应用。")
             }
         } else {
-            val listState = rememberLazyListState()
             LazyColumn(
-                state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 items(filteredApps, key = { it.packageName }) { app ->
                     val selected = app.packageName in selectedPackages
-                    val rowFocusRequester = remember(app.packageName) { FocusRequester() }
-                    var rowWasFocused by remember(app.packageName) { mutableStateOf(false) }
-                    var restoreRowFocus by remember(app.packageName) { mutableStateOf(false) }
-                    LaunchedEffect(selected, restoreRowFocus) {
-                        if (restoreRowFocus) {
-                            rowFocusRequester.requestFocus()
-                            restoreRowFocus = false
-                        }
-                    }
                     Row(
                         Modifier.fillMaxWidth()
-                            .focusRequester(rowFocusRequester)
-                            .onFocusChanged { rowWasFocused = it.isFocused }
                             .clickable {
-                                restoreRowFocus = rowWasFocused
                                 val updated = selectedPackages.toMutableSet()
                                 if (selected) updated.remove(app.packageName) else updated.add(app.packageName)
                                 onSelectionChanged(updated)
