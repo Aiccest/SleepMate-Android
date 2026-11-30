@@ -537,7 +537,12 @@ private fun MonitorAppsScreen(
     }
     LaunchedEffect(filteredApps, selectedPackages, pendingScrollAnchor) {
         val anchor = pendingScrollAnchor ?: return@LaunchedEffect
-        val ((anchorPackage, anchorOffset), (changedPackage, shouldBeSelected)) = anchor
+        val anchorPosition = anchor.first
+        val changedSelection = anchor.second
+        val anchorPackage = anchorPosition.first
+        val anchorOffset = anchorPosition.second
+        val changedPackage = changedSelection.first
+        val shouldBeSelected = changedSelection.second
         if ((changedPackage in selectedPackages) != shouldBeSelected) {
             return@LaunchedEffect
         }
