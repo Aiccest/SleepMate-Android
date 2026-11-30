@@ -563,7 +563,6 @@ private fun MonitorAppsScreen(
             }
         } else {
             LazyColumn(
-                state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
             ) {
