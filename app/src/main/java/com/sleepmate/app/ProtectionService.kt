@@ -445,8 +445,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return
         }
         // Sample at approximately 3.3 Hz without batching so movement callbacks are not delayed.
-        // A missing sensor or failed registration leaves detection paused; scheduleDetection
-        // reports the unavailable sensor and does not retry registration in a loop.
+        // A missing sensor or failed registration is treated as a technical failure;
+        // scheduleDetection retries at the user's configured interval, not in a rapid loop.
         sensorRegistered = try {
             sensorManager.registerListener(
                 this,
