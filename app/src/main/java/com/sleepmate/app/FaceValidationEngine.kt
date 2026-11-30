@@ -3,7 +3,6 @@ package com.sleepmate.app
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceLandmark
-import com.google.mlkit.vision.face.FaceLandmark
 import kotlin.math.abs
 import kotlin.math.hypot
 
