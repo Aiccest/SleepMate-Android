@@ -32,7 +32,7 @@ SleepMate 是一款面向 Android 的开源睡眠保护与省电应用。用户�
 
 ## 当前人脸验证实现
 
-当前实现使用 Google ML Kit 候选人脸检测，并通过 `FaceValidationEngine` 执行第二阶段几何验证；不使用 MediaPipe Face Landmarker。
+当前实现使用 Google ML Kit 候选人脸检测，并通过 `FaceValidationEngine` 执行第二阶段几何验证。
 
 - 人脸宽度必须至少达到输入画面宽度的 5%。
 - 第二阶段检查包括人脸框比例、左右眼轮廓、眼间距、双眼高度关系、眼部 EAR 几何、左右 EAR 差异，以及鼻部或嘴部下方锚点。
