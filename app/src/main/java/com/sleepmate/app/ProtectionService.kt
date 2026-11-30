@@ -125,6 +125,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var serviceCreatedAtElapsed = 0L
     private val triggered = AtomicBoolean(false)
     @Volatile private var screenInteractive = true
+    @Volatile private var lastNotificationMessage: String? = null
 
     private var detectionJob: Job? = null
     private var cameraJob: Job? = null
@@ -228,7 +229,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         running.value = true
         SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
-        startForeground(NOTIFICATION_ID, notification("睡眠保护已启动，正在等待监测条件"))
+        val initialNotificationMessage = "睡眠保护已启动，正在等待监测条件"
+        lastNotificationMessage = initialNotificationMessage
+        startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
         if (intent?.action == ACTION_SELECTION_CHANGED || intent?.action == ACTION_RECONCILE) {
             if (!hasUsageAccess()) {
                 updateNotification("请开启使用情况访问权限")
@@ -491,6 +494,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             lastActivityAt = now
             stillSince = 0L
             cameraJob?.cancel()
+            val minutes = DetectionIntervalPreferences.getMinutes(this)
+            updateNotificationIfChanged("检测到手机活动；已重新开始${minutes}分钟检测间隔")
             scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
         } else if (stillSince == 0L) {
             stillSince = now
@@ -509,6 +514,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         detectionJob = scope.launch {
             delay(delayMs.coerceAtLeast(0L))
             if (!screenInteractive || !targetAppForeground || triggered.get()) return@launch
+            updateNotificationIfChanged("检测间隔已结束；正在检查运动传感器状态")
 
             // Keep the accelerometer off during the initial foreground waiting period
             // and between camera rounds. Register it only when a camera round is due.
@@ -552,6 +558,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         this@ProtectionService,
                         "waiting for first accelerometer sample; registrationAgeMs=$sensorRegistrationAgeMs remainingMs=$remainingSampleWaitMs"
                     )
+                    updateNotificationIfChanged("正在等待首个有效运动传感器数据")
                     scheduleDetection(remainingSampleWaitMs.coerceAtLeast(250L), requireIdle)
                     return@launch
                 }
@@ -573,7 +580,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
             val stillFor = if (stillSince == 0L) 0L else now - stillSince
             if (stillFor < PHONE_STILL_REQUIRED_MS) {
-                updateNotification("等待手机连续静止约8秒")
+                updateNotificationIfChanged("手机已静止，等待连续静止约8秒")
                 scheduleDetection((PHONE_STILL_REQUIRED_MS - stillFor).coerceAtLeast(1000L), requireIdle)
                 return@launch
             }
@@ -1393,11 +1400,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             .build()
     }
 
+    private fun updateNotificationIfChanged(message: String) {
+        if (lastNotificationMessage == message) return
+        updateNotification(message)
+    }
+
     private fun updateNotification(message: String) {
         val instance = System.identityHashCode(this)
         SleepMateLog.add(this, "通知刷新请求；instance=$instance；pid=${Process.myPid()}；内容=$message")
         try {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
+            lastNotificationMessage = message
             SleepMateLog.add(this, "通知刷新完成；instance=$instance；内容=$message")
         } catch (e: Exception) {
             SleepMateLog.add(this, "通知刷新失败；instance=$instance；异常=${e.javaClass.simpleName}: ${e.message}")
