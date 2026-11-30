@@ -640,6 +640,9 @@ private fun StrategyScreen(onBack: () -> Unit) {
 private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     var entries by remember { mutableStateOf(SleepMateLog.read(activity)) }
     var earOnly by rememberSaveable { mutableStateOf(false) }
+    var verboseCameraDiagnostics by remember {
+        mutableStateOf(SleepMateLog.isVerboseCameraDiagnosticsEnabled(activity))
+    }
     val visibleEntries = if (earOnly) entries.filter { it.contains("[EAR_TEST]") } else entries
     Column(Modifier.fillMaxSize()) {
         PageHeader("运行日志", onBack)
@@ -648,6 +651,16 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                 OutlinedButton(onClick = { earOnly = false }) { Text("全部日志") }
                 OutlinedButton(onClick = { earOnly = true }) { Text("EAR测试记录") }
                 OutlinedButton(onClick = { entries = SleepMateLog.read(activity) }) { Text("刷新") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        verboseCameraDiagnostics = !verboseCameraDiagnostics
+                        SleepMateLog.setVerboseCameraDiagnosticsEnabled(activity, verboseCameraDiagnostics)
+                    }
+                ) {
+                    Text(if (verboseCameraDiagnostics) "关闭摄像头详细诊断" else "开启摄像头详细诊断")
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
@@ -666,7 +679,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         }
         Text(
             if (earOnly) "EAR测试记录只采样少量真实摄像头帧，包含左右眼轮廓点坐标和原始EAR值。只用于校验点位与阈值，不参与睡眠判断。"
-            else "日志保存在本机，仅保留最近300条。用于排查前台应用识别、监测循环异常、自动恢复、返回桌面及EAR轮廓数据；复现问题后点刷新，再复制发给我。",
+            else "日志保存在本机，仅保留最近300条。摄像头逐帧、EAR及输入图像详细诊断默认关闭；需要排查时可在本页开启，复现后刷新并复制日志。",
             Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall
         )
         HorizontalDivider()
