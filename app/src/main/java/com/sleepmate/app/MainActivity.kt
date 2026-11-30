@@ -532,11 +532,13 @@ private fun MonitorAppsScreen(
     // Keep the first visible app anchored at the same pixel offset while selection
     // changes reorder the list. This mirrors LazyColumn's stable-key behavior,
     // with an explicit restore so rapid consecutive toggles do not lose the viewport.
-    var pendingScrollAnchor by remember { mutableStateOf<Triple<String, Int, Boolean>?>(null) }
+    var pendingScrollAnchor by remember {
+        mutableStateOf<Pair<Pair<String, Int>, Pair<String, Boolean>>?>(null)
+    }
     LaunchedEffect(filteredApps, selectedPackages, pendingScrollAnchor) {
         val anchor = pendingScrollAnchor ?: return@LaunchedEffect
-        val (anchorPackage, anchorOffset, shouldBeSelected) = anchor
-        if ((anchorPackage in selectedPackages) != shouldBeSelected) {
+        val ((anchorPackage, anchorOffset), (changedPackage, shouldBeSelected)) = anchor
+        if ((changedPackage in selectedPackages) != shouldBeSelected) {
             return@LaunchedEffect
         }
         val newIndex = filteredApps.indexOfFirst { it.packageName == anchorPackage }
@@ -602,7 +604,8 @@ private fun MonitorAppsScreen(
                                 val anchorOffset = anchorInfo?.offset ?: 0
                                 val nextSelected = !selected
                                 if (anchorPackage != null) {
-                                    pendingScrollAnchor = Triple(anchorPackage, anchorOffset, nextSelected)
+                                    pendingScrollAnchor = (anchorPackage to anchorOffset) to
+                                        (app.packageName to nextSelected)
                                 }
                                 val updated = selectedPackages.toMutableSet()
                                 if (selected) updated.remove(app.packageName) else updated.add(app.packageName)
