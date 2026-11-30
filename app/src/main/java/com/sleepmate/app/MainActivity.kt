@@ -513,9 +513,10 @@ private fun MonitorAppsScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val allApps = activity.installedMonitorApps
-    val sortedApps = remember(allApps) {
+    val sortedApps = remember(allApps, selectedPackages) {
         allApps.sortedWith(
-            compareBy<InstalledMonitorApp> { it.label.lowercase() }
+            compareByDescending<InstalledMonitorApp> { it.packageName in selectedPackages }
+                .thenBy { it.label.lowercase() }
                 .thenBy { it.packageName }
         )
     }
