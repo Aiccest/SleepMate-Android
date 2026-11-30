@@ -94,6 +94,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var firstConsecutiveOpenEyeAtElapsedMs = 0L
     @Volatile private var lastConsecutiveOpenEyeAtElapsedMs = 0L
     @Volatile private var awakeConfirmedInWindow = false
+    @Volatile private var awakeConfirmationDurationMs = 0L
+    private var verboseFrameLogsInWindow = 0
+    private var detectorFailureDiagnosticsLoggedInWindow = 0
     @Volatile private var faceMissingFramesInWindow = 0
     @Volatile private var validationRejectedFramesInWindow = 0
     @Volatile private var reliableEyeFramesInWindow = 0
@@ -228,7 +231,28 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         running.value = true
         SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
-        startForeground(NOTIFICATION_ID, notification("睡眠保护已启动，正在等待监测条件"))
+        val initialNotification = try {
+            notification("睡眠保护已启动，正在等待监测条件")
+        } catch (e: Exception) {
+            SleepMateLog.add(
+                this,
+                "前台通知对象构建失败；异常=${e.javaClass.simpleName}:${e.message ?: "no_message"}"
+            )
+            throw e
+        }
+        SleepMateLog.add(this, "前台通知对象构建完成；notificationId=$NOTIFICATION_ID；channelId=$CHANNEL_ID")
+        try {
+            startForeground(NOTIFICATION_ID, initialNotification)
+            SleepMateLog.add(this, "startForeground调用完成；notificationId=$NOTIFICATION_ID；channelId=$CHANNEL_ID")
+            logActiveNotificationState("startForeground")
+        } catch (e: Exception) {
+            SleepMateLog.add(
+                this,
+                "startForeground调用失败；notificationId=$NOTIFICATION_ID；异常=${e.javaClass.simpleName}:${e.message ?: "no_message"}"
+            )
+            Log.e(TAG, "startForeground failed", e)
+            throw e
+        }
         if (intent?.action == ACTION_SELECTION_CHANGED || intent?.action == ACTION_RECONCILE) {
             if (!hasUsageAccess()) {
                 updateNotification("请开启使用情况访问权限")
@@ -667,6 +691,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             rightEyeAboveThresholdFramesInWindow = 0
             singleEyeOpenFramesInWindow = 0
             detectorFailureFramesInWindow = 0
+            verboseFrameLogsInWindow = 0
+            detectorFailureDiagnosticsLoggedInWindow = 0
             cameraInputDiagnosticFramesLoggedInWindow.set(0)
             cameraInputNullFrameLoggedInWindow.set(false)
             earDiagnosticSamplesInWindow = 0
@@ -782,6 +808,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "bothEyesOpenFrames=$bothEyesOpenFramesInWindow leftAbove=$leftEyeAboveThresholdFramesInWindow " +
                     "rightAbove=$rightEyeAboveThresholdFramesInWindow singleEyeOpen=$singleEyeOpenFramesInWindow " +
                     "detectorFailures=$detectorFailureFramesInWindow peakOpenStreak=$peakOpenEyeStreakInWindow " +
+                    "openStreakDurationMs=${if (firstConsecutiveOpenEyeAtElapsedMs > 0L && lastConsecutiveOpenEyeAtElapsedMs > 0L) lastConsecutiveOpenEyeAtElapsedMs - firstConsecutiveOpenEyeAtElapsedMs else 0L} " +
+                    "awakeConfirmationDurationMs=$awakeConfirmationDurationMs " +
                     "lastLeft=$lastLeftEyeProbabilityInWindow " +
                     "lastRight=$lastRightEyeProbabilityInWindow lastYaw=$lastEyeYawInWindow " +
                     "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD"
@@ -865,6 +893,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         firstConsecutiveOpenEyeAtElapsedMs = 0L
         lastConsecutiveOpenEyeAtElapsedMs = 0L
         awakeConfirmedInWindow = false
+        awakeConfirmationDurationMs = 0L
     }
 
     private fun buildCameraInputDiagnostic(proxy: ImageProxy): String {
@@ -1046,7 +1075,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (leftEyeReliablyOpen.xor(rightEyeReliablyOpen)) singleEyeOpenFramesInWindow++
                         val bothEyesReliablyOpen = leftEyeReliablyOpen && rightEyeReliablyOpen
                         val now = SystemClock.elapsedRealtime()
-                        if (verboseCameraDiagnosticsInWindow) {
+                        if (verboseCameraDiagnosticsInWindow &&
+                            verboseFrameLogsInWindow < MAX_VERBOSE_FRAME_LOGS_PER_WINDOW
+                        ) {
+                            verboseFrameLogsInWindow++
                             val selectedFaceIndex = faceWithReliableEyes?.let { faces.indexOf(it) } ?: -1
                             val selectedValidation = validationReport?.candidates?.firstOrNull { it.index == selectedFaceIndex }
                             val leftEyeState = when {
@@ -1079,11 +1111,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     if (yawRejected) "head_yaw_exceeded" else null,
                                     if (probabilityRejected) "eye_probability_missing_or_invalid" else null
                                 ).distinct().joinToString("+").ifBlank { "accepted" }
-                                "i$index:$reasons,pL=\${face.leftEyeOpenProbability},pR=\${face.rightEyeOpenProbability},pitch=\${face.headEulerAngleX},yaw=\${face.headEulerAngleY},roll=\${face.headEulerAngleZ},earL=\${validation?.leftEar},earR=\${validation?.rightEar},earDiff=\${validation?.earDifference}"
+                                "i$index:$reasons,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},pitch=${face.headEulerAngleX},yaw=${face.headEulerAngleY},roll=${face.headEulerAngleZ},earL=${validation?.leftEar},earR=${validation?.rightEar},earDiff=${validation?.earDifference}"
                             }.joinToString("|").take(650)
                             SleepMateLog.record(
                                 this@ProtectionService,
-                                "camera frame window=$windowId frame=$analyzedFrameCount faces=\${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=\${faceWithReliableEyes?.headEulerAngleX} yaw=\${faceWithReliableEyes?.headEulerAngleY} roll=\${faceWithReliableEyes?.headEulerAngleZ} earL=\${selectedValidation?.leftEar} earR=\${selectedValidation?.rightEar} earDiff=\${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
+                                "camera frame window=$windowId frame=$analyzedFrameCount faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
                             )
                         }
 
@@ -1104,7 +1136,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (consecutiveOpenEyeFrames >= OPEN_EYE_CONFIRMATION_FRAMES &&
                                 now - firstConsecutiveOpenEyeAtElapsedMs >= OPEN_EYE_CONFIRMATION_DURATION_MS) {
                                 if (!awakeConfirmedInWindow) {
-                                    SleepMateLog.record(this@ProtectionService, "awake confirmed in window #$windowId after $consecutiveOpenEyeFrames frames")
+                                    awakeConfirmationDurationMs = now - firstConsecutiveOpenEyeAtElapsedMs
+                                    SleepMateLog.record(
+                                        this@ProtectionService,
+                                        "awake confirmed in window #$windowId after $consecutiveOpenEyeFrames frames; durationMs=$awakeConfirmationDurationMs"
+                                    )
                                 }
                                 awakeConfirmedInWindow = true
                             }
@@ -1116,13 +1152,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
-                    synchronized(cameraWindowStateLock) {
+                    val shouldLogFailure = synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
                             detectorFailureFramesInWindow++
                             resetOpenEyeConfirmationLocked()
+                            if (detectorFailureDiagnosticsLoggedInWindow < MAX_VERBOSE_FRAME_LOGS_PER_WINDOW) {
+                                detectorFailureDiagnosticsLoggedInWindow++
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
                         }
                     }
-                    SleepMateLog.record(this@ProtectionService, "ML Kit frame failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
+                    if (shouldLogFailure) {
+                        SleepMateLog.record(this@ProtectionService, "ML Kit frame failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
+                    }
                 }
                 .addOnCompleteListener(cameraExecutor) {
                     try {
@@ -1370,8 +1416,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(CHANNEL_ID, "SleepMate 保护状态", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            val manager = getSystemService(NotificationManager::class.java)
+            try {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "SleepMate 保护状态",
+                    NotificationManager.IMPORTANCE_LOW
+                )
+                manager.createNotificationChannel(channel)
+                val actualChannel = manager.getNotificationChannel(CHANNEL_ID)
+                val appNotificationsEnabled =
+                    androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
+                SleepMateLog.add(
+                    this,
+                    "通知渠道创建/核验完成；id=$CHANNEL_ID；requestedImportance=${NotificationManager.IMPORTANCE_LOW}；actualImportance=${actualChannel?.importance ?: -1}；channelBlocked=${actualChannel?.importance == NotificationManager.IMPORTANCE_NONE}；appNotificationsEnabled=$appNotificationsEnabled"
+                )
+            } catch (e: Exception) {
+                SleepMateLog.add(
+                    this,
+                    "通知渠道创建/核验失败；id=$CHANNEL_ID；异常=${e.javaClass.simpleName}:${e.message ?: "no_message"}"
+                )
+                Log.e(TAG, "Notification channel creation/verification failed", e)
+                throw e
+            }
         }
     }
 
@@ -1397,11 +1464,38 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val instance = System.identityHashCode(this)
         SleepMateLog.add(this, "通知刷新请求；instance=$instance；pid=${Process.myPid()}；内容=$message")
         try {
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
-            SleepMateLog.add(this, "通知刷新完成；instance=$instance；内容=$message")
+            val builtNotification = try {
+                notification(message)
+            } catch (e: Exception) {
+                SleepMateLog.add(
+                    this,
+                    "通知对象构建失败；instance=$instance；异常=${e.javaClass.simpleName}:${e.message ?: "no_message"}"
+                )
+                throw e
+            }
+            SleepMateLog.add(this, "通知对象构建完成；instance=$instance；notificationId=$NOTIFICATION_ID")
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, builtNotification)
+            SleepMateLog.add(this, "通知刷新调用完成；instance=$instance；内容=$message")
+            logActiveNotificationState("notify")
         } catch (e: Exception) {
             SleepMateLog.add(this, "通知刷新失败；instance=$instance；异常=${e.javaClass.simpleName}: ${e.message}")
             Log.e(TAG, "Notification update failed", e)
+        }
+    }
+
+    private fun logActiveNotificationState(stage: String) {
+        try {
+            val activeNotifications = getSystemService(NotificationManager::class.java).activeNotifications
+            val isActive = activeNotifications.any { it.id == NOTIFICATION_ID }
+            SleepMateLog.add(
+                this,
+                "系统活动通知查询完成；stage=$stage；notificationId=$NOTIFICATION_ID；active=$isActive；activeCount=${activeNotifications.size}"
+            )
+        } catch (e: Exception) {
+            SleepMateLog.add(
+                this,
+                "系统活动通知查询失败；stage=$stage；异常=${e.javaClass.simpleName}:${e.message ?: "no_message"}"
+            )
         }
     }
 
@@ -1455,6 +1549,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
         const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
         private const val CAMERA_WINDOW_MS = 10_000L
+        private const val MAX_VERBOSE_FRAME_LOGS_PER_WINDOW = 3
         private const val CAMERA_PROVIDER_TIMEOUT_MS = 10_000L
         private const val SENSOR_INITIAL_SAMPLE_TIMEOUT_MS = 10_000L
         private const val SENSOR_EVENT_STALE_TIMEOUT_MS = 5_000L
