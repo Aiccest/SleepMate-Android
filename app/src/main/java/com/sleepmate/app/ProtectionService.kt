@@ -104,6 +104,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var singleEyeOpenFramesInWindow = 0
     @Volatile private var detectorFailureFramesInWindow = 0
     private val cameraInputDiagnosticFramesLoggedInWindow = AtomicInteger(0)
+    private val cameraInputNullFrameLoggedInWindow = AtomicBoolean(false)
     @Volatile private var peakOpenEyeStreakInWindow = 0
     @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
     @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
@@ -625,6 +626,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             singleEyeOpenFramesInWindow = 0
             detectorFailureFramesInWindow = 0
             cameraInputDiagnosticFramesLoggedInWindow.set(0)
+            cameraInputNullFrameLoggedInWindow.set(false)
             peakOpenEyeStreakInWindow = 0
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
@@ -891,7 +893,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         try {
             val mediaImage = proxy.image
             if (mediaImage == null) {
-                if (cameraInputDiagnosticFramesLoggedInWindow.getAndIncrement() == 0) {
+                if (cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)) {
                     SleepMateLog.record(
                         this@ProtectionService,
                         "camera input diagnostic: ImageProxy.image=null size=${proxy.width}x${proxy.height} " +
