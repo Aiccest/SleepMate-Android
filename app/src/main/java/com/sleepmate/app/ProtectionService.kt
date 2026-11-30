@@ -119,6 +119,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private val cameraWindowStateLock = Any()
     private var lastActivityAt = 0L
     private var stillSince = 0L
+    private var motionDiagnosticWindowStartedAtElapsedMs = 0L
+    private var motionDiagnosticSampleCount = 0
+    private var motionDiagnosticMotionSampleCount = 0
+    private var motionDiagnosticStillSampleCount = 0
+    private var motionDiagnosticStateTransitionCount = 0
+    private var lastMotionDiagnosticClassification: Boolean? = null
     @Volatile private var validFrameAnalyzedInWindow = false
     @Volatile private var analyzedFrameCount = 0
     private var consecutiveOpenEyeFrames = 0
@@ -469,11 +475,46 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun unregisterMotionSensor() {
         if (!sensorRegistered) return
+        flushMotionDiagnosticSummary("传感器监听结束")
         sensorManager.unregisterListener(this)
         sensorRegistered = false
         sensorRegisteredAtElapsedMs = 0L
         lastSensorEventAtElapsedMs = 0L
         stillSince = 0L
+    }
+
+    private fun recordMotionDiagnosticSample(now: Long, isMotion: Boolean) {
+        if (motionDiagnosticWindowStartedAtElapsedMs == 0L) {
+            motionDiagnosticWindowStartedAtElapsedMs = now
+        }
+        motionDiagnosticSampleCount++
+        if (isMotion) motionDiagnosticMotionSampleCount++ else motionDiagnosticStillSampleCount++
+        val previous = lastMotionDiagnosticClassification
+        if (previous != null && previous != isMotion) {
+            motionDiagnosticStateTransitionCount++
+        }
+        lastMotionDiagnosticClassification = isMotion
+        if (now - motionDiagnosticWindowStartedAtElapsedMs >= 60_000L) {
+            flushMotionDiagnosticSummary("60秒统计窗口")
+        }
+    }
+
+    private fun flushMotionDiagnosticSummary(reason: String) {
+        val sampleCount = motionDiagnosticSampleCount
+        val transitionCount = motionDiagnosticStateTransitionCount
+        if (sampleCount > 0 && transitionCount >= 4) {
+            val elapsedMs = (SystemClock.elapsedRealtime() - motionDiagnosticWindowStartedAtElapsedMs).coerceAtLeast(0L)
+            SleepMateLog.add(
+                this,
+                "运动/静止状态频繁切换汇总：时长=${elapsedMs}ms；采样=${sampleCount}；运动样本=${motionDiagnosticMotionSampleCount}；静止样本=${motionDiagnosticStillSampleCount}；状态切换=${transitionCount}；原因=${reason}"
+            )
+        }
+        motionDiagnosticWindowStartedAtElapsedMs = 0L
+        motionDiagnosticSampleCount = 0
+        motionDiagnosticMotionSampleCount = 0
+        motionDiagnosticStillSampleCount = 0
+        motionDiagnosticStateTransitionCount = 0
+        lastMotionDiagnosticClassification = null
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
@@ -487,9 +528,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val now = SystemClock.elapsedRealtime()
         val wasStill = stillSince > 0L
         lastSensorEventAtElapsedMs = now
-        if (kotlin.math.abs(magnitude - SensorManager.GRAVITY_EARTH) > MOVEMENT_THRESHOLD) {
+        val isMotion = kotlin.math.abs(magnitude - SensorManager.GRAVITY_EARTH) > MOVEMENT_THRESHOLD
+        recordMotionDiagnosticSample(now, isMotion)
+        if (isMotion) {
             if (wasStill || cameraJob?.isActive == true) {
-                SleepMateLog.record(this, "motion detected; camera cancelled and selected detection interval restarted")
+                SleepMateLog.addVerbose(this, "motion detected; camera cancelled and selected detection interval restarted")
             }
             lastActivityAt = now
             stillSince = 0L
@@ -499,12 +542,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
         } else if (stillSince == 0L) {
             stillSince = now
-            SleepMateLog.record(this, "phone became still; 8-second stillness timer started")
+            SleepMateLog.addVerbose(this, "phone became still; 8-second stillness timer started")
         }
     }
 
     private fun scheduleDetection(delayMs: Long, requireIdle: Boolean = false) {
-        SleepMateLog.record(
+        SleepMateLog.addVerbose(
             this,
             "detection scheduled delayMs=${delayMs.coerceAtLeast(0L)} requireIdle=$requireIdle " +
                 "foreground=$targetAppForeground screenOn=$screenInteractive"

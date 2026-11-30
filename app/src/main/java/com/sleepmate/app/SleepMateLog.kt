@@ -13,6 +13,7 @@ object SleepMateLog {
     private const val KEY_PROTECTION_ENABLED = "protection_enabled"
     private const val DIAGNOSTIC_PREFS = "sleepmate_diagnostic_settings"
     private const val KEY_VERBOSE_CAMERA_DIAGNOSTICS = "verbose_camera_diagnostics"
+    private const val KEY_VERBOSE_RUNTIME_DIAGNOSTICS = "verbose_runtime_diagnostics"
 
     @Synchronized
     fun add(context: Context, message: String) {
@@ -49,6 +50,24 @@ object SleepMateLog {
             .edit()
             .putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled)
             .apply()
+    }
+
+    // High-volume runtime details are opt-in; important anomaly summaries use add().
+    fun isVerboseRuntimeDiagnosticsEnabled(context: Context): Boolean =
+        context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, false)
+
+    fun setVerboseRuntimeDiagnosticsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled)
+            .apply()
+    }
+
+    @Synchronized
+    fun addVerbose(context: Context, message: String) {
+        if (!isVerboseRuntimeDiagnosticsEnabled(context)) return
+        add(context, message)
     }
 
     // Compatibility with the build 307 UI and detection pipeline.
