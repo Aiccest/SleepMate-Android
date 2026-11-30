@@ -105,6 +105,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var detectorFailureFramesInWindow = 0
     private val cameraInputDiagnosticFramesLoggedInWindow = AtomicInteger(0)
     private val cameraInputNullFrameLoggedInWindow = AtomicBoolean(false)
+    @Volatile private var earDiagnosticSamplesInWindow = 0
     @Volatile private var peakOpenEyeStreakInWindow = 0
     @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
     @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
@@ -627,6 +628,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             detectorFailureFramesInWindow = 0
             cameraInputDiagnosticFramesLoggedInWindow.set(0)
             cameraInputNullFrameLoggedInWindow.set(false)
+            earDiagnosticSamplesInWindow = 0
             peakOpenEyeStreakInWindow = 0
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
@@ -940,6 +942,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val rotation = proxy.imageInfo.rotationDegrees
                         val orientedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
                         val orientedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
+
+                        // Sparse diagnostic sampling only; it never affects face acceptance or sleep decisions.
+                        if (faces.isNotEmpty() && earDiagnosticSamplesInWindow < 3 &&
+                            (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)) {
+                            earDiagnosticSamplesInWindow++
+                            val earSnapshot = getFaceValidationEngine().diagnosticSnapshot(faces)
+                            SleepMateLog.record(
+                                this@ProtectionService,
+                                "[EAR_TEST] window=$windowId; sample=$earDiagnosticSamplesInWindow; frame=$analyzedFrameCount; image=${orientedWidth}x${orientedHeight}; rotation=$rotation; $earSnapshot"
+                            )
+                        }
 
                         // Only fully validated, structurally plausible faces may provide
                         // awake evidence. A rejected/unknown face is simply not an open-eye frame.
