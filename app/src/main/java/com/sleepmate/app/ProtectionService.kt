@@ -1043,44 +1043,44 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (leftEyeReliablyOpen.xor(rightEyeReliablyOpen)) singleEyeOpenFramesInWindow++
                         val bothEyesReliablyOpen = leftEyeReliablyOpen && rightEyeReliablyOpen
                         val now = SystemClock.elapsedRealtime()
-                        val selectedFaceIndex = faceWithReliableEyes?.let { faces.indexOf(it) } ?: -1
-                        val selectedValidation = validationReport?.candidates?.firstOrNull { it.index == selectedFaceIndex }
-                        val leftEyeState = when {
-                            leftProbability == null -> "UNKNOWN"
-                            leftEyeReliablyOpen -> "OPEN"
-                            else -> "CLOSED"
-                        }
-                        val rightEyeState = when {
-                            rightProbability == null -> "UNKNOWN"
-                            rightEyeReliablyOpen -> "OPEN"
-                            else -> "CLOSED"
-                        }
-                        val frameClassification = when {
-                            faces.isEmpty() -> "NO_FACE"
-                            validationExceptionDetail != null -> "VALIDATION_EXCEPTION"
-                            faceWithReliableEyes == null && contourAcceptedIndexes.isEmpty() -> "VALIDATION_REJECTED"
-                            faceWithReliableEyes == null -> "RELIABILITY_REJECTED"
-                            bothEyesReliablyOpen -> "BOTH_OPEN"
-                            leftEyeReliablyOpen -> "LEFT_ONLY_OPEN"
-                            rightEyeReliablyOpen -> "RIGHT_ONLY_OPEN"
-                            else -> "BOTH_CLOSED"
-                        }
-                        val candidateDiagnostics = faces.mapIndexed { index, face ->
-                            val validation = validationReport?.candidates?.firstOrNull { it.index == index }
-                            val yawRejected = kotlin.math.abs(face.headEulerAngleY) > MAX_RELIABLE_EYE_YAW_DEGREES
-                            val probabilityRejected = face.leftEyeOpenProbability?.let { it in 0f..1f } != true ||
-                                face.rightEyeOpenProbability?.let { it in 0f..1f } != true
-                            val reasons = listOfNotNull(
-                                if (validationExceptionDetail != null) "validation_report_unavailable" else validation?.rejectionReason,
-                                if (yawRejected) "head_yaw_exceeded" else null,
-                                if (probabilityRejected) "eye_probability_missing_or_invalid" else null
-                            ).distinct().joinToString("+").ifBlank { "accepted" }
-                            "i$index:$reasons,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},pitch=${face.headEulerAngleX},yaw=${face.headEulerAngleY},roll=${face.headEulerAngleZ},earL=${validation?.leftEar},earR=${validation?.rightEar},earDiff=${validation?.earDifference}"
-                        }.joinToString("|").take(650)
                         if (verboseCameraDiagnosticsInWindow) {
+                            val selectedFaceIndex = faceWithReliableEyes?.let { faces.indexOf(it) } ?: -1
+                            val selectedValidation = validationReport?.candidates?.firstOrNull { it.index == selectedFaceIndex }
+                            val leftEyeState = when {
+                                leftProbability == null -> "UNKNOWN"
+                                leftEyeReliablyOpen -> "OPEN"
+                                else -> "CLOSED"
+                            }
+                            val rightEyeState = when {
+                                rightProbability == null -> "UNKNOWN"
+                                rightEyeReliablyOpen -> "OPEN"
+                                else -> "CLOSED"
+                            }
+                            val frameClassification = when {
+                                faces.isEmpty() -> "NO_FACE"
+                                validationExceptionDetail != null -> "VALIDATION_EXCEPTION"
+                                faceWithReliableEyes == null && contourAcceptedIndexes.isEmpty() -> "VALIDATION_REJECTED"
+                                faceWithReliableEyes == null -> "RELIABILITY_REJECTED"
+                                bothEyesReliablyOpen -> "BOTH_OPEN"
+                                leftEyeReliablyOpen -> "LEFT_ONLY_OPEN"
+                                rightEyeReliablyOpen -> "RIGHT_ONLY_OPEN"
+                                else -> "BOTH_CLOSED"
+                            }
+                            val candidateDiagnostics = faces.mapIndexed { index, face ->
+                                val validation = validationReport?.candidates?.firstOrNull { it.index == index }
+                                val yawRejected = kotlin.math.abs(face.headEulerAngleY) > MAX_RELIABLE_EYE_YAW_DEGREES
+                                val probabilityRejected = face.leftEyeOpenProbability?.let { it in 0f..1f } != true ||
+                                    face.rightEyeOpenProbability?.let { it in 0f..1f } != true
+                                val reasons = listOfNotNull(
+                                    if (validationExceptionDetail != null) "validation_report_unavailable" else validation?.rejectionReason,
+                                    if (yawRejected) "head_yaw_exceeded" else null,
+                                    if (probabilityRejected) "eye_probability_missing_or_invalid" else null
+                                ).distinct().joinToString("+").ifBlank { "accepted" }
+                                "i$index:$reasons,pL=\${face.leftEyeOpenProbability},pR=\${face.rightEyeOpenProbability},pitch=\${face.headEulerAngleX},yaw=\${face.headEulerAngleY},roll=\${face.headEulerAngleZ},earL=\${validation?.leftEar},earR=\${validation?.rightEar},earDiff=\${validation?.earDifference}"
+                            }.joinToString("|").take(650)
                             SleepMateLog.record(
                                 this@ProtectionService,
-                                "camera frame window=$windowId frame=$analyzedFrameCount faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightEyeState) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
+                                "camera frame window=$windowId frame=$analyzedFrameCount faces=\${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=\${faceWithReliableEyes?.headEulerAngleX} yaw=\${faceWithReliableEyes?.headEulerAngleY} roll=\${faceWithReliableEyes?.headEulerAngleZ} earL=\${selectedValidation?.leftEar} earR=\${selectedValidation?.rightEar} earDiff=\${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
                             )
                         }
 
