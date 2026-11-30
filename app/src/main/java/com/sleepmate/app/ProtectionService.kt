@@ -304,6 +304,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } catch (e: Exception) {
             SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}")
             Log.e(TAG, "UsageStats queryEvents failed", e)
+            // A failed query cannot prove that the previously observed selected app
+            // is still foreground. Pause detection until a later query succeeds.
+            setTargetAppForeground(false)
             return false
         }
 
@@ -1290,6 +1293,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 "已确认返回桌面；设备管理员未启用，本次仅返回桌面"
             else
                 "未确认返回桌面；设备管理员未启用，本次无法自动锁屏")
+
+            // If HOME did not leave the selected app in the background, do not leave
+            // the service permanently triggered when device-admin lock is unavailable.
+            if (screenInteractive && targetAppForeground && !returnedToLauncher) {
+                triggered.set(false)
+                val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this)
+                SleepMateLog.add(
+                    this,
+                    "保护流程未能锁屏且目标应用仍在前台；按设定间隔恢复检测，delayMs=" + retryIntervalMs
+                )
+                updateNotification("无法自动锁屏；按设定间隔恢复检测")
+                scheduleDetection(retryIntervalMs)
+            }
         }
     }
 
