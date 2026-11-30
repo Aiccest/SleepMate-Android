@@ -1310,8 +1310,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     SleepMateLog.record(this, "保护流程结束但屏幕仍亮且目标应用仍在前台；已恢复检测状态，${DetectionIntervalPreferences.getMinutes(this)}分钟后复查")
                     scheduleDetection(retryMs)
                 }
-            } else if (!screenInteractive || !power.isInteractive || !isProtectionDesired(this)) {
+            } else {
                 triggered.set(false)
+                if (isProtectionDesired(this) && screenInteractive && power.isInteractive && targetAppForeground) {
+                    val retryMs = DetectionIntervalPreferences.getIntervalMs(this)
+                    SleepMateLog.record(this, "保护流程被取消但监测条件仍有效；已恢复检测状态，${DetectionIntervalPreferences.getMinutes(this)}分钟后复查")
+                    scheduleDetection(retryMs)
+                }
             }
         }
     }
