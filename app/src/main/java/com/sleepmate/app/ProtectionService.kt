@@ -307,6 +307,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val events = try {
             usageStatsManager.queryEvents(eventWindowStart, now)
         } catch (e: Exception) {
+            setForegroundStateUnknown("usage_events_query_failed")
             SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}")
             Log.e(TAG, "UsageStats queryEvents failed", e)
             return false
@@ -1497,6 +1498,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         fun stop(context: Context) {
+            SleepMateLog.add(context, "用户请求关闭智能保护；正在停止保护服务", allowWhenProtectionDisabled = true)
             setProtectionDesired(context, false)
             startRequestPending.set(false)
             context.stopService(Intent(context, ProtectionService::class.java))
