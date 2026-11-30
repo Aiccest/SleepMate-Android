@@ -13,12 +13,12 @@ object SleepMateLog {
     private const val KEY_PROTECTION_ENABLED = "protection_enabled"
 
     @Synchronized
-    fun add(context: Context, message: String) {
+    fun add(context: Context, message: String, allowWhenProtectionDisabled: Boolean = false) {
         // Diagnostic logging is subordinate to the user-enabled protection switch.
         // Do not create background/service logs while protection is disabled.
         val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_PROTECTION_ENABLED, false)
-        if (!protectionEnabled) return
+        if (!allowWhenProtectionDisabled && !protectionEnabled) return
 
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
