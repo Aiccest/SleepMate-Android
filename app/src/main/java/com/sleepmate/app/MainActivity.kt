@@ -529,6 +529,25 @@ private fun MonitorAppsScreen(
         }
     }
 
+    // Keep the first visible app anchored at the same pixel offset while selection
+    // changes reorder the list. This mirrors LazyColumn's stable-key behavior,
+    // with an explicit restore so rapid consecutive toggles do not lose the viewport.
+    var pendingScrollAnchor by remember { mutableStateOf<Triple<String, Int, Boolean>?>(null) }
+    LaunchedEffect(filteredApps, selectedPackages, pendingScrollAnchor) {
+        val anchor = pendingScrollAnchor ?: return@LaunchedEffect
+        val (anchorPackage, anchorOffset, shouldBeSelected) = anchor
+        if ((anchorPackage in selectedPackages) != shouldBeSelected) {
+            return@LaunchedEffect
+        }
+        val newIndex = filteredApps.indexOfFirst { it.packageName == anchorPackage }
+        if (newIndex >= 0) {
+            listState.scrollToItem(newIndex, scrollOffset = -anchorOffset)
+        }
+        if (pendingScrollAnchor == anchor) {
+            pendingScrollAnchor = null
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         PageHeader("监测应用管理", onBack)
         OutlinedTextField(
@@ -577,6 +596,14 @@ private fun MonitorAppsScreen(
                     Row(
                         Modifier.fillMaxWidth()
                             .clickable {
+                                // Preserve the top visible app and its exact viewport offset.
+                                val anchorInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+                                val anchorPackage = anchorInfo?.key as? String
+                                val anchorOffset = anchorInfo?.offset ?: 0
+                                val nextSelected = !selected
+                                if (anchorPackage != null) {
+                                    pendingScrollAnchor = Triple(anchorPackage, anchorOffset, nextSelected)
+                                }
                                 val updated = selectedPackages.toMutableSet()
                                 if (selected) updated.remove(app.packageName) else updated.add(app.packageName)
                                 onSelectionChanged(updated)
