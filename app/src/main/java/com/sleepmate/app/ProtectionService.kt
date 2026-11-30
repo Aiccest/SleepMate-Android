@@ -103,6 +103,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var rightEyeAboveThresholdFramesInWindow = 0
     @Volatile private var singleEyeOpenFramesInWindow = 0
     @Volatile private var detectorFailureFramesInWindow = 0
+    private val cameraInputDiagnosticFramesLoggedInWindow = AtomicInteger(0)
+    private val cameraInputNullFrameLoggedInWindow = AtomicBoolean(false)
+    @Volatile private var earDiagnosticSamplesInWindow = 0
     @Volatile private var peakOpenEyeStreakInWindow = 0
     @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
     @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
@@ -623,6 +626,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             rightEyeAboveThresholdFramesInWindow = 0
             singleEyeOpenFramesInWindow = 0
             detectorFailureFramesInWindow = 0
+            cameraInputDiagnosticFramesLoggedInWindow.set(0)
+            cameraInputNullFrameLoggedInWindow.set(false)
+            earDiagnosticSamplesInWindow = 0
             peakOpenEyeStreakInWindow = 0
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
@@ -820,6 +826,52 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         awakeConfirmedInWindow = false
     }
 
+    private fun buildCameraInputDiagnostic(proxy: ImageProxy): String {
+        val planes = proxy.planes
+        val planeLayout = planes.mapIndexed { index, plane ->
+            "p$index(rowStride=${plane.rowStride},pixelStride=${plane.pixelStride},limit=${plane.buffer.limit()})"
+        }.joinToString("|")
+        val yPlane = if (proxy.format == android.graphics.ImageFormat.YUV_420_888) planes.firstOrNull() else null
+        val lumaSummary = if (proxy.format != android.graphics.ImageFormat.YUV_420_888) {
+            "skipped_non_yuv_420_888"
+        } else if (yPlane == null) {
+            "unavailable"
+        } else {
+            val buffer = yPlane.buffer.duplicate()
+            val xStep = maxOf(1, proxy.width / 16)
+            val yStep = maxOf(1, proxy.height / 12)
+            var minimum = 255
+            var maximum = 0
+            var sum = 0L
+            var sumSquares = 0L
+            var samples = 0
+            for (y in 0 until proxy.height step yStep) {
+                for (x in 0 until proxy.width step xStep) {
+                    val offset = y * yPlane.rowStride + x * yPlane.pixelStride
+                    if (offset >= 0 && offset < buffer.limit()) {
+                        val value = buffer.get(offset).toInt() and 0xFF
+                        minimum = minOf(minimum, value)
+                        maximum = maxOf(maximum, value)
+                        sum += value.toLong()
+                        sumSquares += value.toLong() * value.toLong()
+                        samples++
+                    }
+                }
+            }
+            val mean = if (samples > 0) sum.toDouble() / samples else 0.0
+            val variance = if (samples > 0) {
+                (sumSquares.toDouble() / samples - mean * mean).coerceAtLeast(0.0)
+            } else {
+                0.0
+            }
+            val standardDeviation = kotlin.math.sqrt(variance)
+            "samples=$samples,min=$minimum,max=$maximum,mean=${String.format(java.util.Locale.US, "%.1f", mean)}," +
+                "stddev=${String.format(java.util.Locale.US, "%.1f", standardDeviation)}"
+        }
+        return "camera input diagnostic: size=${proxy.width}x${proxy.height} format=${proxy.format} " +
+            "rotation=${proxy.imageInfo.rotationDegrees} planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
+    }
+
     private fun analyzeFrame(proxy: ImageProxy, windowId: Long) {
         if (windowId != cameraWindowId || triggered.get() || !screenInteractive || !targetAppForeground) {
             proxy.close()
@@ -845,12 +897,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         try {
             val mediaImage = proxy.image
             if (mediaImage == null) {
+                if (cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)) {
+                    SleepMateLog.record(
+                        this@ProtectionService,
+                        "camera input diagnostic: ImageProxy.image=null size=${proxy.width}x${proxy.height} " +
+                            "format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} planes=${proxy.planes.size}"
+                    )
+                }
                 synchronized(cameraWindowStateLock) {
                     if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked()
                 }
                 closeProxyOnce()
                 finishDetectorTaskOnce()
                 return
+            }
+            if (cameraInputDiagnosticFramesLoggedInWindow.getAndIncrement() == 0) {
+                try {
+                    SleepMateLog.record(this@ProtectionService, buildCameraInputDiagnostic(proxy))
+                } catch (diagnosticError: Exception) {
+                    SleepMateLog.record(
+                        this@ProtectionService,
+                        "camera input diagnostic failed: ${diagnosticError.javaClass.simpleName}: ${diagnosticError.message}"
+                    )
+                }
             }
             val image = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
             activeDetector.process(image)
@@ -873,6 +942,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val rotation = proxy.imageInfo.rotationDegrees
                         val orientedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
                         val orientedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
+
+                        // Sparse diagnostic sampling only; it never affects face acceptance or sleep decisions.
+                        if (faces.isNotEmpty() && earDiagnosticSamplesInWindow < 3 &&
+                            (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)) {
+                            earDiagnosticSamplesInWindow++
+                            val earSnapshot = getFaceValidationEngine().diagnosticSnapshot(faces, orientedWidth, orientedHeight)
+                            SleepMateLog.record(
+                                this@ProtectionService,
+                                "[EAR_TEST] window=$windowId; sample=$earDiagnosticSamplesInWindow; frame=$analyzedFrameCount; image=${orientedWidth}x${orientedHeight}; rotation=$rotation; $earSnapshot"
+                            )
+                        }
 
                         // Only fully validated, structurally plausible faces may provide
                         // awake evidence. A rejected/unknown face is simply not an open-eye frame.
@@ -952,7 +1032,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }.joinToString("|").take(650)
                         SleepMateLog.record(
                             this@ProtectionService,
-                            "camera frame window=$windowId frame=$analyzedFrameCount class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
+                            "camera frame window=$windowId frame=$analyzedFrameCount faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
                         )
 
                         if (bothEyesReliablyOpen) {
