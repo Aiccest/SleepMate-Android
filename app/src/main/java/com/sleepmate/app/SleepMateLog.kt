@@ -19,6 +19,9 @@ object SleepMateLog {
         prefs.edit().putString(KEY_ENTRIES, entries.takeLast(MAX_ENTRIES).joinToString("\n")).apply()
     }
 
+    // Compatibility with the build 307 UI and detection pipeline.
+    fun record(context: Context, message: String) = add(context, message)
+
     fun read(context: Context): List<String> =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ENTRIES, "").orEmpty().lines().filter { it.isNotBlank() }
 

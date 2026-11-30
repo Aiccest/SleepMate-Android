@@ -20,10 +20,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,7 +37,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,12 +67,19 @@ class MainActivity : ComponentActivity() {
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         cameraGranted = it
     }
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsGranted = granted
+        SleepMateLog.record(
+            this,
+            "notification permission result granted=$granted sdk=${Build.VERSION.SDK_INT} rationale=${shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS)}"
+        )
+        refreshPermissions()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         refreshPermissions()
-        setContent { SleepGuardApp(this) }
+        setContent { SleepMateApp(this) }
         ProtectionService.restoreIfEnabled(this)
     }
 
@@ -82,7 +91,23 @@ class MainActivity : ComponentActivity() {
 
     fun refreshPermissions() {
         cameraGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        notificationsGranted = Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val previousNotificationsGranted = notificationsGranted
+        val appNotificationsEnabled = try {
+            androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
+        } catch (e: Exception) {
+            SleepMateLog.record(this, "notification enabled-state query FAILED error=${e.javaClass.simpleName}:${e.message ?: "no_message"}")
+            false
+        }
+        val postNotificationsPermissionGranted = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        notificationsGranted = appNotificationsEnabled && postNotificationsPermissionGranted
+        if (previousNotificationsGranted != notificationsGranted) {
+            SleepMateLog.record(this, "notification availability state changed $previousNotificationsGranted -> $notificationsGranted sdk=${Build.VERSION.SDK_INT}")
+        }
+        SleepMateLog.record(
+            this,
+            "permission snapshot notification sdk=${Build.VERSION.SDK_INT} postNotificationsPermission=$postNotificationsPermissionGranted appNotificationsEnabled=$appNotificationsEnabled displayedGranted=$notificationsGranted"
+        )
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         adminActive = dpm.isAdminActive(ComponentName(this, SleepGuardAdminReceiver::class.java))
         val ops = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -129,8 +154,17 @@ class MainActivity : ComponentActivity() {
 
     fun requestCamera() = cameraPermission.launch(android.Manifest.permission.CAMERA)
     fun requestNotificationsIfNeeded() {
+        SleepMateLog.record(this, "notification permission request entry sdk=${Build.VERSION.SDK_INT} currentlyGranted=$notificationsGranted")
         if (Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
-            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            SleepMateLog.record(this, "notification permission request launch")
+            try {
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            } catch (e: Exception) {
+                SleepMateLog.record(this, "notification permission request launch FAILED error=${e.javaClass.simpleName}:${e.message ?: "no_message"}")
+                throw e
+            }
+        } else {
+            SleepMateLog.record(this, "notification permission request skipped reason=${if (Build.VERSION.SDK_INT < 33) "runtime_permission_not_required" else "already_granted"}")
         }
     }
     fun openUsageAccess() = startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -149,7 +183,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SleepGuardApp(activity: MainActivity) {
+private fun SleepMateApp(activity: MainActivity) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME.name) }
     val running by ProtectionService.running.collectAsState()
     var selectedPackages by remember {
@@ -249,13 +283,14 @@ private fun HomeScreen(
     onStart: () -> Unit,
     onStop: () -> Unit
 ) {
+    var intervalMinutes by rememberSaveable { mutableStateOf(DetectionIntervalPreferences.getMinutes(activity)) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Image(
-                painter = painterResource(R.drawable.ic_sleepguard_foreground),
+                painter = painterResource(R.drawable.ic_sleepmate_foreground),
                 contentDescription = "SleepMate 正式图标",
                 modifier = Modifier.size(62.dp),
                 contentScale = ContentScale.Fit
@@ -270,18 +305,87 @@ private fun HomeScreen(
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("保护状态", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (running) "运行中：仅监测已选择的应用"
-                    else "已停止",
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text("已选择 $selectedCount 个应用", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = onStart, enabled = !running, modifier = Modifier.fillMaxWidth()) {
-                    Text("启动智能保护")
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "保护状态",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            "$intervalMinutes 分钟",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Button(
+                        onClick = onStart,
+                        enabled = !running,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text("启用保护", maxLines = 1, softWrap = false)
+                    }
                 }
-                OutlinedButton(onClick = onStop, enabled = running, modifier = Modifier.fillMaxWidth()) {
-                    Text("停止保护")
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        if (running) "运行中" else "已停止",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    OutlinedButton(
+                        onClick = onStop,
+                        enabled = running,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text("停止保护", maxLines = 1, softWrap = false)
+                    }
+                }
+                Text("已选择 $selectedCount 个应用保护", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Slider(
+                    value = intervalMinutes.toFloat(),
+                    onValueChange = { value ->
+                        intervalMinutes = (value / 5f).roundToInt() * 5
+                    },
+                    valueRange = 5f..30f,
+                    steps = 4,
+                    enabled = !running,
+                    onValueChangeFinished = {
+                        DetectionIntervalPreferences.saveMinutes(activity, intervalMinutes)
+                        SleepMateLog.record(activity, "detection interval preference saved minutes=$intervalMinutes")
+                    }
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    listOf(5, 10, 15, 20, 25, 30).forEach { minute ->
+                        Text("$minute", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Text(
+                    "此间隔同时用于首次等待和每次正常复查。手机连续静止约8秒后启动摄像头；单次检测最多10秒。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (running) {
+                    Text(
+                        "保护运行中不能修改间隔，请先停止保护后调整。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }
@@ -289,27 +393,35 @@ private fun HomeScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("权限状态", style = MaterialTheme.typography.titleMedium)
-                PermissionLine("摄像头", activity.cameraGranted)
-                PermissionLine("运行通知（Android 13+）", activity.notificationsGranted)
-                PermissionLine("使用情况访问", activity.usageAccessGranted)
-                PermissionLine("悬浮窗特殊权限（辅助后台返回桌面）", activity.overlayPermissionGranted)
-                PermissionLine("设备管理员（自动锁屏）", activity.adminActive)
-                if (!activity.adminActive) {
-                    Text(
-                        "设备管理员用于确认入睡后直接锁屏。未激活时仍可启动监测，但会尝试返回桌面，效果受系统限制。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                PermissionLine(
+                    "运行通知",
+                    activity.notificationsGranted,
+                    onClick = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        { activity.requestNotificationsIfNeeded() }
+                    } else null
+                )
+                PermissionLine("授权摄像头", activity.cameraGranted) {
+                    activity.requestCamera()
                 }
-                OutlinedButton(onClick = { activity.requestCamera() }, Modifier.fillMaxWidth()) { Text("授权摄像头") }
-                OutlinedButton(onClick = { activity.openUsageAccess() }, Modifier.fillMaxWidth()) { Text("开启使用情况访问") }
-                OutlinedButton(onClick = { activity.openOverlayPermission() }, Modifier.fillMaxWidth()) { Text("允许显示在其他应用上层") }
+                PermissionLine("开启使用情况访问", activity.usageAccessGranted) {
+                    activity.openUsageAccess()
+                }
+                PermissionLine("允许显示在其他应用上层", activity.overlayPermissionGranted) {
+                    activity.openOverlayPermission()
+                }
+                PermissionLine("激活自动锁屏权限", activity.adminActive) {
+                    activity.openAdminActivation()
+                }
                 Text(
-                    "此权限用于申请 Android 后台启动桌面的例外；SleepMate 不会创建悬浮按钮或遮挡其他应用。是否生效仍取决于手机系统。",
+                    "设备管理员用于确认入睡后直接锁屏。未激活时仍可启动监测，但会尝试返回桌面，效果受系统限制。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (activity.adminActive) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                )
+                Text(
+                    "悬浮窗权限用于申请 Android 后台启动桌面的例外；SleepMate 不会创建悬浮按钮或遮挡其他应用。是否生效仍取决于手机系统。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedButton(onClick = { activity.openAdminActivation() }, Modifier.fillMaxWidth()) { Text("激活自动锁屏权限") }
                 TextButton(onClick = { activity.refreshPermissions() }, modifier = Modifier.align(Alignment.End)) { Text("刷新权限状态") }
             }
         }
@@ -325,10 +437,30 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun PermissionLine(label: String, granted: Boolean) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, modifier = Modifier.weight(1f))
-        Text(if (granted) "已授权" else "未授权", color = if (granted) Color(0xFF16845B) else MaterialTheme.colorScheme.error)
+private fun PermissionLine(
+    label: String,
+    granted: Boolean,
+    statusOverride: String? = null,
+    onClick: (() -> Unit)? = null
+) {
+    val rowModifier = Modifier.fillMaxWidth()
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(vertical = 7.dp, horizontal = 2.dp)
+    Row(
+        rowModifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.bodyLarge
+        )
+        Text(
+            statusOverride ?: if (granted) "已授权" else "未授权",
+            color = if (granted) Color(0xFF16845B) else MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium
+        )
     }
 }
 
@@ -349,8 +481,8 @@ private fun SettingsScreen(
         ) {
             SettingsEntry("监测应用管理", "选择需要纳入睡眠保护的应用", onMonitorApps)
             SettingsEntry("低功耗监测策略", "查看检测流程、触发条件和时间安排", onStrategy)
+            SettingsEntry("运行日志", "查看最近运行记录，方便排查问题", onLogs)
             SettingsEntry("关于 SleepMate", "项目介绍、版本信息、开源协议", onAbout)
-            SettingsEntry("运行日志", "查看前台应用监测、异常恢复与返回桌面诊断记录", onLogs)
             Spacer(Modifier.height(8.dp))
             Text("辅助功能", style = MaterialTheme.typography.titleMedium)
             OutlinedButton(onClick = onTestLock, modifier = Modifier.fillMaxWidth()) { Text("测试锁屏") }
@@ -484,70 +616,23 @@ private fun StrategyScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("工作流程", style = MaterialTheme.typography.titleMedium)
-            Text("1. 仅当你勾选的应用处于前台时，SleepMate 才启动活动监测；离开全部所选应用后暂停。")
-            Text("2. 加速度传感器在所选应用进入前台后启动。设备连续约 5 分钟没有明显活动，并且手机保持静止约 8 秒后，才尝试启动摄像头。")
-            Text("3. 单次摄像头检测窗口最长约 30 秒。睡眠判断有以下三条路径：")
-            Text("A. 双眼闭合：成功识别到左右眼，且双眼睁眼概率均低于 0.25，持续约 3 秒；同时手机满足静止条件。")
-            Text("B. 窗口内无人脸：整个 30 秒检测窗口都没有检测到人脸；同时摄像头取得有效检测画面，手机满足静止条件。")
-            Text("C. 检测到人脸但无法识别双眼：窗口内至少检测到过一次人脸，但整个 30 秒窗口始终没有成功获得左右眼概率；同时摄像头取得有效检测画面，手机满足静止条件。")
-            Text("摄像头无法启动、检测异常或没有有效画面时，不按睡眠处理。只要本轮任何一帧成功获得左右眼概率，路径 C 就不成立。")
-            Text("4. 达到任一睡眠判定路径后，停止摄像头与活动检测；设备管理员已授权时直接锁定屏幕，未授权时尝试返回桌面。")
-            Text("5. 屏幕熄灭后不再进行睡眠检测，也不运行摄像头；重新亮屏后，仅当所选应用仍在前台时才重新开始监测。")
+            Text("1. 仅当你勾选的应用处于前台时，SleepMate 才进行监测；离开全部所选应用后暂停。")
+            Text("2. 首页可选择5、10、15、20、25或30分钟检测间隔。所选应用进入前台后先等待该间隔，期间不注册加速度传感器；等待结束后注册传感器。手机连续静止约8秒，才启动前置摄像头。检测到明显移动后，重新等待用户选择的完整间隔，再次满足连续静止约8秒后检测。")
+            Text("3. 单次摄像头检测最多持续10秒，从前置摄像头成功绑定、开始图像分析时计时。只有可靠人脸通过验证、左右眼概率均达到各自阈值，并连续满足至少5帧且持续至少1秒，才确认清醒；一旦确认清醒立即结束本轮，不必等满10秒。帧间证据间隔超过1.5秒会重新累计。")
+            Text("4. 唯一的清醒证据是连续确认双眼同时可靠睁开。单眼睁开、双眼闭合、双眼状态冲突、没有可靠人脸、眼睛概率缺失、姿态不可靠、验证未通过或单帧分析失败，都会取消当前睁眼连续证据。10秒结束仍未确认清醒，或摄像头启动、图像分析、运动传感器等技术环节失败，统一按睡眠方向进入保护流程，不再进行5分钟异常重试。")
+            Text("5. 睡眠候选保护顺序：尽力暂停媒体播放；尝试返回 HOME；最多等待3秒确认返回结果；随后检查设备管理员是否激活；只有管理员已激活且屏幕仍亮时才调用锁屏。媒体暂停失败、HOME失败、异常或超时，都不能阻止后续锁屏条件检查；屏幕已关闭时不重复锁屏。")
+            Text("6. 每轮摄像头检测结束后关闭摄像头并注销运动传感器。确认清醒后，按首页选择的固定间隔安排下一轮正常复查，不再递增到15、20、25、30分钟。")
+            Text("7. 屏幕熄灭后停止睡眠检测、摄像头和运动传感器；重新亮屏后，仅当所选应用仍在前台时才重新开始等待。")
             HorizontalDivider()
-            Text("复查节奏", style = MaterialTheme.typography.titleMedium)
-            Text("未发现持续闭眼时，计划按 15、20、25 分钟递增复查，之后最多每 30 分钟复查。")
-            Text("用户离开所选应用、用户活动或设备明显移动时，应取消当前睡眠候选并重新计时。")
+            Text("眼睛识别参数", style = MaterialTheme.typography.titleMedium)
+            Text("左右眼阈值目前分别保留原有0.25作为临时基准，连续确认采用至少5帧且持续至少1秒；这些参数尚未通过你的实际睁眼样本校准，后续应分别评估左右眼阈值。EAR暂不参与正式判断。")
             HorizontalDivider()
             Text("隐私与系统限制", style = MaterialTheme.typography.titleMedium)
             Text("摄像头只在满足检测条件时短暂调用，画面设计为在本机处理，不上传。")
-            Text("Android 对后台摄像头访问有严格限制。屏幕关闭或应用处于后台时，系统可能不允许启动摄像头；实际行为受 Android 版本和厂商系统影响。")
-            Text("普通应用无法可靠读取其他应用内的全部触摸事件，设备运动只能作为活动代理信号。前台应用识别依赖 Android 使用情况访问权限；系统多窗口和厂商后台策略可能影响识别。")
-            Text("以上为当前设计策略，不代表睡眠识别准确率、后台准点运行或省电效果已经通过真机验证。")
+            Text("普通应用无法可靠读取其他应用内的全部触摸或按键操作；因此首页选择的首次等待间隔只是等待时长，不代表系统精确识别了这段时间内完全没有触摸。此流程不增加无障碍权限。")
+            Text("Android 对后台摄像头访问有严格限制。屏幕关闭或应用处于后台时，系统可能不允许启动摄像头；实际行为受 Android 版本和厂商系统影响。前台应用识别依赖 Android 使用情况访问权限；系统多窗口和厂商后台策略可能影响识别。")
+            Text("以上为当前实现策略，不代表睡眠识别准确率、后台准点运行或省电效果已经通过真机验证。")
         }
-    }
-}
-
-@Composable
-private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
-    val versionName = remember {
-        try {
-            @Suppress("DEPRECATION")
-            activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "未知"
-        } catch (_: Exception) { "未知" }
-    }
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("关于 SleepMate", onBack)
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_sleepguard_foreground),
-                contentDescription = "SleepMate 正式图标",
-                modifier = Modifier.size(62.dp),
-                contentScale = ContentScale.Fit
-            )
-            Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text("让用户安心入睡，让手机及时休息", style = MaterialTheme.typography.bodyMedium)
-            HorizontalDivider()
-            AboutLine("项目用途", "在用户使用指定应用时，尝试识别入睡状态，并在符合条件后直接锁定屏幕，减少不必要的亮屏耗电。")
-            AboutLine("版本", versionName)
-            AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
-            AboutLine("开源协议", "GNU General Public License v3.0 only（GPL-3.0-only）")
-            AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
-            TextButton(onClick = {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Aiccest/SleepMate-Android")))
-            }) { Text("访问 GitHub 项目主页") }
-        }
-    }
-}
-
-@Composable
-private fun AboutLine(title: String, value: String) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -592,5 +677,49 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                 HorizontalDivider()
             }
         }
+    }
+}
+
+@Composable
+private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
+    val versionName = remember {
+        try {
+            @Suppress("DEPRECATION")
+            activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "未知"
+        } catch (_: Exception) { "未知" }
+    }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("关于 SleepMate", onBack)
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_sleepmate_foreground),
+                contentDescription = "SleepMate 正式图标",
+                modifier = Modifier.size(62.dp),
+                contentScale = ContentScale.Fit
+            )
+            Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("让用户安心入睡，让手机及时休息", style = MaterialTheme.typography.bodyMedium)
+            HorizontalDivider()
+            AboutLine("项目用途", "在用户使用指定应用时，尝试识别入睡状态，并在符合条件后直接锁定屏幕，减少不必要的亮屏耗电。")
+            AboutLine("版本", versionName)
+            AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
+            AboutLine("开源协议", "GNU General Public License v3.0 only（GPL-3.0-only）")
+            AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
+            TextButton(onClick = {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Aiccest/SleepMate-Android")))
+            }) { Text("访问 GitHub 项目主页") }
+        }
+    }
+}
+
+@Composable
+private fun AboutLine(title: String, value: String) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }

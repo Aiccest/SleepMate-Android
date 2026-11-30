@@ -40,7 +40,6 @@ import androidx.lifecycle.Observer
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.Face
-import com.google.mlkit.vision.face.FaceLandmark
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.*
@@ -87,38 +86,45 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastStartAction: String = "尚未收到启动请求"
     private var lastStartId: Int = 0
     private var sensorRegistered = false
+    private var sensorRegisteredAtElapsedMs = 0L
+    @Volatile private var lastSensorEventAtElapsedMs = 0L
+    @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
+    @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
+    @Volatile private var maxSuccessfulFrameGapMs = 0L
+    @Volatile private var firstConsecutiveOpenEyeAtElapsedMs = 0L
+    @Volatile private var lastConsecutiveOpenEyeAtElapsedMs = 0L
+    @Volatile private var awakeConfirmedInWindow = false
+    @Volatile private var faceMissingFramesInWindow = 0
+    @Volatile private var validationRejectedFramesInWindow = 0
+    @Volatile private var reliableEyeFramesInWindow = 0
+    @Volatile private var unknownEyeFramesInWindow = 0
+    @Volatile private var bothEyesOpenFramesInWindow = 0
+    @Volatile private var leftEyeAboveThresholdFramesInWindow = 0
+    @Volatile private var rightEyeAboveThresholdFramesInWindow = 0
+    @Volatile private var singleEyeOpenFramesInWindow = 0
+    @Volatile private var detectorFailureFramesInWindow = 0
+    @Volatile private var peakOpenEyeStreakInWindow = 0
+    @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
+    @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
+    @Volatile private var lastEyeYawInWindow: Float? = null
+    private data class CameraWindowResult(
+        val analysisWindowValid: Boolean,
+        val awakeConfirmed: Boolean
+    )
+    @Volatile private var cameraTaskDrainTimedOutInWindow = false
+    private val cameraWindowStateLock = Any()
     private var lastActivityAt = 0L
     private var stillSince = 0L
-    private var eyesClosedSince = 0L
-    @Volatile private var faceDetectedInWindow = false
     @Volatile private var validFrameAnalyzedInWindow = false
-    @Volatile private var eyeStateDetectedInWindow = false
-    @Volatile private var eyesOpenDetectedInWindow = false
-    @Volatile private var eyesClosedDetectedInWindow = false
     @Volatile private var analyzedFrameCount = 0
-    @Volatile private var candidateFaceCount = 0
-    @Volatile private var rejectedCandidateFaceCount = 0
-    @Volatile private var reliableFaceFrameCount = 0
-    @Volatile private var stableOpenEyeFrameCount = 0
     private var consecutiveOpenEyeFrames = 0
-    @Volatile private var stableClosedEyeFrameCount = 0
-    @Volatile private var unknownEyeStateFrameCount = 0
-    @Volatile private var cameraFramesReceived = 0
-    @Volatile private var cameraDuplicateTimestampFrames = 0
-    @Volatile private var cameraLastFrameTimestampNs = -1L
-    @Volatile private var cameraFirstFrameTimestampNs = -1L
-    @Volatile private var cameraLastFrameArrivalElapsedNs = 0L
-    @Volatile private var cameraMaxFrameGapMs = 0L
-    @Volatile private var cameraDiagnosticFrameSaved = false
-    @Volatile private var earDiagnosticSamplesInWindow = 0
-    @Volatile private var faceValidationFailedInWindow = false
     private var serviceCreatedAtElapsed = 0L
-    private var consecutiveOpenEyeChecks = 0
     private val triggered = AtomicBoolean(false)
     @Volatile private var screenInteractive = true
 
     private var detectionJob: Job? = null
     private var cameraJob: Job? = null
+    private var protectionJob: Job? = null
     private val cameraMutex = Mutex()
     @Volatile private var cameraWindowId = 0L
     private val screenReceiver = object : BroadcastReceiver() {
@@ -133,8 +139,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     detectionJob = null
                     cameraJob?.cancel()
                     cameraJob = null
-                    eyesClosedSince = 0L
                     stillSince = 0L
+                    synchronized(cameraWindowStateLock) {
+                        cameraWindowId++
+                        resetOpenEyeConfirmationLocked()
+                    }
                     unregisterMotionSensor()
                     updateNotification("屏幕已关闭；睡眠检测与摄像头已停止")
                 }
@@ -387,17 +396,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             stillSince = 0L
             triggered.set(false)
             if (screenInteractive) {
-                registerMotionSensor()
-                updateNotification("已进入所选应用；开始等待睡眠检测条件")
-                scheduleDetection(NO_ACTIVITY_REQUIRED_MS)
+                val minutes = DetectionIntervalPreferences.getMinutes(this)
+                updateNotification("已进入所选应用；${minutes}分钟后启动静止检测")
+                scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
             }
         } else {
             detectionJob?.cancel()
             cameraJob?.cancel()
             unregisterMotionSensor()
             triggered.set(false)
-            eyesClosedSince = 0L
-            consecutiveOpenEyeChecks = 0
+            synchronized(cameraWindowStateLock) {
+                cameraWindowId++
+                resetOpenEyeConfirmationLocked()
+            }
             updateNotification("已离开所选应用，睡眠检测已暂停")
         }
     }
@@ -406,28 +417,48 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (!screenInteractive || !targetAppForeground || triggered.get()) return
         lastActivityAt = SystemClock.elapsedRealtime()
         stillSince = 0L
-        registerMotionSensor()
-        updateNotification("屏幕已亮起且所选应用仍在前台；重新等待睡眠检测条件")
-        scheduleDetection(NO_ACTIVITY_REQUIRED_MS)
+        val intervalMinutes = DetectionIntervalPreferences.getMinutes(this)
+        updateNotification("屏幕已亮起且所选应用仍在前台；${intervalMinutes}分钟后启动静止检测")
+        scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
     }
 
     private fun registerMotionSensor() {
         if (sensorRegistered) return
-        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        val sensor = try {
+            sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        } catch (e: Exception) {
+            SleepMateLog.record(this, "motion sensor lookup FAILED error=${e.javaClass.simpleName}:${e.message ?: "no message"}")
+            null
+        } ?: run {
+            SleepMateLog.record(this, "motion sensor unavailable: accelerometer not found")
+            return
+        }
         // Sample at approximately 3.3 Hz without batching so movement callbacks are not delayed.
-        sensorRegistered = sensorManager.registerListener(
-            this,
-            sensor,
-            MOTION_SENSOR_SAMPLING_PERIOD_US,
-            MOTION_SENSOR_MAX_REPORT_LATENCY_US
-        )
+        // A missing sensor or failed registration leaves detection paused; scheduleDetection
+        // reports the unavailable sensor and does not retry registration in a loop.
+        sensorRegistered = try {
+            sensorManager.registerListener(
+                this,
+                sensor,
+                MOTION_SENSOR_SAMPLING_PERIOD_US,
+                MOTION_SENSOR_MAX_REPORT_LATENCY_US
+            )
+        } catch (e: Exception) {
+            SleepMateLog.record(this, "motion sensor registration FAILED error=${e.javaClass.simpleName}:${e.message ?: "no message"}")
+            false
+        }
+        sensorRegisteredAtElapsedMs = if (sensorRegistered) SystemClock.elapsedRealtime() else 0L
+        lastSensorEventAtElapsedMs = 0L
         stillSince = 0L
+        SleepMateLog.record(this, "motion sensor register result=$sensorRegistered")
     }
 
     private fun unregisterMotionSensor() {
         if (!sensorRegistered) return
         sensorManager.unregisterListener(this)
         sensorRegistered = false
+        sensorRegisteredAtElapsedMs = 0L
+        lastSensorEventAtElapsedMs = 0L
         stillSince = 0L
     }
 
@@ -440,37 +471,96 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             event.values[2] * event.values[2]
         )
         val now = SystemClock.elapsedRealtime()
+        val wasStill = stillSince > 0L
+        lastSensorEventAtElapsedMs = now
         if (kotlin.math.abs(magnitude - SensorManager.GRAVITY_EARTH) > MOVEMENT_THRESHOLD) {
+            if (wasStill || cameraJob?.isActive == true) {
+                SleepMateLog.record(this, "motion detected; camera cancelled and selected detection interval restarted")
+            }
             lastActivityAt = now
             stillSince = 0L
-            consecutiveOpenEyeChecks = 0
             cameraJob?.cancel()
-            scheduleDetection(NO_ACTIVITY_REQUIRED_MS)
+            scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
         } else if (stillSince == 0L) {
             stillSince = now
+            SleepMateLog.record(this, "phone became still; 8-second stillness timer started")
         }
     }
 
-    private fun scheduleDetection(delayMs: Long) {
+    private fun scheduleDetection(delayMs: Long, requireIdle: Boolean = false) {
+        SleepMateLog.record(
+            this,
+            "detection scheduled delayMs=${delayMs.coerceAtLeast(0L)} requireIdle=$requireIdle " +
+                "foreground=$targetAppForeground screenOn=$screenInteractive"
+        )
         detectionJob?.cancel()
         if (!screenInteractive || !targetAppForeground || triggered.get()) return
         detectionJob = scope.launch {
             delay(delayMs.coerceAtLeast(0L))
             if (!screenInteractive || !targetAppForeground || triggered.get()) return@launch
+
+            // Keep the accelerometer off during the initial foreground waiting period
+            // and between camera rounds. Register it only when a camera round is due.
+            if (!sensorRegistered) {
+                SleepMateLog.record(this@ProtectionService, "detection timer elapsed; registering motion sensor")
+                registerMotionSensor()
+                if (!sensorRegistered) {
+                    enterSleepCandidate("motion_sensor_registration_unavailable")
+                    return@launch
+                }
+            }
+            if (!isActive) return@launch
+
             val now = SystemClock.elapsedRealtime()
-            val idleFor = now - lastActivityAt
-            if (idleFor < NO_ACTIVITY_REQUIRED_MS) {
-                scheduleDetection(NO_ACTIVITY_REQUIRED_MS - idleFor)
+            if (requireIdle) {
+                val idleFor = now - lastActivityAt
+                val requiredIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
+                if (idleFor < requiredIntervalMs) {
+                    scheduleDetection(requiredIntervalMs - idleFor, requireIdle = true)
+                    return@launch
+                }
+            }
+
+            val sensorSampleIsFresh = lastSensorEventAtElapsedMs > 0L &&
+                now - lastSensorEventAtElapsedMs <= SENSOR_EVENT_STALE_TIMEOUT_MS
+            val sensorRegistrationAgeMs = if (sensorRegisteredAtElapsedMs > 0L) {
+                now - sensorRegisteredAtElapsedMs
+            } else {
+                Long.MAX_VALUE
+            }
+            if (!sensorSampleIsFresh) {
+                if (lastSensorEventAtElapsedMs == 0L && sensorRegistrationAgeMs <= SENSOR_INITIAL_SAMPLE_TIMEOUT_MS) {
+                    val remainingSampleWaitMs = SENSOR_INITIAL_SAMPLE_TIMEOUT_MS - sensorRegistrationAgeMs
+                    SleepMateLog.record(
+                        this@ProtectionService,
+                        "waiting for first accelerometer sample; registrationAgeMs=$sensorRegistrationAgeMs remainingMs=$remainingSampleWaitMs"
+                    )
+                    scheduleDetection(remainingSampleWaitMs.coerceAtLeast(250L), requireIdle)
+                    return@launch
+                }
+                SleepMateLog.record(
+                    this@ProtectionService,
+                    "motion sensor sampling invalid; fresh=$sensorSampleIsFresh registrationAgeMs=$sensorRegistrationAgeMs " +
+                        "registeredAt=$sensorRegisteredAtElapsedMs lastEventAt=$lastSensorEventAtElapsedMs now=$now"
+                )
+                unregisterMotionSensor()
+                enterSleepCandidate("motion_sensor_sampling_invalid")
                 return@launch
             }
+
             val stillFor = if (stillSince == 0L) 0L else now - stillSince
             if (stillFor < PHONE_STILL_REQUIRED_MS) {
-                updateNotification("等待手机保持静止")
-                scheduleDetection((PHONE_STILL_REQUIRED_MS - stillFor).coerceAtLeast(1000L))
+                updateNotification("等待手机连续静止约8秒")
+                scheduleDetection((PHONE_STILL_REQUIRED_MS - stillFor).coerceAtLeast(1000L), requireIdle)
                 return@launch
             }
+
             val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-            if (!power.isInteractive || !screenInteractive) return@launch
+            if (!power.isInteractive || !screenInteractive) {
+                SleepMateLog.record(this@ProtectionService, "camera start skipped: screen is off")
+                return@launch
+            }
+            SleepMateLog.record(this@ProtectionService, "phone still for ${stillFor}ms; starting camera window")
             startCameraCheck()
         }
     }
@@ -478,105 +568,97 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private fun startCameraCheck() {
         if (cameraJob?.isActive == true || !screenInteractive || !targetAppForeground || triggered.get()) return
         cameraJob = scope.launch {
-            eyesClosedSince = 0L
-            updateNotification("正在进行短时睡眠确认")
-            var roundResult: Triple<Boolean, Boolean, Boolean>? = null
-            var roundFailure: String? = null
+            updateNotification("正在进行最多10秒双眼睁开确认")
+            SleepMateLog.record(this@ProtectionService, "camera round started; maximumAnalysisMs=$CAMERA_WINDOW_MS")
+            var roundResult: CameraWindowResult? = null
             try {
                 val result = runCameraWindow()
                 roundResult = result
-                if (!result.second) {
-                    updateNotification("摄像头未取得有效画面；本轮不作睡眠判断")
-                } else if (!result.first && screenInteractive && targetAppForeground &&
-                    !triggered.get() && stillSince > 0L &&
-                    SystemClock.elapsedRealtime() - stillSince >= PHONE_STILL_REQUIRED_MS) {
-                    updateNotification("连续30秒未检测到可靠人脸；判定睡眠并执行保护")
-                    if (triggered.compareAndSet(false, true)) performProtection()
-                } else if (result.first && !result.third && screenInteractive && targetAppForeground &&
-                    !triggered.get() && stillSince > 0L &&
-                    SystemClock.elapsedRealtime() - stillSince >= PHONE_STILL_REQUIRED_MS) {
-                    updateNotification("连续30秒检测到可靠人脸但始终无法取得双眼有效概率；判定睡眠并执行保护")
-                    if (triggered.compareAndSet(false, true)) performProtection()
+                if (!result.analysisWindowValid || !result.awakeConfirmed) {
+                    val reason = if (!result.analysisWindowValid) {
+                        "camera_window_technically_invalid"
+                    } else {
+                        "camera_window_ended_without_awake_confirmation"
+                    }
+                    enterSleepCandidate("$reason; analysisWindowValid=${result.analysisWindowValid}")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                roundFailure = "${e.javaClass.simpleName}: ${e.message ?: "无异常详情"}"
-                updateNotification("本轮摄像头检测未能启动；稍后重试")
+                SleepMateLog.record(
+                    this@ProtectionService,
+                    "camera round exception: ${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                )
+                enterSleepCandidate("camera_round_exception:${e.javaClass.simpleName}")
+            } finally {
+                if (!triggered.get()) unregisterMotionSensor()
             }
+
             if (!triggered.get() && screenInteractive && targetAppForeground && isActive) {
                 val result = roundResult
-                val stillFor = if (stillSince > 0L) SystemClock.elapsedRealtime() - stillSince else 0L
-                val reason = when {
-                    roundFailure != null -> "摄像头检测异常：${roundFailure}"
-                    result == null -> "未取得检测结果"
-                    !result.second -> "摄像头窗口内没有取得有效分析画面"
-                    !result.first -> "本轮没有检测到通过结构校验的可靠人脸；最终保护条件未同时满足（可能是手机活动或前台状态变化）"
-                    !result.third -> "检测到可靠人脸，但整个窗口没有取得双眼有效概率"
-                    eyesOpenDetectedInWindow -> "检测到眼睛睁开；本轮未满足持续闭眼条件"
-                    eyesClosedDetectedInWindow -> "检测到闭眼，但持续时间未达到3秒"
-                    stillSince == 0L || stillFor < PHONE_STILL_REQUIRED_MS -> "确认期间手机发生移动或静止时间不足"
-                    else -> "检测到人脸且眼部状态有效，但未达到睡眠判定条件（具体帧状态未能进一步区分）"
+                if (result == null || !result.analysisWindowValid || !result.awakeConfirmed) {
+                    enterSleepCandidate("camera_round_finished_without_valid_awake_result")
+                    return@launch
                 }
-                consecutiveOpenEyeChecks = (consecutiveOpenEyeChecks + 1).coerceAtMost(4)
-                val minutes = when (consecutiveOpenEyeChecks) {
-                    1 -> 15
-                    2 -> 20
-                    3 -> 25
-                    else -> 30
-                }
-                SleepMateLog.add(this@ProtectionService, "本轮未确认睡眠；原因=${reason}；有效画面=${result?.second}；可靠人脸=${result?.first}；取得双眼有效概率=${result?.third}；候选脸帧数=${candidateFaceCount}；拒绝候选脸数=${rejectedCandidateFaceCount}；可靠人脸帧数=${reliableFaceFrameCount}；有效分析帧数=${analyzedFrameCount}；稳定睁眼帧数=${stableOpenEyeFrameCount}；稳定闭眼帧数=${stableClosedEyeFrameCount}；眼睛状态无法判断帧数=${unknownEyeStateFrameCount}；手机静止时长=${stillFor}毫秒；下次复查约${minutes}分钟后")
-                updateNotification("本轮未确认睡眠；约${minutes}分钟后复查")
-                scheduleDetection(minutes * 60_000L)
+
+                val minutes = DetectionIntervalPreferences.getMinutes(this@ProtectionService)
+                    SleepMateLog.record(this@ProtectionService, "awake confirmed; next normal recheck in ${minutes} minutes")
+                updateNotification("已连续确认双眼同时睁开；约${minutes}分钟后复查")
+                scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this@ProtectionService))
             }
         }
     }
 
-    private suspend fun runCameraWindow(): Triple<Boolean, Boolean, Boolean> = cameraMutex.withLock {
-        faceDetectedInWindow = false
-        validFrameAnalyzedInWindow = false
-        eyeStateDetectedInWindow = false
-        eyesOpenDetectedInWindow = false
-        eyesClosedDetectedInWindow = false
-        analyzedFrameCount = 0
-        candidateFaceCount = 0
-        rejectedCandidateFaceCount = 0
-        reliableFaceFrameCount = 0
-        stableOpenEyeFrameCount = 0
-        consecutiveOpenEyeFrames = 0
-        stableClosedEyeFrameCount = 0
-        unknownEyeStateFrameCount = 0
-        cameraFramesReceived = 0
-        cameraDuplicateTimestampFrames = 0
-        cameraLastFrameTimestampNs = -1L
-        cameraFirstFrameTimestampNs = -1L
-        cameraLastFrameArrivalElapsedNs = 0L
-        cameraMaxFrameGapMs = 0L
-        cameraDiagnosticFrameSaved = false
-        earDiagnosticSamplesInWindow = 0
-        faceValidationFailedInWindow = false
-        val windowId = ++cameraWindowId
+    private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
+        val windowId = synchronized(cameraWindowStateLock) {
+            resetOpenEyeConfirmationLocked()
+            validFrameAnalyzedInWindow = false
+            analyzedFrameCount = 0
+            faceMissingFramesInWindow = 0
+            validationRejectedFramesInWindow = 0
+            reliableEyeFramesInWindow = 0
+            unknownEyeFramesInWindow = 0
+            bothEyesOpenFramesInWindow = 0
+            leftEyeAboveThresholdFramesInWindow = 0
+            rightEyeAboveThresholdFramesInWindow = 0
+            singleEyeOpenFramesInWindow = 0
+            detectorFailureFramesInWindow = 0
+            peakOpenEyeStreakInWindow = 0
+            lastLeftEyeProbabilityInWindow = null
+            lastRightEyeProbabilityInWindow = null
+            lastEyeYawInWindow = null
+            firstSuccessfulFrameArrivalElapsedMs = 0L
+            lastSuccessfulFrameArrivalElapsedMs = 0L
+            maxSuccessfulFrameGapMs = 0L
+            cameraTaskDrainTimedOutInWindow = false
+            ++cameraWindowId
+        }
         var analysis: ImageAnalysis? = null
         var provider: ProcessCameraProvider? = null
-        var cameraStateObserver: Observer<CameraState>? = null
-        var boundCameraForState: androidx.camera.core.Camera? = null
+        var analysisDetached = false
+        SleepMateLog.record(this, "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms")
         try {
             val cameraPermissionGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-            SleepMateLog.add(this, "摄像头审计：准备获取CameraProvider；window=$windowId；CAMERA权限已授权=$cameraPermissionGranted")
+
             if (!cameraPermissionGranted) throw SecurityException("CAMERA permission not granted")
+            SleepMateLog.record(this, "camera permission granted")
+            SleepMateLog.record(this, "waiting for ProcessCameraProvider; timeout=${CAMERA_PROVIDER_TIMEOUT_MS}ms")
             val future = ProcessCameraProvider.getInstance(this)
-            val resolvedProvider = suspendCancellableCoroutine<ProcessCameraProvider> { cont ->
-                future.addListener({
-                    try {
-                        if (cont.isActive) cont.resume(future.get())
-                    } catch (e: Exception) {
-                        if (cont.isActive) cont.resumeWithException(e)
-                    }
-                }, cameraExecutor)
-            }
+            val resolvedProvider = withTimeoutOrNull(CAMERA_PROVIDER_TIMEOUT_MS) {
+                suspendCancellableCoroutine<ProcessCameraProvider> { cont ->
+                    future.addListener({
+                        try {
+                            if (cont.isActive) cont.resume(future.get())
+                        } catch (e: Exception) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                        }
+                    }, cameraExecutor)
+                }
+            } ?: throw IllegalStateException("Camera provider initialization timed out")
             provider = resolvedProvider
             val frontCameraAvailable = resolvedProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
-            SleepMateLog.add(this, "摄像头审计：CameraProvider已就绪；window=$windowId；前置摄像头可用=$frontCameraAvailable")
+            SleepMateLog.record(this, "camera provider ready; frontCameraAvailable=$frontCameraAvailable")
+
             if (!frontCameraAvailable) throw IllegalStateException("Front camera is unavailable")
             val imageAnalysis = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -584,40 +666,106 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             analysis = imageAnalysis
             activeImageAnalysis = imageAnalysis
             imageAnalysis.setAnalyzer(cameraExecutor) { proxy -> analyzeFrame(proxy, windowId) }
-            val boundCamera = withContext(Dispatchers.Main) {
+            SleepMateLog.record(this, "binding front camera to service lifecycle")
+            withContext(Dispatchers.Main) {
                 resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
             }
-            boundCameraForState = boundCamera
-            val stateObserver = Observer<CameraState> { state ->
-                SleepMateLog.add(this@ProtectionService, "摄像头审计：CameraState变化；window=$windowId；state=${state.type}；error=${state.error?.code}:${state.error?.cause?.javaClass?.simpleName}")
+            SleepMateLog.record(this, "front camera bound; analysis started; 10-second maximum timer begins")
+
+            val windowStartedAtElapsedMs = SystemClock.elapsedRealtime()
+            while (
+                SystemClock.elapsedRealtime() - windowStartedAtElapsedMs < CAMERA_WINDOW_MS &&
+                !awakeConfirmedInWindow &&
+                !triggered.get()
+            ) {
+                delay(50L)
             }
-            cameraStateObserver = stateObserver
-            withContext(Dispatchers.Main) {
-                boundCamera.cameraInfo.cameraState.observe(this@ProtectionService, stateObserver)
-            }
-            val initialCameraState = boundCamera.cameraInfo.cameraState.value
-            SleepMateLog.add(this, "摄像头审计：bindToLifecycle已返回；window=$windowId；cameraState=${initialCameraState?.type}；cameraError=${initialCameraState?.error?.code}:${initialCameraState?.error?.cause?.javaClass?.simpleName}；resolution=${imageAnalysis.resolutionInfo?.resolution}")
-            delay(CAMERA_WINDOW_MS)
-            val result = Triple(faceDetectedInWindow, validFrameAnalyzedInWindow && !faceValidationFailedInWindow, eyeStateDetectedInWindow)
-            SleepMateLog.add(this, "摄像头审计：30秒窗口结束；window=$windowId；收到帧数=$cameraFramesReceived；重复时间戳帧=$cameraDuplicateTimestampFrames；分析成功帧=$analyzedFrameCount；首帧时间戳=$cameraFirstFrameTimestampNs；末帧时间戳=$cameraLastFrameTimestampNs；最大帧间隔=${cameraMaxFrameGapMs}毫秒；可靠脸=${result.first}；有效分析=${result.second}；取得眼概率=${result.third}")
-            result
-        } finally {
-            // The mutex keeps a new camera window from binding until this window's own
-            // analyzer and use case have been detached. Never unbind another window's use cases.
-            if (cameraWindowId == windowId) cameraWindowId++
+            val windowEndedAtElapsedMs = SystemClock.elapsedRealtime()
+            val endedEarlyForAwake = awakeConfirmedInWindow
+            SleepMateLog.record(
+                this,
+                "camera analysis ended; reason=${if (endedEarlyForAwake) "awake_confirmed" else "10_second_timeout_or_protection"} " +
+                    "elapsedMs=${windowEndedAtElapsedMs - windowStartedAtElapsedMs}; detaching analysis"
+            )
+            // Stop new frames first, then allow every already-submitted ML Kit task
+            // to finish while this window is still current.
             withContext(NonCancellable + Dispatchers.Main) {
-                val observer = cameraStateObserver
-                val camera = boundCameraForState
-                if (observer != null && camera != null) {
-                    camera.cameraInfo.cameraState.removeObserver(observer)
-                }
                 analysis?.let { useCase ->
                     useCase.clearAnalyzer()
                     provider?.unbind(useCase)
                     if (activeImageAnalysis === useCase) activeImageAnalysis = null
                 }
             }
-            SleepMateLog.add(this, "摄像头审计：本窗口use case已解除绑定；window=$windowId；收到帧数=$cameraFramesReceived；有效分析帧=$analyzedFrameCount")
+            analysisDetached = true
+            val tasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
+                while (inFlightDetectorTasks.get() != 0) delay(25L)
+                true
+            } ?: false
+            if (!tasksDrained) cameraTaskDrainTimedOutInWindow = true
+            synchronized(cameraWindowStateLock) {
+                if (cameraWindowId == windowId) cameraWindowId++
+            }
+            val coverageMs = if (firstSuccessfulFrameArrivalElapsedMs > 0L) {
+                lastSuccessfulFrameArrivalElapsedMs - firstSuccessfulFrameArrivalElapsedMs
+            } else {
+                0L
+            }
+            val leadingGapMs = if (firstSuccessfulFrameArrivalElapsedMs > 0L) {
+                firstSuccessfulFrameArrivalElapsedMs - windowStartedAtElapsedMs
+            } else {
+                Long.MAX_VALUE
+            }
+            val trailingGapMs = if (lastSuccessfulFrameArrivalElapsedMs > 0L) {
+                windowEndedAtElapsedMs - lastSuccessfulFrameArrivalElapsedMs
+            } else {
+                Long.MAX_VALUE
+            }
+            val maximumWindowGapMs = maxOf(maxSuccessfulFrameGapMs, leadingGapMs, trailingGapMs)
+            val windowValid = validFrameAnalyzedInWindow &&
+                analyzedFrameCount >= OPEN_EYE_CONFIRMATION_FRAMES &&
+                coverageMs >= OPEN_EYE_CONFIRMATION_DURATION_MS &&
+                maximumWindowGapMs <= MAX_OPEN_EYE_EVIDENCE_GAP_MS &&
+                !cameraTaskDrainTimedOutInWindow
+            SleepMateLog.record(
+                this,
+                "camera window #$windowId summary: valid=$windowValid frames=$analyzedFrameCount " +
+                    "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs drainTimeout=$cameraTaskDrainTimedOutInWindow " +
+                    "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
+                    "reliableEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
+                    "bothEyesOpenFrames=$bothEyesOpenFramesInWindow leftAbove=$leftEyeAboveThresholdFramesInWindow " +
+                    "rightAbove=$rightEyeAboveThresholdFramesInWindow singleEyeOpen=$singleEyeOpenFramesInWindow " +
+                    "detectorFailures=$detectorFailureFramesInWindow peakOpenStreak=$peakOpenEyeStreakInWindow " +
+                    "lastLeft=$lastLeftEyeProbabilityInWindow " +
+                    "lastRight=$lastRightEyeProbabilityInWindow lastYaw=$lastEyeYawInWindow " +
+                    "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD"
+            )
+            CameraWindowResult(
+                analysisWindowValid = windowValid,
+                awakeConfirmed = awakeConfirmedInWindow
+            )
+        } catch (e: Exception) {
+            SleepMateLog.record(this, "camera window #$windowId failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
+            throw e
+        } finally {
+            // Normal completion invalidates before building the result. This guarded
+            // fallback invalidates only when cancellation/exception bypassed that path.
+            synchronized(cameraWindowStateLock) {
+                if (cameraWindowId == windowId) cameraWindowId++
+            }
+            withContext(NonCancellable + Dispatchers.Main) {
+                if (!analysisDetached) {
+                    analysis?.let { useCase ->
+                        useCase.clearAnalyzer()
+                        provider?.unbind(useCase)
+                        if (activeImageAnalysis === useCase) activeImageAnalysis = null
+                    }
+                }
+            }
+            withContext(NonCancellable) {
+                withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
+                    while (inFlightDetectorTasks.get() != 0) delay(25L)
+                }
+            }
         }
     }
 
@@ -645,42 +793,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // Reject obvious false-positive boxes without requiring a fixed screen position,
     // frontal pose, or a particular face size. A profile may expose only one eye;
     // at least one eye landmark plus a nose or mouth landmark is therefore enough.
-    private fun isStructurallyPlausibleFace(face: Face, imageWidth: Int, imageHeight: Int): Boolean {
-        val box = face.boundingBox
-        if (imageWidth <= 0 || imageHeight <= 0 || box.width() < 1 || box.height() < 1) return false
-        if (box.width() > imageWidth * 1.05f || box.height() > imageHeight * 1.05f) return false
-        val ratio = box.width().toFloat() / box.height().toFloat()
-        if (ratio !in 0.35f..2.2f) return false
-
-        val leftEye = face.getLandmark(FaceLandmark.LEFT_EYE)?.position
-        val rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
-        val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
-        val mouth = face.getLandmark(FaceLandmark.MOUTH_BOTTOM)?.position
-        val eyePoints = listOfNotNull(leftEye, rightEye)
-        if (eyePoints.isEmpty() || (nose == null && mouth == null)) return false
-
-        val marginX = (box.width() * 0.18f).coerceAtLeast(3f)
-        val marginY = (box.height() * 0.18f).coerceAtLeast(3f)
-        val minX = box.left - marginX
-        val maxX = box.right + marginX
-        val minY = box.top - marginY
-        val maxY = box.bottom + marginY
-        val landmarks = eyePoints + listOfNotNull(nose, mouth)
-        if (landmarks.any { it.x < minX || it.x > maxX || it.y < minY || it.y > maxY }) return false
-
-        // Require the lower-face anchor to sit below the eye line, but allow a
-        // generous range for tilted heads and non-frontal viewing angles.
-        val eyeY = eyePoints.map { it.y }.average().toFloat()
-        val lowerAnchor = nose ?: mouth!!
-        if (lowerAnchor.y <= eyeY - box.height() * 0.08f) return false
-        return true
-    }
-
     private fun finishDetectorTask() {
         val remaining = inFlightDetectorTasks.decrementAndGet()
         if (remaining < 0) {
             inFlightDetectorTasks.set(0)
-            Log.e(TAG, "Detector task counter underflow")
+
         }
         closeDetectorIfIdle()
     }
@@ -696,183 +813,238 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
+    private fun resetOpenEyeConfirmationLocked() {
+        consecutiveOpenEyeFrames = 0
+        firstConsecutiveOpenEyeAtElapsedMs = 0L
+        lastConsecutiveOpenEyeAtElapsedMs = 0L
+        awakeConfirmedInWindow = false
+    }
+
     private fun analyzeFrame(proxy: ImageProxy, windowId: Long) {
         if (windowId != cameraWindowId || triggered.get() || !screenInteractive || !targetAppForeground) {
             proxy.close()
             return
         }
+        val frameArrivalElapsedMs = SystemClock.elapsedRealtime()
         val activeDetector = beginDetectorTask()
         if (activeDetector == null) {
+            synchronized(cameraWindowStateLock) {
+                if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked()
+            }
             proxy.close()
             return
         }
+        val proxyClosed = AtomicBoolean(false)
+        val detectorTaskFinished = AtomicBoolean(false)
+        val closeProxyOnce: () -> Unit = {
+            if (proxyClosed.compareAndSet(false, true)) proxy.close()
+        }
+        val finishDetectorTaskOnce: () -> Unit = {
+            if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+        }
         try {
-            val frameTimestampNs = proxy.imageInfo.timestamp
-            val frameArrivalElapsedNs = SystemClock.elapsedRealtimeNanos()
-            cameraFramesReceived++
-            if (cameraFirstFrameTimestampNs < 0L) cameraFirstFrameTimestampNs = frameTimestampNs
-            if (frameTimestampNs == cameraLastFrameTimestampNs) cameraDuplicateTimestampFrames++
-            if (cameraLastFrameArrivalElapsedNs > 0L) {
-                val gapMs = ((frameArrivalElapsedNs - cameraLastFrameArrivalElapsedNs).coerceAtLeast(0L)) / 1_000_000L
-                if (gapMs > cameraMaxFrameGapMs) cameraMaxFrameGapMs = gapMs
-            }
-            cameraLastFrameTimestampNs = frameTimestampNs
-            cameraLastFrameArrivalElapsedNs = frameArrivalElapsedNs
-            if (cameraFramesReceived == 1) SleepMateLog.add(this, "摄像头审计：收到首帧；window=$windowId；timestampNs=$frameTimestampNs；尺寸=${proxy.width}x${proxy.height}；rotation=${proxy.imageInfo.rotationDegrees}；format=${proxy.format}")
             val mediaImage = proxy.image
             if (mediaImage == null) {
-                proxy.close()
-                finishDetectorTask()
+                synchronized(cameraWindowStateLock) {
+                    if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked()
+                }
+                closeProxyOnce()
+                finishDetectorTaskOnce()
                 return
             }
             val image = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
             activeDetector.process(image)
                 .addOnSuccessListener(cameraExecutor) { faces ->
-                    if (windowId != cameraWindowId || !screenInteractive || !targetAppForeground || triggered.get()) return@addOnSuccessListener
-                    validFrameAnalyzedInWindow = true
-                    analyzedFrameCount++
-                    candidateFaceCount += faces.size
-                    if (faces.isNotEmpty() && !cameraDiagnosticFrameSaved) {
-                        cameraDiagnosticFrameSaved = true
-                        try {
-                            val saved = CameraDiagnosticCapture.saveLatest(this@ProtectionService, proxy)
-                            val faceDetails = faces.take(3).mapIndexed { index, face ->
-                                val box = face.boundingBox
-                                "face" + (index + 1) + "{box=" + box.left + "," + box.top + "," + box.right + "," + box.bottom + ";leftEye=" + face.leftEyeOpenProbability + ";rightEye=" + face.rightEyeOpenProbability + ";eulerX=" + face.headEulerAngleX + ";eulerY=" + face.headEulerAngleY + ";eulerZ=" + face.headEulerAngleZ + ";trackingId=" + face.trackingId + "}"
-                            }.joinToString(";")
-                            SleepMateLog.add(this@ProtectionService, "假脸诊断样本已保存；window=" + windowId + "；文件=" + saved + "；rotation=" + proxy.imageInfo.rotationDegrees + "；候选数=" + faces.size + "；" + faceDetails)
-                        } catch (captureError: Exception) {
-                            SleepMateLog.add(this@ProtectionService, "假脸诊断样本保存失败；window=" + windowId + "；异常=" + captureError.javaClass.simpleName + ":" + captureError.message)
-                            Log.e(TAG, "Failed to save face diagnostic frame", captureError)
-                        }
-                    }
-                    val rotation = proxy.imageInfo.rotationDegrees
-                    val orientedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
-                    val orientedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
-                    // EAR diagnostics are sampled sparsely and are strictly observational:
-                    // they do not alter contourAcceptedIndexes or any ABC sleep decision.
-                    if (faces.isNotEmpty() && earDiagnosticSamplesInWindow < 3 &&
-                        (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)) {
-                        earDiagnosticSamplesInWindow++
-                        val earSnapshot = getFaceValidationEngine().diagnosticSnapshot(faces)
-                        SleepMateLog.add(
-                            this@ProtectionService,
-                            "[EAR_TEST] window=$windowId; sample=$earDiagnosticSamplesInWindow; frame=$analyzedFrameCount; image=${orientedWidth}x${orientedHeight}; rotation=$rotation; $earSnapshot"
-                        )
-                    }
-                    val contourAcceptedIndexes = try {
-                        getFaceValidationEngine().validateFrame(faces, orientedWidth, orientedHeight)
-                    } catch (validationError: Exception) {
-                        faceValidationFailedInWindow = true
-                        SleepMateLog.add(this@ProtectionService, "ML Kit轮廓几何验证异常；本轮不作B/C睡眠判断；异常=${validationError.javaClass.simpleName}:${validationError.message}")
-                        Log.e(TAG, "ML Kit contour validation failed", validationError)
-                        emptySet()
-                    }
-                    val reliableFaces = faces.filterIndexed { index, face ->
-                        contourAcceptedIndexes.contains(index) && isStructurallyPlausibleFace(face, orientedWidth, orientedHeight)
-                    }
-                    rejectedCandidateFaceCount += faces.size - reliableFaces.size
-                    if (reliableFaces.isNotEmpty()) {
-                        faceDetectedInWindow = true
-                        reliableFaceFrameCount++
-                    }
+                    synchronized(cameraWindowStateLock) {
+                        if (windowId != cameraWindowId || !screenInteractive ||
+                            !targetAppForeground || triggered.get()) return@synchronized
 
-                    // Prefer the largest structurally valid face; do not assume the
-                    // first ML Kit result is the person looking at the phone.
-                    val faceWithEyes = reliableFaces
-                        .filter { f ->
-                            val l = f.leftEyeOpenProbability
-                            val r = f.rightEyeOpenProbability
-                            l != null && r != null && l in 0f..1f && r in 0f..1f
-                        }
-                        .maxByOrNull { it.boundingBox.width().toLong() * it.boundingBox.height().toLong() }
-                    val left = faceWithEyes?.leftEyeOpenProbability
-                    val right = faceWithEyes?.rightEyeOpenProbability
-                    val frontalPoseReliable = faceWithEyes != null &&
-                        kotlin.math.abs(faceWithEyes.headEulerAngleY) <= 18f
-                    val bothEyesClosed = left != null && right != null &&
-                        left < 0.25f && right < 0.25f
-                    val bothEyesOpen = left != null && right != null &&
-                        left >= 0.25f && right >= 0.25f
-                    val eyeStateUnknown = !frontalPoseReliable || (!bothEyesClosed && !bothEyesOpen)
-
-                    if (left != null && right != null) eyeStateDetectedInWindow = true
-                    val bothEyesReliablyOpen = !eyeStateUnknown && bothEyesOpen
-                    if (bothEyesReliablyOpen) {
-                        stableOpenEyeFrameCount++
-                        consecutiveOpenEyeFrames++
-                        // A single open frame is not enough to interrupt the closed-eye
-                        // timer. Only consecutive, frontal, dual-eye-open frames confirm awake.
-                        if (consecutiveOpenEyeFrames >= 2) eyesOpenDetectedInWindow = true
-                    } else {
-                        consecutiveOpenEyeFrames = 0
-                        if (eyeStateUnknown) {
-                            // Uncertain or conflicting eye state follows the sleep direction,
-                            // but remains separately counted rather than mislabeled as closed.
-                            unknownEyeStateFrameCount++
-                        } else if (bothEyesClosed) {
-                            stableClosedEyeFrameCount++
-                            if (stableClosedEyeFrameCount >= 2) eyesClosedDetectedInWindow = true
-                        }
-                    }
-
-                    // A first reliable both-eyes-open frame is a pending confirmation:
-                    // preserve the existing closed timer, but do not trigger protection yet.
-                    // The next analyzed frame either confirms awake (resets the timer) or
-                    // cancels this pending state and resumes the closed/sleep decision.
-                    val eyesConfirmedOpen = bothEyesReliablyOpen && consecutiveOpenEyeFrames >= 2
-                    val pendingOpenConfirmation = bothEyesReliablyOpen && consecutiveOpenEyeFrames == 1
-                    if (!pendingOpenConfirmation) {
-                        val now = SystemClock.elapsedRealtime()
-                        if (eyesConfirmedOpen) {
-                            eyesClosedSince = 0L
+                        if (faces.isEmpty()) faceMissingFramesInWindow++
+                        if (analyzedFrameCount == 0) {
+                            firstSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
                         } else {
-                            if (eyesClosedSince == 0L) eyesClosedSince = now
-                            val eyesClosedLongEnough = now - eyesClosedSince >= EYES_CLOSED_REQUIRED_MS
-                            val phoneStillLongEnough = stillSince > 0L && now - stillSince >= PHONE_STILL_REQUIRED_MS
-                            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-                            if (eyesClosedLongEnough && phoneStillLongEnough &&
-                                screenInteractive && power.isInteractive && targetAppForeground &&
-                                triggered.compareAndSet(false, true)) {
-                                scope.launch { performProtection() }
+                            val frameGap = frameArrivalElapsedMs - lastSuccessfulFrameArrivalElapsedMs
+                            if (frameGap > maxSuccessfulFrameGapMs) maxSuccessfulFrameGapMs = frameGap
+                        }
+                        lastSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
+                        validFrameAnalyzedInWindow = true
+                        analyzedFrameCount++
+
+                        val rotation = proxy.imageInfo.rotationDegrees
+                        val orientedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
+                        val orientedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
+
+                        // Only fully validated, structurally plausible faces may provide
+                        // awake evidence. A rejected/unknown face is simply not an open-eye frame.
+                        var validationExceptionDetail: String? = null
+                        val validationReport = try {
+                            getFaceValidationEngine().validateFrameDetailed(faces, orientedWidth, orientedHeight)
+                        } catch (e: Exception) {
+                            validationExceptionDetail = "${e.javaClass.simpleName}:${e.message ?: "no message"}"
+                            SleepMateLog.record(this@ProtectionService, "face validation exception: $validationExceptionDetail")
+                            null
+                        }
+                        val contourAcceptedIndexes = validationReport?.acceptedIndexes.orEmpty()
+                        if (faces.isNotEmpty() && contourAcceptedIndexes.isEmpty()) {
+                            validationRejectedFramesInWindow++
+                        }
+                        val faceWithReliableEyes = faces
+                            .filterIndexed { index, face ->
+                                contourAcceptedIndexes.contains(index) &&
+                                    kotlin.math.abs(face.headEulerAngleY) <= MAX_RELIABLE_EYE_YAW_DEGREES &&
+                                    face.leftEyeOpenProbability?.let { it in 0f..1f } == true &&
+                                    face.rightEyeOpenProbability?.let { it in 0f..1f } == true
                             }
+                            .maxByOrNull { it.boundingBox.width().toLong() * it.boundingBox.height().toLong() }
+
+                        val leftProbability = faceWithReliableEyes?.leftEyeOpenProbability
+                        val rightProbability = faceWithReliableEyes?.rightEyeOpenProbability
+                        if (faceWithReliableEyes != null) {
+                            reliableEyeFramesInWindow++
+                            lastEyeYawInWindow = faceWithReliableEyes.headEulerAngleY
+                        } else {
+                            unknownEyeFramesInWindow++
+                        }
+                        lastLeftEyeProbabilityInWindow = leftProbability
+                        lastRightEyeProbabilityInWindow = rightProbability
+                        val leftEyeReliablyOpen = leftProbability != null &&
+                            leftProbability >= LEFT_EYE_OPEN_THRESHOLD
+                        val rightEyeReliablyOpen = rightProbability != null &&
+                            rightProbability >= RIGHT_EYE_OPEN_THRESHOLD
+                        if (leftEyeReliablyOpen) leftEyeAboveThresholdFramesInWindow++
+                        if (rightEyeReliablyOpen) rightEyeAboveThresholdFramesInWindow++
+                        if (leftEyeReliablyOpen.xor(rightEyeReliablyOpen)) singleEyeOpenFramesInWindow++
+                        val bothEyesReliablyOpen = leftEyeReliablyOpen && rightEyeReliablyOpen
+                        val now = SystemClock.elapsedRealtime()
+                        val selectedFaceIndex = faceWithReliableEyes?.let { faces.indexOf(it) } ?: -1
+                        val selectedValidation = validationReport?.candidates?.firstOrNull { it.index == selectedFaceIndex }
+                        val leftEyeState = when {
+                            leftProbability == null -> "UNKNOWN"
+                            leftEyeReliablyOpen -> "OPEN"
+                            else -> "CLOSED"
+                        }
+                        val rightEyeState = when {
+                            rightProbability == null -> "UNKNOWN"
+                            rightEyeReliablyOpen -> "OPEN"
+                            else -> "CLOSED"
+                        }
+                        val frameClassification = when {
+                            faces.isEmpty() -> "NO_FACE"
+                            validationExceptionDetail != null -> "VALIDATION_EXCEPTION"
+                            faceWithReliableEyes == null && contourAcceptedIndexes.isEmpty() -> "VALIDATION_REJECTED"
+                            faceWithReliableEyes == null -> "RELIABILITY_REJECTED"
+                            bothEyesReliablyOpen -> "BOTH_OPEN"
+                            leftEyeReliablyOpen -> "LEFT_ONLY_OPEN"
+                            rightEyeReliablyOpen -> "RIGHT_ONLY_OPEN"
+                            else -> "BOTH_CLOSED"
+                        }
+                        val candidateDiagnostics = faces.mapIndexed { index, face ->
+                            val validation = validationReport?.candidates?.firstOrNull { it.index == index }
+                            val yawRejected = kotlin.math.abs(face.headEulerAngleY) > MAX_RELIABLE_EYE_YAW_DEGREES
+                            val probabilityRejected = face.leftEyeOpenProbability?.let { it in 0f..1f } != true ||
+                                face.rightEyeOpenProbability?.let { it in 0f..1f } != true
+                            val reasons = listOfNotNull(
+                                if (validationExceptionDetail != null) "validation_report_unavailable" else validation?.rejectionReason,
+                                if (yawRejected) "head_yaw_exceeded" else null,
+                                if (probabilityRejected) "eye_probability_missing_or_invalid" else null
+                            ).distinct().joinToString("+").ifBlank { "accepted" }
+                            "i$index:$reasons,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},pitch=${face.headEulerAngleX},yaw=${face.headEulerAngleY},roll=${face.headEulerAngleZ},earL=${validation?.leftEar},earR=${validation?.rightEar},earDiff=${validation?.earDifference}"
+                        }.joinToString("|").take(650)
+                        SleepMateLog.record(
+                            this@ProtectionService,
+                            "camera frame window=$windowId frame=$analyzedFrameCount class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
+                        )
+
+                        if (bothEyesReliablyOpen) {
+                            bothEyesOpenFramesInWindow++
+                            val previousFrameAt = lastConsecutiveOpenEyeAtElapsedMs
+                            if (consecutiveOpenEyeFrames == 0 || previousFrameAt == 0L ||
+                                now - previousFrameAt > MAX_OPEN_EYE_EVIDENCE_GAP_MS) {
+                                consecutiveOpenEyeFrames = 1
+                                firstConsecutiveOpenEyeAtElapsedMs = now
+                            } else {
+                                consecutiveOpenEyeFrames++
+                            }
+                            lastConsecutiveOpenEyeAtElapsedMs = now
+                            if (consecutiveOpenEyeFrames > peakOpenEyeStreakInWindow) {
+                                peakOpenEyeStreakInWindow = consecutiveOpenEyeFrames
+                            }
+                            if (consecutiveOpenEyeFrames >= OPEN_EYE_CONFIRMATION_FRAMES &&
+                                now - firstConsecutiveOpenEyeAtElapsedMs >= OPEN_EYE_CONFIRMATION_DURATION_MS) {
+                                if (!awakeConfirmedInWindow) {
+                                    SleepMateLog.record(this@ProtectionService, "awake confirmed in window #$windowId after $consecutiveOpenEyeFrames frames")
+                                }
+                                awakeConfirmedInWindow = true
+                            }
+                        } else {
+                            // One closed, missing, uncertain, rejected, or absent eye
+                            // immediately cancels the awake confirmation and its streak.
+                            resetOpenEyeConfirmationLocked()
                         }
                     }
                 }
-                .addOnFailureListener(cameraExecutor) { error ->
-                    faceValidationFailedInWindow = true
-                    // A failed frame breaks the consecutive-open confirmation sequence.
-                    consecutiveOpenEyeFrames = 0
-                    SleepMateLog.add(this, "图像分析任务失败；本轮不作B/C睡眠判断；window=$windowId；异常=${error.javaClass.simpleName}:${error.message}")
-                    Log.e(TAG, "ML Kit frame processing failed", error)
+                .addOnFailureListener(cameraExecutor) { e ->
+                    synchronized(cameraWindowStateLock) {
+                        if (windowId == cameraWindowId) {
+                            detectorFailureFramesInWindow++
+                            resetOpenEyeConfirmationLocked()
+                        }
+                    }
+                    SleepMateLog.record(this@ProtectionService, "ML Kit frame failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
                 }
                 .addOnCompleteListener(cameraExecutor) {
                     try {
-                        proxy.close()
+                        closeProxyOnce()
                     } finally {
-                        finishDetectorTask()
+                        finishDetectorTaskOnce()
                     }
                 }
         } catch (e: Exception) {
-            // A frame that cannot be submitted/analyzed cannot count toward
-            // consecutive both-eyes-open confirmation.
-            consecutiveOpenEyeFrames = 0
-            SleepMateLog.add(this, "图像帧提交/读取异常；window=$windowId；异常=${e.javaClass.simpleName}:${e.message}")
-            Log.e(TAG, "Image frame submission failed", e)
+            synchronized(cameraWindowStateLock) {
+                if (windowId == cameraWindowId) {
+                    detectorFailureFramesInWindow++
+                    resetOpenEyeConfirmationLocked()
+                }
+            }
+            SleepMateLog.record(this@ProtectionService, "ML Kit task submission failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
             // Submission can fail before a Task is returned; release both resources.
             try {
-                proxy.close()
+                closeProxyOnce()
             } finally {
-                finishDetectorTask()
+                finishDetectorTaskOnce()
             }
+        }
+    }
+
+    private fun launchProtectionExecution() {
+        if (protectionJob?.isActive == true) return
+        protectionJob = scope.launch { performProtection() }
+    }
+
+    private fun enterSleepCandidate(reason: String) {
+        if (!screenInteractive || !targetAppForeground || !isProtectionDesired(this)) {
+            SleepMateLog.record(
+                this,
+                "sleep candidate not started because monitoring is no longer eligible reason=$reason screenOn=$screenInteractive foreground=$targetAppForeground"
+            )
+            return
+        }
+        if (triggered.compareAndSet(false, true)) {
+            SleepMateLog.record(this, "sleep candidate confirmed by fail-closed rule reason=$reason")
+            updateNotification("未能可靠确认双眼同时睁开；进入睡眠候选保护流程")
+            launchProtectionExecution()
+        } else {
+            SleepMateLog.record(this, "sleep candidate already triggered; additional reason=$reason")
         }
     }
 
     private suspend fun performProtection() {
         val currentJob = currentCoroutineContext()[Job]
         cameraJob?.takeIf { it !== currentJob }?.cancel()
-        val activeWindowId = cameraWindowId
-        cameraWindowId = activeWindowId + 1L
+        synchronized(cameraWindowStateLock) {
+            cameraWindowId++
+            resetOpenEyeConfirmationLocked()
+        }
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (!screenInteractive || !power.isInteractive || !targetAppForeground) {
             triggered.set(false)
@@ -1026,11 +1198,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         startRequestPending.set(false)
         detectionJob?.cancel()
         cameraJob?.cancel()
+        protectionJob?.cancel()
         foregroundMonitorJob?.cancel()
         scope.cancel()
         unregisterMotionSensor()
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
-        cameraWindowId++
+        synchronized(cameraWindowStateLock) {
+            cameraWindowId++
+            resetOpenEyeConfirmationLocked()
+        }
         // Stop new frames before marking the detector as closing. In-flight ML Kit
         // Tasks retain ownership until their completion listener closes each proxy.
         activeImageAnalysis?.clearAnalyzer()
@@ -1109,14 +1285,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val IDLE_FOREGROUND_POLL_MS = 4500L
         private const val MOTION_SENSOR_SAMPLING_PERIOD_US = 300_000
         private const val MOTION_SENSOR_MAX_REPORT_LATENCY_US = 0
-        private const val EYES_CLOSED_REQUIRED_MS = 3000L
         private const val PHONE_STILL_REQUIRED_MS = 8000L
-        private const val NO_ACTIVITY_REQUIRED_MS = 5 * 60_000L
+        private const val LEFT_EYE_OPEN_THRESHOLD = 0.25f
+        private const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
+        private const val OPEN_EYE_CONFIRMATION_FRAMES = 5
+        private const val OPEN_EYE_CONFIRMATION_DURATION_MS = 1000L
+        private const val MAX_OPEN_EYE_EVIDENCE_GAP_MS = 1500L
+        private const val MAX_RELIABLE_EYE_YAW_DEGREES = 18f
         private const val INITIAL_USAGE_EVENT_WINDOW_MS = 10_000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
-        private const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
-        private const val CAMERA_WINDOW_MS = 30_000L
+        const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
+        private const val CAMERA_WINDOW_MS = 10_000L
+        private const val CAMERA_PROVIDER_TIMEOUT_MS = 10_000L
+        private const val SENSOR_INITIAL_SAMPLE_TIMEOUT_MS = 10_000L
+        private const val SENSOR_EVENT_STALE_TIMEOUT_MS = 5_000L
+        private const val CAMERA_TASK_DRAIN_TIMEOUT_MS = 5_000L
         private const val MEDIA_PAUSE_SETTLE_MS = 250L
         private const val MOVEMENT_THRESHOLD = 1.0f
         private const val TAG = "SleepMate"
