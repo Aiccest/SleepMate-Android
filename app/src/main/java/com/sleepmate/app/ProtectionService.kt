@@ -508,7 +508,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.record(this@ProtectionService, "detection timer elapsed; registering motion sensor")
                 registerMotionSensor()
                 if (!sensorRegistered) {
-                    enterSleepCandidate("motion_sensor_registration_unavailable")
+                    val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
+                    SleepMateLog.record(
+                        this@ProtectionService,
+                        "motion sensor registration unavailable; retrying after configured interval=" + retryIntervalMs + "ms"
+                    )
+                    updateNotification("运动传感器暂不可用；按设定间隔重新检测")
+                    scheduleDetection(retryIntervalMs)
                     return@launch
                 }
             }
@@ -547,7 +553,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "registeredAt=$sensorRegisteredAtElapsedMs lastEventAt=$lastSensorEventAtElapsedMs now=$now"
                 )
                 unregisterMotionSensor()
-                enterSleepCandidate("motion_sensor_sampling_invalid")
+                val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
+                SleepMateLog.record(
+                    this@ProtectionService,
+                    "motion sensor sampling invalid; retrying after configured interval=" + retryIntervalMs + "ms"
+                )
+                updateNotification("运动传感器数据无效；按设定间隔重新检测")
+                scheduleDetection(retryIntervalMs)
                 return@launch
             }
 
@@ -574,40 +586,60 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             updateNotification("正在进行最多10秒双眼睁开确认")
             SleepMateLog.record(this@ProtectionService, "camera round started; maximumAnalysisMs=$CAMERA_WINDOW_MS")
             var roundResult: CameraWindowResult? = null
+            var failureReason: String? = null
             try {
-                val result = runCameraWindow()
-                roundResult = result
-                if (!result.analysisWindowValid || !result.awakeConfirmed) {
-                    val reason = if (!result.analysisWindowValid) {
-                        "camera_window_technically_invalid"
-                    } else {
-                        "camera_window_ended_without_awake_confirmation"
-                    }
-                    enterSleepCandidate("$reason; analysisWindowValid=${result.analysisWindowValid}")
-                }
+                roundResult = runCameraWindow()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                failureReason = e.javaClass.simpleName + ": " + (e.message ?: "no message")
                 SleepMateLog.record(
                     this@ProtectionService,
-                    "camera round exception: ${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                    "camera round technical failure: $failureReason"
                 )
-                enterSleepCandidate("camera_round_exception:${e.javaClass.simpleName}")
             } finally {
                 if (!triggered.get()) unregisterMotionSensor()
             }
 
-            if (!triggered.get() && screenInteractive && targetAppForeground && isActive) {
-                val result = roundResult
-                if (result == null || !result.analysisWindowValid || !result.awakeConfirmed) {
-                    enterSleepCandidate("camera_round_finished_without_valid_awake_result")
-                    return@launch
+            if (!isActive || !screenInteractive || !targetAppForeground || triggered.get()) {
+                return@launch
+            }
+
+            val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
+            val result = roundResult
+            when {
+                result == null -> {
+                    SleepMateLog.record(
+                        this@ProtectionService,
+                        "camera round invalid; no result; reason=" + (failureReason ?: "unknown")
+                    )
+                    updateNotification("本轮摄像头检测无效；按设定间隔重新检测")
+                    scheduleDetection(retryIntervalMs)
                 }
 
-                val minutes = DetectionIntervalPreferences.getMinutes(this@ProtectionService)
-                    SleepMateLog.record(this@ProtectionService, "awake confirmed; next normal recheck in ${minutes} minutes")
-                updateNotification("已连续确认双眼同时睁开；约${minutes}分钟后复查")
-                scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this@ProtectionService))
+                !result.analysisWindowValid -> {
+                    SleepMateLog.record(
+                        this@ProtectionService,
+                        "camera window technically invalid; no sleep candidate; reason=" +
+                            (failureReason ?: "insufficient_valid_analysis")
+                    )
+                    updateNotification("本轮检测数据不足；按设定间隔重新检测")
+                    scheduleDetection(retryIntervalMs)
+                }
+
+                result.awakeConfirmed -> {
+                    val minutes = DetectionIntervalPreferences.getMinutes(this@ProtectionService)
+                    SleepMateLog.record(
+                        this@ProtectionService,
+                        "awake confirmed; next normal recheck in " + minutes + " minutes"
+                    )
+                    updateNotification("已连续确认双眼同时睁开；约" + minutes + "分钟后复查")
+                    scheduleDetection(retryIntervalMs)
+                }
+
+                else -> {
+                    enterSleepCandidate("camera_window_ended_without_awake_confirmation")
+                }
             }
         }
     }
@@ -728,9 +760,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             val maximumWindowGapMs = maxOf(maxSuccessfulFrameGapMs, leadingGapMs, trailingGapMs)
             val windowValid = validFrameAnalyzedInWindow &&
-                analyzedFrameCount >= OPEN_EYE_CONFIRMATION_FRAMES &&
-                coverageMs >= OPEN_EYE_CONFIRMATION_DURATION_MS &&
-                maximumWindowGapMs <= MAX_OPEN_EYE_EVIDENCE_GAP_MS &&
+                analyzedFrameCount >= MIN_VALID_ANALYZED_FRAMES &&
+                coverageMs >= MIN_VALID_ANALYSIS_COVERAGE_MS &&
+                maximumWindowGapMs <= MAX_VALID_ANALYSIS_FRAME_GAP_MS &&
                 !cameraTaskDrainTimedOutInWindow
             SleepMateLog.record(
                 this,
@@ -1368,6 +1400,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val PHONE_STILL_REQUIRED_MS = 8000L
         private const val LEFT_EYE_OPEN_THRESHOLD = 0.25f
         private const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
+        // Technical window validity is evaluated independently from awake confirmation.
+        // Initial values intentionally match the previous thresholds; tune separately only
+        // after real-device frame timing has been measured.
+        private const val MIN_VALID_ANALYZED_FRAMES = 5
+        private const val MIN_VALID_ANALYSIS_COVERAGE_MS = 1000L
+        private const val MAX_VALID_ANALYSIS_FRAME_GAP_MS = 1500L
+
         private const val OPEN_EYE_CONFIRMATION_FRAMES = 5
         private const val OPEN_EYE_CONFIRMATION_DURATION_MS = 1000L
         private const val MAX_OPEN_EYE_EVIDENCE_GAP_MS = 1500L
