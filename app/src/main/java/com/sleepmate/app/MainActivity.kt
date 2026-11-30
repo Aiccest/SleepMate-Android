@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         refreshPermissions()
-        setContent { SleepGuardApp(this) }
+        setContent { SleepMateApp(this) }
         ProtectionService.restoreIfEnabled(this)
     }
 
@@ -183,7 +183,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SleepGuardApp(activity: MainActivity) {
+private fun SleepMateApp(activity: MainActivity) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME.name) }
     val running by ProtectionService.running.collectAsState()
     var selectedPackages by remember {
@@ -290,7 +290,7 @@ private fun HomeScreen(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Image(
-                painter = painterResource(R.drawable.ic_sleepguard_foreground),
+                painter = painterResource(R.drawable.ic_sleepmate_foreground),
                 contentDescription = "SleepMate 正式图标",
                 modifier = Modifier.size(62.dp),
                 contentScale = ContentScale.Fit
@@ -696,7 +696,7 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Image(
-                painter = painterResource(R.drawable.ic_sleepguard_foreground),
+                painter = painterResource(R.drawable.ic_sleepmate_foreground),
                 contentDescription = "SleepMate 正式图标",
                 modifier = Modifier.size(62.dp),
                 contentScale = ContentScale.Fit
