@@ -829,8 +829,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val planeLayout = planes.mapIndexed { index, plane ->
             "p$index(rowStride=${plane.rowStride},pixelStride=${plane.pixelStride},limit=${plane.buffer.limit()})"
         }.joinToString("|")
-        val yPlane = planes.firstOrNull()
-        val lumaSummary = if (yPlane == null) {
+        val yPlane = if (proxy.format == android.graphics.ImageFormat.YUV_420_888) planes.firstOrNull() else null
+        val lumaSummary = if (proxy.format != android.graphics.ImageFormat.YUV_420_888) {
+            "skipped_non_yuv_420_888"
+        } else if (yPlane == null) {
             "unavailable"
         } else {
             val buffer = yPlane.buffer.duplicate()
