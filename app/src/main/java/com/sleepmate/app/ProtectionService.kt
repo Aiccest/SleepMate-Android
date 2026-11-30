@@ -40,7 +40,6 @@ import androidx.lifecycle.Observer
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.Face
-import com.google.mlkit.vision.face.FaceLandmark
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.*
@@ -814,38 +813,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    private fun structuralFaceRejectionReason(face: Face, imageWidth: Int, imageHeight: Int): String? {
-        val box = face.boundingBox
-        if (imageWidth <= 0 || imageHeight <= 0 || box.width() < 1 || box.height() < 1) return "invalid_image_or_face_bounds"
-        if (box.width() > imageWidth * 1.05f || box.height() > imageHeight * 1.05f) return "face_bounds_exceed_image"
-        val ratio = box.width().toFloat() / box.height().toFloat()
-        if (ratio !in 0.35f..2.2f) return "structural_face_box_ratio_out_of_range"
-
-        val leftEye = face.getLandmark(FaceLandmark.LEFT_EYE)?.position
-        val rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
-        val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
-        val mouth = face.getLandmark(FaceLandmark.MOUTH_BOTTOM)?.position
-        val eyePoints = listOfNotNull(leftEye, rightEye)
-        if (eyePoints.isEmpty()) return "missing_eye_landmarks"
-        if (nose == null && mouth == null) return "missing_lower_face_landmark"
-
-        val marginX = (box.width() * 0.18f).coerceAtLeast(3f)
-        val marginY = (box.height() * 0.18f).coerceAtLeast(3f)
-        val minX = box.left - marginX
-        val maxX = box.right + marginX
-        val minY = box.top - marginY
-        val maxY = box.bottom + marginY
-        val landmarks = eyePoints + listOfNotNull(nose, mouth)
-        if (landmarks.any { it.x < minX || it.x > maxX || it.y < minY || it.y > maxY }) {
-            return "structural_landmark_outside_face_bounds"
-        }
-
-        val eyeY = eyePoints.map { it.y }.average().toFloat()
-        val lowerAnchor = nose ?: mouth!!
-        if (lowerAnchor.y <= eyeY - box.height() * 0.08f) return "structural_lower_face_anchor_too_high"
-        return null
-    }
-
     private fun resetOpenEyeConfirmationLocked() {
         consecutiveOpenEyeFrames = 0
         firstConsecutiveOpenEyeAtElapsedMs = 0L
@@ -921,13 +888,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (faces.isNotEmpty() && contourAcceptedIndexes.isEmpty()) {
                             validationRejectedFramesInWindow++
                         }
-                        val structuralReasons = faces.map { face ->
-                            structuralFaceRejectionReason(face, orientedWidth, orientedHeight)
-                        }
                         val faceWithReliableEyes = faces
                             .filterIndexed { index, face ->
                                 contourAcceptedIndexes.contains(index) &&
-                                    structuralReasons[index] == null &&
                                     kotlin.math.abs(face.headEulerAngleY) <= MAX_RELIABLE_EYE_YAW_DEGREES &&
                                     face.leftEyeOpenProbability?.let { it in 0f..1f } == true &&
                                     face.rightEyeOpenProbability?.let { it in 0f..1f } == true
@@ -982,7 +945,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 face.rightEyeOpenProbability?.let { it in 0f..1f } != true
                             val reasons = listOfNotNull(
                                 if (validationExceptionDetail != null) "validation_report_unavailable" else validation?.rejectionReason,
-                                structuralReasons[index],
                                 if (yawRejected) "head_yaw_exceeded" else null,
                                 if (probabilityRejected) "eye_probability_missing_or_invalid" else null
                             ).distinct().joinToString("+").ifBlank { "accepted" }
