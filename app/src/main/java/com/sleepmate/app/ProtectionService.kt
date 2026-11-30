@@ -116,6 +116,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val analysisWindowValid: Boolean,
         val awakeConfirmed: Boolean
     )
+    private data class ForegroundRefreshResult(
+        val foregroundPackage: String?,
+        val lastForegroundEventTimestamp: Long,
+        val resumedActivities: LinkedHashMap<String, Long>,
+        val latestResumedActivityKey: String?,
+        val processedUsageEvents: LinkedHashSet<String>,
+        val activityDiagnosticMessages: List<String>,
+        val suppressedActivityDiagnosticCount: Int
+    )
     @Volatile private var cameraTaskDrainTimedOutInWindow = false
     private val cameraWindowStateLock = Any()
     private var lastActivityAt = 0L
@@ -131,6 +140,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var cameraJob: Job? = null
     private var protectionJob: Job? = null
     private val cameraMutex = Mutex()
+    private val usageEventsMutex = Mutex()
     @Volatile private var cameraWindowId = 0L
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -155,9 +165,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 Intent.ACTION_SCREEN_ON -> {
                     screenInteractive = true
                     SleepMateLog.add(this@ProtectionService, "屏幕亮起广播；检查并恢复前台应用监测")
-                    if (hasUsageAccess()) startForegroundMonitor()
-                    refreshForegroundState()
-                    resumeMonitoringIfEligible()
+                    if (hasUsageAccess()) {
+                        startForegroundMonitor {
+                            resumeMonitoringIfEligible()
+                        }
+                    }
                 }
             }
         }
@@ -236,8 +248,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 updateNotification("请开启使用情况访问权限")
                 return START_STICKY
             }
-            startForegroundMonitor()
-            refreshForegroundState()
+            if (foregroundMonitorJob?.isActive == true) {
+                scope.launch { refreshForegroundState() }
+            } else {
+                startForegroundMonitor()
+            }
             return START_STICKY
         }
         if (!hasUsageAccess()) {
@@ -245,7 +260,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return START_STICKY
         }
         startForegroundMonitor()
-        refreshForegroundState()
         return START_STICKY
     }
 
@@ -255,15 +269,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         catch (_: Exception) { false }
     }
 
-    private fun startForegroundMonitor() {
+    private fun startForegroundMonitor(afterInitialRefresh: (() -> Unit)? = null) {
         if (!screenInteractive) {
             SleepMateLog.add(this, "未启动前台监测循环：屏幕处于关闭状态")
             return
         }
-        if (foregroundMonitorJob?.isActive == true) return
+        if (foregroundMonitorJob?.isActive == true) {
+            if (afterInitialRefresh != null) {
+                scope.launch {
+                    refreshForegroundState()
+                    afterInitialRefresh()
+                }
+            }
+            return
+        }
         lastMonitorHeartbeatAt = SystemClock.elapsedRealtime()
         SleepMateLog.add(this, "前台应用监测循环已启动；心跳日志间隔=${MONITOR_HEARTBEAT_LOG_INTERVAL_MS / 60_000L}分钟；屏幕亮起=$screenInteractive")
         foregroundMonitorJob = scope.launch {
+            var isInitialRefresh = true
             while (isActive) {
                 try {
                     refreshForegroundState()
@@ -272,6 +295,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } catch (e: Exception) {
                     SleepMateLog.add(this@ProtectionService, "前台监测循环异常，稍后继续：${e.javaClass.simpleName}: ${e.message}")
                     Log.e(TAG, "Foreground monitor iteration failed", e)
+                }
+                if (isInitialRefresh) {
+                    isInitialRefresh = false
+                    afterInitialRefresh?.invoke()
                 }
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastMonitorHeartbeatAt >= MONITOR_HEARTBEAT_LOG_INTERVAL_MS) {
@@ -289,110 +316,158 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         foregroundMonitorJob = null
     }
 
-    private fun refreshForegroundState(): Boolean {
-        if (!screenInteractive) return false
+    private suspend fun refreshForegroundState(): Boolean = usageEventsMutex.withLock {
+        if (!screenInteractive) return@withLock false
         if (!hasUsageAccess()) {
             setForegroundStateUnknown("usage_access_unavailable")
-            return false
+            return@withLock false
         }
         val selected = MediaAppPreferences.getSelectedPackages(this)
-        if (selected.isEmpty()) { setTargetAppForeground(false); return false }
+        if (selected.isEmpty()) {
+            setTargetAppForeground(false)
+            return@withLock false
+        }
+
         val now = System.currentTimeMillis()
-        // Keep a small overlap so delayed UsageEvents are less likely to be missed.
         val eventWindowStart = if (lastUsageEventQueryAt == 0L) {
             now - INITIAL_USAGE_EVENT_WINDOW_MS
         } else {
             (lastUsageEventQueryAt - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
         }
-        val events = try {
-            usageStatsManager.queryEvents(eventWindowStart, now)
+
+        // Snapshot the small in-memory state on Main; query and replay the potentially
+        // large UsageEvents window on IO, then publish the completed state back on Main.
+        val initialResumedActivities = LinkedHashMap(resumedActivities)
+        val initialProcessedEvents = LinkedHashSet(processedUsageEvents)
+        val initialLatestResumedKey = latestResumedActivityKey
+        val initialLastForegroundPackage = lastForegroundPackage
+        val initialLastForegroundEventTimestamp = lastForegroundEventTimestamp
+
+        val refreshResult = try {
+            withContext(Dispatchers.IO) {
+                val events = usageStatsManager.queryEvents(eventWindowStart, now)
+                    ?: return@withContext null
+                val localResumedActivities = initialResumedActivities
+                val localProcessedEvents = initialProcessedEvents
+                var localLatestResumedKey = initialLatestResumedKey
+                var localLastForegroundEventTimestamp = initialLastForegroundEventTimestamp
+                val defaultLauncherPackage = getDefaultLauncherPackage()
+                val diagnosticMessages = mutableListOf<String>()
+                var suppressedDiagnosticCount = 0
+                val event = UsageEvents.Event()
+
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(event)
+                    val className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        event.className
+                    } else {
+                        null
+                    }
+                    val eventKey = "${event.timeStamp}:${event.eventType}:${event.packageName}:${className.orEmpty()}"
+                    if (!localProcessedEvents.add(eventKey)) continue
+                    if (localProcessedEvents.size > MAX_REMEMBERED_USAGE_EVENTS) {
+                        localProcessedEvents.remove(localProcessedEvents.firstOrNull())
+                    }
+
+                    val eventTypeName = when (event.eventType) {
+                        UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
+                        UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
+                        else -> null
+                    }
+                    val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
+                    when (event.eventType) {
+                        UsageEvents.Event.ACTIVITY_RESUMED -> {
+                            localResumedActivities[activityKey] = event.timeStamp
+                            localLatestResumedKey = activityKey
+                            if (event.timeStamp > localLastForegroundEventTimestamp) {
+                                localLastForegroundEventTimestamp = event.timeStamp
+                            }
+                        }
+                        UsageEvents.Event.ACTIVITY_PAUSED -> {
+                            localResumedActivities.remove(activityKey)
+                            if (localLatestResumedKey == activityKey) {
+                                localLatestResumedKey = null
+                            }
+                        }
+                    }
+
+                    if (eventTypeName != null) {
+                        val eventPackage = event.packageName
+                        val relevant = eventPackage in selected ||
+                            eventPackage == initialLastForegroundPackage ||
+                            eventPackage == packageName ||
+                            eventPackage == defaultLauncherPackage
+                        if (relevant) {
+                            if (diagnosticMessages.size < MAX_ACTIVITY_EVENT_DIAGNOSTICS_PER_REFRESH) {
+                                val activePages = localResumedActivities.entries
+                                    .filter { it.key.substringBefore('\u0000') in selected }
+                                    .joinToString(",") { entry ->
+                                        "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}@${entry.value}"
+                                    }
+                                diagnosticMessages.add(
+                                    "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；timestamp=${event.timeStamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
+                                )
+                            } else {
+                                suppressedDiagnosticCount++
+                            }
+                        }
+                    }
+                }
+
+                val foregroundPackage = localLatestResumedKey
+                    ?.substringBefore('\u0000')
+                ForegroundRefreshResult(
+                    foregroundPackage = foregroundPackage,
+                    lastForegroundEventTimestamp = localLastForegroundEventTimestamp,
+                    resumedActivities = localResumedActivities,
+                    latestResumedActivityKey = localLatestResumedKey,
+                    processedUsageEvents = localProcessedEvents,
+                    activityDiagnosticMessages = diagnosticMessages,
+                    suppressedActivityDiagnosticCount = suppressedDiagnosticCount
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             setForegroundStateUnknown("usage_events_query_failed")
-            SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}")
-            Log.e(TAG, "UsageStats queryEvents failed", e)
-            return false
+            SleepMateLog.add(this, "UsageStats前台事件查询或处理失败：${e.javaClass.simpleName}: ${e.message}")
+            Log.e(TAG, "UsageStats queryEvents/replay failed", e)
+            return@withLock false
         }
 
-        if (events == null) {
+        if (refreshResult == null) {
             setForegroundStateUnknown("usage_events_unavailable")
             SleepMateLog.add(this, "UsageStats未返回事件对象；前台状态标记为未知")
-            return false
-        }
-        try {
-            val event = UsageEvents.Event()
-            while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            val className = event.className
-            val eventKey = "${event.timeStamp}:${event.eventType}:${event.packageName}:${className.orEmpty()}"
-            if (!processedUsageEvents.add(eventKey)) continue
-            if (processedUsageEvents.size > MAX_REMEMBERED_USAGE_EVENTS) {
-                processedUsageEvents.remove(processedUsageEvents.firstOrNull())
-            }
-
-            // ACTIVITY_RESUMED/PAUSED are the API 29+ names for the legacy
-            // MOVE_TO_FOREGROUND/BACKGROUND event values. Do not list both aliases
-            // in a when branch: they are the same integer constants.
-            val eventTypeName = when (event.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
-                UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
-                else -> null
-            }
-            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
-            when (event.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    resumedActivities[activityKey] = event.timeStamp
-                    latestResumedActivityKey = activityKey
-                    if (event.timeStamp > lastForegroundEventTimestamp) {
-                        lastForegroundEventTimestamp = event.timeStamp
-                    }
-                }
-                UsageEvents.Event.ACTIVITY_PAUSED -> {
-                    resumedActivities.remove(activityKey)
-                    // Do not fall back to an older RESUMED record here: it may be
-                    // stale if Android/OEM lifecycle events were missed. Wait for
-                    // the next RESUMED event to establish the foreground again.
-                    if (latestResumedActivityKey == activityKey) {
-                        latestResumedActivityKey = null
-                    }
-                }
-            }
-            if (eventTypeName != null) {
-                val eventPackage = event.packageName
-                val relevant = eventPackage in selected ||
-                    eventPackage == lastForegroundPackage ||
-                    eventPackage == packageName ||
-                    eventPackage == getDefaultLauncherPackage()
-                if (relevant) {
-                    val activePages = resumedActivities.entries
-                        .filter { it.key.substringBefore('\u0000') in selected }
-                        .joinToString(",") { entry ->
-                            "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}@${entry.value}"
-                        }
-                    SleepMateLog.add(
-                        this,
-                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；timestamp=${event.timeStamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
-                    )
-                }
-            }
-            }
-        } catch (e: Exception) {
-            setForegroundStateUnknown("usage_events_iteration_failed")
-            SleepMateLog.add(this, "UsageStats事件读取失败：${e.javaClass.simpleName}: ${e.message}")
-            Log.e(TAG, "UsageEvents iteration failed", e)
-            return false
+            return@withLock false
         }
 
+        resumedActivities.clear()
+        resumedActivities.putAll(refreshResult.resumedActivities)
+        processedUsageEvents.clear()
+        processedUsageEvents.addAll(refreshResult.processedUsageEvents)
+        latestResumedActivityKey = refreshResult.latestResumedActivityKey
+        lastForegroundEventTimestamp = refreshResult.lastForegroundEventTimestamp
         lastUsageEventQueryAt = now
-        val foreground = latestResumedActivityKey
-            ?.substringBefore('\u0000')
-        lastForegroundPackage = foreground
-        val selectedAppResumed = foreground in selected
-        if (lastLoggedForegroundPackage != foreground) {
-            SleepMateLog.add(this, "前台应用识别变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${foreground ?: "无/未知"}；所选应用仍有恢复中的页面=$selectedAppResumed")
-            lastLoggedForegroundPackage = foreground
+        lastForegroundPackage = refreshResult.foregroundPackage
+
+        refreshResult.activityDiagnosticMessages.forEach { SleepMateLog.add(this, it) }
+        if (refreshResult.suppressedActivityDiagnosticCount > 0) {
+            SleepMateLog.add(
+                this,
+                "前台Activity事件诊断汇总：本轮另有${refreshResult.suppressedActivityDiagnosticCount}条相关事件日志已合并省略"
+            )
+        }
+
+        val selectedAppResumed = refreshResult.foregroundPackage in selected
+        if (lastLoggedForegroundPackage != refreshResult.foregroundPackage) {
+            SleepMateLog.add(
+                this,
+                "前台应用识别变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${refreshResult.foregroundPackage ?: "无/未知"}；所选应用仍有恢复中的页面=$selectedAppResumed"
+            )
+            lastLoggedForegroundPackage = refreshResult.foregroundPackage
         }
         setTargetAppForeground(selectedAppResumed)
-        return true
+        true
     }
 
     private fun getDefaultLauncherPackage(): String? {
@@ -1459,6 +1534,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MAX_TECHNICAL_FRAME_GAP_MS = 1500L
         private const val MAX_RELIABLE_EYE_YAW_DEGREES = 18f
         private const val INITIAL_USAGE_EVENT_WINDOW_MS = 24 * 60 * 60_000L
+        private const val MAX_ACTIVITY_EVENT_DIAGNOSTICS_PER_REFRESH = 5
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
         const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
