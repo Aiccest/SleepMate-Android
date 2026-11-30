@@ -683,7 +683,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         }
         Text(
             if (earOnly) "EAR测试记录只采样少量真实摄像头帧，包含左右眼轮廓点坐标和原始EAR值。只用于校验点位与阈值，不参与睡眠判断。"
-            else "日志保存在本机，仅保留最近300条。摄像头逐帧、EAR及输入图像详细诊断默认关闭；需要排查时可在本页开启，复现后刷新并复制日志。",
+            else "日志保存在本机，仅保留最近300条。摄像头专项诊断默认关闭；开启后每轮最多记录3条人脸帧样本及输入图像摘要，完整统计集中在窗口汇总中。复现后刷新并复制日志。",
             Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall
         )
         HorizontalDivider()
