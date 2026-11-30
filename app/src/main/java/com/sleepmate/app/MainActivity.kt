@@ -20,10 +20,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -520,41 +516,11 @@ private fun MonitorAppsScreen(
                 .thenBy { it.packageName }
         )
     }
-    val listState = rememberLazyListState()
     val filteredApps = remember(sortedApps, query) {
         if (query.isBlank()) sortedApps
         else sortedApps.filter {
             it.label.contains(query.trim(), ignoreCase = true) ||
                 it.packageName.contains(query.trim(), ignoreCase = true)
-        }
-    }
-
-    // Keep the first visible app anchored at the same pixel offset while selection
-    // changes reorder the list. This mirrors LazyColumn's stable-key behavior,
-    // with an explicit restore so rapid consecutive toggles do not lose the viewport.
-    // Anchor the viewport by its numeric list position, not by an app key.
-    // App keys move when the selected/unselected groups are re-sorted; following
-    // a key here makes the viewport appear to follow the app instead of the list.
-    var pendingScrollAnchor by remember {
-        mutableStateOf<Pair<Pair<Int, Int>, Pair<String, Boolean>>?>(null)
-    }
-    LaunchedEffect(filteredApps, selectedPackages, pendingScrollAnchor) {
-        val anchor = pendingScrollAnchor ?: return@LaunchedEffect
-        val anchorPosition = anchor.first
-        val changedSelection = anchor.second
-        val anchorIndex = anchorPosition.first
-        val anchorOffset = anchorPosition.second
-        val changedPackage = changedSelection.first
-        val shouldBeSelected = changedSelection.second
-        if ((changedPackage in selectedPackages) != shouldBeSelected) {
-            return@LaunchedEffect
-        }
-        if (filteredApps.isNotEmpty()) {
-            val stableIndex = anchorIndex.coerceIn(0, filteredApps.lastIndex)
-            listState.scrollToItem(stableIndex, scrollOffset = anchorOffset)
-        }
-        if (pendingScrollAnchor == anchor) {
-            pendingScrollAnchor = null
         }
     }
 
@@ -606,12 +572,6 @@ private fun MonitorAppsScreen(
                     Row(
                         Modifier.fillMaxWidth()
                             .clickable {
-                                // Preserve the list slot and pixel offset, not the clicked app.
-                                val anchorIndex = listState.firstVisibleItemIndex
-                                val anchorOffset = listState.firstVisibleItemScrollOffset
-                                val nextSelected = !selected
-                                pendingScrollAnchor = (anchorIndex to anchorOffset) to
-                                    (app.packageName to nextSelected)
                                 val updated = selectedPackages.toMutableSet()
                                 if (selected) updated.remove(app.packageName) else updated.add(app.packageName)
                                 onSelectionChanged(updated)
