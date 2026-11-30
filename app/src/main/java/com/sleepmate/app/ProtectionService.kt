@@ -105,6 +105,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var detectorFailureFramesInWindow = 0
     private val cameraInputDiagnosticFramesLoggedInWindow = AtomicInteger(0)
     private val cameraInputNullFrameLoggedInWindow = AtomicBoolean(false)
+    @Volatile private var verboseCameraDiagnosticsInWindow = false
     @Volatile private var earDiagnosticSamplesInWindow = 0
     @Volatile private var peakOpenEyeStreakInWindow = 0
     @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
@@ -649,6 +650,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
+        verboseCameraDiagnosticsInWindow = SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
         val windowId = synchronized(cameraWindowStateLock) {
             resetOpenEyeConfirmationLocked()
             validFrameAnalyzedInWindow = false
@@ -933,7 +935,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         try {
             val mediaImage = proxy.image
             if (mediaImage == null) {
-                if (cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)) {
+                if (verboseCameraDiagnosticsInWindow &&
+                    cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)
+                ) {
                     SleepMateLog.record(
                         this@ProtectionService,
                         "camera input diagnostic: ImageProxy.image=null size=${proxy.width}x${proxy.height} " +
@@ -947,7 +951,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 finishDetectorTaskOnce()
                 return
             }
-            if (cameraInputDiagnosticFramesLoggedInWindow.getAndIncrement() == 0) {
+            if (verboseCameraDiagnosticsInWindow &&
+                cameraInputDiagnosticFramesLoggedInWindow.getAndIncrement() == 0
+            ) {
                 try {
                     SleepMateLog.record(this@ProtectionService, buildCameraInputDiagnostic(proxy))
                 } catch (diagnosticError: Exception) {
@@ -980,8 +986,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val orientedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
 
                         // Sparse diagnostic sampling only; it never affects face acceptance or sleep decisions.
-                        if (faces.isNotEmpty() && earDiagnosticSamplesInWindow < 3 &&
-                            (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)) {
+                        if (verboseCameraDiagnosticsInWindow &&
+                            faces.isNotEmpty() &&
+                            earDiagnosticSamplesInWindow < 3 &&
+                            (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)
+                        ) {
                             earDiagnosticSamplesInWindow++
                             val earSnapshot = getFaceValidationEngine().diagnosticSnapshot(faces, orientedWidth, orientedHeight)
                             SleepMateLog.record(
@@ -997,7 +1006,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             getFaceValidationEngine().validateFrameDetailed(faces, orientedWidth, orientedHeight)
                         } catch (e: Exception) {
                             validationExceptionDetail = "${e.javaClass.simpleName}:${e.message ?: "no message"}"
-                            SleepMateLog.record(this@ProtectionService, "face validation exception: $validationExceptionDetail")
+                            if (verboseCameraDiagnosticsInWindow) {
+                                SleepMateLog.record(this@ProtectionService, "face validation exception: $validationExceptionDetail")
+                            }
                             null
                         }
                         val contourAcceptedIndexes = validationReport?.acceptedIndexes.orEmpty()
@@ -1066,10 +1077,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             ).distinct().joinToString("+").ifBlank { "accepted" }
                             "i$index:$reasons,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},pitch=${face.headEulerAngleX},yaw=${face.headEulerAngleY},roll=${face.headEulerAngleZ},earL=${validation?.leftEar},earR=${validation?.rightEar},earDiff=${validation?.earDifference}"
                         }.joinToString("|").take(650)
-                        SleepMateLog.record(
-                            this@ProtectionService,
-                            "camera frame window=$windowId frame=$analyzedFrameCount faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
-                        )
+                        if (verboseCameraDiagnosticsInWindow) {
+                            SleepMateLog.record(
+                                this@ProtectionService,
+                                "camera frame window=$windowId frame=$analyzedFrameCount faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightEyeState) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
+                            )
+                        }
 
                         if (bothEyesReliablyOpen) {
                             bothEyesOpenFramesInWindow++
@@ -1315,7 +1328,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     override fun onDestroy() {
-        SleepMateLog.add(this, "保护服务 onDestroy；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；lastStartAction=$lastStartAction；lastStartId=$lastStartId；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}；说明=onDestroy本身无法区分系统回收、用户停止或其他销毁原因")
+        SleepMateLog.addCritical(this, "保护服务 onDestroy；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；lastStartAction=$lastStartAction；lastStartId=$lastStartId；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}；说明=onDestroy本身无法区分系统回收、用户停止或其他销毁原因")
         running.value = false
         startRequestPending.set(false)
         detectionJob?.cancel()
