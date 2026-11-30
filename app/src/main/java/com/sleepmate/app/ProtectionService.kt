@@ -691,6 +691,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             rightEyeAboveThresholdFramesInWindow = 0
             singleEyeOpenFramesInWindow = 0
             detectorFailureFramesInWindow = 0
+            awakeConfirmationDurationMs = 0L
             verboseFrameLogsInWindow = 0
             detectorFailureDiagnosticsLoggedInWindow = 0
             cameraInputDiagnosticFramesLoggedInWindow.set(0)
@@ -893,7 +894,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         firstConsecutiveOpenEyeAtElapsedMs = 0L
         lastConsecutiveOpenEyeAtElapsedMs = 0L
         awakeConfirmedInWindow = false
-        awakeConfirmationDurationMs = 0L
     }
 
     private fun buildCameraInputDiagnostic(proxy: ImageProxy): String {
