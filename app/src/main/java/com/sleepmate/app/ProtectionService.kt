@@ -407,7 +407,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             detectionJob?.cancel()
             cameraJob?.cancel()
             unregisterMotionSensor()
-            triggered.set(false)
+            // Once formal protection has been queued, leaving the selected app must not
+            // clear its triggered state or cancel the HOME/lock sequence.
+            if (protectionJob?.isCompleted != false) {
+                triggered.set(false)
+            }
             synchronized(cameraWindowStateLock) {
                 cameraWindowId++
                 resetOpenEyeConfirmationLocked()
@@ -1130,7 +1134,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun launchProtectionExecution() {
         if (protectionJob?.isActive == true) return
-        protectionJob = scope.launch { performProtection() }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            performProtection()
+        }
+        // Publish the job before it can run so a foreground-state callback cannot
+        // clear the trigger in the small launch/assignment race.
+        protectionJob = job
+        job.start()
     }
 
     private fun enterSleepCandidate(reason: String) {
@@ -1177,7 +1187,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             Log.w(TAG, "Media pause attempt failed; continuing protection flow", e)
             SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
         }
-        if (!screenInteractive || !power.isInteractive || !targetAppForeground) {
+        if (!screenInteractive || !power.isInteractive) {
             triggered.set(false)
             return
         }
