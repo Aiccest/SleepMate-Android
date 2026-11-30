@@ -947,7 +947,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (faces.isNotEmpty() && earDiagnosticSamplesInWindow < 3 &&
                             (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)) {
                             earDiagnosticSamplesInWindow++
-                            val earSnapshot = getFaceValidationEngine().diagnosticSnapshot(faces)
+                            val earSnapshot = getFaceValidationEngine().diagnosticSnapshot(faces, orientedWidth, orientedHeight)
                             SleepMateLog.record(
                                 this@ProtectionService,
                                 "[EAR_TEST] window=$windowId; sample=$earDiagnosticSamplesInWindow; frame=$analyzedFrameCount; image=${orientedWidth}x${orientedHeight}; rotation=$rotation; $earSnapshot"
