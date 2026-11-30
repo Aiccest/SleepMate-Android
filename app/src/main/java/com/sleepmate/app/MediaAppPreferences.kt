@@ -3,7 +3,7 @@ package com.sleepmate.app
 import android.content.Context
 
 /**
- * Stores the package names explicitly selected by the user for SleepGuard protection.
+ * Stores the package names explicitly selected by the user for SleepMate protection.
  * An empty selection means that no third-party media app is protected.
  */
 object MediaAppPreferences {
