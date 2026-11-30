@@ -514,7 +514,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         detectionJob = scope.launch {
             delay(delayMs.coerceAtLeast(0L))
             if (!screenInteractive || !targetAppForeground || triggered.get()) return@launch
-            updateNotificationIfChanged("检测间隔已结束；正在检查运动传感器状态")
+            if (!(sensorRegistered && lastSensorEventAtElapsedMs == 0L)) {
+                updateNotificationIfChanged("检测间隔已结束；正在检查运动传感器状态")
+            }
 
             // Keep the accelerometer off during the initial foreground waiting period
             // and between camera rounds. Register it only when a camera round is due.
