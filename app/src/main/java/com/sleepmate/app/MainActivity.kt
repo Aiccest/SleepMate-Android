@@ -513,10 +513,13 @@ private fun MonitorAppsScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val allApps = activity.installedMonitorApps
-    val sortedApps = remember(allApps, selectedPackages) {
-        allApps.sortedWith(compareByDescending<InstalledMonitorApp> { it.packageName in selectedPackages }
-            .thenBy { it.label.lowercase() })
+    val sortedApps = remember(allApps) {
+        allApps.sortedWith(
+            compareBy<InstalledMonitorApp> { it.label.lowercase() }
+                .thenBy { it.packageName }
+        )
     }
+    val listState = rememberLazyListState()
     val filteredApps = remember(sortedApps, query) {
         if (query.isBlank()) sortedApps
         else sortedApps.filter {
@@ -564,6 +567,7 @@ private fun MonitorAppsScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
             ) {
