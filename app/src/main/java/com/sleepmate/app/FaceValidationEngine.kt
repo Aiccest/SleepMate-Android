@@ -3,6 +3,7 @@ package com.sleepmate.app
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceLandmark
+import com.google.mlkit.vision.face.FaceLandmark
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -81,6 +82,12 @@ internal class FaceValidationEngine {
                 return@forEachIndexed
             }
 
+            // Keep image-bound sanity checks in the single validation entry point.
+            if (box.width() > frameWidth * 1.05f || box.height() > frameHeight * 1.05f) {
+                reject("face_bounds_exceed_image")
+                return@forEachIndexed
+            }
+
             val computedFaceWidthRatio = box.width().toFloat() / frameWidth
             faceWidthRatio = computedFaceWidthRatio
             if (computedFaceWidthRatio < MIN_FACE_WIDTH_RATIO) {
@@ -144,6 +151,13 @@ internal class FaceValidationEngine {
                 return@forEachIndexed
             }
 
+            val leftEyeLandmark = face.getLandmark(FaceLandmark.LEFT_EYE)?.position
+            val rightEyeLandmark = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
+            if (leftEyeLandmark == null && rightEyeLandmark == null) {
+                reject("missing_eye_landmarks")
+                return@forEachIndexed
+            }
+
             val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
             val mouth = face.getLandmark(FaceLandmark.MOUTH_BOTTOM)?.position
             val eyeLine = (leftCenterY + rightCenterY) / 2f
@@ -164,7 +178,7 @@ internal class FaceValidationEngine {
 
             val marginX = box.width() * LANDMARK_MARGIN
             val marginY = box.height() * LANDMARK_MARGIN
-            val landmarks = listOfNotNull(nose, mouth)
+            val landmarks = listOfNotNull(leftEyeLandmark, rightEyeLandmark, nose, mouth)
             if (landmarks.any {
                     it.x < box.left - marginX || it.x > box.right + marginX ||
                     it.y < box.top - marginY || it.y > box.bottom + marginY
