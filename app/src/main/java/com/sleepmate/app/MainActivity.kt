@@ -539,10 +539,10 @@ private fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SettingsEntry("监测应用管理", "选择需要纳入睡眠保护的应用", onMonitorApps)
-            SettingsEntry("低功耗监测策略", "查看检测流程、触发条件和时间安排", onStrategy)
+            SettingsEntry("低功耗监测策略", "了解监测流程、低功耗设计与系统限制", onStrategy)
             SettingsEntry("运行日志", "查看最近运行记录，方便排查问题", onLogs)
             SettingsEntry("外观主题", "跟随系统或手动选择浅色、深色", onTheme)
-            SettingsEntry("关于 SleepMate", "项目介绍、版本信息、开源协议", onAbout)
+            SettingsEntry("关于 SleepMate", "项目用途、版本状态、隐私说明与项目介绍", onAbout)
             Spacer(Modifier.height(8.dp))
             Text("辅助功能", style = MaterialTheme.typography.titleMedium)
             OutlinedButton(onClick = onTestLock, modifier = Modifier.fillMaxWidth()) { Text("测试锁屏") }
@@ -1010,10 +1010,17 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                 AboutLine("版本", versionName)
                 AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
                 AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
-                TextButton(onClick = {
-                    activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aiccest.github.io/SleepMate/")))
-                }) {
-                    Text("项目介绍")
+                TextButton(
+                    onClick = {
+                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aiccest.github.io/SleepMate/")))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "访问 SleepMate 项目介绍页面 ›",
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
                 }
             }
         }
