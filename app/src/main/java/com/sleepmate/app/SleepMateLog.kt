@@ -35,26 +35,18 @@ object SleepMateLog {
             .edit().putBoolean(KEY_KEY_LOGS_ENABLED, enabled).apply()
     }
 
-    private fun isAnomalyRecord(message: String): Boolean {
-        val value = message.lowercase(Locale.ROOT)
-        return listOf("异常", "failed", "exception", "timeout", "失败", "error=", "错误", "无效")
-            .any { value.contains(it.lowercase(Locale.ROOT)) }
-    }
-
     @Synchronized
     fun add(context: Context, message: String) {
         val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_PROTECTION_ENABLED, false)
-        if (!protectionEnabled) return
-        // Keep anomaly summaries while protection is active, even if ordinary logging is disabled.
-        if (!isAnomalyRecord(message) && (!isLoggingEnabled(context) || !isKeyLogsEnabled(context))) return
+        if (!protectionEnabled || !isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
         appendEntry(context, message)
     }
 
-    // Critical lifecycle records and automatically retained anomaly summaries survive the master switch.
+    // Lifecycle records obey the same switches as all other key runtime logs.
     @Synchronized
     fun addCritical(context: Context, message: String) {
-        appendEntry(context, message)
+        add(context, message)
     }
 
     private fun appendEntry(context: Context, message: String) {
