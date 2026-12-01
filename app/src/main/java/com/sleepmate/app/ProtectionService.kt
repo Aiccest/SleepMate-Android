@@ -127,6 +127,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastMotionDiagnosticClassification: Boolean? = null
     @Volatile private var validFrameAnalyzedInWindow = false
     @Volatile private var analyzedFrameCount = 0
+    @Volatile private var analyzerCallbackCountInWindow = 0
+    @Volatile private var analyzeFrameEntryCountInWindow = 0
+    @Volatile private var staleWindowDropCountInWindow = 0
+    @Volatile private var triggeredDropCountInWindow = 0
+    @Volatile private var screenOffDropCountInWindow = 0
+    @Volatile private var targetForegroundDropCountInWindow = 0
+    @Volatile private var detectorUnavailableCountInWindow = 0
+    @Volatile private var imageNullCountInWindow = 0
+    @Volatile private var mlKitSubmittedCountInWindow = 0
+    @Volatile private var mlKitSuccessCountInWindow = 0
+    @Volatile private var mlKitFailureCountInWindow = 0
+    @Volatile private var mlKitCompleteCountInWindow = 0
+    @Volatile private var framesWithFaceInWindow = 0
     private var consecutiveOpenEyeFrames = 0
     private var serviceCreatedAtElapsed = 0L
     private val triggered = AtomicBoolean(false)
@@ -733,6 +746,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             resetOpenEyeConfirmationLocked()
             validFrameAnalyzedInWindow = false
             analyzedFrameCount = 0
+            analyzerCallbackCountInWindow = 0
+            analyzeFrameEntryCountInWindow = 0
+            staleWindowDropCountInWindow = 0
+            triggeredDropCountInWindow = 0
+            screenOffDropCountInWindow = 0
+            targetForegroundDropCountInWindow = 0
+            detectorUnavailableCountInWindow = 0
+            imageNullCountInWindow = 0
+            mlKitSubmittedCountInWindow = 0
+            mlKitSuccessCountInWindow = 0
+            mlKitFailureCountInWindow = 0
+            mlKitCompleteCountInWindow = 0
+            framesWithFaceInWindow = 0
             faceMissingFramesInWindow = 0
             validationRejectedFramesInWindow = 0
             reliableEyeFramesInWindow = 0
@@ -787,7 +813,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 .build()
             analysis = imageAnalysis
             activeImageAnalysis = imageAnalysis
-            imageAnalysis.setAnalyzer(cameraExecutor) { proxy -> analyzeFrame(proxy, windowId) }
+            imageAnalysis.setAnalyzer(cameraExecutor) { proxy ->
+                analyzerCallbackCountInWindow++
+                analyzeFrame(proxy, windowId)
+            }
             SleepMateLog.record(this, "binding front camera to service lifecycle")
             withContext(Dispatchers.Main) {
                 resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
@@ -851,6 +880,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(
                 this,
                 "camera window #$windowId summary: valid=$windowValid frames=$analyzedFrameCount " +
+                    "analyzerCallbacks=$analyzerCallbackCountInWindow analyzeEntries=$analyzeFrameEntryCountInWindow " +
+                    "drops(stale=$staleWindowDropCountInWindow,triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
+                    "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
+                    "mlKit(submitted=$mlKitSubmittedCountInWindow,success=$mlKitSuccessCountInWindow,failed=$mlKitFailureCountInWindow,complete=$mlKitCompleteCountInWindow) " +
+                    "framesWithFace=$framesWithFaceInWindow " +
                     "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs drainTimeout=$cameraTaskDrainTimedOutInWindow " +
                     "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
                     "reliableEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
@@ -989,13 +1023,41 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun analyzeFrame(proxy: ImageProxy, windowId: Long) {
-        if (windowId != cameraWindowId || triggered.get() || !screenInteractive || !targetAppForeground) {
+        analyzeFrameEntryCountInWindow++
+        val dropReason = when {
+            windowId != cameraWindowId -> "stale_window"
+            triggered.get() -> "protection_triggered"
+            !screenInteractive -> "screen_off"
+            !targetAppForeground -> "target_not_foreground"
+            else -> null
+        }
+        if (dropReason != null) {
+            when (dropReason) {
+                "stale_window" -> staleWindowDropCountInWindow++
+                "protection_triggered" -> triggeredDropCountInWindow++
+                "screen_off" -> screenOffDropCountInWindow++
+                "target_not_foreground" -> targetForegroundDropCountInWindow++
+            }
+            if (verboseCameraDiagnosticsInWindow &&
+                analyzeFrameEntryCountInWindow <= 3
+            ) {
+                SleepMateLog.record(
+                    this@ProtectionService,
+                    "camera analyzer frame dropped: window=$windowId frame=$analyzeFrameEntryCountInWindow reason=$dropReason"
+                )
+            }
             proxy.close()
             return
         }
         val frameArrivalElapsedMs = SystemClock.elapsedRealtime()
         val activeDetector = beginDetectorTask()
         if (activeDetector == null) {
+            detectorUnavailableCountInWindow++
+            if (verboseCameraDiagnosticsInWindow &&
+                detectorUnavailableCountInWindow <= 3
+            ) {
+                SleepMateLog.record(this@ProtectionService, "camera analyzer frame rejected: window=$windowId reason=detector_unavailable_or_closing")
+            }
             synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked()
             }
@@ -1013,6 +1075,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         try {
             val mediaImage = proxy.image
             if (mediaImage == null) {
+                imageNullCountInWindow++
                 if (verboseCameraDiagnosticsInWindow &&
                     cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)
                 ) {
@@ -1042,8 +1105,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
             val image = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
-            activeDetector.process(image)
+            val mlKitTask = activeDetector.process(image)
+            mlKitSubmittedCountInWindow++
+            mlKitTask
                 .addOnSuccessListener(cameraExecutor) { faces ->
+                    mlKitSuccessCountInWindow++
+                    if (faces.isNotEmpty()) framesWithFaceInWindow++
                     synchronized(cameraWindowStateLock) {
                         if (windowId != cameraWindowId || !screenInteractive ||
                             !targetAppForeground || triggered.get()) return@synchronized
@@ -1191,6 +1258,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
+                    mlKitFailureCountInWindow++
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
                             detectorFailureFramesInWindow++
@@ -1200,6 +1268,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     SleepMateLog.record(this@ProtectionService, "ML Kit frame failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
                 }
                 .addOnCompleteListener(cameraExecutor) {
+                    mlKitCompleteCountInWindow++
                     try {
                         closeProxyOnce()
                     } finally {
@@ -1207,6 +1276,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
         } catch (e: Exception) {
+            mlKitFailureCountInWindow++
             synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) {
                     detectorFailureFramesInWindow++
