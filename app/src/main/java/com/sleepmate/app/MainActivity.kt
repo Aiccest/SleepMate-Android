@@ -319,6 +319,20 @@ private fun PageHeader(title: String, onBack: () -> Unit) {
 }
 
 @Composable
+private fun PageContentCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(modifier = modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
 private fun HomeScreen(
     activity: MainActivity,
     running: Boolean,
@@ -672,23 +686,27 @@ private fun StrategyScreen(onBack: () -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("工作流程", style = MaterialTheme.typography.titleMedium)
-            Text("1. 仅当你勾选的应用处于前台时，SleepMate 才进行监测；离开全部所选应用后暂停。")
-            Text("2. 首页可选择5、10、15、20、25或30分钟检测间隔。所选应用进入前台后先等待该间隔，期间不注册加速度传感器；等待结束后注册传感器。手机连续静止约8秒，才启动前置摄像头。检测到明显移动后，重新等待用户选择的完整间隔，再次满足连续静止约8秒后检测。")
-            Text("3. 单次摄像头检测最多持续10秒，从前置摄像头成功绑定、开始图像分析时计时。只有可靠人脸通过验证、左右眼概率均达到各自阈值，并连续满足至少5帧且持续至少1秒，才确认清醒；一旦确认清醒立即结束本轮，不必等满10秒。帧间证据间隔超过1.5秒会重新累计。")
-            Text("4. 只有技术检测窗口有效、但窗口结束仍未确认双眼同时可靠睁开时，才进入睡眠候选。没有可靠人脸、眼睛概率缺失、姿态不可靠或验证未通过，都不能提供清醒证据；如果本轮整体技术窗口仍有效，结束时仍按“未确认清醒”处理。摄像头启动或分析异常、有效帧不足、运动传感器缺失或采样无效属于技术性无效，不判睡，按用户设置的检测间隔复查。")
-            Text("5. 睡眠候选保护顺序：尽力暂停媒体播放；尝试返回 HOME；最多等待3秒确认返回结果；随后检查设备管理员是否激活；只有管理员已激活且屏幕仍亮时才调用锁屏。媒体暂停失败、HOME失败、异常或超时，都不能阻止后续锁屏条件检查；屏幕已关闭时不重复锁屏。")
-            Text("6. 每轮摄像头检测结束后关闭摄像头并注销运动传感器。确认清醒后，按首页选择的固定间隔安排下一轮正常复查，不再递增到15、20、25、30分钟。")
-            Text("7. 屏幕熄灭后停止睡眠检测、摄像头和运动传感器；重新亮屏后，仅当所选应用仍在前台时才重新开始等待。")
-            HorizontalDivider()
-            Text("眼睛识别参数", style = MaterialTheme.typography.titleMedium)
-            Text("左右眼睁开概率阈值目前均为0.25；连续确认要求双眼同时达到阈值，至少5帧且持续至少1秒，证据帧间隔超过1.5秒会重新累计。ML Kit候选人脸还需通过FaceValidationEngine的几何验证，其中包括双眼轮廓点与EAR几何检查；EAR参与人脸候选准入，不是独立的睡眠判定阈值。diagnosticSnapshot生成的[EAR_TEST]仅供诊断，不参与正式判断。")
-            HorizontalDivider()
-            Text("隐私与系统限制", style = MaterialTheme.typography.titleMedium)
-            Text("摄像头只在满足检测条件时短暂调用，画面设计为在本机处理，不上传。")
-            Text("普通应用无法可靠读取其他应用内的全部触摸或按键操作；因此首页选择的首次等待间隔只是等待时长，不代表系统精确识别了这段时间内完全没有触摸。此流程不增加无障碍权限。")
-            Text("Android 对后台摄像头访问有严格限制。屏幕关闭或应用处于后台时，系统可能不允许启动摄像头；实际行为受 Android 版本和厂商系统影响。前台应用识别依赖 Android 使用情况访问权限；系统多窗口和厂商后台策略可能影响识别。")
-            Text("以上为当前实现策略，不代表睡眠识别准确率、后台准点运行或省电效果已经通过真机验证。")
+            PageContentCard {
+                Text("工作流程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("1. 仅当你勾选的应用处于前台时，SleepMate 才进行监测；离开全部所选应用后暂停。")
+                Text("2. 首页可选择5、10、15、20、25或30分钟检测间隔。所选应用进入前台后先等待该间隔，期间不注册加速度传感器；等待结束后注册传感器。手机连续静止约8秒，才启动前置摄像头。检测到明显移动后，重新等待用户选择的完整间隔，再次满足连续静止约8秒后检测。")
+                Text("3. 单次摄像头检测最多持续10秒，从前置摄像头成功绑定、开始图像分析时计时。只有可靠人脸通过验证、左右眼概率均达到各自阈值，并连续满足至少5帧且持续至少1秒，才确认清醒；一旦确认清醒立即结束本轮，不必等满10秒。帧间证据间隔超过1.5秒会重新累计。")
+                Text("4. 只有技术检测窗口有效、但窗口结束仍未确认双眼同时可靠睁开时，才进入睡眠候选。没有可靠人脸、眼睛概率缺失、姿态不可靠或验证未通过，都不能提供清醒证据；如果本轮整体技术窗口仍有效，结束时仍按“未确认清醒”处理。摄像头启动或分析异常、有效帧不足、运动传感器缺失或采样无效属于技术性无效，不判睡，按用户设置的检测间隔复查。")
+                Text("5. 睡眠候选保护顺序：尽力暂停媒体播放；尝试返回 HOME；最多等待3秒确认返回结果；随后检查设备管理员是否激活；只有管理员已激活且屏幕仍亮时才调用锁屏。媒体暂停失败、HOME失败、异常或超时，都不能阻止后续锁屏条件检查；屏幕已关闭时不重复锁屏。")
+                Text("6. 每轮摄像头检测结束后关闭摄像头并注销运动传感器。确认清醒后，按首页选择的固定间隔安排下一轮正常复查，不再递增到15、20、25、30分钟。")
+                Text("7. 屏幕熄灭后停止睡眠检测、摄像头和运动传感器；重新亮屏后，仅当所选应用仍在前台时才重新开始等待。")
+            }
+            PageContentCard {
+                Text("眼睛识别参数", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("左右眼睁开概率阈值目前均为0.25；连续确认要求双眼同时达到阈值，至少5帧且持续至少1秒，证据帧间隔超过1.5秒会重新累计。ML Kit候选人脸还需通过FaceValidationEngine的几何验证，其中包括双眼轮廓点与EAR几何检查；EAR参与人脸候选准入，不是独立的睡眠判定阈值。diagnosticSnapshot生成的[EAR_TEST]仅供诊断，不参与正式判断。")
+            }
+            PageContentCard {
+                Text("隐私与系统限制", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("摄像头只在满足检测条件时短暂调用，画面设计为在本机处理，不上传。")
+                Text("普通应用无法可靠读取其他应用内的全部触摸或按键操作；因此首页选择的首次等待间隔只是等待时长，不代表系统精确识别了这段时间内完全没有触摸。此流程不增加无障碍权限。")
+                Text("Android 对后台摄像头访问有严格限制。屏幕关闭或应用处于后台时，系统可能不允许启动摄像头；实际行为受 Android 版本和厂商系统影响。前台应用识别依赖 Android 使用情况访问权限；系统多窗口和厂商后台策略可能影响识别。")
+                Text("以上为当前实现策略，不代表睡眠识别准确率、后台准点运行或省电效果已经通过真机验证。")
+            }
         }
     }
 }
@@ -929,28 +947,30 @@ private fun ThemeScreen(
     Column(Modifier.fillMaxSize()) {
         PageHeader("外观主题", onBack)
         Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                "选择 SleepMate 的显示主题。跟随系统为默认模式，会随手机深色/浅色设置自动切换。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            ThemeMode.values().forEach { mode ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { onSelect(mode) }.padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(mode.label, style = MaterialTheme.typography.bodyLarge)
-                        if (mode == ThemeMode.SYSTEM) {
-                            Text("默认", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            PageContentCard {
+                Text(
+                    "选择 SleepMate 的显示主题。跟随系统为默认模式，会随手机深色/浅色设置自动切换。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ThemeMode.values().forEach { mode ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onSelect(mode) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                            if (mode == ThemeMode.SYSTEM) {
+                                Text("默认", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
                         }
+                        RadioButton(selected = selected == mode, onClick = { onSelect(mode) })
                     }
-                    RadioButton(selected = selected == mode, onClick = { onSelect(mode) })
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             }
         }
     }
@@ -967,24 +987,31 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         PageHeader("关于 SleepMate", onBack)
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Image(
-                painter = painterResource(R.drawable.ic_sleepmate_foreground),
-                contentDescription = "SleepMate 正式图标",
-                modifier = Modifier.size(62.dp),
-                contentScale = ContentScale.Fit
-            )
-            Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text("让用户安心入睡，让手机及时休息", style = MaterialTheme.typography.bodyMedium)
-            HorizontalDivider()
-            AboutLine("项目用途", "在用户使用指定应用时，尝试识别入睡状态，并在符合条件后直接锁定屏幕，减少不必要的亮屏耗电。")
-            AboutLine("版本", versionName)
-            AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
-            AboutLine("开源协议", "GNU General Public License v3.0 only（GPL-3.0-only）")
-            AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
+            PageContentCard {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_sleepmate_foreground),
+                        contentDescription = "SleepMate 正式图标",
+                        modifier = Modifier.size(62.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                    Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("让用户安心入睡，让手机及时休息", style = MaterialTheme.typography.bodyMedium)
+                }
+                HorizontalDivider()
+                AboutLine("项目用途", "在用户使用指定应用时，尝试识别入睡状态，并在符合条件后直接锁定屏幕，减少不必要的亮屏耗电。")
+                AboutLine("版本", versionName)
+                AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
+                AboutLine("开源协议", "GNU General Public License v3.0 only（GPL-3.0-only）")
+                AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
+            }
         }
     }
 }
