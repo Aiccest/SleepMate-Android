@@ -518,7 +518,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
-        if (!screenInteractive || !targetAppForeground || triggered.get() ||
+        // Ignore late callbacks after the accelerometer has been unregistered.
+        if (!sensorRegistered || !screenInteractive || !targetAppForeground || triggered.get() ||
             event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
         val magnitude = kotlin.math.sqrt(
             event.values[0] * event.values[0] +
@@ -537,8 +538,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             lastActivityAt = now
             stillSince = 0L
             cameraJob?.cancel()
+            // End this sensor round immediately. The next round starts only after
+            // the full user-configured waiting interval has elapsed.
+            unregisterMotionSensor()
             val minutes = DetectionIntervalPreferences.getMinutes(this)
-            updateNotificationIfChanged("检测到手机活动；已重新开始${minutes}分钟检测间隔")
+            updateNotificationIfChanged("检测到手机活动；传感器已停止，${minutes}分钟后重新检测")
             scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
         } else if (stillSince == 0L) {
             stillSince = now
