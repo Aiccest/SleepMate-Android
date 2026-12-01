@@ -158,6 +158,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     SleepMateLog.add(this@ProtectionService, "屏幕关闭广播；暂停前台应用监测")
                     screenInteractive = false
                     stopForegroundMonitor()
+                    // Screen-off is an explicit termination condition for a committed
+                    // protection run; cancel it before clearing the candidate state.
+                    protectionJob?.cancel()
+                    protectionJob = null
                     triggered.set(false)
                     detectionJob?.cancel()
                     detectionJob = null
@@ -421,6 +425,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         targetAppForeground = active
         SleepMateLog.add(this, if (active) "所选监测应用进入前台；恢复睡眠检测" else "已离开全部所选监测应用；暂停睡眠检测")
         if (active) {
+            // A foreground transition after formal sleep-candidate commitment must
+            // not erase that commitment or restart detection during HOME/lock.
+            if (protectionJob?.isActive == true) {
+                SleepMateLog.add(this, "所选应用重新进入前台；正式保护流程仍在执行，不清除睡眠候选状态")
+                return
+            }
             lastActivityAt = SystemClock.elapsedRealtime()
             stillSince = 0L
             triggered.set(false)
@@ -1339,8 +1349,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             resetOpenEyeConfirmationLocked()
         }
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (!screenInteractive || !power.isInteractive || !targetAppForeground) {
+        // enterSleepCandidate() is the single foreground-eligibility gate.
+        // Once it commits the candidate, leaving the selected app is expected
+        // during the HOME flow and must not abort the protection execution.
+        if (!screenInteractive || !power.isInteractive || !isProtectionDesired(this)) {
             triggered.set(false)
+            SleepMateLog.record(
+                this,
+                "committed protection execution aborted before media pause because a termination condition changed screenOn=$screenInteractive interactive=${power.isInteractive} desired=${isProtectionDesired(this)}"
+            )
             return
         }
         updateNotification("确认符合睡眠条件；正在尝试暂停媒体")
@@ -1358,8 +1375,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             Log.w(TAG, "Media pause attempt failed; continuing protection flow", e)
             SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
         }
-        if (!screenInteractive || !power.isInteractive) {
+        if (!screenInteractive || !power.isInteractive || !isProtectionDesired(this)) {
             triggered.set(false)
+            SleepMateLog.add(this, "媒体暂停阶段结束后检测到保护终止条件；停止后续HOME/锁屏动作")
             return
         }
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
