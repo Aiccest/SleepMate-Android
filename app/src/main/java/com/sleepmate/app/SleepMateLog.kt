@@ -66,6 +66,16 @@ object SleepMateLog {
             .edit().putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled).apply()
     }
 
+    @Synchronized
+    fun addCameraVerbose(context: Context, message: String) {
+        val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PROTECTION_ENABLED, false)
+        if (!protectionEnabled || !isLoggingEnabled(context) ||
+            !isVerboseCameraDiagnosticsEnabled(context)
+        ) return
+        appendEntry(context, message)
+    }
+
     fun isVerboseRuntimeDiagnosticsEnabled(context: Context): Boolean =
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, false)
