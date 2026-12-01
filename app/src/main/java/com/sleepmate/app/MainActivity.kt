@@ -754,12 +754,11 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         PageHeader("运行日志", onBack)
-        OutlinedCard(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
-            shape = RoundedCornerShape(20.dp)
+        PageContentCard(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
             Column(
-                Modifier.fillMaxSize().padding(14.dp),
+                Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
