@@ -12,6 +12,10 @@ android {
         applicationId = "com.sleepmate.app"
         minSdk = 28
         targetSdk = 33
+        ndk {
+            // Phone release: keep both ARM ABIs; omit emulator-only x86 native libraries.
+            abiFilters += setOf("arm64-v8a", "armeabi-v7a")
+        }
         versionCode = 4
         versionName = "1.3.0"
     }
@@ -27,6 +31,12 @@ android {
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
     buildFeatures { compose = true }
