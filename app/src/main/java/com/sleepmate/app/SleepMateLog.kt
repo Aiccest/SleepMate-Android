@@ -43,13 +43,11 @@ object SleepMateLog {
 
     @Synchronized
     fun add(context: Context, message: String) {
-        // Keep anomaly summaries even when ordinary logging is disabled.
-        if (!isAnomalyRecord(message)) {
-            if (!isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
-        }
         val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_PROTECTION_ENABLED, false)
-        if (!protectionEnabled && !isAnomalyRecord(message)) return
+        if (!protectionEnabled) return
+        // Keep anomaly summaries while protection is active, even if ordinary logging is disabled.
+        if (!isAnomalyRecord(message) && (!isLoggingEnabled(context) || !isKeyLogsEnabled(context))) return
         appendEntry(context, message)
     }
 
