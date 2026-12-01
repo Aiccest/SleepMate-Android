@@ -577,6 +577,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val requiredIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
                 if (idleFor < requiredIntervalMs) {
                     val remainingMs = requiredIntervalMs - idleFor
+                    // A stale/overlapping schedule must never leave the accelerometer
+                    // active while the configured full waiting interval is incomplete.
+                    unregisterMotionSensor("完整检测间隔尚未满足", "继续等待剩余时间")
                     val remainingMinutes = ((remainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
                     updateNotificationIfChanged("仍在等待完整检测间隔；约剩余${remainingMinutes}分钟")
                     SleepMateLog.addVerbose(
