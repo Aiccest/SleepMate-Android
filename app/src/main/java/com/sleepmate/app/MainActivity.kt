@@ -38,6 +38,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import java.text.SimpleDateFormat
+import java.util.Locale
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -650,70 +652,206 @@ private fun StrategyScreen(onBack: () -> Unit) {
 @Composable
 private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     var entries by remember { mutableStateOf(SleepMateLog.read(activity)) }
-    var earOnly by rememberSaveable { mutableStateOf(false) }
+    var category by rememberSaveable { mutableStateOf("全部") }
+    var period by rememberSaveable { mutableStateOf("最近15分钟") }
+    var periodMenuExpanded by remember { mutableStateOf(false) }
+    var loggingEnabled by remember { mutableStateOf(SleepMateLog.isLoggingEnabled(activity)) }
+    var keyLogsEnabled by remember { mutableStateOf(SleepMateLog.isKeyLogsEnabled(activity)) }
     var verboseCameraDiagnostics by remember {
         mutableStateOf(SleepMateLog.isVerboseCameraDiagnosticsEnabled(activity))
     }
     var verboseRuntimeDiagnostics by remember {
         mutableStateOf(SleepMateLog.isVerboseRuntimeDiagnosticsEnabled(activity))
     }
-    val visibleEntries = if (earOnly) entries.filter { it.contains("[EAR_TEST]") } else entries
+    var confirmClear by remember { mutableStateOf(false) }
+
+    val now = System.currentTimeMillis()
+    val cutoff = when (period) {
+        "最近5分钟" -> now - 5L * 60L * 1000L
+        "最近15分钟" -> now - 15L * 60L * 1000L
+        "最近30分钟" -> now - 30L * 60L * 1000L
+        "最近1小时" -> now - 60L * 60L * 1000L
+        else -> Long.MIN_VALUE
+    }
+    val timeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
+    val filteredEntries = entries.filter { line ->
+        val isEar = line.contains("[EAR_TEST]")
+        val lower = line.lowercase(Locale.ROOT)
+        val isException = listOf("异常", "failed", "exception", "timeout", "失败", "error=", "错误", "无效")
+            .any { lower.contains(it.lowercase(Locale.ROOT)) }
+        val categoryMatches = when (category) {
+            "运行" -> !isEar && !isException
+            "EAR" -> isEar
+            "异常" -> isException
+            else -> true
+        }
+        val timestamp = try { timeFormat.parse(line.take(19))?.time ?: 0L } catch (_: Exception) { 0L }
+        categoryMatches && (cutoff == Long.MIN_VALUE || timestamp >= cutoff)
+    }
+
     Column(Modifier.fillMaxSize()) {
-        PageHeader("运行日志", onBack)
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { earOnly = false }) { Text("全部日志") }
-                OutlinedButton(onClick = { earOnly = true }) { Text("EAR测试记录") }
-                OutlinedButton(onClick = { entries = SleepMateLog.read(activity) }) { Text("刷新") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        verboseRuntimeDiagnostics = !verboseRuntimeDiagnostics
-                        SleepMateLog.setVerboseRuntimeDiagnosticsEnabled(activity, verboseRuntimeDiagnostics)
-                    }
-                ) {
-                    Text(if (verboseRuntimeDiagnostics) "关闭运行详细诊断" else "开启运行详细诊断")
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("运行日志", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text("总开关", style = MaterialTheme.typography.labelMedium)
+            Switch(
+                checked = loggingEnabled,
+                onCheckedChange = {
+                    loggingEnabled = it
+                    SleepMateLog.setLoggingEnabled(activity, it)
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        verboseCameraDiagnostics = !verboseCameraDiagnostics
-                        SleepMateLog.setVerboseCameraDiagnosticsEnabled(activity, verboseCameraDiagnostics)
-                    }
-                ) {
-                    Text(if (verboseCameraDiagnostics) "关闭摄像头详细诊断" else "开启摄像头详细诊断")
+            )
+            TextButton(onClick = onBack) { Text("返回 ›") }
+        }
+
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("关键日志", style = MaterialTheme.typography.bodyMedium)
                 }
+                Switch(
+                    checked = keyLogsEnabled,
+                    onCheckedChange = {
+                        keyLogsEnabled = it
+                        SleepMateLog.setKeyLogsEnabled(activity, it)
+                    }
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("详细诊断", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = verboseRuntimeDiagnostics,
+                    onCheckedChange = {
+                        verboseRuntimeDiagnostics = it
+                        SleepMateLog.setVerboseRuntimeDiagnosticsEnabled(activity, it)
+                    }
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("SleepMate完整运行日志", entries.joinToString("\n")))
-                    android.widget.Toast.makeText(activity, "完整日志已复制", android.widget.Toast.LENGTH_SHORT).show()
-                }, enabled = entries.isNotEmpty()) { Text("复制日志") }
-                OutlinedButton(onClick = {
-                    val earEntries = entries.filter { it.contains("[EAR_TEST]") }
-                    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("SleepMate EAR测试记录", earEntries.joinToString("\n")))
-                    android.widget.Toast.makeText(activity, "EAR记录已复制", android.widget.Toast.LENGTH_SHORT).show()
-                }, enabled = entries.any { it.contains("[EAR_TEST]") }) { Text("复制EAR记录") }
-                OutlinedButton(onClick = { SleepMateLog.clear(activity); entries = emptyList() }) { Text("清空") }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("摄像头逐帧诊断", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = verboseCameraDiagnostics,
+                    onCheckedChange = {
+                        verboseCameraDiagnostics = it
+                        SleepMateLog.setVerboseCameraDiagnosticsEnabled(activity, it)
+                    }
+                )
             }
         }
-        Text(
-            if (earOnly) "EAR测试记录只采样少量真实摄像头帧，包含左右眼轮廓点坐标和原始EAR值。只用于校验点位与阈值，不参与睡眠判断。"
-            else "日志保存在本机，仅保留最近300条。运行详细诊断和摄像头逐帧诊断默认关闭；日常只记录关键事件，运动/静止异常会保留汇总。需要排查时可按需开启对应诊断。",
-            Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall
-        )
+
+        HorizontalDivider(Modifier.padding(top = 6.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("全部", "运行", "EAR", "异常").forEach { item ->
+                FilterChip(
+                    selected = category == item,
+                    onClick = { category = item },
+                    label = { Text(item) }
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("时间范围", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.width(12.dp))
+            Box {
+                OutlinedButton(onClick = { periodMenuExpanded = true }) {
+                    Text("$period  ▾")
+                }
+                DropdownMenu(
+                    expanded = periodMenuExpanded,
+                    onDismissRequest = { periodMenuExpanded = false }
+                ) {
+                    listOf("全部时间", "最近5分钟", "最近15分钟", "最近30分钟", "最近1小时").forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option) },
+                            onClick = {
+                                period = option
+                                periodMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { entries = SleepMateLog.read(activity) }) { Text("刷新") }
+        }
+
         HorizontalDivider()
-        if (visibleEntries.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (earOnly) "暂无EAR测试记录；启动保护并让摄像头识别到人脸后再刷新" else "暂无日志") }
-        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
-            items(visibleEntries.reversed()) { line ->
-                Text(line, Modifier.fillMaxWidth().padding(vertical = 5.dp), style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("日志记录内容", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text(
+                "${filteredEntries.size} 条",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (filteredEntries.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("当前分类和时间范围内暂无日志", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                items(filteredEntries.reversed()) { line ->
+                    Text(line, Modifier.fillMaxWidth().padding(vertical = 5.dp), style = MaterialTheme.typography.bodySmall)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                }
             }
         }
+
+        HorizontalDivider()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = {
+                    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(
+                        android.content.ClipData.newPlainText(
+                            "SleepMate筛选日志",
+                            filteredEntries.joinToString("\n")
+                        )
+                    )
+                    android.widget.Toast.makeText(activity, "已复制${filteredEntries.size}条筛选日志", android.widget.Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.weight(1f),
+                enabled = filteredEntries.isNotEmpty()
+            ) { Text("复制当前筛选日志") }
+            OutlinedButton(onClick = { confirmClear = true }) { Text("清空全部") }
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空全部日志？") },
+            text = { Text("这会删除本机保存的全部日志，不受当前分类和时间筛选影响。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    SleepMateLog.clear(activity)
+                    entries = emptyList()
+                    confirmClear = false
+                }) { Text("确认清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("取消") }
+            }
+        )
     }
 }
 
