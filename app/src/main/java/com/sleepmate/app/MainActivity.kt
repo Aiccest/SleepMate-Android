@@ -356,7 +356,7 @@ private fun HomeScreen(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text("让用户安心入睡，让手机及时休息", style = MaterialTheme.typography.bodySmall)
+                Text("让你安心入睡，让手机及时休息。", style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = onSettings) { Text("设置") }
         }
@@ -1003,7 +1003,7 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                         contentScale = ContentScale.Fit
                     )
                     Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("让用户安心入睡，让手机及时休息", style = MaterialTheme.typography.bodyMedium)
+                    Text("让你安心入睡，让手机及时休息。", style = MaterialTheme.typography.bodyMedium)
                 }
                 HorizontalDivider()
                 AboutLine("项目用途", "在用户使用指定应用时，尝试识别入睡状态，并在符合条件后直接锁定屏幕，减少不必要的亮屏耗电。")
