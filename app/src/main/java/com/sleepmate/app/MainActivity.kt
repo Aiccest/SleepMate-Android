@@ -513,10 +513,10 @@ private fun MonitorAppsScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val allApps = activity.installedMonitorApps
-    val sortedApps = remember(allApps) {
+    val sortedApps = remember(allApps, selectedPackages) {
         allApps.sortedWith(
-            compareBy<InstalledMonitorApp> { it.label.lowercase() }
-                .thenBy { it.packageName }
+            compareByDescending<InstalledMonitorApp> { it.packageName in selectedPackages }
+                .thenBy { it.label.lowercase() }
         )
     }
     val listState = rememberLazyListState()
@@ -576,8 +576,15 @@ private fun MonitorAppsScreen(
                     Row(
                         Modifier.fillMaxWidth()
                             .clickable {
+                                // Keep the viewport's scroll coordinates stable across selected-first reordering.
+                                // Do not anchor to the clicked app or any visible app identity.
+                                val viewportIndex = listState.firstVisibleItemIndex
+                                val viewportOffset = listState.firstVisibleItemScrollOffset
+
                                 val updated = selectedPackages.toMutableSet()
                                 if (selected) updated.remove(app.packageName) else updated.add(app.packageName)
+
+                                listState.requestScrollToItem(viewportIndex, viewportOffset)
                                 onSelectionChanged(updated)
                             }
                             .padding(vertical = 9.dp, horizontal = 4.dp),
