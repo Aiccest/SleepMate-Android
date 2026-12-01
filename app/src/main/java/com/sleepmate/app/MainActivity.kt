@@ -750,7 +750,10 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
             listOf("全部", "运行", "EAR", "异常").forEach { item ->
                 FilterChip(
                     selected = category == item,
-                    onClick = { category = item },
+                    onClick = {
+                        category = item
+                        entries = SleepMateLog.read(activity)
+                    },
                     label = { Text(item) }
                 )
             }
@@ -775,13 +778,13 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                             onClick = {
                                 period = option
                                 periodMenuExpanded = false
+                                entries = SleepMateLog.read(activity)
                             }
                         )
                     }
                 }
             }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { entries = SleepMateLog.read(activity) }) { Text("刷新") }
         }
 
         HorizontalDivider()
