@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val targetAbis = providers.gradleProperty("targetAbi").orNull ?: "arm64-v8a,armeabi-v7a"
+val targetAbis = providers.gradleProperty("targetAbi").orNull ?: "arm64-v8a"
 
 android {
     namespace = "com.sleepmate.app"
@@ -15,7 +15,7 @@ android {
         minSdk = 28
         targetSdk = 33
         ndk {
-            // Build one phone ABI per release APK; default keeps both ARM ABIs.
+            // Release targets 64-bit ARM phones only.
             abiFilters += targetAbis.split(",").map { it.trim() }
         }
         versionCode = 4
