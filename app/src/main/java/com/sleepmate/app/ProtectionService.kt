@@ -1061,7 +1061,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (verboseCameraDiagnosticsInWindow &&
                 analyzeFrameEntryCountInWindow <= 3
             ) {
-                SleepMateLog.record(
+                SleepMateLog.addCameraVerbose(
                     this@ProtectionService,
                     "camera analyzer frame dropped: window=$windowId frame=$analyzeFrameEntryCountInWindow reason=$dropReason"
                 )
@@ -1076,7 +1076,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (verboseCameraDiagnosticsInWindow &&
                 detectorUnavailableCountInWindow <= 3
             ) {
-                SleepMateLog.record(this@ProtectionService, "camera analyzer frame rejected: window=$windowId reason=detector_unavailable_or_closing")
+                SleepMateLog.addCameraVerbose(this@ProtectionService, "camera analyzer frame rejected: window=$windowId reason=detector_unavailable_or_closing")
             }
             synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked()
@@ -1099,7 +1099,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (verboseCameraDiagnosticsInWindow &&
                     cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)
                 ) {
-                    SleepMateLog.record(
+                    SleepMateLog.addCameraVerbose(
                         this@ProtectionService,
                         "camera input diagnostic: ImageProxy.image=null size=${proxy.width}x${proxy.height} " +
                             "format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} planes=${proxy.planes.size}"
@@ -1116,9 +1116,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 cameraInputDiagnosticFramesLoggedInWindow.getAndIncrement() == 0
             ) {
                 try {
-                    SleepMateLog.record(this@ProtectionService, buildCameraInputDiagnostic(proxy))
+                    SleepMateLog.addCameraVerbose(this@ProtectionService, buildCameraInputDiagnostic(proxy))
                 } catch (diagnosticError: Exception) {
-                    SleepMateLog.record(
+                    SleepMateLog.addCameraVerbose(
                         this@ProtectionService,
                         "camera input diagnostic failed: ${diagnosticError.javaClass.simpleName}: ${diagnosticError.message}"
                     )
@@ -1158,7 +1158,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         ) {
                             earDiagnosticSamplesInWindow++
                             val earSnapshot = getFaceValidationEngine().diagnosticSnapshot(faces, orientedWidth, orientedHeight)
-                            SleepMateLog.record(
+                            SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
                                 "[EAR_TEST] window=$windowId; sample=$earDiagnosticSamplesInWindow; frame=$analyzedFrameCount; image=${orientedWidth}x${orientedHeight}; rotation=$rotation; $earSnapshot"
                             )
@@ -1172,7 +1172,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         } catch (e: Exception) {
                             validationExceptionDetail = "${e.javaClass.simpleName}:${e.message ?: "no message"}"
                             if (verboseCameraDiagnosticsInWindow) {
-                                SleepMateLog.record(this@ProtectionService, "face validation exception: $validationExceptionDetail")
+                                SleepMateLog.addCameraVerbose(this@ProtectionService, "face validation exception: $validationExceptionDetail")
                             }
                             null
                         }
@@ -1243,7 +1243,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 ).distinct().joinToString("+").ifBlank { "accepted" }
                                 "i$index:$reasons,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},pitch=${face.headEulerAngleX},yaw=${face.headEulerAngleY},roll=${face.headEulerAngleZ},earL=${validation?.leftEar},earR=${validation?.rightEar},earDiff=${validation?.earDifference}"
                             }.joinToString("|").take(650)
-                            SleepMateLog.record(
+                            SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
                                 "camera frame window=$windowId frame=$analyzedFrameCount faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
                             )
