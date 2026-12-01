@@ -1221,11 +1221,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     if (yawRejected) "head_yaw_exceeded" else null,
                                     if (probabilityRejected) "eye_probability_missing_or_invalid" else null
                                 ).distinct().joinToString("+").ifBlank { "accepted" }
-                                "i$index:$reasons,pL=\${face.leftEyeOpenProbability},pR=\${face.rightEyeOpenProbability},pitch=\${face.headEulerAngleX},yaw=\${face.headEulerAngleY},roll=\${face.headEulerAngleZ},earL=\${validation?.leftEar},earR=\${validation?.rightEar},earDiff=\${validation?.earDifference}"
+                                "i$index:$reasons,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},pitch=${face.headEulerAngleX},yaw=${face.headEulerAngleY},roll=${face.headEulerAngleZ},earL=${validation?.leftEar},earR=${validation?.rightEar},earDiff=${validation?.earDifference}"
                             }.joinToString("|").take(650)
                             SleepMateLog.record(
                                 this@ProtectionService,
-                                "camera frame window=$windowId frame=$analyzedFrameCount faces=\${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=\${faceWithReliableEyes?.headEulerAngleX} yaw=\${faceWithReliableEyes?.headEulerAngleY} roll=\${faceWithReliableEyes?.headEulerAngleZ} earL=\${selectedValidation?.leftEar} earR=\${selectedValidation?.rightEar} earDiff=\${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
+                                "camera frame window=$windowId frame=$analyzedFrameCount faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
                             )
                         }
 
