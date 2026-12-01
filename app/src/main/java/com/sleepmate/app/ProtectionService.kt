@@ -625,10 +625,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             if (!isActive) return@launch
 
+            // Use a timestamp captured after registerMotionSensor(). The earlier
+            // schedule timestamp predates registration and can produce a negative
+            // registrationAgeMs on the first sample check.
+            val sensorCheckNow = SystemClock.elapsedRealtime()
             val sensorSampleIsFresh = lastSensorEventAtElapsedMs > 0L &&
-                now - lastSensorEventAtElapsedMs <= SENSOR_EVENT_STALE_TIMEOUT_MS
+                sensorCheckNow - lastSensorEventAtElapsedMs <= SENSOR_EVENT_STALE_TIMEOUT_MS
             val sensorRegistrationAgeMs = if (sensorRegisteredAtElapsedMs > 0L) {
-                now - sensorRegisteredAtElapsedMs
+                sensorCheckNow - sensorRegisteredAtElapsedMs
             } else {
                 Long.MAX_VALUE
             }
@@ -659,7 +663,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 return@launch
             }
 
-            val stillFor = if (stillSince == 0L) 0L else now - stillSince
+            val stillFor = if (stillSince == 0L) 0L else sensorCheckNow - stillSince
             if (stillFor < PHONE_STILL_REQUIRED_MS) {
                 updateNotificationIfChanged("手机已静止，等待连续静止约8秒")
                 scheduleDetection((PHONE_STILL_REQUIRED_MS - stillFor).coerceAtLeast(1000L), requireIdle)
@@ -784,7 +788,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var analysis: ImageAnalysis? = null
         var provider: ProcessCameraProvider? = null
         var analysisDetached = false
-        SleepMateLog.record(this, "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms")
+        SleepMateLog.record(
+            this,
+            "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=$verboseCameraDiagnosticsInWindow"
+        )
         try {
             val cameraPermissionGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
@@ -879,7 +886,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 !cameraTaskDrainTimedOutInWindow
             SleepMateLog.record(
                 this,
-                "camera window #$windowId summary: valid=$windowValid frames=$analyzedFrameCount " +
+                "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=$verboseCameraDiagnosticsInWindow frames=$analyzedFrameCount " +
                     "analyzerCallbacks=$analyzerCallbackCountInWindow analyzeEntries=$analyzeFrameEntryCountInWindow " +
                     "drops(stale=$staleWindowDropCountInWindow,triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                     "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
@@ -1018,8 +1025,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             "samples=$samples,min=$minimum,max=$maximum,mean=${String.format(java.util.Locale.US, "%.1f", mean)}," +
                 "stddev=${String.format(java.util.Locale.US, "%.1f", standardDeviation)}"
         }
-        return "camera input diagnostic: size=${proxy.width}x${proxy.height} format=${proxy.format} " +
-            "rotation=${proxy.imageInfo.rotationDegrees} planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
+        val rotation = proxy.imageInfo.rotationDegrees
+        val orientedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
+        val orientedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
+        return "camera input diagnostic: size=${proxy.width}x${proxy.height} orientedSize=${orientedWidth}x${orientedHeight} " +
+            "format=${proxy.format} rotation=$rotation planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
     }
 
     private fun analyzeFrame(proxy: ImageProxy, windowId: Long) {
