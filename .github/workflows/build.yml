@@ -1,13 +1,21 @@
-name: Build signed SleepMate release APK
+name: Build and publish SleepMate ARM APKs
 
 on:
   workflow_dispatch:
   push:
     branches: [ "main", "feature/usage-access-sleepmate-redesign", "feature/power-saving-optimization", "feature/persistent-protection-recovery", "experiment/face-validation-demo", "experiment/build-308-307-selective-integration", "experiment/camera-input-diagnostics-log-gating", "fix/build333-review-remediation", "experiment/build358-monitor-apps-viewport", "fix/build369-sensor-cycle" ]
 
+permissions:
+  contents: write
+
 jobs:
   build:
+    name: Build ${{ matrix.abi }} APK
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [ "arm64-v8a", "armeabi-v7a" ]
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -44,12 +52,46 @@ jobs:
           SLEEPMATE_STORE_PASSWORD: ${{ secrets.SLEEPMATE_STORE_PASSWORD }}
           SLEEPMATE_KEY_ALIAS: ${{ secrets.SLEEPMATE_KEY_ALIAS }}
           SLEEPMATE_KEY_PASSWORD: ${{ secrets.SLEEPMATE_KEY_PASSWORD }}
-        run: gradle --no-daemon assembleRelease
+        run: gradle --no-daemon assembleRelease -PtargetAbi=${{ matrix.abi }}
 
-      - name: Upload signed APK
+      - name: Rename ABI-specific APK
+        run: cp app/build/outputs/apk/release/app-release.apk "SleepMate-${{ matrix.abi }}.apk"
+
+      - name: Upload signed ABI APK
         uses: actions/upload-artifact@v4
         with:
-          name: SleepMate-release-signed-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: SleepMate-${{ matrix.abi }}
+          path: SleepMate-${{ matrix.abi }}.apk
           if-no-files-found: error
           retention-days: 14
+
+  publish-release:
+    name: Publish APK files to GitHub Release
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download both ABI APKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: SleepMate-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify release files
+        run: |
+          test -s dist/SleepMate-arm64-v8a.apk
+          test -s dist/SleepMate-armeabi-v7a.apk
+          ls -lh dist/*.apk
+
+      - name: Create GitHub prerelease with direct APK files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.0-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" dist/SleepMate-arm64-v8a.apk dist/SleepMate-armeabi-v7a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate 1.3.0 - Build ${{ github.run_number }}" \
+            --notes "SleepMate signed release APKs. Choose the ARM ABI matching your device. This is a prerelease build." \
+            --prerelease
