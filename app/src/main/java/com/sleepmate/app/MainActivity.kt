@@ -588,89 +588,96 @@ private fun MonitorAppsScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         PageHeader("监测应用管理", onBack)
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            label = { Text("搜索应用名称或包名") },
-            singleLine = true,
-            trailingIcon = {
-                if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("清除") }
-            }
-        )
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "前台使用所选应用时启动监测",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        PageContentCard {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("搜索应用名称或包名") },
+                singleLine = true,
+                trailingIcon = {
+                    if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("清除") }
+                }
             )
-            Text("已选 ${selectedPackages.size} 个", style = MaterialTheme.typography.labelLarge)
-            TextButton(
-                onClick = { activity.refreshPermissions() },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-            ) { Text("刷新") }
-        }
-        HorizontalDivider()
-        if (activity.appsLoading) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-        } else if (filteredApps.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(if (allApps.isEmpty()) "没有读取到可启动的应用，请刷新。" else "没有找到匹配的应用。")
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                items(filteredApps, key = { it.packageName }) { app ->
-                    val selected = app.packageName in selectedPackages
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable {
-                                // Keep the viewport's scroll coordinates stable across selected-first reordering.
-                                // Do not anchor to the clicked app or any visible app identity.
-                                val viewportIndex = listState.firstVisibleItemIndex
-                                val viewportOffset = listState.firstVisibleItemScrollOffset
+                Text(
+                    "前台使用所选应用时启动监测",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text("已选 ${selectedPackages.size} 个", style = MaterialTheme.typography.labelLarge)
+                TextButton(
+                    onClick = { activity.refreshPermissions() },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) { Text("刷新") }
+            }
+        }
 
-                                val updated = selectedPackages.toMutableSet()
-                                if (selected) updated.remove(app.packageName) else updated.add(app.packageName)
-
-                                listState.requestScrollToItem(viewportIndex, viewportOffset)
-                                onSelectionChanged(updated)
-                            }
-                            .padding(vertical = 9.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Image(
-                            bitmap = app.icon.asImageBitmap(),
-                            contentDescription = app.label + " 图标",
-                            modifier = Modifier.size(42.dp),
-                            contentScale = ContentScale.Fit
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(app.label, style = MaterialTheme.typography.bodyLarge)
-                            Text(app.packageName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Checkbox(checked = selected, onCheckedChange = null)
+        Card(Modifier.fillMaxWidth().weight(1f)) {
+            when {
+                activity.appsLoading -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                }
+                filteredApps.isEmpty() -> {
+                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(if (allApps.isEmpty()) "没有读取到可启动的应用，请刷新。" else "没有找到匹配的应用。")
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        items(filteredApps, key = { it.packageName }) { app ->
+                            val selected = app.packageName in selectedPackages
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable {
+                                        val viewportIndex = listState.firstVisibleItemIndex
+                                        val viewportOffset = listState.firstVisibleItemScrollOffset
+                                        val updated = selectedPackages.toMutableSet()
+                                        if (selected) updated.remove(app.packageName) else updated.add(app.packageName)
+                                        listState.requestScrollToItem(viewportIndex, viewportOffset)
+                                        onSelectionChanged(updated)
+                                    }
+                                    .padding(vertical = 9.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    bitmap = app.icon.asImageBitmap(),
+                                    contentDescription = app.label + " 图标",
+                                    modifier = Modifier.size(42.dp),
+                                    contentScale = ContentScale.Fit
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(app.label, style = MaterialTheme.typography.bodyLarge)
+                                    Text(app.packageName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Checkbox(checked = selected, onCheckedChange = null)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                        }
+                    }
                 }
             }
         }
         if (selectedPackages.isEmpty()) {
             Text(
                 "当前没有选择任何应用，不会启动睡眠监测。",
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall
             )
