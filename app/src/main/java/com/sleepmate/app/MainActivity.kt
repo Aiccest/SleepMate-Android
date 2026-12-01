@@ -16,6 +16,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +39,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -53,7 +56,30 @@ data class InstalledMonitorApp(
 )
 
 private enum class Screen {
-    HOME, SETTINGS, MONITOR_APPS, STRATEGY, ABOUT, LOGS
+    HOME, SETTINGS, MONITOR_APPS, STRATEGY, ABOUT, LOGS, THEME
+}
+
+private enum class ThemeMode(val label: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("浅色"),
+    DARK("深色")
+}
+
+private object ThemePreferences {
+    private const val PREFS = "sleepmate_appearance"
+    private const val KEY_THEME_MODE = "theme_mode"
+
+    fun getMode(context: Context): ThemeMode {
+        val value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+        return runCatching { ThemeMode.valueOf(value ?: ThemeMode.SYSTEM.name) }
+            .getOrDefault(ThemeMode.SYSTEM)
+    }
+
+    fun saveMode(context: Context, mode: ThemeMode) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_THEME_MODE, mode.name).apply()
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -187,6 +213,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SleepMateApp(activity: MainActivity) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME.name) }
+    var themeMode by remember { mutableStateOf(ThemePreferences.getMode(activity)) }
+    val systemDark = isSystemInDarkTheme()
+    val useDarkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
     val running by ProtectionService.running.collectAsState()
     var selectedPackages by remember {
         mutableStateOf(MediaAppPreferences.getSelectedPackages(activity))
@@ -203,7 +236,7 @@ private fun SleepMateApp(activity: MainActivity) {
         }
     }
 
-    MaterialTheme {
+    MaterialTheme(colorScheme = if (useDarkTheme) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             when (Screen.valueOf(screen)) {
                 Screen.HOME -> HomeScreen(
@@ -243,6 +276,7 @@ private fun SleepMateApp(activity: MainActivity) {
                     onStrategy = { screen = Screen.STRATEGY.name },
                     onAbout = { screen = Screen.ABOUT.name },
                     onLogs = { screen = Screen.LOGS.name },
+                    onTheme = { screen = Screen.THEME.name },
                     onTestLock = {
                         activity.refreshPermissions()
                         if (activity.adminActive) {
@@ -259,6 +293,14 @@ private fun SleepMateApp(activity: MainActivity) {
                 Screen.STRATEGY -> StrategyScreen(onBack = { screen = Screen.SETTINGS.name })
                 Screen.ABOUT -> AboutScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
                 Screen.LOGS -> LogsScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
+                Screen.THEME -> ThemeScreen(
+                    selected = themeMode,
+                    onBack = { screen = Screen.SETTINGS.name },
+                    onSelect = {
+                        themeMode = it
+                        ThemePreferences.saveMode(activity, it)
+                    }
+                )
             }
         }
     }
@@ -473,6 +515,7 @@ private fun SettingsScreen(
     onStrategy: () -> Unit,
     onAbout: () -> Unit,
     onLogs: () -> Unit,
+    onTheme: () -> Unit,
     onTestLock: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -484,6 +527,7 @@ private fun SettingsScreen(
             SettingsEntry("监测应用管理", "选择需要纳入睡眠保护的应用", onMonitorApps)
             SettingsEntry("低功耗监测策略", "查看检测流程、触发条件和时间安排", onStrategy)
             SettingsEntry("运行日志", "查看最近运行记录，方便排查问题", onLogs)
+            SettingsEntry("外观主题", "跟随系统或手动选择浅色、深色", onTheme)
             SettingsEntry("关于 SleepMate", "项目介绍、版本信息、开源协议", onAbout)
             Spacer(Modifier.height(8.dp))
             Text("辅助功能", style = MaterialTheme.typography.titleMedium)
@@ -690,152 +734,170 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        PageHeader("运行日志", onBack)
+        OutlinedCard(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(20.dp)
         ) {
-            Text("运行日志", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-            Text("总开关", style = MaterialTheme.typography.labelMedium)
-            Switch(
-                checked = loggingEnabled,
-                onCheckedChange = {
-                    loggingEnabled = it
-                    SleepMateLog.setLoggingEnabled(activity, it)
+            Column(
+                Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("日志记录开关", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    Text("总开关", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Switch(
+                        checked = loggingEnabled,
+                        onCheckedChange = {
+                            loggingEnabled = it
+                            SleepMateLog.setLoggingEnabled(activity, it)
+                        }
+                    )
                 }
-            )
-            TextButton(onClick = onBack) { Text("返回 ›") }
-        }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("关键日志", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = keyLogsEnabled,
+                        onCheckedChange = {
+                            keyLogsEnabled = it
+                            SleepMateLog.setKeyLogsEnabled(activity, it)
+                        }
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("详细诊断")
+                    Switch(
+                        checked = verboseRuntimeDiagnostics,
+                        onCheckedChange = {
+                            verboseRuntimeDiagnostics = it
+                            SleepMateLog.setVerboseRuntimeDiagnosticsEnabled(activity, it)
+                        }
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("摄像头逐帧诊断", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = verboseCameraDiagnostics,
+                        onCheckedChange = {
+                            verboseCameraDiagnostics = it
+                            SleepMateLog.setVerboseCameraDiagnosticsEnabled(activity, it)
+                        }
+                    )
+                }
 
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("关键日志", style = MaterialTheme.typography.bodyMedium)
-                }
-                Switch(
-                    checked = keyLogsEnabled,
-                    onCheckedChange = {
-                        keyLogsEnabled = it
-                        SleepMateLog.setKeyLogsEnabled(activity, it)
-                    }
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("详细诊断", style = MaterialTheme.typography.bodyMedium)
-                Switch(
-                    checked = verboseRuntimeDiagnostics,
-                    onCheckedChange = {
-                        verboseRuntimeDiagnostics = it
-                        SleepMateLog.setVerboseRuntimeDiagnosticsEnabled(activity, it)
-                    }
-                )
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("摄像头逐帧诊断", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(
-                    checked = verboseCameraDiagnostics,
-                    onCheckedChange = {
-                        verboseCameraDiagnostics = it
-                        SleepMateLog.setVerboseCameraDiagnosticsEnabled(activity, it)
-                    }
-                )
-            }
-        }
-
-        HorizontalDivider(Modifier.padding(top = 6.dp))
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf("全部", "运行", "EAR", "异常").forEach { item ->
-                FilterChip(
-                    selected = category == item,
-                    onClick = {
-                        category = item
-                        entries = SleepMateLog.read(activity)
-                    },
-                    label = { Text(item) }
-                )
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("时间范围", style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.width(12.dp))
-            Box {
-                OutlinedButton(onClick = { periodMenuExpanded = true }) {
-                    Text("$period  ▾")
-                }
-                DropdownMenu(
-                    expanded = periodMenuExpanded,
-                    onDismissRequest = { periodMenuExpanded = false }
+                HorizontalDivider(Modifier.padding(vertical = 2.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("全部时间", "最近5分钟", "最近15分钟", "最近30分钟", "最近1小时").forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(option) },
+                    listOf("全部", "运行", "EAR", "异常").forEach { item ->
+                        FilterChip(
+                            selected = category == item,
                             onClick = {
-                                period = option
-                                periodMenuExpanded = false
+                                category = item
                                 entries = SleepMateLog.read(activity)
+                            },
+                            modifier = Modifier.weight(1f),
+                            label = {
+                                Text(item, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             }
                         )
                     }
                 }
-            }
-            Spacer(Modifier.weight(1f))
-        }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("时间范围", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Box {
+                        OutlinedButton(onClick = { periodMenuExpanded = true }) {
+                            Text("$period  ▾")
+                        }
+                        DropdownMenu(
+                            expanded = periodMenuExpanded,
+                            onDismissRequest = { periodMenuExpanded = false }
+                        ) {
+                            listOf("全部时间", "最近5分钟", "最近15分钟", "最近30分钟", "最近1小时").forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option) },
+                                    onClick = {
+                                        period = option
+                                        periodMenuExpanded = false
+                                        entries = SleepMateLog.read(activity)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                }
 
-        HorizontalDivider()
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("日志记录内容", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-            Text(
-                "${filteredEntries.size} 条",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (filteredEntries.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("当前分类和时间范围内暂无日志", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                items(filteredEntries.reversed()) { line ->
-                    Text(line, Modifier.fillMaxWidth().padding(vertical = 5.dp), style = MaterialTheme.typography.bodySmall)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(Modifier.fillMaxSize().padding(12.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("日志记录内容", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                "${category} · ${period}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                        if (filteredEntries.isEmpty()) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    "当前分类和时间范围内暂无日志",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                Modifier.weight(1f).fillMaxWidth(),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                items(filteredEntries.reversed()) { line ->
+                                    Text(
+                                        line,
+                                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(
+                                android.content.ClipData.newPlainText(
+                                    "SleepMate筛选日志",
+                                    filteredEntries.joinToString("\n")
+                                )
+                            )
+                            android.widget.Toast.makeText(activity, "已复制${filteredEntries.size}条筛选日志", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                        enabled = filteredEntries.isNotEmpty()
+                    ) { Text("复制当前筛选日志") }
+                    OutlinedButton(onClick = { confirmClear = true }) { Text("清空全部") }
                 }
             }
-        }
-
-        HorizontalDivider()
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = {
-                    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(
-                        android.content.ClipData.newPlainText(
-                            "SleepMate筛选日志",
-                            filteredEntries.joinToString("\n")
-                        )
-                    )
-                    android.widget.Toast.makeText(activity, "已复制${filteredEntries.size}条筛选日志", android.widget.Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.weight(1f),
-                enabled = filteredEntries.isNotEmpty()
-            ) { Text("复制当前筛选日志") }
-            OutlinedButton(onClick = { confirmClear = true }) { Text("清空全部") }
         }
     }
 
@@ -855,6 +917,42 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                 TextButton(onClick = { confirmClear = false }) { Text("取消") }
             }
         )
+    }
+}
+
+@Composable
+private fun ThemeScreen(
+    selected: ThemeMode,
+    onBack: () -> Unit,
+    onSelect: (ThemeMode) -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("外观主题", onBack)
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "选择 SleepMate 的显示主题。跟随系统为默认模式，会随手机深色/浅色设置自动切换。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            ThemeMode.values().forEach { mode ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onSelect(mode) }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                        if (mode == ThemeMode.SYSTEM) {
+                            Text("默认", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    RadioButton(selected = selected == mode, onClick = { onSelect(mode) })
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            }
+        }
     }
 }
 
