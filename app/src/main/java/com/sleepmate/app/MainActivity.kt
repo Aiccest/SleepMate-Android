@@ -985,9 +985,6 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
             AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
             AboutLine("开源协议", "GNU General Public License v3.0 only（GPL-3.0-only）")
             AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
-            TextButton(onClick = {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Aiccest/SleepMate-Android")))
-            }) { Text("访问 GitHub 项目主页") }
         }
     }
 }
