@@ -95,6 +95,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var firstEyeStateFrameAtElapsedMs = 0L
     @Volatile private var faceMissingFramesInWindow = 0
     @Volatile private var validationRejectedFramesInWindow = 0
+    @Volatile private var faceCandidatesInWindow = 0
+    @Volatile private var rejectedInvalidFrameDimensionsInWindow = 0
+    @Volatile private var rejectedInvalidFaceBoundsInWindow = 0
+    @Volatile private var rejectedFaceBoundsOutsideImageInWindow = 0
+    @Volatile private var rejectedFaceBoundsExceedImageInWindow = 0
+    @Volatile private var rejectedFaceTooSmallInWindow = 0
     @Volatile private var reliableEyeFramesInWindow = 0
     @Volatile private var unknownEyeFramesInWindow = 0
     @Volatile private var bothEyesOpenFramesInWindow = 0
@@ -772,6 +778,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             framesWithFaceInWindow = 0
             faceMissingFramesInWindow = 0
             validationRejectedFramesInWindow = 0
+            faceCandidatesInWindow = 0
+            rejectedInvalidFrameDimensionsInWindow = 0
+            rejectedInvalidFaceBoundsInWindow = 0
+            rejectedFaceBoundsOutsideImageInWindow = 0
+            rejectedFaceBoundsExceedImageInWindow = 0
+            rejectedFaceTooSmallInWindow = 0
             reliableEyeFramesInWindow = 0
             unknownEyeFramesInWindow = 0
             bothEyesOpenFramesInWindow = 0
@@ -897,6 +909,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "framesWithFace=$framesWithFaceInWindow " +
                     "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs drainTimeout=$cameraTaskDrainTimedOutInWindow " +
                     "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
+                    "faceCandidates=$faceCandidatesInWindow reject(invalidFrameDimensions=$rejectedInvalidFrameDimensionsInWindow,invalidFaceBounds=$rejectedInvalidFaceBoundsInWindow,boundsOutside=$rejectedFaceBoundsOutsideImageInWindow,boundsExceed=$rejectedFaceBoundsExceedImageInWindow,tooSmall=$rejectedFaceTooSmallInWindow) " +
                     "openFrames=$bothEyesOpenFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
                     "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
                     "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
@@ -1162,6 +1175,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 )
                             }
                             null
+                        }
+                        validationReport?.candidates?.forEach { candidate ->
+                            faceCandidatesInWindow++
+                            when (candidate.rejectionReason) {
+                                "invalid_frame_dimensions" -> rejectedInvalidFrameDimensionsInWindow++
+                                "invalid_face_bounds" -> rejectedInvalidFaceBoundsInWindow++
+                                "face_bounds_outside_image" -> rejectedFaceBoundsOutsideImageInWindow++
+                                "face_bounds_exceed_image" -> rejectedFaceBoundsExceedImageInWindow++
+                                "face_too_small" -> rejectedFaceTooSmallInWindow++
+                            }
                         }
                         val acceptedIndexes = validationReport?.acceptedIndexes.orEmpty()
                         val acceptedFaces = faces.mapIndexedNotNull { index, face ->
