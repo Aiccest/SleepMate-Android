@@ -743,7 +743,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
             line.contains("双眼同时达到睁眼标准")
         val explicitFailure = listOf("异常", "失败", "错误", "无效")
             .any { line.contains(it) }
-        val failureCount = Regex("""(?:失败次数|失败数量)\\s*[=:：]\\s*(?:[1-9]\\d*(?:\\.\\d+)?|是)""")
+        val failureCount = Regex("""(?:失败次数|失败数量)\s*[=:：]\s*(?:[1-9]\d*(?:\.\d+)?|是)""")
             .containsMatchIn(line)
         val errorValue = line.contains("错误：") || line.contains("错误=")
         val timeoutValue = line.contains("超时=是") || line.contains("超时：")
