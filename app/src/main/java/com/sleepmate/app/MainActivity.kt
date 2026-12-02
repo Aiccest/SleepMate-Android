@@ -742,13 +742,13 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         val lower = line.lowercase(Locale.ROOT)
         val explicitFailure = listOf("异常", "失败", "错误", "无效", "exception")
             .any { lower.contains(it) } ||
-            Regex("""\\bfailed\\b(?!\\s*=\\s*(?:0+(?:\\.0+)?|false|no)\\b)""")
+            Regex("""\bfailed\b(?!\s*=\s*(?:0+(?:\.0+)?|false|no)\b)""")
                 .containsMatchIn(lower)
-        val failureCount = Regex("""\\b(?:failed(?:count)?|failures|failurecount)\\s*=\\s*(?:[1-9]\\d*(?:\\.\\d+)?|true|yes)\\b""")
+        val failureCount = Regex("""\b(?:failed(?:count)?|failures|failurecount)\s*=\s*(?:[1-9]\d*(?:\.\d+)?|true|yes)\b""")
             .containsMatchIn(lower)
-        val errorValue = Regex("""\\berror\\s*=\\s*(?!false\\b|0(?:\\.0+)?\\b|null\\b|none\\b)[^\\s;]+""")
+        val errorValue = Regex("""\berror\s*=\s*(?!false\b|0(?:\.0+)?\b|null\b|none\b)[^\s;]+""")
             .containsMatchIn(lower)
-        val timeoutValue = Regex("""\\b(?:[a-z0-9_]*timeout|timeout)\\s*=\\s*(?:true|yes|1|[2-9]\\d*|[1-9]\\d*\\.\\d+)\\b""")
+        val timeoutValue = Regex("""\b(?:[a-z0-9_]*timeout|timeout)\s*=\s*(?:true|yes|1|[2-9]\d*|[1-9]\d*\.\d+)\b""")
             .containsMatchIn(lower)
         val isException = explicitFailure || failureCount || errorValue || timeoutValue
         val categoryMatches = when (category) {
