@@ -738,13 +738,13 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     }
     val timeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
     val filteredEntries = entries.filter { line ->
-        val isEar = line.contains("[EAR_TEST]")
+        val isEyeDiagnostic = line.contains("awakePct=") || line.contains("awake confirmed in window")
         val lower = line.lowercase(Locale.ROOT)
         val isException = listOf("异常", "failed", "exception", "timeout", "失败", "error=", "错误", "无效")
             .any { lower.contains(it.lowercase(Locale.ROOT)) }
         val categoryMatches = when (category) {
-            "运行" -> !isEar && !isException
-            "EAR" -> isEar
+            "运行" -> !isEyeDiagnostic && !isException
+            "眼睛" -> isEyeDiagnostic
             "异常" -> isException
             else -> true
         }
@@ -809,7 +809,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("全部", "运行", "EAR", "异常").forEach { item ->
+                    listOf("全部", "运行", "眼睛", "异常").forEach { item ->
                         FilterChip(
                             selected = category == item,
                             onClick = {
