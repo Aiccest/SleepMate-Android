@@ -751,6 +751,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         verboseCameraDiagnosticsInWindow = SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
         val windowId = synchronized(cameraWindowStateLock) {
             resetOpenEyeConfirmationLocked()
+            faceValidationEngine = FaceValidationEngine()
             validFrameAnalyzedInWindow = false
             analyzedFrameCount = 0
             analyzerCallbackCountInWindow = 0
@@ -1166,26 +1167,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                         if (faces.isNotEmpty() && acceptedFaces.isEmpty()) validationRejectedFramesInWindow++
                         if (acceptedFaces.isNotEmpty()) framesWithFaceInWindow++
-                        val faceEvidence = acceptedFaces.map { (index, face) ->
-                            val left = face.leftEyeOpenProbability
-                            val right = face.rightEyeOpenProbability
-                            val probabilitiesValid = left != null && right != null &&
-                                left.isFinite() && right.isFinite() &&
-                                left in 0f..1f && right in 0f..1f
-                            val bothOpen = probabilitiesValid &&
-                                left!! >= LEFT_EYE_OPEN_THRESHOLD &&
-                                right!! >= RIGHT_EYE_OPEN_THRESHOLD
-                            Triple(index, face, if (!probabilitiesValid) "UNKNOWN" else if (bothOpen) "OPEN" else "NOT_BOTH_OPEN")
-                        }
-                        val frameState = when {
-                            faceEvidence.any { it.third == "OPEN" } -> "OPEN"
-                            faceEvidence.any { it.third == "NOT_BOTH_OPEN" } -> "NOT_BOTH_OPEN"
-                            else -> "UNKNOWN"
-                        }
-                        val openEvidence = faceEvidence.firstOrNull { it.third == "OPEN" }
-                        val probabilityEvidence = faceEvidence.firstOrNull { it.third != "UNKNOWN" }
-                        lastLeftEyeProbabilityInWindow = (openEvidence ?: probabilityEvidence)?.second?.leftEyeOpenProbability
-                        lastRightEyeProbabilityInWindow = (openEvidence ?: probabilityEvidence)?.second?.rightEyeOpenProbability
+                        val trackingEngine = getFaceValidationEngine()
+                        val targetIndex = trackingEngine.targetIndexForFrame(faces, acceptedIndexes)
+                        val targetFace = targetIndex?.let { faces.getOrNull(it) }
+                        val left = targetFace?.leftEyeOpenProbability
+                        val right = targetFace?.rightEyeOpenProbability
+                        val probabilitiesValid = left != null && right != null &&
+                            left.isFinite() && right.isFinite() &&
+                            left in 0f..1f && right in 0f..1f
+                        val bothOpen = probabilitiesValid &&
+                            left!! >= LEFT_EYE_OPEN_THRESHOLD &&
+                            right!! >= RIGHT_EYE_OPEN_THRESHOLD
+                        val frameState = if (!probabilitiesValid) "UNKNOWN" else if (bothOpen) "OPEN" else "NOT_BOTH_OPEN"
+                        val faceEvidence = if (targetFace != null) {
+                            listOf(Triple(targetIndex!!, targetFace, frameState))
+                        } else emptyList()
+                        lastLeftEyeProbabilityInWindow = if (probabilitiesValid) left else null
+                        lastRightEyeProbabilityInWindow = if (probabilitiesValid) right else null
                         when (frameState) {
                             "OPEN" -> {
                                 bothEyesOpenFramesInWindow++
