@@ -107,6 +107,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var detectorFailureFramesInWindow = 0
     private val cameraInputDiagnosticFramesLoggedInWindow = AtomicInteger(0)
     private val cameraInputNullFrameLoggedInWindow = AtomicBoolean(false)
+    private val mlKitResultDiagnosticSamplesInWindow = AtomicInteger(0)
     @Volatile private var verboseCameraDiagnosticsInWindow = false
     @Volatile private var eyeDiagnosticSamplesInWindow = 0
     @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
@@ -791,6 +792,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             cameraInputDiagnosticFramesLoggedInWindow.set(0)
             cameraInputNullFrameLoggedInWindow.set(false)
             eyeDiagnosticSamplesInWindow = 0
+            mlKitResultDiagnosticSamplesInWindow.set(0)
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
             firstEyeStateFrameAtElapsedMs = 0L
@@ -812,6 +814,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
             if (!cameraPermissionGranted) throw SecurityException("CAMERA permission not granted")
             SleepMateLog.record(this, "camera permission granted")
+            if (verboseCameraDiagnosticsInWindow) {
+                SleepMateLog.addCameraVerbose(
+                    this,
+                    "ML Kit face detector config: performance=ACCURATE landmark=ALL classification=ALL contour=ALL " +
+                        "input=InputImage.fromMediaImage(rotationDegrees)"
+                )
+            }
             SleepMateLog.record(this, "waiting for ProcessCameraProvider; timeout=${CAMERA_PROVIDER_TIMEOUT_MS}ms")
             val future = ProcessCameraProvider.getInstance(this)
             val resolvedProvider = withTimeoutOrNull(CAMERA_PROVIDER_TIMEOUT_MS) {
@@ -1147,6 +1156,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         lastSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
                         validFrameAnalyzedInWindow = true
                         analyzedFrameCount++
+                        if (verboseCameraDiagnosticsInWindow &&
+                            (mlKitResultDiagnosticSamplesInWindow.getAndIncrement() < 3 || analyzedFrameCount % 30 == 0)
+                        ) {
+                            SleepMateLog.addCameraVerbose(
+                                this@ProtectionService,
+                                "ML Kit face result: window=$windowId frame=$analyzedFrameCount faces=${faces.size} " +
+                                    "input=${proxy.width}x${proxy.height} format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees}"
+                            )
+                        }
 
                         val rotation = proxy.imageInfo.rotationDegrees
                         val orientedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
