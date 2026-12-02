@@ -738,7 +738,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     }
     val timeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
     val filteredEntries = entries.filter { line ->
-        val isEyeDiagnostic = line.contains("awakePct=") || line.contains("awake confirmed in window")
+        val isEyeDiagnostic = line.contains("确认睁眼比例") || line.contains("本轮检测已确认清醒")
         val lower = line.lowercase(Locale.ROOT)
         val explicitFailure = listOf("异常", "失败", "错误", "无效", "exception")
             .any { lower.contains(it) } ||
