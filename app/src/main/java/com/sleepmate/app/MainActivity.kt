@@ -738,13 +738,22 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     }
     val timeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
     val filteredEntries = entries.filter { line ->
-        val isEar = line.contains("[EAR_TEST]")
+        val isEyeDiagnostic = line.contains("awakePct=") || line.contains("awake confirmed in window")
         val lower = line.lowercase(Locale.ROOT)
-        val isException = listOf("异常", "failed", "exception", "timeout", "失败", "error=", "错误", "无效")
-            .any { lower.contains(it.lowercase(Locale.ROOT)) }
+        val explicitFailure = listOf("异常", "失败", "错误", "无效", "exception")
+            .any { lower.contains(it) } ||
+            Regex("""\bfailed\b(?!\s*=\s*(?:0+(?:\.0+)?|false|no)\b)""")
+                .containsMatchIn(lower)
+        val failureCount = Regex("""\b(?:failed(?:count)?|failures|failurecount)\s*=\s*(?:[1-9]\d*(?:\.\d+)?|true|yes)\b""")
+            .containsMatchIn(lower)
+        val errorValue = Regex("""\berror\s*=\s*(?!false\b|0(?:\.0+)?\b|null\b|none\b)[^\s;]+""")
+            .containsMatchIn(lower)
+        val timeoutValue = Regex("""\b(?:[a-z0-9_]*timeout|timeout)\s*=\s*(?:true|yes|1|[2-9]\d*|[1-9]\d*\.\d+)\b""")
+            .containsMatchIn(lower)
+        val isException = explicitFailure || failureCount || errorValue || timeoutValue
         val categoryMatches = when (category) {
-            "运行" -> !isEar && !isException
-            "EAR" -> isEar
+            "运行" -> !isEyeDiagnostic && !isException
+            "眼睛" -> isEyeDiagnostic
             "异常" -> isException
             else -> true
         }
@@ -809,7 +818,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("全部", "运行", "EAR", "异常").forEach { item ->
+                    listOf("全部", "运行", "眼睛", "异常").forEach { item ->
                         FilterChip(
                             selected = category == item,
                             onClick = {
