@@ -103,6 +103,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var rejectedFaceTooSmallInWindow = 0
     @Volatile private var reliableEyeFramesInWindow = 0
     @Volatile private var unknownEyeFramesInWindow = 0
+    @Volatile private var unknownNoFaceFramesInWindow = 0
+    @Volatile private var unknownFaceRejectedFramesInWindow = 0
+    @Volatile private var unknownTrackingNoTargetFramesInWindow = 0
+    @Volatile private var unknownEyeProbabilityInvalidFramesInWindow = 0
+    @Volatile private var unknownValidationErrorFramesInWindow = 0
+    @Volatile private var unknownDiagnosticSamplesInWindow = 0
     @Volatile private var bothEyesOpenFramesInWindow = 0
     @Volatile private var detectorFailureFramesInWindow = 0
     private val cameraInputDiagnosticFramesLoggedInWindow = AtomicInteger(0)
@@ -787,6 +793,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             rejectedFaceTooSmallInWindow = 0
             reliableEyeFramesInWindow = 0
             unknownEyeFramesInWindow = 0
+            unknownNoFaceFramesInWindow = 0
+            unknownFaceRejectedFramesInWindow = 0
+            unknownTrackingNoTargetFramesInWindow = 0
+            unknownEyeProbabilityInvalidFramesInWindow = 0
+            unknownValidationErrorFramesInWindow = 0
+            unknownDiagnosticSamplesInWindow = 0
             bothEyesOpenFramesInWindow = 0
             detectorFailureFramesInWindow = 0
             cameraInputDiagnosticFramesLoggedInWindow.set(0)
@@ -920,6 +932,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
                     "faceCandidates=$faceCandidatesInWindow reject(invalidFrameDimensions=$rejectedInvalidFrameDimensionsInWindow,invalidFaceBounds=$rejectedInvalidFaceBoundsInWindow,boundsOutside=$rejectedFaceBoundsOutsideImageInWindow,boundsExceed=$rejectedFaceBoundsExceedImageInWindow,tooSmall=$rejectedFaceTooSmallInWindow) " +
                     "openFrames=$bothEyesOpenFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
+                    "unknownCause(noFace=$unknownNoFaceFramesInWindow,faceRejected=$unknownFaceRejectedFramesInWindow,trackingNoTarget=$unknownTrackingNoTargetFramesInWindow,eyeProbabilityInvalid=$unknownEyeProbabilityInvalidFramesInWindow,validationError=$unknownValidationErrorFramesInWindow) " +
                     "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
                     "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
                     "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
@@ -1183,9 +1196,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
 
                         // Validate each face box independently, then aggregate one eye state per frame.
+                        var validationFailed = false
                         val validationReport = try {
                             getFaceValidationEngine().validateFrameDetailed(faces, orientedWidth, orientedHeight)
                         } catch (e: Exception) {
+                            validationFailed = true
                             if (verboseCameraDiagnosticsInWindow) {
                                 SleepMateLog.addCameraVerbose(
                                     this@ProtectionService,
@@ -1222,6 +1237,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             left!! >= LEFT_EYE_OPEN_THRESHOLD &&
                             right!! >= RIGHT_EYE_OPEN_THRESHOLD
                         val frameState = if (!probabilitiesValid) "UNKNOWN" else if (bothOpen) "OPEN" else "NOT_BOTH_OPEN"
+                        val unknownCause = if (probabilitiesValid) null else when {
+                            validationFailed -> "VALIDATION_ERROR"
+                            faces.isEmpty() -> "NO_FACE"
+                            acceptedFaces.isEmpty() -> "FACE_REJECTED"
+                            targetFace == null -> "TRACKING_NO_TARGET"
+                            else -> "EYE_PROBABILITY_INVALID"
+                        }
                         val faceEvidence = if (targetFace != null) {
                             listOf(Triple(targetIndex!!, targetFace, frameState))
                         } else emptyList()
@@ -1233,7 +1255,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 reliableEyeFramesInWindow++
                             }
                             "NOT_BOTH_OPEN" -> reliableEyeFramesInWindow++
-                            else -> unknownEyeFramesInWindow++
+                            else -> {
+                                unknownEyeFramesInWindow++
+                                when (unknownCause) {
+                                    "NO_FACE" -> unknownNoFaceFramesInWindow++
+                                    "FACE_REJECTED" -> unknownFaceRejectedFramesInWindow++
+                                    "TRACKING_NO_TARGET" -> unknownTrackingNoTargetFramesInWindow++
+                                    "EYE_PROBABILITY_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
+                                    else -> unknownValidationErrorFramesInWindow++
+                                }
+                                if (verboseCameraDiagnosticsInWindow && unknownDiagnosticSamplesInWindow < 8) {
+                                    unknownDiagnosticSamplesInWindow++
+                                    val targetBox = targetFace?.boundingBox?.toShortString() ?: "none"
+                                    SleepMateLog.addCameraVerbose(
+                                        this@ProtectionService,
+                                        "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${acceptedFaces.size} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox leftProb=$left rightProb=$right validationFailed=$validationFailed"
+                                    )
+                                }
+                            }
                         }
                         val now = SystemClock.elapsedRealtime()
                         val eyeStateFrames = reliableEyeFramesInWindow + unknownEyeFramesInWindow
