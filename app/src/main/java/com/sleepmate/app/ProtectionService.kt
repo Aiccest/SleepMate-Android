@@ -1295,15 +1295,27 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${acceptedFaces.size} class=$frameState open=${bothEyesOpenFramesInWindow} validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
                             )
                         }
-                        val awakeConfirmedNow = reliableEyeFramesInWindow >= MIN_VALID_EYE_FRAMES &&
-                            eyeStateDuration >= MIN_AWAKE_OBSERVATION_DURATION_MS &&
-                            awakeRatio >= MIN_AWAKE_RATIO &&
+                        val hasMinimumAwakeEvidence =
+                            reliableEyeFramesInWindow >= MIN_VALID_EYE_FRAMES &&
+                            eyeStateDuration >= MIN_AWAKE_OBSERVATION_DURATION_MS
+                        val originalAwakeRule = awakeRatio >= MIN_AWAKE_RATIO &&
                             unknownRatio <= MAX_UNKNOWN_FRAME_RATIO
+                        // Alternative rule: when open-eye evidence is at least as common
+                        // as UNKNOWN frames, do not reject awake confirmation solely because
+                        // the UNKNOWN ratio exceeds the original 50% ceiling.
+                        val openEvidenceDominatesUnknown = awakeRatio >= unknownRatio
+                        val awakeConfirmationReason = when {
+                            !hasMinimumAwakeEvidence -> null
+                            originalAwakeRule -> "original_thresholds"
+                            openEvidenceDominatesUnknown -> "open_ratio_gte_unknown_ratio"
+                            else -> null
+                        }
+                        val awakeConfirmedNow = awakeConfirmationReason != null
                         if (awakeConfirmedNow && !awakeConfirmedInWindow) {
                             awakeConfirmedInWindow = true
                             SleepMateLog.record(
                                 this@ProtectionService,
-                                "awake confirmed in window #$windowId: open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
+                                "awake confirmed in window #$windowId: rule=$awakeConfirmationReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
                             )
                         }
                     }
