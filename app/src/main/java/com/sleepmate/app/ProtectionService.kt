@@ -91,26 +91,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var maxSuccessfulFrameGapMs = 0L
-    @Volatile private var firstConsecutiveOpenEyeAtElapsedMs = 0L
-    @Volatile private var lastConsecutiveOpenEyeAtElapsedMs = 0L
     @Volatile private var awakeConfirmedInWindow = false
+    @Volatile private var firstEyeStateFrameAtElapsedMs = 0L
     @Volatile private var faceMissingFramesInWindow = 0
     @Volatile private var validationRejectedFramesInWindow = 0
     @Volatile private var reliableEyeFramesInWindow = 0
     @Volatile private var unknownEyeFramesInWindow = 0
     @Volatile private var bothEyesOpenFramesInWindow = 0
-    @Volatile private var leftEyeAboveThresholdFramesInWindow = 0
-    @Volatile private var rightEyeAboveThresholdFramesInWindow = 0
-    @Volatile private var singleEyeOpenFramesInWindow = 0
     @Volatile private var detectorFailureFramesInWindow = 0
     private val cameraInputDiagnosticFramesLoggedInWindow = AtomicInteger(0)
     private val cameraInputNullFrameLoggedInWindow = AtomicBoolean(false)
     @Volatile private var verboseCameraDiagnosticsInWindow = false
-    @Volatile private var earDiagnosticSamplesInWindow = 0
-    @Volatile private var peakOpenEyeStreakInWindow = 0
+    @Volatile private var eyeDiagnosticSamplesInWindow = 0
     @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
     @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
-    @Volatile private var lastEyeYawInWindow: Float? = null
     private data class CameraWindowResult(
         val analysisWindowValid: Boolean,
         val awakeConfirmed: Boolean
@@ -140,7 +134,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var mlKitFailureCountInWindow = 0
     @Volatile private var mlKitCompleteCountInWindow = 0
     @Volatile private var framesWithFaceInWindow = 0
-    private var consecutiveOpenEyeFrames = 0
     private var serviceCreatedAtElapsed = 0L
     private val triggered = AtomicBoolean(false)
     @Volatile private var screenInteractive = true
@@ -778,17 +771,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             reliableEyeFramesInWindow = 0
             unknownEyeFramesInWindow = 0
             bothEyesOpenFramesInWindow = 0
-            leftEyeAboveThresholdFramesInWindow = 0
-            rightEyeAboveThresholdFramesInWindow = 0
-            singleEyeOpenFramesInWindow = 0
             detectorFailureFramesInWindow = 0
             cameraInputDiagnosticFramesLoggedInWindow.set(0)
             cameraInputNullFrameLoggedInWindow.set(false)
-            earDiagnosticSamplesInWindow = 0
-            peakOpenEyeStreakInWindow = 0
+            eyeDiagnosticSamplesInWindow = 0
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
-            lastEyeYawInWindow = null
+            firstEyeStateFrameAtElapsedMs = 0L
             firstSuccessfulFrameArrivalElapsedMs = 0L
             lastSuccessfulFrameArrivalElapsedMs = 0L
             maxSuccessfulFrameGapMs = 0L
@@ -904,12 +893,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "framesWithFace=$framesWithFaceInWindow " +
                     "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs drainTimeout=$cameraTaskDrainTimedOutInWindow " +
                     "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
-                    "reliableEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
-                    "bothEyesOpenFrames=$bothEyesOpenFramesInWindow leftAbove=$leftEyeAboveThresholdFramesInWindow " +
-                    "rightAbove=$rightEyeAboveThresholdFramesInWindow singleEyeOpen=$singleEyeOpenFramesInWindow " +
-                    "detectorFailures=$detectorFailureFramesInWindow peakOpenStreak=$peakOpenEyeStreakInWindow " +
-                    "lastLeft=$lastLeftEyeProbabilityInWindow " +
-                    "lastRight=$lastRightEyeProbabilityInWindow lastYaw=$lastEyeYawInWindow " +
+                    "openFrames=$bothEyesOpenFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
+                    "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
+                    "unknownRatio=${if (bothEyesOpenFramesInWindow + reliableEyeFramesInWindow - bothEyesOpenFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
+                    "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
                     "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD"
             )
             CameraWindowResult(
@@ -987,12 +974,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun resetOpenEyeConfirmationLocked(preserveAwakeConfirmation: Boolean = false) {
-        consecutiveOpenEyeFrames = 0
-        firstConsecutiveOpenEyeAtElapsedMs = 0L
-        lastConsecutiveOpenEyeAtElapsedMs = 0L
-        if (!preserveAwakeConfirmation) {
-            awakeConfirmedInWindow = false
-        }
+        // Per-frame state is not accumulated across frames. Preserve an already
+        // confirmed window when an asynchronous technical failure occurs.
+        if (!preserveAwakeConfirmation) awakeConfirmedInWindow = false
     }
 
     private fun buildCameraInputDiagnostic(proxy: ImageProxy): String {
@@ -1152,132 +1136,98 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val orientedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
                         val orientedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
 
-                        // Sparse diagnostic sampling only; it never affects face acceptance or sleep decisions.
-                        if (verboseCameraDiagnosticsInWindow &&
-                            faces.isNotEmpty() &&
-                            earDiagnosticSamplesInWindow < 3 &&
+                        if (verboseCameraDiagnosticsInWindow && faces.isNotEmpty() &&
+                            eyeDiagnosticSamplesInWindow < 3 &&
                             (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)
                         ) {
-                            earDiagnosticSamplesInWindow++
-                            val earSnapshot = getFaceValidationEngine().diagnosticSnapshot(faces, orientedWidth, orientedHeight)
+                            eyeDiagnosticSamplesInWindow++
+                            val snapshot = getFaceValidationEngine().diagnosticSnapshot(faces, orientedWidth, orientedHeight)
                             SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
-                                "[EAR_TEST] window=$windowId; sample=$earDiagnosticSamplesInWindow; frame=$analyzedFrameCount; image=${orientedWidth}x${orientedHeight}; rotation=$rotation; $earSnapshot"
+                                "FACE_BOX window=$windowId sample=$eyeDiagnosticSamplesInWindow frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation $snapshot"
                             )
                         }
 
-                        // Only fully validated, structurally plausible faces may provide
-                        // awake evidence. A rejected/unknown face is simply not an open-eye frame.
-                        var validationExceptionDetail: String? = null
+                        // Validate each face box independently, then aggregate one eye state per frame.
                         val validationReport = try {
                             getFaceValidationEngine().validateFrameDetailed(faces, orientedWidth, orientedHeight)
                         } catch (e: Exception) {
-                            validationExceptionDetail = "${e.javaClass.simpleName}:${e.message ?: "no message"}"
                             if (verboseCameraDiagnosticsInWindow) {
-                                SleepMateLog.addCameraVerbose(this@ProtectionService, "face validation exception: $validationExceptionDetail")
+                                SleepMateLog.addCameraVerbose(
+                                    this@ProtectionService,
+                                    "face validation exception: ${e.javaClass.simpleName}:${e.message ?: "no message"}"
+                                )
                             }
                             null
                         }
-                        val contourAcceptedIndexes = validationReport?.acceptedIndexes.orEmpty()
-                        if (faces.isNotEmpty() && contourAcceptedIndexes.isEmpty()) {
-                            validationRejectedFramesInWindow++
+                        val acceptedIndexes = validationReport?.acceptedIndexes.orEmpty()
+                        val acceptedFaces = faces.mapIndexedNotNull { index, face ->
+                            if (acceptedIndexes.contains(index)) index to face else null
                         }
-                        val faceWithReliableEyes = faces
-                            .filterIndexed { index, face ->
-                                contourAcceptedIndexes.contains(index) &&
-                                    kotlin.math.abs(face.headEulerAngleY) <= MAX_RELIABLE_EYE_YAW_DEGREES &&
-                                    face.leftEyeOpenProbability?.let { it in 0f..1f } == true &&
-                                    face.rightEyeOpenProbability?.let { it in 0f..1f } == true
+                        if (faces.isNotEmpty() && acceptedFaces.isEmpty()) validationRejectedFramesInWindow++
+                        if (acceptedFaces.isNotEmpty()) framesWithFaceInWindow++
+                        val faceEvidence = acceptedFaces.map { (index, face) ->
+                            val left = face.leftEyeOpenProbability
+                            val right = face.rightEyeOpenProbability
+                            val probabilitiesValid = left != null && right != null &&
+                                left.isFinite() && right.isFinite() &&
+                                left in 0f..1f && right in 0f..1f
+                            val bothOpen = probabilitiesValid &&
+                                left!! >= LEFT_EYE_OPEN_THRESHOLD &&
+                                right!! >= RIGHT_EYE_OPEN_THRESHOLD
+                            Triple(index, face, if (!probabilitiesValid) "UNKNOWN" else if (bothOpen) "OPEN" else "NOT_BOTH_OPEN")
+                        }
+                        val frameState = when {
+                            faceEvidence.any { it.third == "OPEN" } -> "OPEN"
+                            faceEvidence.any { it.third == "NOT_BOTH_OPEN" } -> "NOT_BOTH_OPEN"
+                            else -> "UNKNOWN"
+                        }
+                        val openEvidence = faceEvidence.firstOrNull { it.third == "OPEN" }
+                        val probabilityEvidence = faceEvidence.firstOrNull { it.third != "UNKNOWN" }
+                        lastLeftEyeProbabilityInWindow = (openEvidence ?: probabilityEvidence)?.second?.leftEyeOpenProbability
+                        lastRightEyeProbabilityInWindow = (openEvidence ?: probabilityEvidence)?.second?.rightEyeOpenProbability
+                        when (frameState) {
+                            "OPEN" -> {
+                                bothEyesOpenFramesInWindow++
+                                reliableEyeFramesInWindow++
                             }
-                            .maxByOrNull { it.boundingBox.width().toLong() * it.boundingBox.height().toLong() }
-
-                        val leftProbability = faceWithReliableEyes?.leftEyeOpenProbability
-                        val rightProbability = faceWithReliableEyes?.rightEyeOpenProbability
-                        if (faceWithReliableEyes != null) {
-                            reliableEyeFramesInWindow++
-                            lastEyeYawInWindow = faceWithReliableEyes.headEulerAngleY
-                        } else {
-                            unknownEyeFramesInWindow++
+                            "NOT_BOTH_OPEN" -> reliableEyeFramesInWindow++
+                            else -> unknownEyeFramesInWindow++
                         }
-                        lastLeftEyeProbabilityInWindow = leftProbability
-                        lastRightEyeProbabilityInWindow = rightProbability
-                        val leftEyeReliablyOpen = leftProbability != null &&
-                            leftProbability >= LEFT_EYE_OPEN_THRESHOLD
-                        val rightEyeReliablyOpen = rightProbability != null &&
-                            rightProbability >= RIGHT_EYE_OPEN_THRESHOLD
-                        if (leftEyeReliablyOpen) leftEyeAboveThresholdFramesInWindow++
-                        if (rightEyeReliablyOpen) rightEyeAboveThresholdFramesInWindow++
-                        if (leftEyeReliablyOpen.xor(rightEyeReliablyOpen)) singleEyeOpenFramesInWindow++
-                        val bothEyesReliablyOpen = leftEyeReliablyOpen && rightEyeReliablyOpen
                         val now = SystemClock.elapsedRealtime()
+                        val eyeStateFrames = bothEyesOpenFramesInWindow + (reliableEyeFramesInWindow - bothEyesOpenFramesInWindow) + unknownEyeFramesInWindow
+                        val awakeRatio = if (reliableEyeFramesInWindow > 0) {
+                            bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow
+                        } else 0f
+                        val unknownRatio = if (eyeStateFrames > 0) {
+                            unknownEyeFramesInWindow.toFloat() / eyeStateFrames
+                        } else 1f
+                        val eyeObservationDuration = if (firstEyeStateFrameAtElapsedMs > 0L) {
+                            now - firstEyeStateFrameAtElapsedMs
+                        } else 0L
+                        if (frameState != "TECHNICAL_INVALID" && firstEyeStateFrameAtElapsedMs == 0L) {
+                            firstEyeStateFrameAtElapsedMs = now
+                        }
+                        val eyeStateDuration = if (firstEyeStateFrameAtElapsedMs > 0L) now - firstEyeStateFrameAtElapsedMs else 0L
                         if (verboseCameraDiagnosticsInWindow) {
-                            val selectedFaceIndex = faceWithReliableEyes?.let { faces.indexOf(it) } ?: -1
-                            val selectedValidation = validationReport?.candidates?.firstOrNull { it.index == selectedFaceIndex }
-                            val leftEyeState = when {
-                                leftProbability == null -> "UNKNOWN"
-                                leftEyeReliablyOpen -> "OPEN"
-                                else -> "CLOSED"
-                            }
-                            val rightEyeState = when {
-                                rightProbability == null -> "UNKNOWN"
-                                rightEyeReliablyOpen -> "OPEN"
-                                else -> "CLOSED"
-                            }
-                            val frameClassification = when {
-                                faces.isEmpty() -> "NO_FACE"
-                                validationExceptionDetail != null -> "VALIDATION_EXCEPTION"
-                                faceWithReliableEyes == null && contourAcceptedIndexes.isEmpty() -> "VALIDATION_REJECTED"
-                                faceWithReliableEyes == null -> "RELIABILITY_REJECTED"
-                                bothEyesReliablyOpen -> "BOTH_OPEN"
-                                leftEyeReliablyOpen -> "LEFT_ONLY_OPEN"
-                                rightEyeReliablyOpen -> "RIGHT_ONLY_OPEN"
-                                else -> "BOTH_CLOSED"
-                            }
-                            val candidateDiagnostics = faces.mapIndexed { index, face ->
-                                val validation = validationReport?.candidates?.firstOrNull { it.index == index }
-                                val box = face.boundingBox
-                                val faceWidthRatio = if (orientedWidth > 0) box.width().toFloat() / orientedWidth else 0f
-                                val yawRejected = kotlin.math.abs(face.headEulerAngleY) > MAX_RELIABLE_EYE_YAW_DEGREES
-                                val probabilityRejected = face.leftEyeOpenProbability?.let { it in 0f..1f } != true ||
-                                    face.rightEyeOpenProbability?.let { it in 0f..1f } != true
-                                val reasons = listOfNotNull(
-                                    if (validationExceptionDetail != null) "validation_report_unavailable" else validation?.rejectionReason,
-                                    if (yawRejected) "head_yaw_exceeded" else null,
-                                    if (probabilityRejected) "eye_probability_missing_or_invalid" else null
-                                ).distinct().joinToString("+").ifBlank { "accepted" }
-                                "i$index:$reasons,box=[${box.left},${box.top},${box.right},${box.bottom}],face=${box.width()}x${box.height()},faceWidthPct=${String.format(java.util.Locale.US, "%.2f", faceWidthRatio * 100f)},pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},pitch=${face.headEulerAngleX},yaw=${face.headEulerAngleY},roll=${face.headEulerAngleZ},earL=${validation?.leftEar},earR=${validation?.rightEar},earDiff=${validation?.earDifference}"
-                            }.joinToString("|").take(1200)
+                            val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
+                                "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=${face.boundingBox.flattenToShortString()}"
+                            }.take(1000)
                             SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
-                                "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
+                                "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${acceptedFaces.size} class=$frameState open=${bothEyesOpenFramesInWindow} validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
                             )
                         }
-
-                        if (bothEyesReliablyOpen) {
-                            bothEyesOpenFramesInWindow++
-                            val previousFrameAt = lastConsecutiveOpenEyeAtElapsedMs
-                            if (consecutiveOpenEyeFrames == 0 || previousFrameAt == 0L ||
-                                now - previousFrameAt > MAX_OPEN_EYE_EVIDENCE_GAP_MS) {
-                                consecutiveOpenEyeFrames = 1
-                                firstConsecutiveOpenEyeAtElapsedMs = now
-                            } else {
-                                consecutiveOpenEyeFrames++
-                            }
-                            lastConsecutiveOpenEyeAtElapsedMs = now
-                            if (consecutiveOpenEyeFrames > peakOpenEyeStreakInWindow) {
-                                peakOpenEyeStreakInWindow = consecutiveOpenEyeFrames
-                            }
-                            if (consecutiveOpenEyeFrames >= OPEN_EYE_CONFIRMATION_FRAMES &&
-                                now - firstConsecutiveOpenEyeAtElapsedMs >= OPEN_EYE_CONFIRMATION_DURATION_MS) {
-                                if (!awakeConfirmedInWindow) {
-                                    SleepMateLog.record(this@ProtectionService, "awake confirmed in window #$windowId after $consecutiveOpenEyeFrames frames")
-                                }
-                                awakeConfirmedInWindow = true
-                            }
-                        } else {
-                            // One closed, missing, uncertain, rejected, or absent eye
-                            // immediately cancels the awake confirmation and its streak.
-                            resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                        val awakeConfirmedNow = reliableEyeFramesInWindow >= MIN_VALID_EYE_FRAMES &&
+                            eyeStateDuration >= MIN_AWAKE_OBSERVATION_DURATION_MS &&
+                            awakeRatio >= MIN_AWAKE_RATIO &&
+                            unknownRatio <= MAX_UNKNOWN_FRAME_RATIO
+                        if (awakeConfirmedNow && !awakeConfirmedInWindow) {
+                            awakeConfirmedInWindow = true
+                            SleepMateLog.record(
+                                this@ProtectionService,
+                                "awake confirmed in window #$windowId: open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
+                            )
                         }
                     }
                 }
@@ -1629,10 +1579,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MIN_VALID_ANALYSIS_COVERAGE_MS = 1000L
         private const val MAX_VALID_ANALYSIS_FRAME_GAP_MS = 1500L
 
-        private const val OPEN_EYE_CONFIRMATION_FRAMES = 5
-        private const val OPEN_EYE_CONFIRMATION_DURATION_MS = 1000L
-        private const val MAX_OPEN_EYE_EVIDENCE_GAP_MS = 1500L
-        private const val MAX_RELIABLE_EYE_YAW_DEGREES = 18f
+        private const val MIN_VALID_EYE_FRAMES = 5
+        private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
+        private const val MIN_AWAKE_RATIO = 0.30f
+        private const val MAX_UNKNOWN_FRAME_RATIO = 0.50f
         private const val INITIAL_USAGE_EVENT_WINDOW_MS = 10_000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
