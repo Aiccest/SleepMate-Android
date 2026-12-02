@@ -1202,7 +1202,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val unknownRatio = if (eyeStateFrames > 0) {
                             unknownEyeFramesInWindow.toFloat() / eyeStateFrames
                         } else 1f
-                                                if (frameState != "TECHNICAL_INVALID" && firstEyeStateFrameAtElapsedMs == 0L) {
+                        if (frameState != "TECHNICAL_INVALID" && firstEyeStateFrameAtElapsedMs == 0L) {
                             firstEyeStateFrameAtElapsedMs = now
                         }
                         val eyeStateDuration = if (firstEyeStateFrameAtElapsedMs > 0L) now - firstEyeStateFrameAtElapsedMs else 0L
