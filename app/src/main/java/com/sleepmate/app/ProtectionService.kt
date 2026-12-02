@@ -986,11 +986,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    private fun resetOpenEyeConfirmationLocked() {
+    private fun resetOpenEyeConfirmationLocked(preserveAwakeConfirmation: Boolean = false) {
         consecutiveOpenEyeFrames = 0
         firstConsecutiveOpenEyeAtElapsedMs = 0L
         lastConsecutiveOpenEyeAtElapsedMs = 0L
-        awakeConfirmedInWindow = false
+        if (!preserveAwakeConfirmation) {
+            awakeConfirmedInWindow = false
+        }
     }
 
     private fun buildCameraInputDiagnostic(proxy: ImageProxy): String {
@@ -1079,7 +1081,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.addCameraVerbose(this@ProtectionService, "camera analyzer frame rejected: window=$windowId reason=detector_unavailable_or_closing")
             }
             synchronized(cameraWindowStateLock) {
-                if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked()
+                if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
             }
             proxy.close()
             return
@@ -1106,7 +1108,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     )
                 }
                 synchronized(cameraWindowStateLock) {
-                    if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked()
+                    if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                 }
                 closeProxyOnce()
                 finishDetectorTaskOnce()
@@ -1275,7 +1277,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         } else {
                             // One closed, missing, uncertain, rejected, or absent eye
                             // immediately cancels the awake confirmation and its streak.
-                            resetOpenEyeConfirmationLocked()
+                            resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         }
                     }
                 }
@@ -1284,7 +1286,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
                             detectorFailureFramesInWindow++
-                            resetOpenEyeConfirmationLocked()
+                            resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         }
                     }
                     SleepMateLog.record(this@ProtectionService, "ML Kit frame failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
@@ -1302,7 +1304,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) {
                     detectorFailureFramesInWindow++
-                    resetOpenEyeConfirmationLocked()
+                    resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                 }
             }
             SleepMateLog.record(this@ProtectionService, "ML Kit task submission failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
