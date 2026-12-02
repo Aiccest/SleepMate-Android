@@ -738,18 +738,15 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     }
     val timeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
     val filteredEntries = entries.filter { line ->
-        val isEyeDiagnostic = line.contains("awakePct=") || line.contains("awake confirmed in window")
-        val lower = line.lowercase(Locale.ROOT)
-        val explicitFailure = listOf("异常", "失败", "错误", "无效", "exception")
-            .any { lower.contains(it) } ||
-            Regex("""\bfailed\b(?!\s*=\s*(?:0+(?:\.0+)?|false|no)\b)""")
-                .containsMatchIn(lower)
-        val failureCount = Regex("""\b(?:failed(?:count)?|failures|failurecount)\s*=\s*(?:[1-9]\d*(?:\.\d+)?|true|yes)\b""")
-            .containsMatchIn(lower)
-        val errorValue = Regex("""\berror\s*=\s*(?!false\b|0(?:\.0+)?\b|null\b|none\b)[^\s;]+""")
-            .containsMatchIn(lower)
-        val timeoutValue = Regex("""\b(?:[a-z0-9_]*timeout|timeout)\s*=\s*(?:true|yes|1|[2-9]\d*|[1-9]\d*\.\d+)\b""")
-            .containsMatchIn(lower)
+        val isEyeDiagnostic = line.contains("确认睁眼比例") ||
+            line.contains("本轮检测已确认清醒") ||
+            line.contains("双眼同时达到睁眼标准")
+        val explicitFailure = listOf("异常", "失败", "错误", "无效")
+            .any { line.contains(it) }
+        val failureCount = Regex("""(?:失败次数|失败数量)\\s*[=:：]\\s*(?:[1-9]\\d*(?:\\.\\d+)?|是)""")
+            .containsMatchIn(line)
+        val errorValue = line.contains("错误：") || line.contains("错误=")
+        val timeoutValue = line.contains("超时=是") || line.contains("超时：")
         val isException = explicitFailure || failureCount || errorValue || timeoutValue
         val categoryMatches = when (category) {
             "运行" -> !isEyeDiagnostic && !isException
