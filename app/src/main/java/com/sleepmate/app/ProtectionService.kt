@@ -174,6 +174,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     if (hasUsageAccess()) startForegroundMonitor()
                     refreshForegroundState()
                     resumeMonitoringIfEligible()
+                    if (!targetAppForeground) {
+                        updateNotification("已离开所选应用，睡眠检测已暂停")
+                    }
                 }
             }
         }
