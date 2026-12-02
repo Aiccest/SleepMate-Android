@@ -1120,7 +1120,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { faces ->
                     mlKitSuccessCountInWindow++
-                    if (faces.isNotEmpty()) framesWithFaceInWindow++
                     synchronized(cameraWindowStateLock) {
                         if (windowId != cameraWindowId || !screenInteractive ||
                             !targetAppForeground || triggered.get()) return@synchronized
