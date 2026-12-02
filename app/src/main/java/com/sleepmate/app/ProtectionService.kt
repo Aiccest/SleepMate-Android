@@ -1233,6 +1233,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             }
                             val candidateDiagnostics = faces.mapIndexed { index, face ->
                                 val validation = validationReport?.candidates?.firstOrNull { it.index == index }
+                                val box = face.boundingBox
+                                val faceWidthRatio = if (orientedWidth > 0) box.width().toFloat() / orientedWidth else 0f
                                 val yawRejected = kotlin.math.abs(face.headEulerAngleY) > MAX_RELIABLE_EYE_YAW_DEGREES
                                 val probabilityRejected = face.leftEyeOpenProbability?.let { it in 0f..1f } != true ||
                                     face.rightEyeOpenProbability?.let { it in 0f..1f } != true
@@ -1241,11 +1243,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     if (yawRejected) "head_yaw_exceeded" else null,
                                     if (probabilityRejected) "eye_probability_missing_or_invalid" else null
                                 ).distinct().joinToString("+").ifBlank { "accepted" }
-                                "i$index:$reasons,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},pitch=${face.headEulerAngleX},yaw=${face.headEulerAngleY},roll=${face.headEulerAngleZ},earL=${validation?.leftEar},earR=${validation?.rightEar},earDiff=${validation?.earDifference}"
-                            }.joinToString("|").take(650)
+                                "i$index:$reasons,box=[${box.left},${box.top},${box.right},${box.bottom}],face=${box.width()}x${box.height()},faceWidthPct=${String.format(java.util.Locale.US, "%.2f", faceWidthRatio * 100f)},pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},pitch=${face.headEulerAngleX},yaw=${face.headEulerAngleY},roll=${face.headEulerAngleZ},earL=${validation?.leftEar},earR=${validation?.rightEar},earDiff=${validation?.earDifference}"
+                            }.joinToString("|").take(1200)
                             SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
-                                "camera frame window=$windowId frame=$analyzedFrameCount faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
+                                "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} class=$frameClassification selected=$selectedFaceIndex left=$leftEyeState($leftProbability) right=$rightEyeState($rightProbability) thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD pitch=${faceWithReliableEyes?.headEulerAngleX} yaw=${faceWithReliableEyes?.headEulerAngleY} roll=${faceWithReliableEyes?.headEulerAngleZ} earL=${selectedValidation?.leftEar} earR=${selectedValidation?.rightEar} earDiff=${selectedValidation?.earDifference} validationException=$validationExceptionDetail openStreak=$consecutiveOpenEyeFrames awakeConfirmed=$awakeConfirmedInWindow candidates=$candidateDiagnostics"
                             )
                         }
 
