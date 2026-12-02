@@ -895,7 +895,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
                     "openFrames=$bothEyesOpenFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
                     "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
-                    "unknownRatio=${if (bothEyesOpenFramesInWindow + reliableEyeFramesInWindow - bothEyesOpenFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
+                    "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
                     "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
                     "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD"
             )
@@ -1195,23 +1195,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             else -> unknownEyeFramesInWindow++
                         }
                         val now = SystemClock.elapsedRealtime()
-                        val eyeStateFrames = bothEyesOpenFramesInWindow + (reliableEyeFramesInWindow - bothEyesOpenFramesInWindow) + unknownEyeFramesInWindow
+                        val eyeStateFrames = reliableEyeFramesInWindow + unknownEyeFramesInWindow
                         val awakeRatio = if (reliableEyeFramesInWindow > 0) {
                             bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow
                         } else 0f
                         val unknownRatio = if (eyeStateFrames > 0) {
                             unknownEyeFramesInWindow.toFloat() / eyeStateFrames
                         } else 1f
-                        val eyeObservationDuration = if (firstEyeStateFrameAtElapsedMs > 0L) {
-                            now - firstEyeStateFrameAtElapsedMs
-                        } else 0L
-                        if (frameState != "TECHNICAL_INVALID" && firstEyeStateFrameAtElapsedMs == 0L) {
+                                                if (frameState != "TECHNICAL_INVALID" && firstEyeStateFrameAtElapsedMs == 0L) {
                             firstEyeStateFrameAtElapsedMs = now
                         }
                         val eyeStateDuration = if (firstEyeStateFrameAtElapsedMs > 0L) now - firstEyeStateFrameAtElapsedMs else 0L
                         if (verboseCameraDiagnosticsInWindow) {
                             val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
-                                "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=${face.boundingBox.flattenToShortString()}"
+                                "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=${face.boundingBox.toShortString()}"
                             }.take(1000)
                             SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
