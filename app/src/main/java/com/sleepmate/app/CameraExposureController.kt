@@ -168,11 +168,13 @@ internal class CameraExposureController(
             }
             return
         }
+
         stableBrightnessSamples = 0
         if (aeLockActive) {
             setAeLock(false, now)
             return
         }
+
         if (mean < DARK_LUMA_THRESHOLD) {
             lowBrightnessSamples++
             highBrightnessSamples = 0
@@ -196,22 +198,38 @@ internal class CameraExposureController(
 
         if (compensationSupported) {
             val current = exposureState.exposureCompensationIndex
-            val target = when {
-                lowBrightnessSamples > 0 && current < compensationRange.upper -> current + 1
-                highBrightnessSamples > 0 && current > compensationRange.lower -> current - 1
-                else -> current
-            }
+            val target = calculateTargetEvIndex(mean, current)
             if (target != current) {
                 requestEvIndex(target, now)
                 return
             }
         }
 
-        // EV has reached its real device limit (or is unsupported). Wait for
-        // repeated dark samples before attempting the more invasive manual path.
-        if (lowBrightnessSamples >= REQUIRED_DARK_SAMPLES && manualSensorSupported) {
+        // Do not wait for a slow one-step EV walk. Once the requested EV is at
+        // the real device limit, two consecutive dark samples are enough to
+        // hand control to bounded MANUAL_SENSOR compensation.
+        val evAtLimit = !compensationSupported ||
+            (mean < DARK_LUMA_THRESHOLD && exposureState.exposureCompensationIndex >= compensationRange.upper) ||
+            (mean > BRIGHT_LUMA_THRESHOLD && exposureState.exposureCompensationIndex <= compensationRange.lower)
+        if (evAtLimit && lowBrightnessSamples >= REQUIRED_DARK_SAMPLES && manualSensorSupported) {
             adjustManualExposure(mean, now)
         }
+    }
+
+    /**
+     * Convert the measured brightness deficit/excess into an EV correction.
+     * One request may cross several hardware EV indices; the requested index
+     * is always clamped to the actual range reported by CameraX.
+     */
+    private fun calculateTargetEvIndex(mean: Double, currentIndex: Int): Int {
+        if (!compensationSupported) return currentIndex
+        val safeMean = mean.coerceAtLeast(1.0)
+        val correctionStops = kotlin.math.ln(TARGET_LUMA / safeMean) / kotlin.math.ln(2.0)
+        val correctionIndices = (correctionStops / compensationStepEv).roundToInt()
+        return (currentIndex + correctionIndices).coerceIn(
+            compensationRange.lower,
+            compensationRange.upper
+        )
     }
 
     private fun applyAutomaticAntibandingHint() {
@@ -404,8 +422,8 @@ internal class CameraExposureController(
     }
 
     companion object {
-        private const val LUMA_SAMPLE_INTERVAL_MS = 1000L
-        private const val ADJUSTMENT_INTERVAL_MS = 1200L
+        private const val LUMA_SAMPLE_INTERVAL_MS = 500L
+        private const val ADJUSTMENT_INTERVAL_MS = 350L
         private const val REQUIRED_DARK_SAMPLES = 2
         private const val REQUIRED_BRIGHT_SAMPLES = 2
         private const val REQUIRED_STABLE_SAMPLES = 2
