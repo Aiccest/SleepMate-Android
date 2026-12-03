@@ -14,13 +14,10 @@ import androidx.camera.core.Camera
 import androidx.camera.core.ImageProxy
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
-@OptIn(ExperimentalCamera2Interop::class)
 /**
  * Fully automatic front-camera exposure adaptation.
  *
@@ -29,6 +26,7 @@ import kotlin.math.sqrt
  * brightness, the controller may automatically switch to bounded manual
  * exposure-time/ISO control. No user-facing controls are exposed.
  */
+@OptIn(ExperimentalCamera2Interop::class)
 internal class CameraExposureController(
     private val camera: Camera,
     private val callbackExecutor: Executor,
@@ -57,6 +55,9 @@ internal class CameraExposureController(
     private val manualSensorSupported = capabilities?.contains(
         CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR
     ) == true && exposureTimeRange != null && sensitivityRange != null && camera2Control != null
+    private val autoAntibandingSupported = antibandingModes?.contains(
+        CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO
+    ) == true
 
     @Volatile private var latestExposureTimeNs: Long? = null
     @Volatile private var latestSensitivityIso: Int? = null
@@ -72,6 +73,9 @@ internal class CameraExposureController(
     @Volatile private var evAdjustmentCount = 0
     @Volatile private var manualAdjustmentCount = 0
     @Volatile private var manualModeActive = false
+    @Volatile private var aeLockActive = false
+    @Volatile private var stableBrightnessSamples = 0
+    @Volatile private var interopOptionsApplied = false
     @Volatile private var manualExposureTimeNs: Long? = null
     @Volatile private var manualIso: Int? = null
     @Volatile private var lastControlError: String? = null
@@ -86,8 +90,10 @@ internal class CameraExposureController(
                 } else "unavailable"} " +
                 "manualSensor=$manualSensorSupported exposureTimeRangeNs=$exposureTimeRange " +
                 "isoRange=$sensitivityRange maxFrameDurationNs=$maxFrameDurationNs " +
-                "aeLock=$aeLockAvailable antibanding=${antibandingModes?.contentToString() ?: "unavailable"}"
+                "aeLock=$aeLockAvailable antibanding=${antibandingModes?.contentToString() ?: "unavailable"} " +
+                "autoAntibanding=$autoAntibandingSupported"
         )
+        applyAutomaticAntibandingHint()
     }
 
     private fun <T> characteristic(key: CameraCharacteristics.Key<T>): T? =
@@ -150,6 +156,22 @@ internal class CameraExposureController(
 
     private fun adaptToBrightness(mean: Double, now: Long) {
         if (closed.get() || now - lastAdjustmentAtElapsedMs < ADJUSTMENT_INTERVAL_MS) return
+        if (mean in DARK_LUMA_THRESHOLD..BRIGHT_LUMA_THRESHOLD) {
+            lowBrightnessSamples = 0
+            highBrightnessSamples = 0
+            stableBrightnessSamples++
+            if (stableBrightnessSamples >= REQUIRED_STABLE_SAMPLES && aeLockAvailable &&
+                !aeLockActive && !manualModeActive
+            ) {
+                setAeLock(true, now)
+            }
+            return
+        }
+        stableBrightnessSamples = 0
+        if (aeLockActive) {
+            setAeLock(false, now)
+            return
+        }
         if (mean < DARK_LUMA_THRESHOLD) {
             lowBrightnessSamples++
             highBrightnessSamples = 0
@@ -189,6 +211,65 @@ internal class CameraExposureController(
         if (lowBrightnessSamples >= REQUIRED_DARK_SAMPLES && manualSensorSupported) {
             adjustManualExposure(mean, now)
         }
+    }
+
+    private fun applyAutomaticAntibandingHint() {
+        if (!autoAntibandingSupported) return
+        val control = camera2Control ?: return
+        val options = CaptureRequestOptions.Builder()
+            .setCaptureRequestOption(
+                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,
+                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO
+            )
+            .build()
+        val future = runCatching { control.setCaptureRequestOptions(options) }.getOrElse {
+            lastControlError = "antibanding request: ${it.javaClass.simpleName}: ${it.message}"
+            diagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
+            return
+        }
+        interopOptionsApplied = true
+        future.addListener({
+            runCatching { future.get() }
+                .onSuccess { diagnostic("EXPOSURE_ANTIBANDING_APPLIED mode=AUTO") }
+                .onFailure {
+                    lastControlError = "antibanding result: ${it.javaClass.simpleName}: ${it.message}"
+                    diagnostic("EXPOSURE_ANTIBANDING_APPLY_FAILED error=$lastControlError")
+                }
+        }, callbackExecutor)
+    }
+
+    private fun setAeLock(enabled: Boolean, now: Long) {
+        val control = camera2Control ?: return
+        if (!aeLockAvailable || requestPending.get()) return
+        if (!requestPending.compareAndSet(false, true)) return
+        lastAdjustmentAtElapsedMs = now
+        val builder = CaptureRequestOptions.Builder()
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, enabled)
+        if (autoAntibandingSupported) {
+            builder.setCaptureRequestOption(
+                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,
+                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO
+            )
+        }
+        val future = runCatching { control.setCaptureRequestOptions(builder.build()) }.getOrElse {
+            requestPending.set(false)
+            lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
+            diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
+            return
+        }
+        interopOptionsApplied = true
+        future.addListener({
+            try {
+                future.get()
+                aeLockActive = enabled
+                diagnostic("EXPOSURE_AE_LOCK_APPLIED enabled=$enabled")
+            } catch (error: Exception) {
+                lastControlError = "AE lock result: ${error.javaClass.simpleName}: ${error.message}"
+                diagnostic("EXPOSURE_AE_LOCK_APPLY_FAILED enabled=$enabled error=$lastControlError")
+            } finally {
+                requestPending.set(false)
+            }
+        }, callbackExecutor)
     }
 
     private fun requestEvIndex(targetIndex: Int, now: Long) {
@@ -260,6 +341,10 @@ internal class CameraExposureController(
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
             .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureNs)
             .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
+            .setCaptureRequestOption(
+                CaptureRequest.SENSOR_FRAME_DURATION,
+                max(exposureNs, (latestFrameDurationNs ?: exposureNs).coerceAtMost(maxFrameDurationNs ?: Long.MAX_VALUE))
+            )
             .build()
         val future = runCatching { control.setCaptureRequestOptions(options) }
             .getOrElse {
@@ -272,6 +357,7 @@ internal class CameraExposureController(
             try {
                 future.get()
                 manualModeActive = true
+                aeLockActive = false
                 manualExposureTimeNs = exposureNs
                 manualIso = iso
                 manualAdjustmentCount++
@@ -291,7 +377,7 @@ internal class CameraExposureController(
     fun summary(): String =
         "evSupported=$compensationSupported evRange=$compensationRange evStep=$compensationStepEv " +
             "evCurrentIndex=${exposureState.exposureCompensationIndex} evAdjustments=$evAdjustmentCount " +
-            "manualSensorSupported=$manualSensorSupported manualMode=$manualModeActive " +
+            "manualSensorSupported=$manualSensorSupported manualMode=$manualModeActive aeLockAvailable=$aeLockAvailable aeLockActive=$aeLockActive " +
             "manualExposureNs=$manualExposureTimeNs manualIso=$manualIso manualAdjustments=$manualAdjustmentCount " +
             "lastLumaMean=$lastLumaMean lumaMin=$lastLumaMin lumaMax=$lastLumaMax " +
             "captureExposureNs=$latestExposureTimeNs captureIso=$latestSensitivityIso " +
@@ -300,7 +386,7 @@ internal class CameraExposureController(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
-        if (manualModeActive) {
+        if (interopOptionsApplied || manualModeActive || aeLockActive) {
             runCatching { camera2Control?.clearCaptureRequestOptions() }
         }
     }
@@ -321,6 +407,7 @@ internal class CameraExposureController(
         private const val ADJUSTMENT_INTERVAL_MS = 1200L
         private const val REQUIRED_DARK_SAMPLES = 2
         private const val REQUIRED_BRIGHT_SAMPLES = 2
+        private const val REQUIRED_STABLE_SAMPLES = 2
         private const val DARK_LUMA_THRESHOLD = 72.0
         private const val BRIGHT_LUMA_THRESHOLD = 138.0
         private const val TARGET_LUMA = 96.0
