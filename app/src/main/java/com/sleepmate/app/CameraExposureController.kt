@@ -54,7 +54,8 @@ internal class CameraExposureController(
     private val maxFrameDurationNs: Long? = characteristic(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION)
     private val manualSensorSupported = capabilities?.contains(
         CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR
-    ) == true && exposureTimeRange != null && sensitivityRange != null && camera2Control != null
+    ) == true && aeModes?.contains(CaptureRequest.CONTROL_AE_MODE_OFF) == true &&
+        exposureTimeRange != null && sensitivityRange != null && camera2Control != null
     private val autoAntibandingSupported = antibandingModes?.contains(
         CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO
     ) == true
