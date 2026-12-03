@@ -1,4 +1,5 @@
 name: Build and publish SleepMate ARM64 APK
+# Camera exposure feature branch is built independently before merge.
 
 on:
   workflow_dispatch:
