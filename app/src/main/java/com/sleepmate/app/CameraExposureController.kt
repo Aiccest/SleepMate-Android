@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Range
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
 import androidx.camera.core.ImageProxy
@@ -19,6 +20,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+@OptIn(ExperimentalCamera2Interop::class)
 /**
  * Fully automatic front-camera exposure adaptation.
  *
