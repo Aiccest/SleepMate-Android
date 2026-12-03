@@ -15,6 +15,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.os.IBinder
 import android.app.AppOpsManager
@@ -33,6 +36,8 @@ import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
@@ -64,6 +69,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var faceValidationEngine: FaceValidationEngine? = null
     private val faceValidationLock = Any()
     @Volatile private var activeImageAnalysis: ImageAnalysis? = null
+    @Volatile private var activeExposureController: CameraExposureController? = null
     private lateinit var sensorManager: SensorManager
     private lateinit var usageStatsManager: UsageStatsManager
 
@@ -763,6 +769,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
         verboseCameraDiagnosticsInWindow = SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
         val windowId = synchronized(cameraWindowStateLock) {
@@ -816,6 +823,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         var analysis: ImageAnalysis? = null
         var provider: ProcessCameraProvider? = null
+        var exposureController: CameraExposureController? = null
         var analysisDetached = false
         SleepMateLog.record(
             this,
@@ -851,9 +859,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "camera provider ready; frontCameraAvailable=$frontCameraAvailable")
 
             if (!frontCameraAvailable) throw IllegalStateException("Front camera is unavailable")
-            val imageAnalysis = ImageAnalysis.Builder()
+            val imageAnalysisBuilder = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
+            Camera2Interop.Extender(imageAnalysisBuilder).setSessionCaptureCallback(
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult
+                    ) {
+                        exposureController?.onCaptureResult(result)
+                    }
+                }
+            )
+            val imageAnalysis = imageAnalysisBuilder.build()
             analysis = imageAnalysis
             activeImageAnalysis = imageAnalysis
             imageAnalysis.setAnalyzer(cameraExecutor) { proxy ->
@@ -861,10 +880,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 analyzeFrame(proxy, windowId)
             }
             SleepMateLog.record(this, "binding front camera to service lifecycle")
-            withContext(Dispatchers.Main) {
+            val boundCamera = withContext(Dispatchers.Main) {
                 resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
             }
-            SleepMateLog.record(this, "front camera bound; analysis started; 10-second maximum timer begins")
+            exposureController = CameraExposureController(boundCamera, cameraExecutor) { message ->
+                if (verboseCameraDiagnosticsInWindow) {
+                    SleepMateLog.addCameraVerbose(this@ProtectionService, message)
+                }
+            }
+            activeExposureController = exposureController
+            SleepMateLog.record(this, "front camera bound; exposure capability detection started; analysis started; 10-second maximum timer begins")
 
             val windowStartedAtElapsedMs = SystemClock.elapsedRealtime()
             while (
@@ -884,6 +909,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Stop new frames first, then allow every already-submitted ML Kit task
             // to finish while this window is still current.
             withContext(NonCancellable + Dispatchers.Main) {
+                exposureController?.close()
+                if (activeExposureController === exposureController) activeExposureController = null
                 analysis?.let { useCase ->
                     useCase.clearAnalyzer()
                     provider?.unbind(useCase)
@@ -938,6 +965,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
                     "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD"
             )
+            if (verboseCameraDiagnosticsInWindow) {
+                SleepMateLog.addCameraVerbose(this, "camera exposure window summary: ${exposureController?.summary() ?: "unavailable"}")
+            }
             CameraWindowResult(
                 analysisWindowValid = windowValid,
                 awakeConfirmed = awakeConfirmedInWindow
@@ -952,6 +982,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (cameraWindowId == windowId) cameraWindowId++
             }
             withContext(NonCancellable + Dispatchers.Main) {
+                exposureController?.close()
+                if (activeExposureController === exposureController) activeExposureController = null
                 if (!analysisDetached) {
                     analysis?.let { useCase ->
                         useCase.clearAnalyzer()
@@ -1149,6 +1181,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     )
                 }
             }
+            activeExposureController?.onImageFrame(proxy)
             val image = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
             val mlKitTask = activeDetector.process(image)
             mlKitSubmittedCountInWindow++
