@@ -1,5 +1,5 @@
 name: Build and publish SleepMate ARM64 APK
-# Camera exposure feature branch is built independently before merge; keep CI enabled for each revision.
+# Camera exposure feature branch is built independently before merge; CI validates the current exposure controller revision.
 
 on:
   workflow_dispatch:
