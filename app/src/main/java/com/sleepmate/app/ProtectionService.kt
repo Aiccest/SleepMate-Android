@@ -526,36 +526,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
                 UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
                 UsageEvents.Event.ACTIVITY_STOPPED -> "STOPPED"
-                24 -> "DESTROYED"
-                12 -> "DEVICE_SHUTDOWN"
-                13 -> "DEVICE_STARTUP"
-                16 -> "SCREEN_NON_INTERACTIVE"
+                ForegroundActivityReducer.ACTIVITY_DESTROYED -> "DESTROYED"
+                ForegroundActivityReducer.DEVICE_SHUTDOWN -> "DEVICE_SHUTDOWN"
+                ForegroundActivityReducer.DEVICE_STARTUP -> "DEVICE_STARTUP"
+                ForegroundActivityReducer.SCREEN_NON_INTERACTIVE -> "SCREEN_NON_INTERACTIVE"
                 else -> null
             }
             val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
-            when (event.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    resumedActivities.remove(activityKey)
-                    resumedActivities[activityKey] = event.timeStamp
-                    latestResumedActivityKey = resumedActivities.keys.lastOrNull()
-                    if (event.timeStamp > lastForegroundEventTimestamp) {
-                        lastForegroundEventTimestamp = event.timeStamp
-                    }
-                }
-                UsageEvents.Event.ACTIVITY_PAUSED,
-                UsageEvents.Event.ACTIVITY_STOPPED,
-                24 -> {
-                    resumedActivities.remove(activityKey)
-                    if (latestResumedActivityKey == activityKey) {
-                        latestResumedActivityKey = resumedActivities.keys.lastOrNull()
-                    }
-                }
-                12, 13, 16 -> {
-                    // A shutdown/startup boundary or non-interactive screen state
-                    // invalidates all previously resumed Activity observations.
-                    resumedActivities.clear()
-                    latestResumedActivityKey = null
-                }
+            latestResumedActivityKey = ForegroundActivityReducer.apply(
+                activities = resumedActivities,
+                currentKey = latestResumedActivityKey,
+                eventType = event.eventType,
+                activityKey = activityKey,
+                timestamp = event.timeStamp
+            )
+            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED &&
+                event.timeStamp > lastForegroundEventTimestamp
+            ) {
+                lastForegroundEventTimestamp = event.timeStamp
             }
             if (eventTypeName != null) {
                 val eventPackage = event.packageName
