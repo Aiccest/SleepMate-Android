@@ -251,7 +251,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         startRequestPending.set(false)
         lastStartAction = intent?.action ?: "系统重建（intent=null）"
         lastStartId = startId
-        SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags")
+        val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
+        SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
         if (intent?.action == ACTION_STOP) {
             setProtectionDesired(this, false)
             stopSelf()
@@ -332,9 +333,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (!screenInteractive) return false
         if (!hasUsageAccess()) { setTargetAppForeground(false); return false }
         val selected = MediaAppPreferences.getSelectedPackages(this)
-        if (selected.isEmpty()) { setTargetAppForeground(false); return false }
         val now = System.currentTimeMillis()
-        // Keep a small overlap so delayed UsageEvents are less likely to be missed.
+        // A fresh service instance rebuilds foreground state from the initial
+        // UsageEvents window; no in-memory foreground state is assumed to survive.
         val eventWindowStart = if (lastUsageEventQueryAt == 0L) {
             now - INITIAL_USAGE_EVENT_WINDOW_MS
         } else {
@@ -343,7 +344,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val events = try {
             usageStatsManager.queryEvents(eventWindowStart, now)
         } catch (e: Exception) {
-            SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}")
+            SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；本轮暂停目标应用检测，稍后重试")
             Log.e(TAG, "前台应用事件查询失败", e)
             // A failed query cannot prove that the previously observed selected app
             // is still foreground. Pause detection until a later query succeeds.
