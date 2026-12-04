@@ -315,7 +315,6 @@ internal fun RecognitionExperimentScreen(
 }
 
 @Composable
-@Composable
 private fun LightingConditionPicker(
     selected: SampleLightingCondition,
     onSelect: (SampleLightingCondition) -> Unit
@@ -338,6 +337,7 @@ private fun LightingConditionPicker(
     }
 }
 
+@Composable
 private fun EyeLabelPicker(
     title: String,
     selected: SampleEyeLabel,
