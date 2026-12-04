@@ -22,19 +22,23 @@ internal data class RecognitionVariantResult(
 )
 
 
-internal data class OriginalFaceDetectionTestResult(
-    val detectedFaceCount: Int?,
-    val eligibleFaceCount: Int?,
-    val faceBox: NormalizedFaceBox?,
-    val elapsedNanos: Long,
-    val errorMessage: String? = null
-)
-
 internal data class RecognitionExperimentRun(
     val sampleId: String,
     val lightingCondition: SampleLightingCondition,
     val results: List<RecognitionVariantResult>,
+    val originalObservation: PairedFaceObservation,
+    val originalFaceCount: Int?,
+    val originalEligibleFaceCount: Int?,
+    val originalDetectionError: String?,
     val originalDetectionNanos: Long
+)
+
+private data class FaceDetectionRun(
+    val observation: PairedFaceObservation,
+    val elapsedNanos: Long,
+    val detectedFaceCount: Int?,
+    val eligibleFaceCount: Int?,
+    val errorMessage: String? = null
 )
 
 internal object RecognitionExperimentRunner {
@@ -60,33 +64,25 @@ internal object RecognitionExperimentRunner {
         val analysisBitmap = scaleForAnalysis(oriented, MAX_ANALYSIS_DIMENSION)
         try {
             val frameId = sample.capturedAtMillis
-            val (originalObservation, originalNanos) = detect(analysisBitmap, frameId)
-            val variants = listOf(
-                "Gamma + CLAHE" to LowLightEnhancementConfig(
-                    illuminationCorrection = IlluminationCorrection.ADAPTIVE_GAMMA,
-                    enableClahe = true,
-                    enableBilateral = false,
-                    enableTemporalDenoise = false
-                ),
-                "Retinex + CLAHE" to LowLightEnhancementConfig(
-                    illuminationCorrection = IlluminationCorrection.RETINEX,
-                    enableClahe = true,
-                    enableBilateral = false,
-                    enableTemporalDenoise = false
-                )
+            val originalDetection = detect(analysisBitmap, frameId)
+            val originalObservation = originalDetection.observation
+            val gammaConfig = LowLightEnhancementConfig(
+                enableClahe = true,
+                enableBilateral = false,
+                enableTemporalDenoise = false
             )
             val results = mutableListOf<RecognitionVariantResult>()
-            for ((name, config) in variants) {
+            run {
                 val started = System.nanoTime()
-                val enhanced = enhanceBitmap(analysisBitmap, frameId, config)
-                val (enhancedObservation, _) = detect(enhanced, frameId)
+                val enhanced = enhanceBitmap(analysisBitmap, frameId, gammaConfig)
+                val enhancedObservation = detect(enhanced, frameId).observation
                 val elapsed = System.nanoTime() - started
                 val report = EnhancementConsistencyChecker.compare(
                     originalObservation,
                     enhancedObservation
                 )
                 results += RecognitionVariantResult(
-                    variantName = name,
+                    variantName = "Gamma + CLAHE",
                     report = report,
                     originalLeftCorrect = correctness(originalObservation.leftEye, sample.leftEye),
                     enhancedLeftCorrect = correctness(enhancedObservation.leftEye, sample.leftEye),
@@ -100,7 +96,11 @@ internal object RecognitionExperimentRunner {
                 sampleId = sample.id,
                 lightingCondition = sample.lightingCondition,
                 results = results,
-                originalDetectionNanos = originalNanos
+                originalObservation = originalObservation,
+                originalFaceCount = originalDetection.detectedFaceCount,
+                originalEligibleFaceCount = originalDetection.eligibleFaceCount,
+                originalDetectionError = originalDetection.errorMessage,
+                originalDetectionNanos = originalDetection.elapsedNanos
             )
         } finally {
             if (analysisBitmap !== oriented) analysisBitmap.recycle()
@@ -108,54 +108,6 @@ internal object RecognitionExperimentRunner {
         }
     }
 
-
-    /**
-     * Runs face detection on the unmodified source photo only.
-     * This test is independent of eye labels and enhancement comparisons.
-     */
-    suspend fun runOriginalFaceDetection(sample: RecognitionExperimentSample): OriginalFaceDetectionTestResult {
-        val decoded = BitmapFactory.decodeFile(sample.imageFile.absolutePath)
-            ?: throw IllegalStateException("无法解码样本照片")
-        val oriented = rotateBitmap(decoded, sample.rotationDegrees)
-        if (oriented !== decoded) decoded.recycle()
-        val analysisBitmap = scaleForAnalysis(oriented, MAX_ANALYSIS_DIMENSION)
-        val detector = FaceDetection.getClient(detectorOptions)
-        val started = System.nanoTime()
-        try {
-            val faces = detector.process(InputImage.fromBitmap(analysisBitmap, 0)).awaitResult()
-            val elapsed = System.nanoTime() - started
-            val eligible = faces.filter {
-                it.boundingBox.width().toFloat() / analysisBitmap.width >= 0.05f &&
-                    it.boundingBox.width() > 0 && it.boundingBox.height() > 0
-            }
-            val box = eligible.singleOrNull()?.boundingBox?.let {
-                NormalizedFaceBox(
-                    left = it.left.toFloat() / analysisBitmap.width,
-                    top = it.top.toFloat() / analysisBitmap.height,
-                    right = it.right.toFloat() / analysisBitmap.width,
-                    bottom = it.bottom.toFloat() / analysisBitmap.height
-                )
-            }
-            return OriginalFaceDetectionTestResult(
-                detectedFaceCount = faces.size,
-                eligibleFaceCount = eligible.size,
-                faceBox = box,
-                elapsedNanos = elapsed
-            )
-        } catch (error: Exception) {
-            return OriginalFaceDetectionTestResult(
-                detectedFaceCount = null,
-                eligibleFaceCount = null,
-                faceBox = null,
-                elapsedNanos = System.nanoTime() - started,
-                errorMessage = "${error.javaClass.simpleName}: ${error.message ?: "未知错误"}"
-            )
-        } finally {
-            detector.close()
-            if (analysisBitmap !== oriented) analysisBitmap.recycle()
-            oriented.recycle()
-        }
-    }
 
     private fun scaleForAnalysis(source: Bitmap, maxDimension: Int): Bitmap {
         val largest = maxOf(source.width, source.height)
@@ -218,7 +170,7 @@ internal object RecognitionExperimentRunner {
     private suspend fun detect(
         bitmap: Bitmap,
         frameId: Long
-    ): Pair<PairedFaceObservation, Long> {
+    ): FaceDetectionRun {
         val detector = FaceDetection.getClient(detectorOptions)
         val started = System.nanoTime()
         return try {
@@ -237,10 +189,20 @@ internal object RecognitionExperimentRunner {
                 )
                 else -> eligible.single().toObservation(frameId, bitmap.width, bitmap.height)
             }
-            observation to elapsed
+            FaceDetectionRun(
+                observation = observation,
+                elapsedNanos = elapsed,
+                detectedFaceCount = faces.size,
+                eligibleFaceCount = eligible.size
+            )
         } catch (error: Exception) {
-            PairedFaceObservation(frameId, false, null, null, null, valid = false) to
-                (System.nanoTime() - started)
+            FaceDetectionRun(
+                observation = PairedFaceObservation(frameId, false, null, null, null, valid = false),
+                elapsedNanos = System.nanoTime() - started,
+                detectedFaceCount = null,
+                eligibleFaceCount = null,
+                errorMessage = "${error.javaClass.simpleName}: ${error.message ?: "未知错误"}"
+            )
         } finally {
             detector.close()
         }
