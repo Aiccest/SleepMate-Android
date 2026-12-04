@@ -51,7 +51,7 @@ The Settings entry **图像识别实验** opens an isolated CameraX front-camera
 
 - Captures are written as JPEG files under the app-private `filesDir/recognition_experiment_samples` directory, with a small local properties sidecar for capture rotation and manual labels.
 - Samples are not written to the public gallery or MediaStore and are not uploaded. The manifest already disables Android app backup (`allowBackup=false`).
-- Each sample can be manually labeled for left-eye and right-eye state (OPEN/CLOSED/UNCERTAIN). Labels must describe the visible ground truth, not the detector output.
+- Each sample can be manually labeled for lighting condition (dark/bright/backlit/normal/other) and left-eye/right-eye state (OPEN/CLOSED/UNCERTAIN). Labels must describe the capture environment and visible ground truth, not the detector output.
 - The screen provides an explicit delete-all action for local samples.
 - Capture is blocked while the formal protection service is running, to avoid competing for the camera. The experiment screen does not stop or reconfigure that service.
 - This first capture stage collects and labels source images only. It does not yet run the enhancement variants or paired ML Kit comparison; those are a separate next stage and must remain diagnostic-only.
