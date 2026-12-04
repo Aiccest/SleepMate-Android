@@ -64,6 +64,7 @@ internal fun RecognitionExperimentScreen(
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var leftLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
     var rightLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
+    var lightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
@@ -78,6 +79,7 @@ internal fun RecognitionExperimentScreen(
             selectedId = sample.id
             leftLabel = sample.leftEye
             rightLabel = sample.rightEye
+            lightingCondition = sample.lightingCondition
         }
     }
 
@@ -191,7 +193,7 @@ internal fun RecognitionExperimentScreen(
                                     ContextCompat.getMainExecutor(activity),
                                     object : ImageCapture.OnImageSavedCallback {
                                         override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                            runCatching { store.registerCapture(file, rotationToDegrees(rotation)) }
+                                            runCatching { store.registerCapture(file, rotationToDegrees(rotation), lightingCondition) }
                                                 .onSuccess { sample ->
                                                     samples = store.listSamples()
                                                     selectedId = sample.id
@@ -251,13 +253,14 @@ internal fun RecognitionExperimentScreen(
                             .format(Date(selectedSample.capturedAtMillis)),
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Text("人工标注：请按照片中实际状态填写左右眼，不要按算法结果填写。")
+                    Text("先标注拍摄时的光照环境，再按照片中的真实状态填写双眼；不要按算法结果填写。")
+                    LightingConditionPicker(lightingCondition) { lightingCondition = it }
                     EyeLabelPicker("左眼", leftLabel) { leftLabel = it }
                     EyeLabelPicker("右眼", rightLabel) { rightLabel = it }
                     Button(
                         onClick = {
                             runCatching {
-                                store.saveLabels(selectedSample.id, leftLabel, rightLabel)
+                                store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition)
                                 samples = store.listSamples()
                                 status = "人工标注已保存在本机。"
                             }.onFailure { status = "保存标注失败：${it.message}" }
@@ -309,6 +312,27 @@ internal fun RecognitionExperimentScreen(
 }
 
 @Composable
+@Composable
+private fun LightingConditionPicker(
+    selected: SampleLightingCondition,
+    onSelect: (SampleLightingCondition) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("光照环境", style = MaterialTheme.typography.labelLarge)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            SampleLightingCondition.entries.forEach { condition ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(
+                        selected = selected == condition,
+                        onClick = { onSelect(condition) }
+                    )
+                    Text(condition.displayName, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
 private fun EyeLabelPicker(
     title: String,
     selected: SampleEyeLabel,
