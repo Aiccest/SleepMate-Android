@@ -44,7 +44,7 @@ object KeepScreenOnDetector {
                 val entry = entries.nextElement()
                 if (!entry.name.matches(Regex("classes(\\d*)\\.dex"))) continue
 
-                zip.getInputStream(entry).use { input ->
+                zip.getInputStream(entry).use inputStream@{ input ->
                     val buffer = ByteArray(64 * 1024)
                     var tail = ""
                     while (true) {
@@ -55,7 +55,7 @@ object KeepScreenOnDetector {
                         if (chunk.contains("Landroid/view/View;")) viewTypeFound = true
                         if (chunk.contains("setKeepScreenOn")) setterFound = true
                         if (chunk.contains("FLAG_KEEP_SCREEN_ON")) explicitFlagFound = true
-                        if ((viewTypeFound && setterFound) || explicitFlagFound) return@use
+                        if ((viewTypeFound && setterFound) || explicitFlagFound) return@inputStream
                         tail = chunk.takeLast(64)
                     }
                 }
