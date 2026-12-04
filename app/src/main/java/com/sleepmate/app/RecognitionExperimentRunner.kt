@@ -18,7 +18,11 @@ internal data class RecognitionVariantResult(
     val enhancedLeftCorrect: Boolean?,
     val originalRightCorrect: Boolean?,
     val enhancedRightCorrect: Boolean?,
-    val processingNanos: Long
+    val processingNanos: Long,
+    val enhancedFaceCount: Int? = null,
+    val enhancedEligibleFaceCount: Int? = null,
+    val enhancedDetectionError: String? = null,
+    val enhancedDetectionNanos: Long = 0L
 )
 
 
@@ -75,7 +79,8 @@ internal object RecognitionExperimentRunner {
             run {
                 val started = System.nanoTime()
                 val enhanced = enhanceBitmap(analysisBitmap, frameId, gammaConfig)
-                val enhancedObservation = detect(enhanced, frameId).observation
+                val enhancedDetection = detect(enhanced, frameId)
+                val enhancedObservation = enhancedDetection.observation
                 val elapsed = System.nanoTime() - started
                 val report = EnhancementConsistencyChecker.compare(
                     originalObservation,
@@ -88,7 +93,11 @@ internal object RecognitionExperimentRunner {
                     enhancedLeftCorrect = correctness(enhancedObservation.leftEye, sample.leftEye),
                     originalRightCorrect = correctness(originalObservation.rightEye, sample.rightEye),
                     enhancedRightCorrect = correctness(enhancedObservation.rightEye, sample.rightEye),
-                    processingNanos = elapsed
+                    processingNanos = elapsed,
+                    enhancedFaceCount = enhancedDetection.detectedFaceCount,
+                    enhancedEligibleFaceCount = enhancedDetection.eligibleFaceCount,
+                    enhancedDetectionError = enhancedDetection.errorMessage,
+                    enhancedDetectionNanos = enhancedDetection.elapsedNanos
                 )
                 enhanced.recycle()
             }
