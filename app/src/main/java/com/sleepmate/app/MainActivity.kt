@@ -52,7 +52,8 @@ import kotlinx.coroutines.withContext
 data class InstalledMonitorApp(
     val packageName: String,
     val label: String,
-    val icon: Bitmap
+    val icon: Bitmap,
+    val keepScreenOnCandidate: Boolean
 )
 
 private enum class Screen {
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
     var notificationsGranted by mutableStateOf(true)
     var installedMonitorApps by mutableStateOf<List<InstalledMonitorApp>>(emptyList())
     var appsLoading by mutableStateOf(false)
+    var appsLoadedOnce by mutableStateOf(false)
     private var appLoadJob: Job? = null
 
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -168,7 +170,11 @@ class MainActivity : ComponentActivity() {
                             InstalledMonitorApp(
                                 packageName = appPackage,
                                 label = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage,
-                                icon = bitmap
+                                icon = bitmap,
+                                keepScreenOnCandidate = KeepScreenOnDetector.mightKeepScreenOn(
+                                    packageManager,
+                                    info.activityInfo.applicationInfo
+                                )
                             )
                         } catch (_: Exception) { null }
                     }
@@ -177,6 +183,7 @@ class MainActivity : ComponentActivity() {
             }
             installedMonitorApps = apps
             appsLoading = false
+            appsLoadedOnce = true
         }
     }
 
@@ -236,6 +243,26 @@ private fun SleepMateApp(activity: MainActivity) {
         }
     }
 
+    LaunchedEffect(activity.appsLoadedOnce, activity.installedMonitorApps) {
+        if (activity.appsLoadedOnce &&
+            activity.installedMonitorApps.isNotEmpty() &&
+            !MediaAppPreferences.hasSavedSelection(activity)
+        ) {
+            val defaults = activity.installedMonitorApps
+                .filter { it.keepScreenOnCandidate }
+                .map { it.packageName }
+                .toSet()
+            val initialized = MediaAppPreferences.initializeDefaultSelection(activity, defaults)
+            selectedPackages = initialized
+            if (ProtectionService.running.value) {
+                activity.startService(
+                    Intent(activity, ProtectionService::class.java)
+                        .setAction(ProtectionService.ACTION_SELECTION_CHANGED)
+                )
+            }
+        }
+    }
+
     MaterialTheme(colorScheme = if (useDarkTheme) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             when (Screen.valueOf(screen)) {
@@ -255,7 +282,6 @@ private fun SleepMateApp(activity: MainActivity) {
                         } else if (!activity.cameraGranted) activity.requestCamera()
                         else if (!activity.usageAccessGranted) activity.openUsageAccess()
                         else {
-                            activity.requestNotificationsIfNeeded()
                             if (!activity.adminActive) {
                                 android.widget.Toast.makeText(
                                     activity,
@@ -462,9 +488,14 @@ private fun HomeScreen(
                 PermissionLine(
                     "运行通知",
                     activity.notificationsGranted,
-                    onClick = if (android.os.Build.VERSION.SDK_INT >= 33) {
-                        { activity.requestNotificationsIfNeeded() }
-                    } else null
+                    statusOverride = when {
+                        android.os.Build.VERSION.SDK_INT < 33 -> "无需单独授权"
+                        activity.notificationsGranted -> "已授权"
+                        else -> "可选，未开启"
+                    },
+                    statusColorOverride = if (activity.notificationsGranted) {
+                        Color(0xFF16845B)
+                    } else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 PermissionLine("授权摄像头", activity.cameraGranted) {
                     activity.requestCamera()
@@ -472,10 +503,20 @@ private fun HomeScreen(
                 PermissionLine("开启使用情况访问", activity.usageAccessGranted) {
                     activity.openUsageAccess()
                 }
-                PermissionLine("允许显示在其他应用上层", activity.overlayPermissionGranted) {
+                PermissionLine(
+                    "允许显示在其他应用上层",
+                    activity.overlayPermissionGranted,
+                    statusOverride = if (activity.overlayPermissionGranted) "已授权" else "可选，未开启",
+                    statusColorOverride = if (activity.overlayPermissionGranted) Color(0xFF16845B) else MaterialTheme.colorScheme.onSurfaceVariant
+                ) {
                     activity.openOverlayPermission()
                 }
-                PermissionLine("激活自动锁屏权限", activity.adminActive) {
+                PermissionLine(
+                    "激活自动锁屏权限",
+                    activity.adminActive,
+                    statusOverride = if (activity.adminActive) "已授权" else "可选，未开启",
+                    statusColorOverride = if (activity.adminActive) Color(0xFF16845B) else MaterialTheme.colorScheme.onSurfaceVariant
+                ) {
                     activity.openAdminActivation()
                 }
                 Text(
@@ -507,6 +548,7 @@ private fun PermissionLine(
     label: String,
     granted: Boolean,
     statusOverride: String? = null,
+    statusColorOverride: Color? = null,
     onClick: (() -> Unit)? = null
 ) {
     val rowModifier = Modifier.fillMaxWidth()
@@ -524,7 +566,7 @@ private fun PermissionLine(
         )
         Text(
             statusOverride ?: if (granted) "已授权" else "未授权",
-            color = if (granted) Color(0xFF16845B) else MaterialTheme.colorScheme.error,
+            color = statusColorOverride ?: if (granted) Color(0xFF16845B) else MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium
         )
     }
@@ -675,6 +717,13 @@ private fun MonitorAppsScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(app.label, style = MaterialTheme.typography.bodyLarge)
                                     Text(app.packageName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (app.keepScreenOnCandidate) {
+                                        Text(
+                                            "疑似包含保持屏幕常亮调用",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                                 Checkbox(checked = selected, onCheckedChange = null)
                             }
@@ -684,6 +733,12 @@ private fun MonitorAppsScreen(
                 }
             }
         }
+        Text(
+            "首次使用会尝试从应用安装包中识别保持屏幕常亮的调用并默认勾选；这是静态特征识别，可能漏检或误检，你可以随时手动调整。",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
         if (selectedPackages.isEmpty()) {
             Text(
                 "当前没有选择任何应用，不会启动睡眠监测。",
@@ -703,6 +758,14 @@ private fun StrategyScreen(onBack: () -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            PageContentCard {
+                Text("权限用途说明", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("摄像头：用于在等待间隔和手机静止条件满足后，短暂采集前置画面并在本机判断人脸与双眼状态。")
+                Text("使用情况访问：用于识别当前处于前台的应用，以便只在你选择的应用中启动监测。")
+                Text("运行通知：用于显示前台服务运行通知。Android 13及以上可能询问通知权限，但它不是启动监测的前置条件；未开启时不主动弹出授权请求。")
+                Text("悬浮窗：用于辅助申请返回桌面的后台启动例外，不创建悬浮按钮；属于可选的系统特殊访问权限，不能由应用静默授予。")
+                Text("设备管理员：用于在确认符合保护条件后锁定屏幕；属于可选的系统授权，必须由用户在系统界面确认。")
+            }
             PageContentCard {
                 Text("工作流程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("1. 只在你选择的应用处于前台时进行睡眠监测；离开所选应用或屏幕熄灭时，暂停睡眠检测。")
@@ -1022,7 +1085,7 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                     Text("让你安心入睡，让手机及时休息。", style = MaterialTheme.typography.bodyMedium)
                 }
                 HorizontalDivider()
-                AboutLine("项目用途", "在用户使用指定应用时，尝试识别入睡状态，并在符合条件后直接锁定屏幕，减少不必要的亮屏耗电。")
+                AboutLine("项目用途", "适合看手机容易犯困的你。看视频、刷短视频、阅读时，不知不觉就容易睡着？SleepMate 帮助监测你的使用状态，在符合条件时自动采取保护措施，减少手机一直亮屏运行的情况。")
                 AboutLine("版本", versionName)
                 AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
                 AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
