@@ -53,7 +53,7 @@ data class InstalledMonitorApp(
     val packageName: String,
     val label: String,
     val icon: Bitmap,
-    val keepScreenOnCandidate: Boolean
+    val defaultMonitorCandidate: Boolean
 )
 
 private enum class Screen {
@@ -158,12 +158,14 @@ class MainActivity : ComponentActivity() {
                             val canvas = Canvas(bitmap)
                             drawable.setBounds(0, 0, width, width)
                             drawable.draw(canvas)
+                            val appLabel = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage
                             InstalledMonitorApp(
                                 packageName = appPackage,
-                                label = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage,
+                                label = appLabel,
                                 icon = bitmap,
-                                keepScreenOnCandidate = KeepScreenOnDetector.mightKeepScreenOn(
-                                    info.activityInfo.applicationInfo
+                                defaultMonitorCandidate = LongViewingAppHeuristic.isCandidate(
+                                    info.activityInfo.applicationInfo,
+                                    appLabel
                                 )
                             )
                         } catch (_: Exception) { null }
@@ -225,7 +227,7 @@ private fun SleepMateApp(activity: MainActivity) {
             !MediaAppPreferences.hasSavedSelection(activity)
         ) {
             val defaults = activity.installedMonitorApps
-                .filter { it.keepScreenOnCandidate }
+                .filter { it.defaultMonitorCandidate }
                 .map { it.packageName }
                 .toSet()
             val initialized = MediaAppPreferences.initializeDefaultSelection(activity, defaults)
@@ -694,13 +696,6 @@ private fun MonitorAppsScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(app.label, style = MaterialTheme.typography.bodyLarge)
                                     Text(app.packageName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if (app.keepScreenOnCandidate) {
-                                        Text(
-                                            "疑似包含保持屏幕常亮调用",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
                                 }
                                 Checkbox(checked = selected, onCheckedChange = null)
                             }
@@ -710,12 +705,6 @@ private fun MonitorAppsScreen(
                 }
             }
         }
-        Text(
-            "首次使用会尝试从应用安装包中识别部分明确的保持屏幕常亮调用（例如 View.setKeepScreenOn）并默认勾选；这是静态特征识别，可能漏检或误检，你可以随时手动调整。",
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall
-        )
         if (selectedPackages.isEmpty()) {
             Text(
                 "当前没有选择任何应用，不会启动睡眠监测。",
