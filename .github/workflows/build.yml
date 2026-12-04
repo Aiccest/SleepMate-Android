@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [ "main" ]
   push:
-    branches: [ "main", "feature/camera-exposure-auto-capability", "feature/usage-access-sleepmate-redesign", "feature/power-saving-optimization", "feature/persistent-protection-recovery", "experiment/face-validation-demo", "experiment/build-308-307-selective-integration", "experiment/camera-input-diagnostics-log-gating", "fix/build333-review-remediation", "experiment/build358-monitor-apps-viewport", "fix/build369-sensor-cycle", "experiment/mlkit-eye-ratio", "experiment/low-light-enhancement-lab" ]
+    branches: [ "main", "feature/camera-exposure-auto-capability", "feature/usage-access-sleepmate-redesign", "feature/power-saving-optimization", "feature/persistent-protection-recovery", "experiment/face-validation-demo", "experiment/build-308-307-selective-integration", "experiment/camera-input-diagnostics-log-gating", "fix/build333-review-remediation", "experiment/build358-monitor-apps-viewport", "fix/build369-sensor-cycle", "experiment/mlkit-eye-ratio", "experiment/low-light-enhancement-lab", "exp/recog-build497-strict-port" ]
 
 permissions:
   contents: write
