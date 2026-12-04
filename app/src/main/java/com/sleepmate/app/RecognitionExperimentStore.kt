@@ -1,6 +1,7 @@
 package com.sleepmate.app
 
 import android.content.Context
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.util.Properties
 
@@ -63,7 +64,9 @@ internal class RecognitionExperimentStore(context: Context) {
         val id = imageFile.nameWithoutExtension
         val properties = Properties().apply {
             setProperty("capturedAtMillis", System.currentTimeMillis().toString())
-            setProperty("rotationDegrees", rotationDegrees.toString())
+            val exifRotation = runCatching { ExifInterface(imageFile).rotationDegrees }
+                .getOrDefault(rotationDegrees)
+            setProperty("rotationDegrees", exifRotation.toString())
             setProperty("lightingCondition", lightingCondition.storedValue)
             setProperty("leftEye", SampleEyeLabel.UNCERTAIN.storedValue)
             setProperty("rightEye", SampleEyeLabel.UNCERTAIN.storedValue)
