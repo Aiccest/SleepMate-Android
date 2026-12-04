@@ -39,9 +39,11 @@ Diagnostics include processing time, mean and P95 luminance, and the ratio of pi
 
 ## Paired recognition consistency
 
-`EnhancementConsistencyChecker` compares original and enhanced detector observations only when they refer to the same source frame. It checks face presence, normalized face-box IoU, and the eye-state label. A mismatch or UNKNOWN eye state is reported as non-consistent; the checker does not turn it into OPEN or CLOSED and has no sleep/awake action.
+`EnhancementConsistencyChecker` compares original and enhanced detector observations only when they refer to the same source frame and matched face box. It records left-eye and right-eye states independently, including each path's ML Kit open-eye probability, and reports which eye disagrees.
 
-A face absent in both paths is reported as agreement for diagnostic purposes only. It is not evidence of sleep and must never be treated as a valid closed-eye observation.
+A frame where both paths miss the face is reported as `BOTH_FACE_MISSING`, with `faceDetectionAgreement=true` but `recognitionComparable=false`. This is detector agreement only, not a successful recognition result and never evidence of closed eyes or sleep. Missing/UNKNOWN eye states are reported as non-comparable rather than being counted as agreement.
+
+The checker is diagnostic only. It does not convert probability values into eye states, change the app's 0.25/0.25 thresholds, or create sleep/awake evidence.
 
 ## Important limitations before runtime integration
 
