@@ -24,6 +24,19 @@ This is not clipped-detail reconstruction. If the sensor has already saturated t
 
 The strong-light module does not automatically identify the face or eye ROI. A future analyzer integration would have to pass a region derived from a valid original-frame face detection, not a region invented from enhancement-only detections.
 
+## Bilateral local tone-mapping experiment
+
+`BilateralToneMappingLab` is a separate Durand-Dorsey-inspired luma-plane experiment:
+
+1. Downsample the Y/luma plane to reduce CPU cost.
+2. Estimate an edge-preserving illumination/base layer with spatial and intensity (range) weights.
+3. Upsample the base layer and apply a bounded highlight shoulder to that base only.
+4. Restore a capped high-frequency residual from the original luma plane.
+
+This is a reduced-resolution bilateral-base prototype, not a full HDR reconstruction or a claim of recovering clipped data. It is intentionally kept separate from `StrongLightEnhancementLab` so both methods can be compared on the same input frames. Its output must not be used as standalone eye-state evidence.
+
+Diagnostics include processing time, mean and P95 luminance, and the ratio of pixels at/above the clipping threshold before and after processing.
+
 ## Paired recognition consistency
 
 `EnhancementConsistencyChecker` compares original and enhanced detector observations only when they refer to the same source frame. It checks face presence, normalized face-box IoU, and the eye-state label. A mismatch or UNKNOWN eye state is reported as non-consistent; the checker does not turn it into OPEN or CLOSED and has no sleep/awake action.
@@ -36,12 +49,14 @@ A face absent in both paths is reported as agreement for diagnostic purposes onl
 2. The temporal registration is translation-only, not optical flow; it must be rejected on local motion or scene changes.
 3. The grayscale path is suitable for testing the Y/luma plane; integration must preserve the untouched original Y plane for exposure feedback.
 4. Dual ML Kit inference and camera-executor scheduling have not been integrated or benchmarked.
-5. The strong-light shoulder cannot recover physically clipped sensor data.
+5. The strong-light shoulder and bilateral local tone mapping cannot recover physically clipped sensor data.
 6. The current app's original eye-state and technical-invalid classification remain untouched.
 
 ## Required validation before any production wiring
 
-- Compare original and processed outputs on identical frame IDs and identical orientation/geometry.
+- Compare original, highlight-compressed, and bilateral-tone-mapped outputs on identical frame IDs and identical orientation/geometry.
+- Include uniform black/white/gray frames, hard edges and thin eyelid-like lines, specular highlights, hard sunlight, backlight, and clipped eye-region samples.
+- Confirm that dark and mid-tone regions are not lifted by the strong-light methods, edge detail is not blurred, and clipped pixels are not described as recovered detail.
 - Measure each method and paired ML Kit inference separately on target hardware.
 - Test darkness, uneven illumination, specular reflection, hard sunlight, backlight, sensor clipping, motion, and no-face cases.
 - Verify that enhancement-only detections and original/processed disagreements never become sleep evidence.
