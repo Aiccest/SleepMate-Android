@@ -8,7 +8,7 @@ import android.content.Context
 object DetectionIntervalPreferences {
     private const val PREFS_NAME = "sleepmate_detection_preferences"
     private const val KEY_INTERVAL_MINUTES = "interval_minutes"
-    const val DEFAULT_INTERVAL_MINUTES = 5
+    const val DEFAULT_INTERVAL_MINUTES = 15
 
     fun getMinutes(context: Context): Int {
         val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
