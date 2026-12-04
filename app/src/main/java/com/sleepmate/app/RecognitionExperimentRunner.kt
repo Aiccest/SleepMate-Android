@@ -21,6 +21,15 @@ internal data class RecognitionVariantResult(
     val processingNanos: Long
 )
 
+
+internal data class OriginalFaceDetectionTestResult(
+    val detectedFaceCount: Int?,
+    val eligibleFaceCount: Int?,
+    val faceBox: NormalizedFaceBox?,
+    val elapsedNanos: Long,
+    val errorMessage: String? = null
+)
+
 internal data class RecognitionExperimentRun(
     val sampleId: String,
     val lightingCondition: SampleLightingCondition,
@@ -94,6 +103,55 @@ internal object RecognitionExperimentRunner {
                 originalDetectionNanos = originalNanos
             )
         } finally {
+            if (analysisBitmap !== oriented) analysisBitmap.recycle()
+            oriented.recycle()
+        }
+    }
+
+
+    /**
+     * Runs face detection on the unmodified source photo only.
+     * This test is independent of eye labels and enhancement comparisons.
+     */
+    suspend fun runOriginalFaceDetection(sample: RecognitionExperimentSample): OriginalFaceDetectionTestResult {
+        val decoded = BitmapFactory.decodeFile(sample.imageFile.absolutePath)
+            ?: throw IllegalStateException("无法解码样本照片")
+        val oriented = rotateBitmap(decoded, sample.rotationDegrees)
+        if (oriented !== decoded) decoded.recycle()
+        val analysisBitmap = scaleForAnalysis(oriented, MAX_ANALYSIS_DIMENSION)
+        val detector = FaceDetection.getClient(detectorOptions)
+        val started = System.nanoTime()
+        try {
+            val faces = detector.process(InputImage.fromBitmap(analysisBitmap, 0)).awaitResult()
+            val elapsed = System.nanoTime() - started
+            val eligible = faces.filter {
+                it.boundingBox.width().toFloat() / analysisBitmap.width >= 0.05f &&
+                    it.boundingBox.width() > 0 && it.boundingBox.height() > 0
+            }
+            val box = eligible.singleOrNull()?.boundingBox?.let {
+                NormalizedFaceBox(
+                    left = it.left.toFloat() / analysisBitmap.width,
+                    top = it.top.toFloat() / analysisBitmap.height,
+                    right = it.right.toFloat() / analysisBitmap.width,
+                    bottom = it.bottom.toFloat() / analysisBitmap.height
+                )
+            }
+            return OriginalFaceDetectionTestResult(
+                detectedFaceCount = faces.size,
+                eligibleFaceCount = eligible.size,
+                faceBox = box,
+                elapsedNanos = elapsed
+            )
+        } catch (error: Exception) {
+            return OriginalFaceDetectionTestResult(
+                detectedFaceCount = null,
+                eligibleFaceCount = null,
+                faceBox = null,
+                elapsedNanos = System.nanoTime() - started,
+                errorMessage = "${error.javaClass.simpleName}: ${error.message ?: "未知错误"}"
+            )
+        } finally {
+            detector.close()
             if (analysisBitmap !== oriented) analysisBitmap.recycle()
             oriented.recycle()
         }
