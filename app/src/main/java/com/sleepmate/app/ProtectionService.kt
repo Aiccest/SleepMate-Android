@@ -352,7 +352,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } else if (
                 snapshot.lastProcessedEventTimestamp > now ||
                 snapshot.savedAtEpochMs > now ||
-                snapshot.savedAtEpochMs < snapshot.lastProcessedEventTimestamp
+                snapshot.savedAtEpochMs < snapshot.lastProcessedEventTimestamp ||
+                (snapshot.latestResumedActivityKey == null &&
+                    snapshot.lastConfirmedForegroundPackage != null) ||
+                (snapshot.latestResumedActivityKey != null &&
+                    (!snapshot.resumedActivities.containsKey(snapshot.latestResumedActivityKey) ||
+                        snapshot.latestResumedActivityKey.substringBefore('\\u0000') !=
+                        snapshot.lastConfirmedForegroundPackage))
             ) {
                 SleepMateLog.add(this, "服务重建恢复：前台状态快照时间字段不一致；不使用过期/异常状态，退回原有最近10秒初始查询")
                 restoreForegroundStateOnNextQuery = false
