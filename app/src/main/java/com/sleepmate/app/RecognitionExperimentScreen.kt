@@ -333,17 +333,17 @@ internal fun RecognitionExperimentScreen(
                                         }
                                     )
                                 }
-                                Text("原图左眼：${result.originalObservation.leftEye?.state ?: "UNKNOWN"}；睁眼概率：${result.originalObservation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
-                                Text("原图右眼：${result.originalObservation.rightEye?.state ?: "UNKNOWN"}；睁眼概率：${result.originalObservation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                Text("原图左眼：${eyeStateText(result.originalObservation.leftEye?.state)}；睁眼概率：${result.originalObservation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                Text("原图右眼：${eyeStateText(result.originalObservation.rightEye?.state)}；睁眼概率：${result.originalObservation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
                                 result.originalObservation.faceBox?.let { box ->
                                     Text("原图人脸框（归一化）：左 ${String.format(Locale.US, "%.3f", box.left)}，上 ${String.format(Locale.US, "%.3f", box.top)}，右 ${String.format(Locale.US, "%.3f", box.right)}，下 ${String.format(Locale.US, "%.3f", box.bottom)}")
                                 }
                                 result.results.forEach { item ->
                                     Text(item.variantName, style = MaterialTheme.typography.titleSmall)
-                                    Text("一致性：${item.report.result}")
-                                    Text("人脸框 IoU：${item.report.faceIou?.let { String.format(Locale.US, "%.3f", it) } ?: "不可比较"}")
-                                    Text("左眼：原图 ${item.report.leftEye?.originalState ?: "UNKNOWN"} → 增强图 ${item.report.leftEye?.enhancedState ?: "UNKNOWN"}；概率 ${item.report.leftEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.leftEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
-                                    Text("右眼：原图 ${item.report.rightEye?.originalState ?: "UNKNOWN"} → 增强图 ${item.report.rightEye?.enhancedState ?: "UNKNOWN"}；概率 ${item.report.rightEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.rightEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                    Text("识别对照结论：${consistencyText(item.report.result)}")
+                                    Text("人脸框重叠度（IoU）：${item.report.faceIou?.let { String.format(Locale.US, "%.3f", it) } ?: "不可比较"}")
+                                    Text("左眼：原图 ${eyeStateText(item.report.leftEye?.originalState)} → 增强图 ${eyeStateText(item.report.leftEye?.enhancedState)}；睁眼概率 ${item.report.leftEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.leftEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                    Text("右眼：原图 ${eyeStateText(item.report.rightEye?.originalState)} → 增强图 ${eyeStateText(item.report.rightEye?.enhancedState)}；睁眼概率 ${item.report.rightEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.rightEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
                                     Text("人工标注准确性：左眼 原图 ${accuracyText(item.originalLeftCorrect)} / 增强图 ${accuracyText(item.enhancedLeftCorrect)}；右眼 原图 ${accuracyText(item.originalRightCorrect)} / 增强图 ${accuracyText(item.enhancedRightCorrect)}")
                                     Text("增强处理+识别耗时：${item.processingNanos / 1_000_000} ms")
                                     Text(
@@ -441,6 +441,27 @@ private fun EyeLabelPicker(
             }
         }
     }
+}
+
+private fun eyeStateText(value: PairedEyeState?): String = when (value) {
+    PairedEyeState.OPEN -> "睁开"
+    PairedEyeState.CLOSED -> "闭合"
+    PairedEyeState.UNKNOWN, null -> "无法判断"
+}
+
+private fun consistencyText(value: EnhancementConsistency): String = when (value) {
+    EnhancementConsistency.CONSISTENT -> "原图与增强图识别一致"
+    EnhancementConsistency.BOTH_FACE_MISSING -> "原图和增强图均未检测到人脸"
+    EnhancementConsistency.FACE_MISSING_IN_ENHANCED -> "原图检测到人脸，增强图未检测到"
+    EnhancementConsistency.FACE_ONLY_IN_ENHANCED -> "仅增强图检测到人脸"
+    EnhancementConsistency.FACE_IDENTITY_MISMATCH -> "两张图的人脸位置不匹配"
+    EnhancementConsistency.LEFT_EYE_STATE_DISAGREEMENT -> "左眼识别结果不一致"
+    EnhancementConsistency.RIGHT_EYE_STATE_DISAGREEMENT -> "右眼识别结果不一致"
+    EnhancementConsistency.BOTH_EYE_STATE_DISAGREEMENT -> "左右眼识别结果均不一致"
+    EnhancementConsistency.EYE_STATE_UNKNOWN -> "至少一只眼睛无法判断"
+    EnhancementConsistency.ORIGINAL_INVALID -> "原图检测无效"
+    EnhancementConsistency.ENHANCED_INVALID -> "增强图检测无效"
+    EnhancementConsistency.FRAME_MISMATCH -> "对照图像帧不匹配"
 }
 
 private fun accuracyText(value: Boolean?): String = when (value) {
