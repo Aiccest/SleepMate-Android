@@ -65,6 +65,7 @@ internal fun RecognitionExperimentScreen(
     var leftLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
     var rightLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
     var lightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
+    var captureLightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
@@ -173,6 +174,8 @@ internal fun RecognitionExperimentScreen(
                                 if (previewView !== view) previewView = view
                             }
                         )
+                        Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
+                        LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
                         Text(status, style = MaterialTheme.typography.bodySmall)
                         Button(
                             onClick = {
@@ -193,7 +196,7 @@ internal fun RecognitionExperimentScreen(
                                     ContextCompat.getMainExecutor(activity),
                                     object : ImageCapture.OnImageSavedCallback {
                                         override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                            runCatching { store.registerCapture(file, rotationToDegrees(rotation), lightingCondition) }
+                                            runCatching { store.registerCapture(file, rotationToDegrees(rotation), captureLightingCondition) }
                                                 .onSuccess { sample ->
                                                     samples = store.listSamples()
                                                     selectedId = sample.id
@@ -253,7 +256,7 @@ internal fun RecognitionExperimentScreen(
                             .format(Date(selectedSample.capturedAtMillis)),
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Text("先标注拍摄时的光照环境，再按照片中的真实状态填写双眼；不要按算法结果填写。")
+                    Text("核对光照环境，并按照片中的真实状态填写双眼；左右眼按被拍摄者自身左右区分，不按屏幕左右判断。不要按算法结果填写。")
                     LightingConditionPicker(lightingCondition) { lightingCondition = it }
                     EyeLabelPicker("左眼", leftLabel) { leftLabel = it }
                     EyeLabelPicker("右眼", rightLabel) { rightLabel = it }
