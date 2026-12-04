@@ -1706,7 +1706,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
         private const val MIN_AWAKE_RATIO = 0.30f
         private const val MAX_UNKNOWN_FRAME_RATIO = 0.50f
-        private const val INITIAL_USAGE_EVENT_WINDOW_MS = 10_000L
+        private const val INITIAL_USAGE_EVENT_WINDOW_MS = 24 * 60 * 60_000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
         const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
