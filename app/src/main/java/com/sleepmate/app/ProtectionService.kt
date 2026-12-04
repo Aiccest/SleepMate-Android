@@ -79,13 +79,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastUsageEventQueryAt = 0L
     private var foregroundCheckpointLoaded = false
     private var lastForegroundCheckpointSavedAt = 0L
-    // UsageEvents activity lifecycle events are per-Activity, not per-package.
-    // Keep every resumed Activity so one Activity pausing cannot hide another
-    // still-resumed Activity belonging to the same selected app.
+    // UsageEvents lifecycle events are per-Activity, not per-package.
+    // Keep insertion order so PAUSED/STOPPED on the newest Activity can fall
+    // back to the most recently resumed Activity that is still in the set.
+    // STOPPED/DESTROYED and device/screen lifecycle events prune stale records;
+    // an OEM that omits all matching lifecycle events remains inherently uncertain.
     private val resumedActivities = LinkedHashMap<String, Long>()
-    // The most recently resumed Activity is the best available UsageStats proxy
-    // for the currently foreground app. Older resumed records can become stale
-    // when an OEM/force-stop path omits a matching PAUSED event.
     private var latestResumedActivityKey: String? = null
     private val processedUsageEvents = LinkedHashSet<String>()
     private data class ForegroundCheckpoint(
