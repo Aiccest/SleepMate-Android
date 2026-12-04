@@ -51,7 +51,7 @@ internal object LongViewingAppHeuristic {
         val packageName = applicationInfo.packageName.lowercase(Locale.ROOT)
         val appLabel = label.lowercase(Locale.ROOT)
 
-        if (knownPackageTokens.any(packageName::contains)) return true
+        if (knownPackageTokens.any { token -> packageName.contains(token) }) return true
         if (contentKeywords.any { keyword -> appLabel.contains(keyword.lowercase(Locale.ROOT)) }) {
             return true
         }
