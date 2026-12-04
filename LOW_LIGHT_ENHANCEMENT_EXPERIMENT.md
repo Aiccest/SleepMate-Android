@@ -56,6 +56,20 @@ The Settings entry **图像识别实验** opens an isolated CameraX front-camera
 - Capture is blocked while the formal protection service is running, to avoid competing for the camera. The experiment screen does not stop or reconfigure that service.
 - This first capture stage collects and labels source images only. It does not yet run the enhancement variants or paired ML Kit comparison; those are a separate next stage and must remain diagnostic-only.
 
+## Local paired ML Kit recognition comparison
+
+The experiment screen can now run a selected, manually annotated sample through three independent still-image paths:
+
+1. Original captured bitmap.
+2. Luminance-only adaptive gamma + CLAHE output (converted to grayscale for detection).
+3. Luminance-only single-scale Retinex + CLAHE output (converted to grayscale for detection).
+
+Each path uses the same ML Kit accurate face detector options, including eye-open classification, and the same 0.25 diagnostic threshold. This threshold is used only to label the experiment result; it does not change or call the production sleep/awake decision logic. The original bitmap is retained unchanged while enhancement works on a separate grayscale luminance copy. All three paths use the same oriented source dimensions and normalized face-box coordinates.
+
+The current comparison is intentionally conservative: no eligible face is recorded as a miss; multiple eligible faces make that path technically invalid rather than guessing which face is the subject. Left/right eye predictions are compared separately against the sample's manual ground-truth labels. UNKNOWN is excluded from accuracy rather than counted as correct. Face-box IoU and cross-path agreement are diagnostics only; agreement is not treated as correctness.
+
+This is a first per-sample diagnostic, not yet a dataset-level benchmark. It does not yet calculate aggregate face-detection rate, false-open/false-closed rates, confidence intervals, or per-lighting-condition accuracy. The monochrome output also means this stage evaluates luminance enhancement, not any possible benefit from color processing. Results are displayed locally in the experiment screen; no result or image is uploaded and none is connected to formal protection.
+
 ## Important limitations before runtime integration
 
 1. These are CPU prototypes, not yet benchmarked on the target Xiaomi device.
