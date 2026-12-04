@@ -391,6 +391,18 @@ internal object LowLightEnhancementLab {
 
 internal enum class PairedEyeState { OPEN, CLOSED, UNKNOWN }
 
+internal data class PairedEyeObservation(
+    val state: PairedEyeState,
+    /** ML Kit eye-open probability; null means the classifier supplied no probability. */
+    val openProbability: Float? = null
+) {
+    init {
+        require(openProbability == null || (openProbability.isFinite() && openProbability in 0f..1f)) {
+            "Eye-open probability must be null or within 0..1"
+        }
+    }
+}
+
 internal data class NormalizedFaceBox(
     val left: Float,
     val top: Float,
@@ -402,30 +414,49 @@ internal data class PairedFaceObservation(
     val frameId: Long,
     val faceDetected: Boolean,
     val faceBox: NormalizedFaceBox?,
-    val eyeState: PairedEyeState,
+    val leftEye: PairedEyeObservation?,
+    val rightEye: PairedEyeObservation?,
     val valid: Boolean
 )
 
 internal enum class EnhancementConsistency {
     CONSISTENT,
+    BOTH_FACE_MISSING,
     FACE_MISSING_IN_ENHANCED,
     FACE_ONLY_IN_ENHANCED,
     FACE_IDENTITY_MISMATCH,
-    EYE_STATE_DISAGREEMENT,
+    LEFT_EYE_STATE_DISAGREEMENT,
+    RIGHT_EYE_STATE_DISAGREEMENT,
+    BOTH_EYE_STATE_DISAGREEMENT,
+    EYE_STATE_UNKNOWN,
     ORIGINAL_INVALID,
     ENHANCED_INVALID,
     FRAME_MISMATCH
 }
 
+internal data class EyeStateComparison(
+    val originalState: PairedEyeState?,
+    val enhancedState: PairedEyeState?,
+    val originalOpenProbability: Float?,
+    val enhancedOpenProbability: Float?,
+    /** null means one or both paths did not provide a decisive eye state. */
+    val agrees: Boolean?
+)
+
 internal data class EnhancementConsistencyReport(
     val result: EnhancementConsistency,
     val faceIou: Float?,
+    val faceDetectionAgreement: Boolean?,
+    val leftEye: EyeStateComparison?,
+    val rightEye: EyeStateComparison?,
+    /** False for both-face-missing and all cases where recognition cannot be compared. */
+    val recognitionComparable: Boolean,
     val diagnostic: String
 )
 
 /**
  * Compares two detector outputs from the exact same source frame.
- * This only reports agreement; it never creates a sleep/awake decision.
+ * This reports detector/eye-state agreement only; it never creates sleep/awake evidence.
  */
 internal object EnhancementConsistencyChecker {
     fun compare(
@@ -433,37 +464,93 @@ internal object EnhancementConsistencyChecker {
         enhanced: PairedFaceObservation,
         minimumFaceIou: Float = 0.50f
     ): EnhancementConsistencyReport {
-        fun report(result: EnhancementConsistency, iou: Float? = null) =
-            EnhancementConsistencyReport(
-                result,
-                iou,
-                "frame=${original.frameId},result=$result,iou=${iou ?: "n/a"}"
-            )
+        fun report(
+            result: EnhancementConsistency,
+            iou: Float? = null,
+            faceAgreement: Boolean? = null,
+            left: EyeStateComparison? = null,
+            right: EyeStateComparison? = null,
+            comparable: Boolean = false
+        ) = EnhancementConsistencyReport(
+            result = result,
+            faceIou = iou,
+            faceDetectionAgreement = faceAgreement,
+            leftEye = left,
+            rightEye = right,
+            recognitionComparable = comparable,
+            diagnostic = buildString {
+                append("frame=").append(original.frameId)
+                append(",result=").append(result)
+                append(",faceAgreement=").append(faceAgreement ?: "n/a")
+                append(",iou=").append(iou ?: "n/a")
+                append(",left=").append(left?.let { "${it.originalState}/${it.enhancedState},p=${it.originalOpenProbability}/${it.enhancedOpenProbability},agree=${it.agrees}" } ?: "n/a")
+                append(",right=").append(right?.let { "${it.originalState}/${it.enhancedState},p=${it.originalOpenProbability}/${it.enhancedOpenProbability},agree=${it.agrees}" } ?: "n/a")
+                append(",comparable=").append(comparable)
+            }
+        )
 
         if (original.frameId != enhanced.frameId) return report(EnhancementConsistency.FRAME_MISMATCH)
         if (!original.valid) return report(EnhancementConsistency.ORIGINAL_INVALID)
         if (!enhanced.valid) return report(EnhancementConsistency.ENHANCED_INVALID)
+
+        if (!original.faceDetected && !enhanced.faceDetected) {
+            // Agreement that both detectors missed a face is NOT successful recognition.
+            return report(
+                EnhancementConsistency.BOTH_FACE_MISSING,
+                faceAgreement = true,
+                comparable = false
+            )
+        }
         if (original.faceDetected && !enhanced.faceDetected) {
-            return report(EnhancementConsistency.FACE_MISSING_IN_ENHANCED)
+            return report(EnhancementConsistency.FACE_MISSING_IN_ENHANCED, faceAgreement = false)
         }
         if (!original.faceDetected && enhanced.faceDetected) {
-            return report(EnhancementConsistency.FACE_ONLY_IN_ENHANCED)
+            return report(EnhancementConsistency.FACE_ONLY_IN_ENHANCED, faceAgreement = false)
         }
-        if (!original.faceDetected && !enhanced.faceDetected) {
-            return report(EnhancementConsistency.CONSISTENT)
-        }
-        val a = original.faceBox ?: return report(EnhancementConsistency.ORIGINAL_INVALID)
-        val b = enhanced.faceBox ?: return report(EnhancementConsistency.ENHANCED_INVALID)
+
+        val a = original.faceBox ?: return report(EnhancementConsistency.ORIGINAL_INVALID, faceAgreement = true)
+        val b = enhanced.faceBox ?: return report(EnhancementConsistency.ENHANCED_INVALID, faceAgreement = true)
         val iou = intersectionOverUnion(a, b)
         if (iou < minimumFaceIou.coerceIn(0.1f, 0.95f)) {
-            return report(EnhancementConsistency.FACE_IDENTITY_MISMATCH, iou)
+            return report(
+                EnhancementConsistency.FACE_IDENTITY_MISMATCH,
+                iou = iou,
+                faceAgreement = true
+            )
         }
-        if (original.eyeState == PairedEyeState.UNKNOWN || enhanced.eyeState == PairedEyeState.UNKNOWN ||
-            original.eyeState != enhanced.eyeState
-        ) {
-            return report(EnhancementConsistency.EYE_STATE_DISAGREEMENT, iou)
+
+        fun compareEye(a: PairedEyeObservation?, b: PairedEyeObservation?): EyeStateComparison =
+            EyeStateComparison(
+                originalState = a?.state,
+                enhancedState = b?.state,
+                originalOpenProbability = a?.openProbability,
+                enhancedOpenProbability = b?.openProbability,
+                agrees = if (a == null || b == null ||
+                    a.state == PairedEyeState.UNKNOWN || b.state == PairedEyeState.UNKNOWN
+                ) null else a.state == b.state
+            )
+
+        val left = compareEye(original.leftEye, enhanced.leftEye)
+        val right = compareEye(original.rightEye, enhanced.rightEye)
+        val leftMismatch = left.agrees == false
+        val rightMismatch = right.agrees == false
+        val hasUnknown = left.agrees == null || right.agrees == null
+
+        val result = when {
+            leftMismatch && rightMismatch -> EnhancementConsistency.BOTH_EYE_STATE_DISAGREEMENT
+            leftMismatch -> EnhancementConsistency.LEFT_EYE_STATE_DISAGREEMENT
+            rightMismatch -> EnhancementConsistency.RIGHT_EYE_STATE_DISAGREEMENT
+            hasUnknown -> EnhancementConsistency.EYE_STATE_UNKNOWN
+            else -> EnhancementConsistency.CONSISTENT
         }
-        return report(EnhancementConsistency.CONSISTENT, iou)
+        return report(
+            result = result,
+            iou = iou,
+            faceAgreement = true,
+            left = left,
+            right = right,
+            comparable = !hasUnknown
+        )
     }
 
     private fun intersectionOverUnion(a: NormalizedFaceBox, b: NormalizedFaceBox): Float {
