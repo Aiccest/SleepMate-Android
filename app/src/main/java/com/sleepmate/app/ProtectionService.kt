@@ -334,8 +334,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (!hasUsageAccess()) { setTargetAppForeground(false); return false }
         val selected = MediaAppPreferences.getSelectedPackages(this)
         val now = System.currentTimeMillis()
-        // A fresh service instance rebuilds foreground state from the initial
-        // UsageEvents window; no in-memory foreground state is assumed to survive.
+        // A fresh service instance replays a bounded 24-hour UsageEvents history
+        // so an Activity resumed more than 10 seconds ago can still be restored.
+        // Subsequent polls use only the normal overlap window.
         val eventWindowStart = if (lastUsageEventQueryAt == 0L) {
             now - INITIAL_USAGE_EVENT_WINDOW_MS
         } else {
