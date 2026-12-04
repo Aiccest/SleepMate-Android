@@ -77,8 +77,6 @@ internal fun RecognitionExperimentScreen(
     var confirmClear by remember { mutableStateOf(false) }
     var comparing by remember { mutableStateOf(false) }
     var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
-    var testingOriginalFace by remember { mutableStateOf(false) }
-    var originalFaceTestResult by remember { mutableStateOf<OriginalFaceDetectionTestResult?>(null) }
     val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
 
@@ -90,7 +88,6 @@ internal fun RecognitionExperimentScreen(
             rightLabel = sample.rightEye
             lightingCondition = sample.lightingCondition
             comparisonResult = null
-            originalFaceTestResult = null
         }
     }
 
@@ -283,71 +280,6 @@ internal fun RecognitionExperimentScreen(
                     Text("样本：${selectedSample.id}", style = MaterialTheme.typography.labelSmall)
                     Button(
                         onClick = {
-                            if (testingOriginalFace) return@Button
-                            testingOriginalFace = true
-                            originalFaceTestResult = null
-                            status = "正在检测原始照片中的人脸……"
-                            scope.launch {
-                                val result = runCatching {
-                                    withContext(Dispatchers.Default) {
-                                        RecognitionExperimentRunner.runOriginalFaceDetection(selectedSample)
-                                    }
-                                }
-                                result.onSuccess {
-                                    originalFaceTestResult = it
-                                    status = if (it.errorMessage == null) {
-                                        "原图人脸检测测试完成。"
-                                    } else {
-                                        "原图人脸检测失败：${it.errorMessage}"
-                                    }
-                                }.onFailure {
-                                    status = "原图人脸检测测试失败：${it.message ?: it.javaClass.simpleName}"
-                                }
-                                testingOriginalFace = false
-                            }
-                        },
-                        enabled = !testingOriginalFace && !comparing,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (testingOriginalFace) CircularProgressIndicator(Modifier.size(18.dp))
-                        else Text("仅测试原图人脸检测")
-                    }
-                    originalFaceTestResult?.let { result ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(
-                                Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text("原图人脸检测结果", style = MaterialTheme.typography.titleSmall)
-                                if (result.errorMessage != null) {
-                                    Text("检测异常：${result.errorMessage}")
-                                } else {
-                                    Text("ML Kit 检测到的人脸数：${result.detectedFaceCount}")
-                                    Text("符合宽度至少占画面 5% 条件的人脸数：${result.eligibleFaceCount}")
-                                    Text(
-                                        when (result.eligibleFaceCount) {
-                                            0 -> "结果：未检测到符合条件的人脸"
-                                            1 -> "结果：成功检测到一张符合条件的人脸"
-                                            else -> "结果：检测到多张符合条件的人脸，无法唯一确定目标脸"
-                                        }
-                                    )
-                                    result.faceBox?.let { box ->
-                                        Text(
-                                            "人脸框（归一化）：左 ${String.format(Locale.US, "%.3f", box.left)}，上 ${String.format(Locale.US, "%.3f", box.top)}，右 ${String.format(Locale.US, "%.3f", box.right)}，下 ${String.format(Locale.US, "%.3f", box.bottom)}"
-                                        )
-                                    }
-                                }
-                                Text("原图人脸检测耗时：${result.elapsedNanos / 1_000_000} ms")
-                                Text(
-                                    "此项只测试原始照片的人脸检测，不进行眼睛睁闭判断，也不运行任何增强算法。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    Button(
-                        onClick = {
                             if (comparing) return@Button
                             comparing = true
                             comparisonResult = null
@@ -388,6 +320,24 @@ internal fun RecognitionExperimentScreen(
                                 Text("本次对照结果", style = MaterialTheme.typography.titleMedium)
                                 Text("光照：${result.lightingCondition.displayName}")
                                 Text("原图识别耗时：${result.originalDetectionNanos / 1_000_000} ms")
+                                if (result.originalDetectionError != null) {
+                                    Text("原图检测异常：${result.originalDetectionError}")
+                                } else {
+                                    Text("原图检测到的人脸数：${result.originalFaceCount}")
+                                    Text("符合画面宽度至少 5% 条件的人脸数：${result.originalEligibleFaceCount}")
+                                    Text(
+                                        when (result.originalEligibleFaceCount) {
+                                            0 -> "原图结果：未检测到符合条件的人脸"
+                                            1 -> "原图结果：检测到一张符合条件的人脸"
+                                            else -> "原图结果：检测到多张符合条件的人脸，无法唯一确定目标脸"
+                                        }
+                                    )
+                                }
+                                Text("原图左眼：${result.originalObservation.leftEye?.state ?: "UNKNOWN"}；睁眼概率：${result.originalObservation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                Text("原图右眼：${result.originalObservation.rightEye?.state ?: "UNKNOWN"}；睁眼概率：${result.originalObservation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                result.originalObservation.faceBox?.let { box ->
+                                    Text("原图人脸框（归一化）：左 ${String.format(Locale.US, "%.3f", box.left)}，上 ${String.format(Locale.US, "%.3f", box.top)}，右 ${String.format(Locale.US, "%.3f", box.right)}，下 ${String.format(Locale.US, "%.3f", box.bottom)}")
+                                }
                                 result.results.forEach { item ->
                                     Text(item.variantName, style = MaterialTheme.typography.titleSmall)
                                     Text("一致性：${item.report.result}")
@@ -421,7 +371,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：同一张照片分别送入原图和两种增强图的独立 ML Kit 检测，结果按人工标注统计。它只用于实验分析，不会进入正式睡眠判断。",
+            "当前对照仅在本机运行：同一张照片分别送入原图和 Gamma + CLAHE 增强图进行独立 ML Kit 检测，结果按人工标注统计。它只用于实验分析，不会进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
