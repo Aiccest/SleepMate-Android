@@ -91,6 +91,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private data class ForegroundCheckpoint(
         val queryThroughTimestamp: Long,
         val latestResumedActivityKey: String?,
+        val resumedActivitiesEncoded: String,
         val lastForegroundEventTimestamp: Long,
         val savedAtTimestamp: Long
     )
@@ -337,6 +338,40 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         foregroundMonitorJob = null
     }
 
+    private fun encodeResumedActivities(): String =
+        resumedActivities.entries.joinToString(";") { (key, timestamp) ->
+            val encodedKey = android.util.Base64.encodeToString(
+                key.toByteArray(Charsets.UTF_8),
+                android.util.Base64.NO_WRAP
+            )
+            "$encodedKey:$timestamp"
+        }
+
+    private fun decodeResumedActivities(encoded: String): LinkedHashMap<String, Long>? {
+        val result = LinkedHashMap<String, Long>()
+        if (encoded.isEmpty()) return result
+        return try {
+            encoded.split(';').forEach { item ->
+                val separator = item.lastIndexOf(':')
+                if (separator <= 0 || separator == item.lastIndex) return null
+                val key = String(
+                    android.util.Base64.decode(item.substring(0, separator), android.util.Base64.NO_WRAP),
+                    Charsets.UTF_8
+                )
+                val timestamp = item.substring(separator + 1).toLong()
+                if (!key.contains('\u0000') ||
+                    key.substringBefore('\u0000').isBlank() ||
+                    timestamp <= 0L ||
+                    result.containsKey(key)
+                ) return null
+                result[key] = timestamp
+            }
+            result
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun restoreForegroundCheckpoint(now: Long): Boolean {
         if (foregroundCheckpointLoaded) return lastUsageEventQueryAt > 0L
         foregroundCheckpointLoaded = true
@@ -346,6 +381,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val checkpoint = ForegroundCheckpoint(
                 queryThroughTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH, 0L),
                 latestResumedActivityKey = prefs.getString(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY, null),
+                resumedActivitiesEncoded = prefs.getString(KEY_FOREGROUND_CHECKPOINT_ACTIVITIES, "") ?: "",
                 lastForegroundEventTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT, 0L),
                 savedAtTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_SAVED_AT, 0L)
             )
@@ -357,8 +393,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         val version = stored.first
         val checkpoint = stored.second
+        val restoredActivities = decodeResumedActivities(checkpoint.resumedActivitiesEncoded)
+        val restoredLatest = restoredActivities?.keys?.lastOrNull()
         val hasStoredCheckpoint = version != 0 || checkpoint.queryThroughTimestamp != 0L ||
-            checkpoint.savedAtTimestamp != 0L || checkpoint.latestResumedActivityKey != null
+            checkpoint.savedAtTimestamp != 0L || checkpoint.latestResumedActivityKey != null ||
+            checkpoint.resumedActivitiesEncoded.isNotEmpty()
         val valid = version == FOREGROUND_CHECKPOINT_VERSION &&
             checkpoint.queryThroughTimestamp > 0L &&
             checkpoint.savedAtTimestamp > 0L &&
@@ -369,14 +408,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             now - checkpoint.queryThroughTimestamp <= MAX_FOREGROUND_REPLAY_AGE_MS &&
             checkpoint.lastForegroundEventTimestamp >= 0L &&
             checkpoint.lastForegroundEventTimestamp <= checkpoint.queryThroughTimestamp &&
-            (checkpoint.latestResumedActivityKey == null ||
-                (checkpoint.lastForegroundEventTimestamp > 0L &&
-                    checkpoint.latestResumedActivityKey.contains('\u0000') &&
-                    checkpoint.latestResumedActivityKey.substringBefore('\u0000').isNotBlank()))
+            restoredActivities != null &&
+            restoredActivities.values.all { it <= checkpoint.queryThroughTimestamp } &&
+            restoredLatest == checkpoint.latestResumedActivityKey
         if (!valid) {
             clearForegroundCheckpoint()
             if (hasStoredCheckpoint) {
-                SleepMateLog.add(this, "前台状态检查点已过期或无效；放弃旧Activity状态，改用最近10秒事件重新建立状态")
+                SleepMateLog.add(this, "前台状态检查点已过期或无效；放弃旧Activity集合，改用最近10秒事件重新建立状态")
             } else {
                 SleepMateLog.add(this, "没有可用的前台状态检查点；使用最近10秒UsageEvents建立初始状态")
             }
@@ -384,13 +422,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         lastUsageEventQueryAt = checkpoint.queryThroughTimestamp
-        latestResumedActivityKey = checkpoint.latestResumedActivityKey
+        resumedActivities.clear()
+        resumedActivities.putAll(restoredActivities!!)
+        latestResumedActivityKey = restoredLatest
         lastForegroundEventTimestamp = checkpoint.lastForegroundEventTimestamp
         lastForegroundPackage = latestResumedActivityKey?.substringBefore('\u0000')
-        resumedActivities.clear()
-        latestResumedActivityKey?.let { resumedActivities[it] = lastForegroundEventTimestamp }
         lastForegroundCheckpointSavedAt = checkpoint.savedAtTimestamp
-        SleepMateLog.add(this, "已恢复前台状态检查点；距上次事件查询=${now - checkpoint.queryThroughTimestamp}毫秒；恢复的前台包名=${lastForegroundPackage ?: "无/未知"}；接下来仅回放检查点之后的UsageEvents")
+        SleepMateLog.add(this, "已恢复前台状态检查点；距上次事件查询=${now - checkpoint.queryThroughTimestamp}毫秒；恢复Activity数量=${resumedActivities.size}；恢复的前台包名=${lastForegroundPackage ?: "无/未知"}；接下来继续回放UsageEvents")
         return true
     }
 
@@ -406,6 +444,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             .remove(KEY_FOREGROUND_CHECKPOINT_VERSION)
             .remove(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH)
             .remove(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY)
+            .remove(KEY_FOREGROUND_CHECKPOINT_ACTIVITIES)
             .remove(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT)
             .remove(KEY_FOREGROUND_CHECKPOINT_SAVED_AT)
             .apply()
@@ -417,6 +456,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val editor = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
             .putInt(KEY_FOREGROUND_CHECKPOINT_VERSION, FOREGROUND_CHECKPOINT_VERSION)
             .putLong(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH, lastUsageEventQueryAt)
+            .putString(KEY_FOREGROUND_CHECKPOINT_ACTIVITIES, encodeResumedActivities())
             .putLong(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT, lastForegroundEventTimestamp)
             .putLong(KEY_FOREGROUND_CHECKPOINT_SAVED_AT, now)
         if (latestResumedActivityKey == null) {
@@ -424,9 +464,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } else {
             editor.putString(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY, latestResumedActivityKey)
         }
-        // apply() keeps disk I/O off the main thread. The state and cursor are
-        // written in one editor transaction; if the async write is lost, the older
-        // cursor simply causes a safe replay of a few more events after recreation.
+        // Activity state and query cursor are committed in one preference transaction.
         editor.apply()
         lastForegroundCheckpointSavedAt = now
     }
@@ -487,25 +525,36 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val eventTypeName = when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
                 UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
+                UsageEvents.Event.ACTIVITY_STOPPED -> "STOPPED"
+                24 -> "DESTROYED"
+                12 -> "DEVICE_SHUTDOWN"
+                13 -> "DEVICE_STARTUP"
+                16 -> "SCREEN_NON_INTERACTIVE"
                 else -> null
             }
             val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
+                    resumedActivities.remove(activityKey)
                     resumedActivities[activityKey] = event.timeStamp
-                    latestResumedActivityKey = activityKey
+                    latestResumedActivityKey = resumedActivities.keys.lastOrNull()
                     if (event.timeStamp > lastForegroundEventTimestamp) {
                         lastForegroundEventTimestamp = event.timeStamp
                     }
                 }
-                UsageEvents.Event.ACTIVITY_PAUSED -> {
+                UsageEvents.Event.ACTIVITY_PAUSED,
+                UsageEvents.Event.ACTIVITY_STOPPED,
+                24 -> {
                     resumedActivities.remove(activityKey)
-                    // Do not fall back to an older RESUMED record here: it may be
-                    // stale if Android/OEM lifecycle events were missed. Wait for
-                    // the next RESUMED event to establish the foreground again.
                     if (latestResumedActivityKey == activityKey) {
-                        latestResumedActivityKey = null
+                        latestResumedActivityKey = resumedActivities.keys.lastOrNull()
                     }
+                }
+                12, 13, 16 -> {
+                    // A shutdown/startup boundary or non-interactive screen state
+                    // invalidates all previously resumed Activity observations.
+                    resumedActivities.clear()
+                    latestResumedActivityKey = null
                 }
             }
             if (eventTypeName != null) {
@@ -1828,10 +1877,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_FOREGROUND_REPLAY_AGE_MS = 6 * 60 * 60_000L
         private const val FOREGROUND_CHECKPOINT_SAVE_INTERVAL_MS = 15_000L
-        private const val FOREGROUND_CHECKPOINT_VERSION = 1
+        private const val FOREGROUND_CHECKPOINT_VERSION = 2
         private const val KEY_FOREGROUND_CHECKPOINT_VERSION = "foreground_checkpoint_version"
         private const val KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH = "foreground_checkpoint_query_through"
         private const val KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY = "foreground_checkpoint_latest_activity"
+        private const val KEY_FOREGROUND_CHECKPOINT_ACTIVITIES = "foreground_checkpoint_activities"
         private const val KEY_FOREGROUND_CHECKPOINT_LAST_EVENT = "foreground_checkpoint_last_event"
         private const val KEY_FOREGROUND_CHECKPOINT_SAVED_AT = "foreground_checkpoint_saved_at"
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
