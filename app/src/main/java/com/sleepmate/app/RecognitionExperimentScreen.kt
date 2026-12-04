@@ -319,14 +319,16 @@ private fun LightingConditionPicker(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text("光照环境", style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            SampleLightingCondition.entries.forEach { condition ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = selected == condition,
-                        onClick = { onSelect(condition) }
-                    )
-                    Text(condition.displayName, style = MaterialTheme.typography.bodySmall)
+        SampleLightingCondition.entries.chunked(3).forEach { rowConditions ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                rowConditions.forEach { condition ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(
+                            selected = selected == condition,
+                            onClick = { onSelect(condition) }
+                        )
+                        Text(condition.displayName, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
