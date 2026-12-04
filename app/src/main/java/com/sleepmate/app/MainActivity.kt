@@ -53,7 +53,6 @@ data class InstalledMonitorApp(
     val packageName: String,
     val label: String,
     val icon: Bitmap,
-    val defaultMonitorCandidate: Boolean
 )
 
 private enum class Screen {
@@ -91,7 +90,6 @@ class MainActivity : ComponentActivity() {
     var notificationsGranted by mutableStateOf(true)
     var installedMonitorApps by mutableStateOf<List<InstalledMonitorApp>>(emptyList())
     var appsLoading by mutableStateOf(false)
-    var appsLoadedOnce by mutableStateOf(false)
     private var appLoadJob: Job? = null
 
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -170,11 +168,7 @@ class MainActivity : ComponentActivity() {
                             InstalledMonitorApp(
                                 packageName = appPackage,
                                 label = appLabel,
-                                icon = bitmap,
-                                defaultMonitorCandidate = LongViewingAppHeuristic.isCandidate(
-                                    info.activityInfo.applicationInfo,
-                                    appLabel
-                                )
+                                icon = bitmap
                             )
                         } catch (_: Exception) { null }
                     }
@@ -183,7 +177,6 @@ class MainActivity : ComponentActivity() {
             }
             installedMonitorApps = apps
             appsLoading = false
-            appsLoadedOnce = true
         }
     }
 
@@ -240,26 +233,6 @@ private fun SleepMateApp(activity: MainActivity) {
                 Intent(activity, ProtectionService::class.java)
                     .setAction(ProtectionService.ACTION_SELECTION_CHANGED)
             )
-        }
-    }
-
-    LaunchedEffect(activity.appsLoadedOnce, activity.installedMonitorApps) {
-        if (activity.appsLoadedOnce &&
-            activity.installedMonitorApps.isNotEmpty() &&
-            !MediaAppPreferences.hasSavedSelection(activity)
-        ) {
-            val defaults = activity.installedMonitorApps
-                .filter { it.defaultMonitorCandidate }
-                .map { it.packageName }
-                .toSet()
-            val initialized = MediaAppPreferences.initializeDefaultSelection(activity, defaults)
-            selectedPackages = initialized
-            if (ProtectionService.running.value) {
-                activity.startService(
-                    Intent(activity, ProtectionService::class.java)
-                        .setAction(ProtectionService.ACTION_SELECTION_CHANGED)
-                )
-            }
         }
     }
 
