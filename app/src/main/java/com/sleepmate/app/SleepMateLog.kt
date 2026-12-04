@@ -19,7 +19,7 @@ object SleepMateLog {
 
     fun isLoggingEnabled(context: Context): Boolean =
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_LOGGING_ENABLED, true)
+            .getBoolean(KEY_LOGGING_ENABLED, false)
 
     fun setLoggingEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
