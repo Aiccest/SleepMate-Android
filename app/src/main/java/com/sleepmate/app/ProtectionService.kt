@@ -92,6 +92,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val queryThroughTimestamp: Long,
         val latestResumedActivityKey: String?,
         val resumedActivitiesEncoded: String,
+        val processedEventsEncoded: String,
         val lastForegroundEventTimestamp: Long,
         val savedAtTimestamp: Long
     )
@@ -372,6 +373,33 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
+    private fun encodeProcessedEvents(): String =
+        processedUsageEvents.joinToString(";") { eventKey ->
+            android.util.Base64.encodeToString(
+                eventKey.toByteArray(Charsets.UTF_8),
+                android.util.Base64.NO_WRAP
+            )
+        }
+
+    private fun decodeProcessedEvents(encoded: String): LinkedHashSet<String>? {
+        val result = LinkedHashSet<String>()
+        if (encoded.isEmpty()) return result
+        return try {
+            encoded.split(';').forEach { item ->
+                if (item.isEmpty()) return null
+                val value = String(
+                    android.util.Base64.decode(item, android.util.Base64.NO_WRAP),
+                    Charsets.UTF_8
+                )
+                if (value.isBlank() || !result.add(value)) return null
+            }
+            if (result.size > MAX_REMEMBERED_USAGE_EVENTS) return null
+            result
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun restoreForegroundCheckpoint(now: Long): Boolean {
         if (foregroundCheckpointLoaded) return lastUsageEventQueryAt > 0L
         foregroundCheckpointLoaded = true
@@ -382,6 +410,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 queryThroughTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH, 0L),
                 latestResumedActivityKey = prefs.getString(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY, null),
                 resumedActivitiesEncoded = prefs.getString(KEY_FOREGROUND_CHECKPOINT_ACTIVITIES, "") ?: "",
+                processedEventsEncoded = prefs.getString(KEY_FOREGROUND_CHECKPOINT_PROCESSED_EVENTS, "") ?: "",
                 lastForegroundEventTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT, 0L),
                 savedAtTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_SAVED_AT, 0L)
             )
@@ -394,10 +423,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val version = stored.first
         val checkpoint = stored.second
         val restoredActivities = decodeResumedActivities(checkpoint.resumedActivitiesEncoded)
+        val restoredProcessedEvents = decodeProcessedEvents(checkpoint.processedEventsEncoded)
         val restoredLatest = restoredActivities?.keys?.lastOrNull()
         val hasStoredCheckpoint = version != 0 || checkpoint.queryThroughTimestamp != 0L ||
             checkpoint.savedAtTimestamp != 0L || checkpoint.latestResumedActivityKey != null ||
-            checkpoint.resumedActivitiesEncoded.isNotEmpty()
+            checkpoint.resumedActivitiesEncoded.isNotEmpty() || checkpoint.processedEventsEncoded.isNotEmpty()
         val valid = version == FOREGROUND_CHECKPOINT_VERSION &&
             checkpoint.queryThroughTimestamp > 0L &&
             checkpoint.savedAtTimestamp > 0L &&
@@ -409,6 +439,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             checkpoint.lastForegroundEventTimestamp >= 0L &&
             checkpoint.lastForegroundEventTimestamp <= checkpoint.queryThroughTimestamp &&
             restoredActivities != null &&
+            restoredProcessedEvents != null &&
             restoredActivities.values.all { it <= checkpoint.queryThroughTimestamp } &&
             restoredLatest == checkpoint.latestResumedActivityKey
         if (!valid) {
@@ -424,6 +455,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         lastUsageEventQueryAt = checkpoint.queryThroughTimestamp
         resumedActivities.clear()
         resumedActivities.putAll(restoredActivities!!)
+        processedUsageEvents.clear()
+        processedUsageEvents.addAll(restoredProcessedEvents!!)
         latestResumedActivityKey = restoredLatest
         lastForegroundEventTimestamp = checkpoint.lastForegroundEventTimestamp
         lastForegroundPackage = latestResumedActivityKey?.substringBefore('\u0000')
@@ -445,6 +478,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             .remove(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH)
             .remove(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY)
             .remove(KEY_FOREGROUND_CHECKPOINT_ACTIVITIES)
+            .remove(KEY_FOREGROUND_CHECKPOINT_PROCESSED_EVENTS)
             .remove(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT)
             .remove(KEY_FOREGROUND_CHECKPOINT_SAVED_AT)
             .apply()
@@ -457,6 +491,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             .putInt(KEY_FOREGROUND_CHECKPOINT_VERSION, FOREGROUND_CHECKPOINT_VERSION)
             .putLong(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH, lastUsageEventQueryAt)
             .putString(KEY_FOREGROUND_CHECKPOINT_ACTIVITIES, encodeResumedActivities())
+            .putString(KEY_FOREGROUND_CHECKPOINT_PROCESSED_EVENTS, encodeProcessedEvents())
             .putLong(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT, lastForegroundEventTimestamp)
             .putLong(KEY_FOREGROUND_CHECKPOINT_SAVED_AT, now)
         if (latestResumedActivityKey == null) {
@@ -1865,11 +1900,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_FOREGROUND_REPLAY_AGE_MS = 6 * 60 * 60_000L
         private const val FOREGROUND_CHECKPOINT_SAVE_INTERVAL_MS = 15_000L
-        private const val FOREGROUND_CHECKPOINT_VERSION = 2
+        private const val FOREGROUND_CHECKPOINT_VERSION = 3
         private const val KEY_FOREGROUND_CHECKPOINT_VERSION = "foreground_checkpoint_version"
         private const val KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH = "foreground_checkpoint_query_through"
         private const val KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY = "foreground_checkpoint_latest_activity"
         private const val KEY_FOREGROUND_CHECKPOINT_ACTIVITIES = "foreground_checkpoint_activities"
+        private const val KEY_FOREGROUND_CHECKPOINT_PROCESSED_EVENTS = "foreground_checkpoint_processed_events"
         private const val KEY_FOREGROUND_CHECKPOINT_LAST_EVENT = "foreground_checkpoint_last_event"
         private const val KEY_FOREGROUND_CHECKPOINT_SAVED_AT = "foreground_checkpoint_saved_at"
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
