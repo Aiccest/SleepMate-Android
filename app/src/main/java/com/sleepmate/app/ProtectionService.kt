@@ -517,46 +517,81 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             foregroundCheckpointLoaded = true
             SleepMateLog.add(this, "前台事件检查点时间跨度超出安全恢复范围；放弃旧状态，改用最近10秒事件重新建立状态")
         }
-        val eventWindowStart = if (lastUsageEventQueryAt == 0L) {
-            now - INITIAL_USAGE_EVENT_WINDOW_MS
-        } else {
-            (lastUsageEventQueryAt - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
-        }
-        val events: UsageEvents? = try {
-            usageStatsManager.queryEvents(eventWindowStart, now)
-        } catch (e: Exception) {
-            SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；本轮暂停目标应用检测，稍后重试")
-            Log.e(TAG, "前台应用事件查询失败", e)
-            // A failed query cannot prove that the previously observed selected app
-            // is still foreground. Pause detection until a later query succeeds.
-            setTargetAppForeground(false)
-            return false
-        }
-        if (events == null) {
-            SleepMateLog.add(this, "UsageStats前台事件查询暂不可用（queryEvents返回null）；不推进检查点，暂停本轮检测并等待重试")
-            setTargetAppForeground(false)
-            return false
-        }
-
         val previousLatestActivityKey = latestResumedActivityKey
         val previousLastForegroundEventTimestamp = lastForegroundEventTimestamp
+        if (lastUsageEventQueryAt == 0L) {
+            // Cold recovery only: expand the lookback progressively. Large windows
+            // are never used by the normal polling loop.
+            val recoveryWindows = listOf(
+                60_000L, 600_000L, 3_600_000L, 21_600_000L, 86_400_000L, 172_800_000L
+            )
+            for (windowMs in recoveryWindows) {
+                val recoveryEvents = try {
+                    usageStatsManager.queryEvents((now - windowMs).coerceAtLeast(0L), now)
+                } catch (e: Exception) {
+                    SleepMateLog.add(this, "UsageStats前台事件恢复查询失败；窗口=${windowMs}毫秒；${e.javaClass.simpleName}: ${e.message}")
+                    Log.e(TAG, "前台应用事件恢复查询失败", e)
+                    setTargetAppForeground(false)
+                    return false
+                }
+                if (recoveryEvents == null) {
+                    SleepMateLog.add(this, "UsageStats前台事件恢复查询暂不可用（queryEvents返回null）；窗口=${windowMs}毫秒；不推进检查点")
+                    setTargetAppForeground(false)
+                    return false
+                }
+                applyUsageEvents(recoveryEvents, selected)
+                if (resumedActivities.isNotEmpty()) {
+                    if (windowMs > recoveryWindows.first()) {
+                        SleepMateLog.add(this, "前台状态通过渐进恢复窗口重建；实际查询窗口=${windowMs}毫秒；有效Activity数量=${resumedActivities.size}")
+                    }
+                    break
+                }
+            }
+        } else {
+            val eventWindowStart = (lastUsageEventQueryAt - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
+            val events: UsageEvents? = try {
+                usageStatsManager.queryEvents(eventWindowStart, now)
+            } catch (e: Exception) {
+                SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；本轮暂停目标应用检测，稍后重试")
+                Log.e(TAG, "前台应用事件查询失败", e)
+                setTargetAppForeground(false)
+                return false
+            }
+            if (events == null) {
+                SleepMateLog.add(this, "UsageStats前台事件查询暂不可用（queryEvents返回null）；不推进检查点，暂停本轮检测并等待重试")
+                setTargetAppForeground(false)
+                return false
+            }
+            applyUsageEvents(events, selected)
+        }
+
+        val foregroundStateChanged = previousLatestActivityKey != latestResumedActivityKey ||
+            previousLastForegroundEventTimestamp != lastForegroundEventTimestamp
+        lastUsageEventQueryAt = now
+        saveForegroundCheckpoint(now, force = foregroundStateChanged)
+        val foreground = latestResumedActivityKey
+            ?.substringBefore('\u0000')
+        lastForegroundPackage = foreground
+        val selectedAppResumed = foreground in selected
+        if (lastLoggedForegroundPackage != foreground) {
+            SleepMateLog.add(this, "前台应用识别变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${foreground ?: "无/未知"}；所选应用仍有恢复中的页面=$selectedAppResumed")
+            lastLoggedForegroundPackage = foreground
+        }
+        setTargetAppForeground(selectedAppResumed)
+        return true
+    }
+
+    private fun applyUsageEvents(events: UsageEvents, selected: Set<String>) {
         val event = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                event.className
-            } else {
-                null
-            }
+            val className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) event.className else null
             val eventKey = "${event.timeStamp}:${event.eventType}:${event.packageName}:${className.orEmpty()}"
             if (!processedUsageEvents.add(eventKey)) continue
             if (processedUsageEvents.size > MAX_REMEMBERED_USAGE_EVENTS) {
                 processedUsageEvents.remove(processedUsageEvents.firstOrNull())
             }
 
-            // ACTIVITY_RESUMED/PAUSED are the API 29+ names for the legacy
-            // MOVE_TO_FOREGROUND/BACKGROUND event values. Do not list both aliases
-            // in a when branch: they are the same integer constants.
             val eventTypeName = when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
                 UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
@@ -599,21 +634,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
         }
-
-        val foregroundStateChanged = previousLatestActivityKey != latestResumedActivityKey ||
-            previousLastForegroundEventTimestamp != lastForegroundEventTimestamp
-        lastUsageEventQueryAt = now
-        saveForegroundCheckpoint(now, force = foregroundStateChanged)
-        val foreground = latestResumedActivityKey
-            ?.substringBefore('\u0000')
-        lastForegroundPackage = foreground
-        val selectedAppResumed = foreground in selected
-        if (lastLoggedForegroundPackage != foreground) {
-            SleepMateLog.add(this, "前台应用识别变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${foreground ?: "无/未知"}；所选应用仍有恢复中的页面=$selectedAppResumed")
-            lastLoggedForegroundPackage = foreground
-        }
-        setTargetAppForeground(selectedAppResumed)
-        return true
     }
 
     private fun getDefaultLauncherPackage(): String? {
