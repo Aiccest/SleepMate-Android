@@ -1,92 +1,48 @@
-# Low-light and strong-light image-processing experiment
+# 低光照与强光图像处理实验
 
-## Scope and safety boundary
+## 实验范围与安全边界
 
-This branch contains isolated grayscale/luma image-processing experiments and paired-result consistency diagnostics. They are not called from `ProtectionService`, `CameraExposureController`, `FaceValidationEngine`, or the ML Kit analyzer. No runtime detection behavior changes.
+本分支仅用于离线图像处理实验、原图与增强图识别对照及诊断。实验代码不接入 `ProtectionService`、`CameraExposureController`、`FaceValidationEngine` 或正式 ML Kit 摄像头分析链路，不改变正式检测流程、阈值和保护行为。
 
-All algorithms operate on owned byte-array copies. They do not mutate a CameraX `ImageProxy`. Enhanced images are diagnostic/experimental inputs only and must never create standalone sleep/awake evidence.
+所有图像增强均在独立像素副本上执行，不修改 CameraX 的 `ImageProxy`。增强图只用于实验对照，不能单独作为清醒或睡眠证据。
 
-## Low-light methods
+## 低光照增强方案
 
-- Adaptive gamma correction: bounded global mid-tone lift based on frame mean.
-- CLAHE: clipped local histograms with interpolation between neighboring tile maps.
-- Retinex: single-scale log reflectance approximation with bounded percentile normalization. It is an alternative illumination-correction mode to gamma, not an unconditional extra pass.
-- Bilateral filtering: small-radius spatial/range weighted smoothing.
-- Temporal denoising: conservative integer translation search (±2 pixels), followed by a low-weight blend. The caller must pass the previous **enhanced** frame. If dimensions, frame order, or alignment/brightness similarity fail, the previous frame is rejected.
+当前保留的低光照方案只有：
 
-## Strong-light methods
+- **自适应 Gamma + CLAHE**：根据图像整体亮度进行有界中间调提升，再通过限制对比度的自适应直方图均衡改善局部亮度层次。
+- 双边滤波和时域降噪仍是增强实验模块中可选的独立处理能力，但本次原图识别对照不启用它们。
 
-- Highlight quality assessment: mean, P95/P99, global clipped-pixel ratio, and optional clipped-pixel ratio in a caller-supplied face/eye region.
-- Soft highlight shoulder: compresses upper luminance while leaving values below the configured shoulder unchanged.
-- Restrained local-detail preservation: adds back a small, bounded high-frequency residual after tone compression.
+**Retinex + CLAHE 已从本实验方案中彻底移除**：不保留算法实现、配置入口、执行路径、结果字段、界面选项或实验说明。当前对照只比较原图与 Gamma + CLAHE 增强图。
 
-This is not clipped-detail reconstruction. If the sensor has already saturated the eye region, software cannot recreate the lost eyelid/iris information. Such frames must remain quality-limited; a processed image must not be treated as proof that the original detail was recovered.
+## 强光处理实验
 
-The strong-light module does not automatically identify the face or eye ROI. A future analyzer integration would have to pass a region derived from a valid original-frame face detection, not a region invented from enhancement-only detections.
+强光实验模块包含高光质量评估、柔和高光压缩和有限的局部细节保留。它不代表恢复了传感器已经饱和丢失的细节。若眼部区域原始信息已经过曝，增强算法不能凭空恢复眼睑或虹膜细节。
 
-## Bilateral local tone-mapping experiment
+强光模块不会自动识别人脸或眼部区域。后续若需要传入区域，必须来自原图中有效的人脸检测结果，不能使用只在增强图中出现的人脸位置。
 
-`BilateralToneMappingLab` is a separate Durand-Dorsey-inspired luma-plane experiment:
+## 双边局部色调映射实验
 
-1. Downsample the Y/luma plane to reduce CPU cost.
-2. Estimate an edge-preserving illumination/base layer with spatial and intensity (range) weights.
-3. Upsample the base layer and apply a bounded highlight shoulder to that base only.
-4. Restore a capped high-frequency residual from the original luma plane.
+`BilateralToneMappingLab` 是独立的亮度平面实验：先缩小亮度图，估计保边照明基底，再对基底进行有限高光压缩，最后恢复受限的高频细节。它不是完整 HDR 重建，也不能恢复已经裁切的传感器数据。输出不得单独作为眼睛状态证据。
 
-This is a reduced-resolution bilateral-base prototype, not a full HDR reconstruction or a claim of recovering clipped data. It is intentionally kept separate from `StrongLightEnhancementLab` so both methods can be compared on the same input frames. Its output must not be used as standalone eye-state evidence.
+## 原图与增强图识别对照
 
-Diagnostics include processing time, mean and P95 luminance, and the ratio of pixels at/above the clipping threshold before and after processing.
+实验页面只保留一个 **“运行原图与 Gamma + CLAHE 增强图识别对照”** 操作。一次运行中：
 
-## Paired recognition consistency
+1. 对原始照片进行一次人脸与双眼识别，并记录检测到的人脸数量、符合画面宽度至少 5% 条件的人脸数量、人脸位置框、左右眼状态、睁眼概率和耗时。
+2. 将同一张照片转换为亮度图，执行自适应 Gamma + CLAHE，再对增强结果进行同样的人脸与双眼识别。
+3. 对照原图和增强图的人脸位置、左右眼识别状态及睁眼概率，并依据人工标注统计准确性。
 
-`EnhancementConsistencyChecker` compares original and enhanced detector observations only when they refer to the same source frame and matched face box. It records left-eye and right-eye states independently, including each path's ML Kit open-eye probability, and reports which eye disagrees.
+原图检测结果来自本轮同一次检测，不另行重复运行。未检测到人脸、检测到多张符合条件的人脸、检测异常必须分别显示，不能混为一类。眼睛状态为“无法判断”时，不计为正确或错误。
 
-A frame where both paths miss the face is reported as `BOTH_FACE_MISSING`, with `faceDetectionAgreement=true` but `recognitionComparable=false`. This is detector agreement only, not a successful recognition result and never evidence of closed eyes or sleep. Missing/UNKNOWN eye states are reported as non-comparable rather than being counted as agreement.
+一致性仅表示两条识别路径的结果是否相符，不等于识别正确。人脸框重叠度（IoU）也只是位置相似度指标，不能代替人工标注准确性。
 
-The checker is diagnostic only. It does not convert probability values into eye states, change the app's 0.25/0.25 thresholds, or create sleep/awake evidence.
+## 样本采集与隐私
 
-## On-device sample capture (local-only)
+设置中的“图像识别实验”使用 CameraX 前置摄像头采集样本。照片保存在应用私有目录，不写入系统相册、不上传网络。每张样本可标注光照环境以及被拍摄者自身左右眼的真实状态。正式保护服务运行期间禁止实验采集，实验页面不会停止或重新配置正式保护服务。
 
-The Settings entry **图像识别实验** opens an isolated CameraX front-camera capture screen. It is not part of the protection service or its camera analyzer.
+## 诊断限制
 
-- Captures are written as JPEG files under the app-private `filesDir/recognition_experiment_samples` directory, with a small local properties sidecar for capture rotation and manual labels.
-- Samples are not written to the public gallery or MediaStore and are not uploaded. The manifest already disables Android app backup (`allowBackup=false`).
-- Each sample can be manually labeled for lighting condition (dark/bright/backlit/normal/other) and left-eye/right-eye state (OPEN/CLOSED/UNCERTAIN). Labels must describe the capture environment and visible ground truth, not the detector output.
-- The screen provides an explicit delete-all action for local samples.
-- Capture is blocked while the formal protection service is running, to avoid competing for the camera. The experiment screen does not stop or reconfigure that service.
-- This first capture stage collects and labels source images only. It does not yet run the enhancement variants or paired ML Kit comparison; those are a separate next stage and must remain diagnostic-only.
+当前对照是单张样本的实验，不是数据集级基准测试；尚未计算总体人脸检测率、误睁眼率、误闭眼率、置信区间或分光照准确率。实验输出仅用于本机分析，不进入正式睡眠判断。
 
-## Local paired ML Kit recognition comparison
-
-The experiment screen can now run a selected, manually annotated sample through three independent still-image paths:
-
-1. Original captured bitmap.
-2. Luminance-only adaptive gamma + CLAHE output (converted to grayscale for detection).
-3. Luminance-only single-scale Retinex + CLAHE output (converted to grayscale for detection).
-
-Each path uses the same ML Kit accurate face detector options, including eye-open classification, and the same 0.25 diagnostic threshold. This threshold is used only to label the experiment result; it does not change or call the production sleep/awake decision logic. The original bitmap is retained unchanged while enhancement works on a separate grayscale luminance copy. The capture store reads the JPEG EXIF rotation metadata (falling back to the capture display rotation only if metadata is absent). For memory safety, analysis uses a proportionally downscaled copy capped at 1280 pixels on the longest edge; all three paths use that same upright copy, dimensions, and normalized face-box coordinates. The original full-resolution JPEG remains untouched on disk.
-
-The current comparison is intentionally conservative: no eligible face is recorded as a miss; multiple eligible faces make that path technically invalid rather than guessing which face is the subject. Left/right eye predictions are compared separately against the sample's manual ground-truth labels. UNKNOWN is excluded from accuracy rather than counted as correct. Face-box IoU and cross-path agreement are diagnostics only; agreement is not treated as correctness.
-
-This is a first per-sample diagnostic, not yet a dataset-level benchmark. It does not yet calculate aggregate face-detection rate, false-open/false-closed rates, confidence intervals, or per-lighting-condition accuracy. The monochrome output also means this stage evaluates luminance enhancement, not any possible benefit from color processing. Results are displayed locally in the experiment screen; no result or image is uploaded and none is connected to formal protection.
-
-## Important limitations before runtime integration
-
-1. These are CPU prototypes, not yet benchmarked on the target Xiaomi device.
-2. The temporal registration is translation-only, not optical flow; it must be rejected on local motion or scene changes.
-3. The grayscale path is suitable for testing the Y/luma plane; integration must preserve the untouched original Y plane for exposure feedback.
-4. Dual ML Kit inference and camera-executor scheduling have not been integrated or benchmarked.
-5. The strong-light shoulder and bilateral local tone mapping cannot recover physically clipped sensor data.
-6. The current app's original eye-state and technical-invalid classification remain untouched.
-
-## Required validation before any production wiring
-
-- Compare original, highlight-compressed, and bilateral-tone-mapped outputs on identical frame IDs and identical orientation/geometry.
-- Include uniform black/white/gray frames, hard edges and thin eyelid-like lines, specular highlights, hard sunlight, backlight, and clipped eye-region samples.
-- Confirm that dark and mid-tone regions are not lifted by the strong-light methods, edge detail is not blurred, and clipped pixels are not described as recovered detail.
-- Measure each method and paired ML Kit inference separately on target hardware.
-- Test darkness, uneven illumination, specular reflection, hard sunlight, backlight, sensor clipping, motion, and no-face cases.
-- Verify that enhancement-only detections and original/processed disagreements never become sleep evidence.
-- Keep the 5-minute wait, 8-second stillness gate, 10-second camera window, existing eye thresholds, and all existing detection counters unchanged.
-
-This is an experimental foundation only. Do not merge this branch into `main` or the exposure PR until the device tests and code review are complete.
+在任何正式接入前，仍需在目标设备上测试不同光照、运动、无脸、多脸和眼部细节受损等情况，并分别测量图像增强与识别耗时。
