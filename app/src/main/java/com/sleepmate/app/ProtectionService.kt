@@ -371,8 +371,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             checkpoint.lastForegroundEventTimestamp <= checkpoint.queryThroughTimestamp &&
             (checkpoint.latestResumedActivityKey == null ||
                 (checkpoint.lastForegroundEventTimestamp > 0L &&
-                    checkpoint.latestResumedActivityKey.contains('\\u0000') &&
-                    checkpoint.latestResumedActivityKey.substringBefore('\\u0000').isNotBlank()))
+                    checkpoint.latestResumedActivityKey.contains('\u0000') &&
+                    checkpoint.latestResumedActivityKey.substringBefore('\u0000').isNotBlank()))
         if (!valid) {
             clearForegroundCheckpoint()
             if (hasStoredCheckpoint) {
