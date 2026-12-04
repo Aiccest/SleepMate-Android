@@ -1,7 +1,6 @@
 package com.sleepmate.app
 
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
@@ -16,15 +15,12 @@ import java.util.zip.ZipFile
 object KeepScreenOnDetector {
     private val cache = ConcurrentHashMap<String, Boolean>()
 
-    fun mightKeepScreenOn(
-        packageManager: PackageManager,
-        applicationInfo: ApplicationInfo
-    ): Boolean {
+    fun mightKeepScreenOn(applicationInfo: ApplicationInfo): Boolean {
         val packageName = applicationInfo.packageName
         cache[packageName]?.let { return it }
 
         val apkPaths = buildList {
-            applicationInfo.sourceDir?.let(::add)
+            applicationInfo.sourceDir?.let { add(it) }
             applicationInfo.splitSourceDirs?.let { addAll(it) }
         }.distinct()
 
