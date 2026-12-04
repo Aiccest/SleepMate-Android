@@ -30,6 +30,7 @@ internal data class RecognitionExperimentRun(
 
 internal object RecognitionExperimentRunner {
     private const val EYE_OPEN_THRESHOLD = 0.25f
+    private const val MAX_ANALYSIS_DIMENSION = 1280
 
     private val detectorOptions by lazy {
         FaceDetectorOptions.Builder()
@@ -47,9 +48,10 @@ internal object RecognitionExperimentRunner {
         val oriented = rotateBitmap(decoded, sample.rotationDegrees)
         if (oriented !== decoded) decoded.recycle()
 
+        val analysisBitmap = scaleForAnalysis(oriented, MAX_ANALYSIS_DIMENSION)
         try {
             val frameId = sample.capturedAtMillis
-            val (originalObservation, originalNanos) = detect(oriented, frameId)
+            val (originalObservation, originalNanos) = detect(analysisBitmap, frameId)
             val variants = listOf(
                 "Gamma + CLAHE" to LowLightEnhancementConfig(
                     illuminationCorrection = IlluminationCorrection.ADAPTIVE_GAMMA,
@@ -67,7 +69,7 @@ internal object RecognitionExperimentRunner {
             val results = mutableListOf<RecognitionVariantResult>()
             for ((name, config) in variants) {
                 val started = System.nanoTime()
-                val enhanced = enhanceBitmap(oriented, frameId, config)
+                val enhanced = enhanceBitmap(analysisBitmap, frameId, config)
                 val (enhancedObservation, _) = detect(enhanced, frameId)
                 val elapsed = System.nanoTime() - started
                 val report = EnhancementConsistencyChecker.compare(
@@ -92,8 +94,18 @@ internal object RecognitionExperimentRunner {
                 originalDetectionNanos = originalNanos
             )
         } finally {
+            if (analysisBitmap !== oriented) analysisBitmap.recycle()
             oriented.recycle()
         }
+    }
+
+    private fun scaleForAnalysis(source: Bitmap, maxDimension: Int): Bitmap {
+        val largest = maxOf(source.width, source.height)
+        if (largest <= maxDimension) return source
+        val scale = maxDimension.toFloat() / largest
+        val width = (source.width * scale).toInt().coerceAtLeast(1)
+        val height = (source.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(source, width, height, true)
     }
 
     private fun correctness(
