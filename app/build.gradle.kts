@@ -1,7 +1,6 @@
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -9,7 +8,7 @@ val targetAbis = providers.gradleProperty("targetAbi").orNull ?: "arm64-v8a"
 
 android {
     namespace = "com.sleepmate.app"
-    compileSdk = 35
+    compileSdk = 37
     defaultConfig {
         applicationId = "com.sleepmate.app"
         minSdk = 28
@@ -43,7 +42,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
 
 dependencies {
