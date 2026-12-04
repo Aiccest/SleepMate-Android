@@ -12,8 +12,19 @@ class RecognitionExperimentLabelTest {
     }
 
     @Test
+    fun lightingConditionsRoundTrip() {
+        SampleLightingCondition.entries.forEach { condition ->
+            assertEquals(
+                condition,
+                SampleLightingCondition.fromStored(condition.storedValue)
+            )
+        }
+    }
+
+    @Test
     fun missingOrUnknownStoredLabelRemainsUncertain() {
         assertEquals(SampleEyeLabel.UNCERTAIN, SampleEyeLabel.fromStored(null))
         assertEquals(SampleEyeLabel.UNCERTAIN, SampleEyeLabel.fromStored("UNRECOGNIZED"))
+        assertEquals(SampleLightingCondition.OTHER, SampleLightingCondition.fromStored(null))
     }
 }
