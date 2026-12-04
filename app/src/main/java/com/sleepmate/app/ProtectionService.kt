@@ -15,6 +15,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.os.IBinder
 import android.app.AppOpsManager
@@ -33,6 +36,8 @@ import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
@@ -64,6 +69,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var faceValidationEngine: FaceValidationEngine? = null
     private val faceValidationLock = Any()
     @Volatile private var activeImageAnalysis: ImageAnalysis? = null
+    @Volatile private var activeExposureController: CameraExposureController? = null
     private lateinit var sensorManager: SensorManager
     private lateinit var usageStatsManager: UsageStatsManager
 
@@ -234,7 +240,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     SleepMateLog.add(this, "服务恢复请求已提交；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=$ACTION_RECOVER")
                 } catch (e: Exception) {
                     SleepMateLog.add(this, "实例创建后的RECOVER补发失败：${e.javaClass.simpleName}: ${e.message}")
-                    Log.e(TAG, "Deferred service recovery request failed", e)
+                    Log.e(TAG, "延迟服务恢复请求失败", e)
                 }
             }
         }, 250L)
@@ -304,7 +310,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     throw e
                 } catch (e: Exception) {
                     SleepMateLog.add(this@ProtectionService, "前台监测循环异常，稍后继续：${e.javaClass.simpleName}: ${e.message}")
-                    Log.e(TAG, "Foreground monitor iteration failed", e)
+                    Log.e(TAG, "前台应用监测循环执行失败", e)
                 }
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastMonitorHeartbeatAt >= MONITOR_HEARTBEAT_LOG_INTERVAL_MS) {
@@ -338,7 +344,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             usageStatsManager.queryEvents(eventWindowStart, now)
         } catch (e: Exception) {
             SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}")
-            Log.e(TAG, "UsageStats queryEvents failed", e)
+            Log.e(TAG, "前台应用事件查询失败", e)
             // A failed query cannot prove that the previously observed selected app
             // is still foreground. Pause detection until a later query succeeds.
             setTargetAppForeground(false)
@@ -763,6 +769,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
         verboseCameraDiagnosticsInWindow = SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
         val windowId = synchronized(cameraWindowStateLock) {
@@ -816,6 +823,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         var analysis: ImageAnalysis? = null
         var provider: ProcessCameraProvider? = null
+        var exposureController: CameraExposureController? = null
         var analysisDetached = false
         SleepMateLog.record(
             this,
@@ -851,9 +859,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "camera provider ready; frontCameraAvailable=$frontCameraAvailable")
 
             if (!frontCameraAvailable) throw IllegalStateException("Front camera is unavailable")
-            val imageAnalysis = ImageAnalysis.Builder()
+            val imageAnalysisBuilder = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
+            Camera2Interop.Extender(imageAnalysisBuilder).setSessionCaptureCallback(
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult
+                    ) {
+                        exposureController?.onCaptureResult(result)
+                    }
+                }
+            )
+            val imageAnalysis = imageAnalysisBuilder.build()
             analysis = imageAnalysis
             activeImageAnalysis = imageAnalysis
             imageAnalysis.setAnalyzer(cameraExecutor) { proxy ->
@@ -861,10 +880,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 analyzeFrame(proxy, windowId)
             }
             SleepMateLog.record(this, "binding front camera to service lifecycle")
-            withContext(Dispatchers.Main) {
+            val boundCamera = withContext(Dispatchers.Main) {
                 resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
             }
-            SleepMateLog.record(this, "front camera bound; analysis started; 10-second maximum timer begins")
+            exposureController = CameraExposureController(boundCamera, cameraExecutor) { message ->
+                if (verboseCameraDiagnosticsInWindow) {
+                    SleepMateLog.addCameraVerbose(this@ProtectionService, message)
+                }
+            }
+            activeExposureController = exposureController
+            SleepMateLog.record(this, "front camera bound; exposure capability detection started; analysis started; 10-second maximum timer begins")
 
             val windowStartedAtElapsedMs = SystemClock.elapsedRealtime()
             while (
@@ -884,6 +909,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Stop new frames first, then allow every already-submitted ML Kit task
             // to finish while this window is still current.
             withContext(NonCancellable + Dispatchers.Main) {
+                exposureController?.close()
+                if (activeExposureController === exposureController) activeExposureController = null
                 analysis?.let { useCase ->
                     useCase.clearAnalyzer()
                     provider?.unbind(useCase)
@@ -938,6 +965,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
                     "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD"
             )
+            if (verboseCameraDiagnosticsInWindow) {
+                SleepMateLog.addCameraVerbose(this, "camera exposure window summary: ${exposureController?.summary() ?: "unavailable"}")
+            }
             CameraWindowResult(
                 analysisWindowValid = windowValid,
                 awakeConfirmed = awakeConfirmedInWindow
@@ -952,6 +982,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (cameraWindowId == windowId) cameraWindowId++
             }
             withContext(NonCancellable + Dispatchers.Main) {
+                exposureController?.close()
+                if (activeExposureController === exposureController) activeExposureController = null
                 if (!analysisDetached) {
                     analysis?.let { useCase ->
                         useCase.clearAnalyzer()
@@ -1149,6 +1181,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     )
                 }
             }
+            activeExposureController?.onImageFrame(proxy)
             val image = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
             val mlKitTask = activeDetector.process(image)
             mlKitSubmittedCountInWindow++
@@ -1415,7 +1448,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Media pause attempt failed; continuing protection flow", e)
+            Log.w(TAG, "尝试暂停媒体失败；继续执行保护流程", e)
             SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
         }
         if (!screenInteractive || !power.isInteractive || !isProtectionDesired(this)) {
@@ -1426,16 +1459,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val adminActive = dpm.isAdminActive(ComponentName(this, SleepGuardAdminReceiver::class.java))
         val overlayAllowed = Settings.canDrawOverlays(this)
-        Log.i(TAG, "HOME_DIAG: SYSTEM_ALERT_WINDOW granted=$overlayAllowed")
+        Log.i(TAG, "返回桌面诊断：悬浮窗特殊权限已授权=$overlayAllowed")
         SleepMateLog.add(this, "悬浮窗特殊权限（SYSTEM_ALERT_WINDOW）已授权=$overlayAllowed")
-        Log.i(TAG, "HOME_DIAG: sleep confirmed; adminActive=$adminActive; currentForeground=$lastForegroundPackage; targetForeground=$targetAppForeground")
+        Log.i(TAG, "返回桌面诊断：已确认睡眠；设备管理员已启用=$adminActive；当前前台=$lastForegroundPackage；目标应用在前台=$targetAppForeground")
         SleepMateLog.add(this, "确认睡眠；设备管理员已启用=$adminActive；当前前台=$lastForegroundPackage；目标应用前台=$targetAppForeground")
 
         val homeIntent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_HOME)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val homeHandler = homeIntent.resolveActivity(packageManager)
-        Log.i(TAG, "HOME_DIAG: resolvedHomeActivity=$homeHandler")
+        Log.i(TAG, "返回桌面诊断：解析到的默认桌面=$homeHandler")
         SleepMateLog.add(this, "解析到的默认桌面=$homeHandler")
 
         var returnedToLauncher = false
@@ -1449,7 +1482,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val homeRequestAt = System.currentTimeMillis()
             updateNotification("已确认睡眠；正在先返回桌面")
             startActivity(homeIntent)
-            Log.i(TAG, "HOME_DIAG: explicit launcher startActivity returned without exception")
+            Log.i(TAG, "返回桌面诊断：已调用默认桌面跳转且未发生异常")
             SleepMateLog.add(this, "已向默认桌面发送明确组件跳转请求；等待确认前台切换")
 
             var previousCheckAt = 0L
@@ -1462,14 +1495,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 returnedToLauncher = usageQuerySucceeded && freshLauncherEvent &&
                     lastForegroundPackage == homeHandler.packageName
                 val message = "发出HOME请求后${checkAtMs}毫秒：前台=$lastForegroundPackage；默认桌面=${homeHandler.packageName}；UsageStats查询成功=$usageQuerySucceeded；HOME请求后新前台事件=$freshLauncherEvent；已回桌面=$returnedToLauncher；屏幕亮起=$screenInteractive"
-                Log.i(TAG, "HOME_DIAG: $message")
+                Log.i(TAG, "返回桌面诊断：$message")
                 SleepMateLog.add(this, message)
                 if (returnedToLauncher) break
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "HOME_DIAG: launcher return attempt failed; lock will still be evaluated", e)
+            Log.e(TAG, "返回桌面诊断：返回桌面尝试失败；仍将检查锁屏条件", e)
             SleepMateLog.add(this, "返回桌面尝试失败：${e.javaClass.simpleName}: ${e.message}；继续检查锁屏条件")
         }
 
@@ -1496,7 +1529,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 dpm.lockNow()
                 SleepMateLog.add(this, "设备管理员锁屏请求已调用")
             } catch (e: Exception) {
-                Log.e(TAG, "HOME_DIAG: device-admin lock failed", e)
+                Log.e(TAG, "返回桌面诊断：设备管理员锁屏失败", e)
                 SleepMateLog.add(this, "设备管理员锁屏调用失败：${e.javaClass.simpleName}: ${e.message}")
                 updateNotification("自动锁屏失败；请检查设备管理员权限")
             }
@@ -1623,7 +1656,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.add(this, "通知刷新完成；instance=$instance；内容=$message")
         } catch (e: Exception) {
             SleepMateLog.add(this, "通知刷新失败；instance=$instance；异常=${e.javaClass.simpleName}: ${e.message}")
-            Log.e(TAG, "Notification update failed", e)
+            Log.e(TAG, "通知更新失败", e)
         }
     }
 

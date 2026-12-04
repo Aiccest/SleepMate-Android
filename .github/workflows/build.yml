@@ -1,9 +1,8 @@
 name: Build and publish SleepMate ARM64 APK
+# Camera exposure feature branch is built independently before merge; CI validates the current exposure controller revision.
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ "main", "feature/usage-access-sleepmate-redesign", "feature/power-saving-optimization", "feature/persistent-protection-recovery", "experiment/face-validation-demo", "experiment/build-308-307-selective-integration", "experiment/camera-input-diagnostics-log-gating", "fix/build333-review-remediation", "experiment/build358-monitor-apps-viewport", "fix/build369-sensor-cycle", "experiment/mlkit-eye-ratio" ]
 
 permissions:
   contents: write
@@ -34,6 +33,9 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Run unit tests
+        run: gradle --no-daemon testDebugUnitTest
+
       - name: Decode signing keystore
         env:
           SLEEPMATE_KEYSTORE_BASE64: ${{ secrets.SLEEPMATE_KEYSTORE_BASE64 }}
@@ -55,19 +57,35 @@ jobs:
 
       - name: Upload R8 and resource shrink reports
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: SleepMate-optimization-reports-build-${{ github.run_number }}
           path: app/build/outputs/mapping/release/
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload signed arm64 APK
+      - name: Upload signed arm64 APK artifact (optional fallback)
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: SleepMate-arm64-v8a
           path: SleepMate-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish signed APK directly to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/low-light-enhancement-lab'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-lowlightexp-build${{ github.run_number }}
+        run: |
+          test -s SleepMate-arm64-v8a.apk
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate experimental build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK built from experiment/low-light-enhancement-lab. Install the APK directly; no ZIP extraction required." \
+            --prerelease
 
   publish-release:
     name: Publish APK to GitHub Release

@@ -52,7 +52,8 @@ import kotlinx.coroutines.withContext
 data class InstalledMonitorApp(
     val packageName: String,
     val label: String,
-    val icon: Bitmap
+    val icon: Bitmap,
+    val defaultMonitorCandidate: Boolean
 )
 
 private enum class Screen {
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
     var notificationsGranted by mutableStateOf(true)
     var installedMonitorApps by mutableStateOf<List<InstalledMonitorApp>>(emptyList())
     var appsLoading by mutableStateOf(false)
+    var appsLoadedOnce by mutableStateOf(false)
     private var appLoadJob: Job? = null
 
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -103,7 +105,6 @@ class MainActivity : ComponentActivity() {
         )
         refreshPermissions()
     }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         refreshPermissions()
@@ -165,10 +166,15 @@ class MainActivity : ComponentActivity() {
                             val canvas = Canvas(bitmap)
                             drawable.setBounds(0, 0, width, width)
                             drawable.draw(canvas)
+                            val appLabel = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage
                             InstalledMonitorApp(
                                 packageName = appPackage,
-                                label = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage,
-                                icon = bitmap
+                                label = appLabel,
+                                icon = bitmap,
+                                defaultMonitorCandidate = LongViewingAppHeuristic.isCandidate(
+                                    info.activityInfo.applicationInfo,
+                                    appLabel
+                                )
                             )
                         } catch (_: Exception) { null }
                     }
@@ -177,6 +183,7 @@ class MainActivity : ComponentActivity() {
             }
             installedMonitorApps = apps
             appsLoading = false
+            appsLoadedOnce = true
         }
     }
 
@@ -236,6 +243,26 @@ private fun SleepMateApp(activity: MainActivity) {
         }
     }
 
+    LaunchedEffect(activity.appsLoadedOnce, activity.installedMonitorApps) {
+        if (activity.appsLoadedOnce &&
+            activity.installedMonitorApps.isNotEmpty() &&
+            !MediaAppPreferences.hasSavedSelection(activity)
+        ) {
+            val defaults = activity.installedMonitorApps
+                .filter { it.defaultMonitorCandidate }
+                .map { it.packageName }
+                .toSet()
+            val initialized = MediaAppPreferences.initializeDefaultSelection(activity, defaults)
+            selectedPackages = initialized
+            if (ProtectionService.running.value) {
+                activity.startService(
+                    Intent(activity, ProtectionService::class.java)
+                        .setAction(ProtectionService.ACTION_SELECTION_CHANGED)
+                )
+            }
+        }
+    }
+
     MaterialTheme(colorScheme = if (useDarkTheme) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             when (Screen.valueOf(screen)) {
@@ -255,7 +282,6 @@ private fun SleepMateApp(activity: MainActivity) {
                         } else if (!activity.cameraGranted) activity.requestCamera()
                         else if (!activity.usageAccessGranted) activity.openUsageAccess()
                         else {
-                            activity.requestNotificationsIfNeeded()
                             if (!activity.adminActive) {
                                 android.widget.Toast.makeText(
                                     activity,
@@ -694,6 +720,14 @@ private fun StrategyScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             PageContentCard {
+                Text("权限用途说明", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("摄像头：用于在等待间隔和手机静止条件满足后，短暂采集前置画面并在本机判断人脸与双眼状态。")
+                Text("使用情况访问：用于识别当前处于前台的应用，以便只在你选择的应用中启动监测。")
+                Text("运行通知：用于显示前台服务运行通知。Android 13及以上可能询问通知权限，但它不是启动监测的前置条件；未开启时不主动弹出授权请求。")
+                Text("悬浮窗：用于辅助申请返回桌面的后台启动例外，不创建悬浮按钮；属于可选的系统特殊访问权限，不能由应用静默授予。")
+                Text("设备管理员：用于在确认符合保护条件后锁定屏幕；属于可选的系统授权，必须由用户在系统界面确认。")
+            }
+            PageContentCard {
                 Text("工作流程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("1. 只在你选择的应用处于前台时进行睡眠监测；离开所选应用或屏幕熄灭时，暂停睡眠检测。")
                 Text("2. 应用进入前台后，先按设定间隔等待，再通过运动传感器判断手机是否静止。满足条件后，短暂启动前置摄像头进行检测。")
@@ -1012,7 +1046,7 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                     Text("让你安心入睡，让手机及时休息。", style = MaterialTheme.typography.bodyMedium)
                 }
                 HorizontalDivider()
-                AboutLine("项目用途", "在用户使用指定应用时，尝试识别入睡状态，并在符合条件后直接锁定屏幕，减少不必要的亮屏耗电。")
+                AboutLine("项目用途", "适合看手机容易犯困的你。看视频、刷短视频、阅读时，不知不觉就容易睡着？SleepMate 帮助监测你的使用状态，在符合条件时自动采取保护措施，减少手机一直亮屏运行的情况。")
                 AboutLine("版本", versionName)
                 AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
                 AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
