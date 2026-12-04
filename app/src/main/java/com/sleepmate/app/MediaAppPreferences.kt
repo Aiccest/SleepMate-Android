@@ -22,4 +22,25 @@ object MediaAppPreferences {
             .putStringSet(KEY_SELECTED_PACKAGES, packages.toSet())
             .apply()
     }
+
+    /**
+     * True once the user has made a selection, including an explicitly empty selection.
+     * This prevents a later app refresh from overwriting the user's choices.
+     */
+    fun hasSavedSelection(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .contains(KEY_SELECTED_PACKAGES)
+
+    /**
+     * Initializes a first-install selection only when no selection has ever been saved.
+     */
+    fun initializeDefaultSelection(context: Context, packages: Set<String>): Set<String> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.contains(KEY_SELECTED_PACKAGES)) {
+            return prefs.getStringSet(KEY_SELECTED_PACKAGES, emptySet())?.toSet() ?: emptySet()
+        }
+        val defaults = packages.toSet()
+        prefs.edit().putStringSet(KEY_SELECTED_PACKAGES, defaults).apply()
+        return defaults
+    }
 }
