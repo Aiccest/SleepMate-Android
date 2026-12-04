@@ -58,65 +58,32 @@ jobs:
         run: gradle --no-daemon assembleRelease -PtargetAbi=arm64-v8a
 
       - name: Rename ABI-specific APK
-        run: cp app/build/outputs/apk/release/app-release.apk SleepMate-arm64-v8a.apk
-
-      - name: Upload R8 and resource shrink reports
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: SleepMate-optimization-reports-build-${{ github.run_number }}
-          path: app/build/outputs/mapping/release/
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload signed arm64 APK artifact (optional fallback)
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: SleepMate-arm64-v8a
-          path: SleepMate-arm64-v8a.apk
-          if-no-files-found: error
-          retention-days: 14
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk SleepMate-arm64-v8a.apk
+          test -s SleepMate-arm64-v8a.apk
 
       - name: Publish signed APK directly to GitHub Pre-release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate 1.3.1 - Build ${{ github.run_number }}" \
+            --notes "SleepMate signed ARM64 release APK. For arm64-v8a Android devices. Version 1.3.1. This is a prerelease build." \
+            --prerelease
+
+      - name: Publish experimental signed APK to GitHub Pre-release
         if: github.ref == 'refs/heads/experiment/low-light-enhancement-lab'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v1.3.1-lowlightexp-build${{ github.run_number }}
         run: |
-          test -s SleepMate-arm64-v8a.apk
           gh release create "$TAG" SleepMate-arm64-v8a.apk \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "SleepMate experimental build ${{ github.run_number }}" \
             --notes "Signed ARM64 APK built from experiment/low-light-enhancement-lab. Install the APK directly; no ZIP extraction required." \
-            --prerelease
-
-  publish-release:
-    name: Publish APK to GitHub Release
-    needs: build
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download arm64 APK
-        uses: actions/download-artifact@v4
-        with:
-          name: SleepMate-arm64-v8a
-          path: dist
-
-      - name: Verify release APK
-        run: |
-          test -s dist/SleepMate-arm64-v8a.apk
-          ls -lh dist/SleepMate-arm64-v8a.apk
-
-      - name: Create GitHub prerelease with direct APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: v1.3.1-build${{ github.run_number }}
-        run: |
-          gh release create "$TAG" dist/SleepMate-arm64-v8a.apk \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "SleepMate 1.3.1 - Build ${{ github.run_number }}" \
-            --notes "SleepMate signed ARM64 release APK. For arm64-v8a Android devices. Version 1.3.1. This is a prerelease build." \
             --prerelease
