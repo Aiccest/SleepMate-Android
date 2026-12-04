@@ -97,15 +97,6 @@ class MainActivity : ComponentActivity() {
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         cameraGranted = it
     }
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notificationsGranted = granted
-        SleepMateLog.record(
-            this,
-            "notification permission result granted=$granted sdk=${Build.VERSION.SDK_INT} rationale=${shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS)}"
-        )
-        refreshPermissions()
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         refreshPermissions()
@@ -187,20 +178,6 @@ class MainActivity : ComponentActivity() {
     }
 
     fun requestCamera() = cameraPermission.launch(android.Manifest.permission.CAMERA)
-    fun requestNotificationsIfNeeded() {
-        SleepMateLog.record(this, "notification permission request entry sdk=${Build.VERSION.SDK_INT} currentlyGranted=$notificationsGranted")
-        if (Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
-            SleepMateLog.record(this, "notification permission request launch")
-            try {
-                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-            } catch (e: Exception) {
-                SleepMateLog.record(this, "notification permission request launch FAILED error=${e.javaClass.simpleName}:${e.message ?: "no_message"}")
-                throw e
-            }
-        } else {
-            SleepMateLog.record(this, "notification permission request skipped reason=${if (Build.VERSION.SDK_INT < 33) "runtime_permission_not_required" else "already_granted"}")
-        }
-    }
     fun openUsageAccess() = startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
     fun openOverlayPermission() {
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
