@@ -42,6 +42,18 @@ class ForegroundActivityReducerTest {
     }
 
     @Test
+    fun eventTypes12And13DoNotClearResumedActivities() {
+        listOf(12, 13).forEach { eventType ->
+            val activities = linkedMapOf("browser\\u0000Browser" to 100L)
+            val current = ForegroundActivityReducer.apply(
+                activities, "browser\\u0000Browser", eventType, "", 200
+            )
+            assertEquals("browser\\u0000Browser", current)
+            assertEquals(listOf("browser\\u0000Browser"), activities.keys.toList())
+        }
+    }
+
+    @Test
     fun shutdownStartupAndScreenOffInvalidateAllActivities() {
         listOf(
             ForegroundActivityReducer.DEVICE_SHUTDOWN,
