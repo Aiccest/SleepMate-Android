@@ -172,7 +172,6 @@ class MainActivity : ComponentActivity() {
                                 label = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage,
                                 icon = bitmap,
                                 keepScreenOnCandidate = KeepScreenOnDetector.mightKeepScreenOn(
-                                    packageManager,
                                     info.activityInfo.applicationInfo
                                 )
                             )
@@ -489,7 +488,8 @@ private fun HomeScreen(
                     "运行通知",
                     activity.notificationsGranted,
                     statusOverride = when {
-                        android.os.Build.VERSION.SDK_INT < 33 -> "无需单独授权"
+                        android.os.Build.VERSION.SDK_INT < 33 && activity.notificationsGranted -> "系统默认允许"
+                        android.os.Build.VERSION.SDK_INT < 33 -> "系统通知已关闭"
                         activity.notificationsGranted -> "已授权"
                         else -> "可选，未开启"
                     },
@@ -734,7 +734,7 @@ private fun MonitorAppsScreen(
             }
         }
         Text(
-            "首次使用会尝试从应用安装包中识别保持屏幕常亮的调用并默认勾选；这是静态特征识别，可能漏检或误检，你可以随时手动调整。",
+            "首次使用会尝试从应用安装包中识别部分明确的保持屏幕常亮调用（例如 View.setKeepScreenOn）并默认勾选；这是静态特征识别，可能漏检或误检，你可以随时手动调整。",
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall
