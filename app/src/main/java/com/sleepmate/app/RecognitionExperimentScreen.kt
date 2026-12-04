@@ -49,7 +49,9 @@ import androidx.activity.ComponentActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun RecognitionExperimentScreen(
@@ -72,6 +74,9 @@ internal fun RecognitionExperimentScreen(
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
+    var comparing by remember { mutableStateOf(false) }
+    var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
+    val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
 
     LaunchedEffect(samples, selectedId) {
@@ -81,6 +86,7 @@ internal fun RecognitionExperimentScreen(
             leftLabel = sample.leftEye
             rightLabel = sample.rightEye
             lightingCondition = sample.lightingCondition
+            comparisonResult = null
         }
     }
 
@@ -271,6 +277,65 @@ internal fun RecognitionExperimentScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("保存人工标注") }
                     Text("样本：${selectedSample.id}", style = MaterialTheme.typography.labelSmall)
+                    Button(
+                        onClick = {
+                            if (comparing) return@Button
+                            comparing = true
+                            comparisonResult = null
+                            status = "正在运行原图与增强图识别对照……"
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.Default) {
+                                        RecognitionExperimentRunner.run(selectedSample)
+                                    }
+                                }.onSuccess { result ->
+                                    comparisonResult = result
+                                    status = "识别对照完成。结果仅供实验分析，不作为睡眠判断。"
+                                }.onFailure { error ->
+                                    status = "识别对照失败：${error.message ?: error.javaClass.simpleName}"
+                                }
+                                comparing = false
+                            }
+                        },
+                        enabled = selectedSample.annotated && !comparing,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (comparing) CircularProgressIndicator(Modifier.size(18.dp))
+                        else Text("运行原图 / 增强图识别对照")
+                    }
+                    if (!selectedSample.annotated) {
+                        Text(
+                            "请先保存左右眼人工标注，才能运行准确率对照。",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    comparisonResult?.let { result ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(
+                                Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("本次对照结果", style = MaterialTheme.typography.titleMedium)
+                                Text("光照：${result.lightingCondition.displayName}")
+                                Text("原图识别耗时：${result.originalDetectionNanos / 1_000_000} ms")
+                                result.results.forEach { item ->
+                                    Text(item.variantName, style = MaterialTheme.typography.titleSmall)
+                                    Text("一致性：${item.report.result}")
+                                    Text("人脸框 IoU：${item.report.faceIou?.let { String.format(Locale.US, "%.3f", it) } ?: "不可比较"}")
+                                    Text("左眼：原图 ${item.report.leftEye?.originalState ?: "UNKNOWN"} → 增强图 ${item.report.leftEye?.enhancedState ?: "UNKNOWN"}；概率 ${item.report.leftEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.leftEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                    Text("右眼：原图 ${item.report.rightEye?.originalState ?: "UNKNOWN"} → 增强图 ${item.report.rightEye?.enhancedState ?: "UNKNOWN"}；概率 ${item.report.rightEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.rightEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                    Text("人工标注准确性：左眼 原图 ${accuracyText(item.originalLeftCorrect)} / 增强图 ${accuracyText(item.enhancedLeftCorrect)}；右眼 原图 ${accuracyText(item.originalRightCorrect)} / 增强图 ${accuracyText(item.enhancedRightCorrect)}")
+                                    Text("增强处理+识别耗时：${item.processingNanos / 1_000_000} ms")
+                                    Text(
+                                        "注意：一致性不等于正确；准确性以人工标注为准。UNKNOWN 不计为正确或错误。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 if (samples.size > 1) {
                     samples.forEach { sample ->
@@ -359,7 +424,7 @@ private fun EyeLabelPicker(
     }
 }
 
-private fun rotationToDegrees(rotation: Int): Int = when (rotation) {
+private fun accuracyText(value: Boolean?): String = when (value) {\n    true -> "正确"\n    false -> "错误"\n    null -> "未判定"\n}\n\nprivate fun rotationToDegrees(rotation: Int): Int = when (rotation) {
     Surface.ROTATION_90 -> 90
     Surface.ROTATION_180 -> 180
     Surface.ROTATION_270 -> 270
