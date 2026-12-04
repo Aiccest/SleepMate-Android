@@ -77,6 +77,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastForegroundPackage: String? = null
     private var lastForegroundEventTimestamp = 0L
     private var lastUsageEventQueryAt = 0L
+    // A newly recreated service may need to rebuild foreground state from the
+    // persisted UsageEvents cursor before it can safely resume detection.
+    private var foregroundStateInitialized = false
+    private var restoreForegroundStateOnNextQuery = false
     // UsageEvents activity lifecycle events are per-Activity, not per-package.
     // Keep every resumed Activity so one Activity pausing cannot hide another
     // still-resumed Activity belonging to the same selected app.
@@ -251,7 +255,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         startRequestPending.set(false)
         lastStartAction = intent?.action ?: "系统重建（intent=null）"
         lastStartId = startId
-        SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags")
+        if (!foregroundStateInitialized) {
+            restoreForegroundStateOnNextQuery =
+                intent == null || intent.action == ACTION_RECOVER
+        }
+        SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；需要恢复前台快照=$restoreForegroundStateOnNextQuery")
         if (intent?.action == ACTION_STOP) {
             setProtectionDesired(this, false)
             stopSelf()
@@ -332,9 +340,45 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (!screenInteractive) return false
         if (!hasUsageAccess()) { setTargetAppForeground(false); return false }
         val selected = MediaAppPreferences.getSelectedPackages(this)
-        if (selected.isEmpty()) { setTargetAppForeground(false); return false }
         val now = System.currentTimeMillis()
-        // Keep a small overlap so delayed UsageEvents are less likely to be missed.
+        var recoveringFromSnapshot = false
+
+        if (!foregroundStateInitialized && restoreForegroundStateOnNextQuery) {
+            val snapshot = ForegroundStateStore.load(this)
+            if (snapshot == null) {
+                SleepMateLog.add(this, "服务重建恢复：没有可用的前台状态快照；退回原有最近10秒初始查询")
+                restoreForegroundStateOnNextQuery = false
+                lastUsageEventQueryAt = 0L
+            } else if (
+                snapshot.lastProcessedEventTimestamp > now ||
+                snapshot.savedAtEpochMs > now ||
+                snapshot.savedAtEpochMs < snapshot.lastProcessedEventTimestamp
+            ) {
+                SleepMateLog.add(this, "服务重建恢复：前台状态快照时间字段不一致；不使用过期/异常状态，退回原有最近10秒初始查询")
+                restoreForegroundStateOnNextQuery = false
+                lastUsageEventQueryAt = 0L
+            } else {
+                resumedActivities.clear()
+                resumedActivities.putAll(snapshot.resumedActivities)
+                latestResumedActivityKey = snapshot.latestResumedActivityKey
+                lastForegroundPackage = snapshot.lastConfirmedForegroundPackage
+                lastLoggedForegroundPackage = snapshot.lastConfirmedForegroundPackage
+                lastUsageEventQueryAt = snapshot.lastProcessedEventTimestamp
+                processedUsageEvents.clear()
+                processedUsageEvents.addAll(snapshot.processedEventKeys.takeLast(MAX_REMEMBERED_USAGE_EVENTS))
+                lastForegroundEventTimestamp =
+                    snapshot.resumedActivities.values.maxOrNull() ?: 0L
+                recoveringFromSnapshot = true
+                SleepMateLog.add(
+                    this,
+                    "服务重建恢复：已读取前台状态快照；保存时间=${snapshot.savedAtEpochMs}；上次查询游标=${snapshot.lastProcessedEventTimestamp}；最近前台=${snapshot.lastConfirmedForegroundPackage ?: "无/未知"}；恢复中的Activity数量=${snapshot.resumedActivities.size}；将从游标前5秒补查历史事件"
+                )
+            }
+        }
+
+        // Normal operation remains unchanged: first query covers 10 seconds,
+        // subsequent queries overlap the previous cursor by 5 seconds. Only a
+        // recreated service with a valid snapshot uses the persisted historical cursor.
         val eventWindowStart = if (lastUsageEventQueryAt == 0L) {
             now - INITIAL_USAGE_EVENT_WINDOW_MS
         } else {
@@ -343,10 +387,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val events = try {
             usageStatsManager.queryEvents(eventWindowStart, now)
         } catch (e: Exception) {
-            SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}")
+            SleepMateLog.add(
+                this,
+                "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；恢复快照查询=$recoveringFromSnapshot；本轮不采用快照中的旧前台状态，稍后重试"
+            )
             Log.e(TAG, "前台应用事件查询失败", e)
-            // A failed query cannot prove that the previously observed selected app
-            // is still foreground. Pause detection until a later query succeeds.
             setTargetAppForeground(false)
             return false
         }
@@ -417,6 +462,27 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ?.substringBefore('\u0000')
         lastForegroundPackage = foreground
         val selectedAppResumed = foreground in selected
+        foregroundStateInitialized = true
+        restoreForegroundStateOnNextQuery = false
+        val saved = ForegroundStateStore.save(
+            this,
+            ForegroundStateSnapshot(
+                lastProcessedEventTimestamp = lastUsageEventQueryAt,
+                lastConfirmedForegroundPackage = lastForegroundPackage,
+                resumedActivities = resumedActivities.toMap(),
+                latestResumedActivityKey = latestResumedActivityKey,
+                processedEventKeys = processedUsageEvents.toSet(),
+                savedAtEpochMs = now
+            )
+        )
+        if (!saved) {
+            SleepMateLog.add(this, "前台状态快照保存失败；当前服务仍按内存状态继续监测")
+        } else if (recoveringFromSnapshot) {
+            SleepMateLog.add(
+                this,
+                "服务重建恢复完成：历史UsageEvents已补查；当前前台=${foreground ?: "无/未知"}；所选应用前台=$selectedAppResumed；接回原有监测流程"
+            )
+        }
         if (lastLoggedForegroundPackage != foreground) {
             SleepMateLog.add(this, "前台应用识别变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${foreground ?: "无/未知"}；所选应用仍有恢复中的页面=$selectedAppResumed")
             lastLoggedForegroundPackage = foreground
