@@ -37,7 +37,6 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
@@ -300,7 +299,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun hasUsageAccess(): Boolean {
         val ops = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        return try { ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED }
+        return try { isAppOpAllowedCompat(ops, AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) }
         catch (_: Exception) { false }
     }
 
@@ -979,8 +978,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
-    private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
+        private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
         verboseCameraDiagnosticsInWindow = SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
         val windowId = synchronized(cameraWindowStateLock) {
             resetOpenEyeConfirmationLocked()
