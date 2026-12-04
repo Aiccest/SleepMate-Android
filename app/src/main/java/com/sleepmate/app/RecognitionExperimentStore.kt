@@ -15,11 +15,25 @@ internal enum class SampleEyeLabel(val storedValue: String, val displayName: Str
     }
 }
 
+internal enum class SampleLightingCondition(val storedValue: String, val displayName: String) {
+    DARK("DARK", "暗光"),
+    BRIGHT("BRIGHT", "强光"),
+    BACKLIT("BACKLIT", "逆光"),
+    NORMAL("NORMAL", "正常光"),
+    OTHER("OTHER", "其他");
+
+    companion object {
+        fun fromStored(value: String?): SampleLightingCondition =
+            entries.firstOrNull { it.storedValue == value } ?: OTHER
+    }
+}
+
 internal data class RecognitionExperimentSample(
     val id: String,
     val imageFile: File,
     val capturedAtMillis: Long,
     val rotationDegrees: Int,
+    val lightingCondition: SampleLightingCondition,
     val leftEye: SampleEyeLabel,
     val rightEye: SampleEyeLabel,
     val annotated: Boolean
@@ -40,12 +54,13 @@ internal class RecognitionExperimentStore(context: Context) {
         return File(directory, "$id.jpg")
     }
 
-    fun registerCapture(imageFile: File, rotationDegrees: Int): RecognitionExperimentSample {
+    fun registerCapture(\n        imageFile: File,\n        rotationDegrees: Int,\n        lightingCondition: SampleLightingCondition\n    ): RecognitionExperimentSample {
         require(imageFile.isFile && imageFile.length() > 0L) { "采集照片为空" }
         val id = imageFile.nameWithoutExtension
         val properties = Properties().apply {
             setProperty("capturedAtMillis", System.currentTimeMillis().toString())
             setProperty("rotationDegrees", rotationDegrees.toString())
+            setProperty("lightingCondition", lightingCondition.storedValue)
             setProperty("leftEye", SampleEyeLabel.UNCERTAIN.storedValue)
             setProperty("rightEye", SampleEyeLabel.UNCERTAIN.storedValue)
             setProperty("annotated", "false")
@@ -68,13 +83,14 @@ internal class RecognitionExperimentStore(context: Context) {
             ?: emptyList()
     }
 
-    fun saveLabels(id: String, leftEye: SampleEyeLabel, rightEye: SampleEyeLabel) {
+    fun saveLabels(\n        id: String,\n        leftEye: SampleEyeLabel,\n        rightEye: SampleEyeLabel,\n        lightingCondition: SampleLightingCondition\n    ) {
         require(id.matches(Regex("sample_[A-Za-z0-9_]+"))) { "无效样本编号" }
         val image = File(directory, "$id.jpg")
         require(image.isFile) { "样本不存在" }
         val properties = readProperties(id)
         properties.setProperty("leftEye", leftEye.storedValue)
         properties.setProperty("rightEye", rightEye.storedValue)
+        properties.setProperty("lightingCondition", lightingCondition.storedValue)
         properties.setProperty("annotated", "true")
         writeProperties(id, properties)
     }
@@ -109,6 +125,7 @@ internal class RecognitionExperimentStore(context: Context) {
         capturedAtMillis = properties.getProperty("capturedAtMillis")?.toLongOrNull()
             ?: image.lastModified(),
         rotationDegrees = properties.getProperty("rotationDegrees")?.toIntOrNull() ?: 0,
+        lightingCondition = SampleLightingCondition.fromStored(properties.getProperty("lightingCondition")),
         leftEye = SampleEyeLabel.fromStored(properties.getProperty("leftEye")),
         rightEye = SampleEyeLabel.fromStored(properties.getProperty("rightEye")),
         annotated = properties.getProperty("annotated") == "true"
