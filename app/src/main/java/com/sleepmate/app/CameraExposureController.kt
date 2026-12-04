@@ -8,7 +8,6 @@ import android.os.SystemClock
 import android.util.Range
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
 import androidx.camera.core.ImageProxy
@@ -26,7 +25,6 @@ import kotlin.math.roundToInt
  * brightness, the controller may automatically switch to bounded manual
  * exposure-time/ISO control. No user-facing controls are exposed.
  */
-@OptIn(ExperimentalCamera2Interop::class)
 internal class CameraExposureController(
     private val camera: Camera,
     private val callbackExecutor: Executor,
