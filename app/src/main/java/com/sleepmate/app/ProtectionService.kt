@@ -417,7 +417,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             version to checkpoint
         } catch (e: Exception) {
             clearForegroundCheckpoint()
-            SleepMateLog.add(this, "前台状态检查点读取失败或数据类型异常；已丢弃检查点并回退到最近10秒事件：${e.javaClass.simpleName}")
+            SleepMateLog.add(this, "前台状态检查点读取失败或数据类型异常；已丢弃检查点并启动渐进式事件恢复：${e.javaClass.simpleName}")
             return false
         }
         val version = stored.first
@@ -445,9 +445,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (!valid) {
             clearForegroundCheckpoint()
             if (hasStoredCheckpoint) {
-                SleepMateLog.add(this, "前台状态检查点已过期或无效；放弃旧Activity集合，改用最近10秒事件重新建立状态")
+                SleepMateLog.add(this, "前台状态检查点已过期或无效；放弃旧Activity集合，启动渐进式事件恢复")
             } else {
-                SleepMateLog.add(this, "没有可用的前台状态检查点；使用最近10秒UsageEvents建立初始状态")
+                SleepMateLog.add(this, "没有可用的前台状态检查点；使用渐进式UsageEvents窗口建立初始状态")
             }
             return false
         }
@@ -515,7 +515,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         ) {
             clearForegroundCheckpoint()
             foregroundCheckpointLoaded = true
-            SleepMateLog.add(this, "前台事件检查点时间跨度超出安全恢复范围；放弃旧状态，改用最近10秒事件重新建立状态")
+            SleepMateLog.add(this, "前台事件检查点时间跨度超出安全恢复范围；放弃旧状态，改用渐进式事件窗口重新建立状态")
         }
         val previousLatestActivityKey = latestResumedActivityKey
         val previousLastForegroundEventTimestamp = lastForegroundEventTimestamp
@@ -1916,7 +1916,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
         private const val MIN_AWAKE_RATIO = 0.30f
         private const val MAX_UNKNOWN_FRAME_RATIO = 0.50f
-        private const val INITIAL_USAGE_EVENT_WINDOW_MS = 10_000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_FOREGROUND_REPLAY_AGE_MS = 6 * 60 * 60_000L
         private const val FOREGROUND_CHECKPOINT_SAVE_INTERVAL_MS = 15_000L
