@@ -54,7 +54,11 @@ internal class RecognitionExperimentStore(context: Context) {
         return File(directory, "$id.jpg")
     }
 
-    fun registerCapture(\n        imageFile: File,\n        rotationDegrees: Int,\n        lightingCondition: SampleLightingCondition\n    ): RecognitionExperimentSample {
+    fun registerCapture(
+        imageFile: File,
+        rotationDegrees: Int,
+        lightingCondition: SampleLightingCondition
+    ): RecognitionExperimentSample {
         require(imageFile.isFile && imageFile.length() > 0L) { "采集照片为空" }
         val id = imageFile.nameWithoutExtension
         val properties = Properties().apply {
@@ -83,7 +87,12 @@ internal class RecognitionExperimentStore(context: Context) {
             ?: emptyList()
     }
 
-    fun saveLabels(\n        id: String,\n        leftEye: SampleEyeLabel,\n        rightEye: SampleEyeLabel,\n        lightingCondition: SampleLightingCondition\n    ) {
+    fun saveLabels(
+        id: String,
+        leftEye: SampleEyeLabel,
+        rightEye: SampleEyeLabel,
+        lightingCondition: SampleLightingCondition
+    ) {
         require(id.matches(Regex("sample_[A-Za-z0-9_]+"))) { "无效样本编号" }
         val image = File(directory, "$id.jpg")
         require(image.isFile) { "样本不存在" }
