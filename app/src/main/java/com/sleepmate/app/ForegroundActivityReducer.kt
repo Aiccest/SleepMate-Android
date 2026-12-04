@@ -10,8 +10,9 @@ package com.sleepmate.app
 internal object ForegroundActivityReducer {
     const val ACTIVITY_RESUMED = 1
     const val ACTIVITY_PAUSED = 2
-    const val DEVICE_SHUTDOWN = 12
-    const val DEVICE_STARTUP = 13
+    // Android UsageEvents.Event: DEVICE_SHUTDOWN=26, DEVICE_STARTUP=27.
+    const val DEVICE_SHUTDOWN = 26
+    const val DEVICE_STARTUP = 27
     const val SCREEN_NON_INTERACTIVE = 16
     const val ACTIVITY_STOPPED = 23
     const val ACTIVITY_DESTROYED = 24
