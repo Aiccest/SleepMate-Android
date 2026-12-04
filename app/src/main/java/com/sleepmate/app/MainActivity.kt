@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
         adminActive = dpm.isAdminActive(ComponentName(this, SleepGuardAdminReceiver::class.java))
         val ops = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
         usageAccessGranted = try {
-            ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+            isAppOpAllowedCompat(ops, AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName)
         } catch (_: Exception) { false }
         overlayPermissionGranted = Settings.canDrawOverlays(this)
         loadLaunchableApps()
