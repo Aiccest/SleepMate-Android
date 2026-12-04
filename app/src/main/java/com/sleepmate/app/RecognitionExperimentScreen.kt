@@ -352,7 +352,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前阶段只负责本机采集和人工标注；还没有运行增强算法对照，也不会把样本送入正式睡眠判断。下一阶段再用同一张样本逐一测试原图与增强图。",
+            "当前对照仅在本机运行：同一张照片分别送入原图和两种增强图的独立 ML Kit 检测，结果按人工标注统计。它只用于实验分析，不会进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -424,7 +424,13 @@ private fun EyeLabelPicker(
     }
 }
 
-private fun accuracyText(value: Boolean?): String = when (value) {\n    true -> "正确"\n    false -> "错误"\n    null -> "未判定"\n}\n\nprivate fun rotationToDegrees(rotation: Int): Int = when (rotation) {
+private fun accuracyText(value: Boolean?): String = when (value) {
+    true -> "正确"
+    false -> "错误"
+    null -> "未判定"
+}
+
+private fun rotationToDegrees(rotation: Int): Int = when (rotation) {
     Surface.ROTATION_90 -> 90
     Surface.ROTATION_180 -> 180
     Surface.ROTATION_270 -> 270
