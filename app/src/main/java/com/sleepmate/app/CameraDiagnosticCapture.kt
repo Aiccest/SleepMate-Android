@@ -25,18 +25,18 @@ import java.util.Locale
  */
 object CameraDiagnosticCapture {
     fun saveLatest(context: Context, proxy: ImageProxy): String {
-        require(proxy.format == ImageFormat.YUV_420_888) { "Unsupported camera image format: ${proxy.format}" }
+        require(proxy.format == ImageFormat.YUV_420_888) { "不支持的摄像头图像格式：${proxy.format}" }
         val width = proxy.width
         val height = proxy.height
-        require(width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0) { "Invalid YUV dimensions" }
+        require(width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0) { "YUV图像尺寸无效" }
         val nv21 = toNv21(proxy)
         val jpeg = ByteArrayOutputStream().use { output ->
             val yuv = YuvImage(nv21, ImageFormat.NV21, width, height, null)
-            check(yuv.compressToJpeg(Rect(0, 0, width, height), 88, output)) { "YUV JPEG compression failed" }
+            check(yuv.compressToJpeg(Rect(0, 0, width, height), 88, output)) { "YUV图像压缩为JPEG失败" }
             output.toByteArray()
         }
         val source = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
-            ?: error("Unable to decode diagnostic JPEG")
+            ?: error("无法解码诊断照片")
         val rotation = proxy.imageInfo.rotationDegrees
         val rotated = if (rotation == 0) source else {
             val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
@@ -60,10 +60,10 @@ object CameraDiagnosticCapture {
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                ?: error("Unable to create diagnostic image in MediaStore")
+                ?: error("无法在媒体库中创建诊断照片")
             try {
                 context.contentResolver.openOutputStream(uri)?.use { it.write(finalJpeg) }
-                    ?: error("Unable to open diagnostic image output")
+                    ?: error("无法打开诊断照片输出流")
                 val published = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
                 context.contentResolver.update(uri, published, null, null)
                 uri.toString()
@@ -73,7 +73,7 @@ object CameraDiagnosticCapture {
             }
         } else {
             val directory = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "SleepMateDiagnostics")
-            check(directory.exists() || directory.mkdirs()) { "Unable to create diagnostic directory" }
+            check(directory.exists() || directory.mkdirs()) { "无法创建诊断照片目录" }
             val file = File(directory, name)
             FileOutputStream(file).use { it.write(finalJpeg) }
             file.absolutePath
