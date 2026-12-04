@@ -30,8 +30,7 @@ internal data class GrayFrame(
 }
 
 internal enum class IlluminationCorrection {
-    ADAPTIVE_GAMMA,
-    RETINEX
+    ADAPTIVE_GAMMA
 }
 
 internal data class LowLightEnhancementConfig(
@@ -79,10 +78,6 @@ internal object LowLightEnhancementLab {
             IlluminationCorrection.ADAPTIVE_GAMMA -> {
                 working = adaptiveGamma(working)
                 methods += "adaptive_gamma"
-            }
-            IlluminationCorrection.RETINEX -> {
-                working = singleScaleRetinex(working, input.width, input.height)
-                methods += "retinex_single_scale"
             }
         }
 
@@ -224,61 +219,6 @@ internal object LowLightEnhancementLab {
             }
         }
         return output
-    }
-
-    /**
-     * Single-scale Retinex approximation: log reflectance = log(image)-log(blurred illumination).
-     * A bounded percentile stretch prevents unbounded amplification of dark noise.
-     */
-    private fun singleScaleRetinex(input: ByteArray, width: Int, height: Int): ByteArray {
-        val illumination = gaussianBlur(input, width, height, radius = 5, sigma = 2.2f)
-        val response = FloatArray(input.size)
-        for (i in input.indices) {
-            val pixel = (input[i].toInt() and 0xff) + 1f
-            val light = (illumination[i].toInt() and 0xff) + 1f
-            response[i] = ln(pixel) - ln(light)
-        }
-        val sorted = response.copyOf().apply { sort() }
-        val low = sorted[(sorted.size * 0.02f).toInt().coerceIn(0, sorted.lastIndex)]
-        val high = sorted[(sorted.size * 0.98f).toInt().coerceIn(0, sorted.lastIndex)]
-        val span = (high - low).coerceAtLeast(0.08f)
-        return ByteArray(input.size) { i ->
-            (((response[i] - low) / span).coerceIn(0f, 1f) * 255f).roundToInt().toByte()
-        }
-    }
-
-    private fun gaussianBlur(
-        input: ByteArray,
-        width: Int,
-        height: Int,
-        radius: Int,
-        sigma: Float
-    ): ByteArray {
-        val kernel = FloatArray(radius * 2 + 1) { index ->
-            val x = (index - radius).toFloat()
-            exp(-(x * x) / (2f * sigma * sigma))
-        }
-        val sum = kernel.sum()
-        for (i in kernel.indices) kernel[i] /= sum
-        val temp = FloatArray(input.size)
-        for (y in 0 until height) for (x in 0 until width) {
-            var value = 0f
-            for (k in -radius..radius) {
-                val sx = (x + k).coerceIn(0, width - 1)
-                value += (input[y * width + sx].toInt() and 0xff) * kernel[k + radius]
-            }
-            temp[y * width + x] = value
-        }
-        return ByteArray(input.size) { index ->
-            val x = index % width
-            val y = index / width
-            var value = 0f
-            for (k in -radius..radius) {
-                val sy = (y + k).coerceIn(0, height - 1)
-                value += temp[sy * width + x] * kernel[k + radius]
-            }
-            value.roundToInt().coerceIn(0, 255).toByte()
-        }
     }
 
     private fun bilateralFilter(
