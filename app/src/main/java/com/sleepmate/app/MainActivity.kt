@@ -97,6 +97,14 @@ class MainActivity : ComponentActivity() {
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         cameraGranted = it
     }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsGranted = granted
+        SleepMateLog.record(
+            this,
+            "notification permission result granted=$granted sdk=${Build.VERSION.SDK_INT} rationale=${shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS)}"
+        )
+        refreshPermissions()
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         refreshPermissions()
@@ -180,6 +188,20 @@ class MainActivity : ComponentActivity() {
     }
 
     fun requestCamera() = cameraPermission.launch(android.Manifest.permission.CAMERA)
+    fun requestNotificationsIfNeeded() {
+        SleepMateLog.record(this, "notification permission request entry sdk=${Build.VERSION.SDK_INT} currentlyGranted=$notificationsGranted")
+        if (Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
+            SleepMateLog.record(this, "notification permission request launch")
+            try {
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            } catch (e: Exception) {
+                SleepMateLog.record(this, "notification permission request launch FAILED error=${e.javaClass.simpleName}:${e.message ?: "no_message"}")
+                throw e
+            }
+        } else {
+            SleepMateLog.record(this, "notification permission request skipped reason=${if (Build.VERSION.SDK_INT < 33) "runtime_permission_not_required" else "already_granted"}")
+        }
+    }
     fun openUsageAccess() = startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
     fun openOverlayPermission() {
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
@@ -466,15 +488,9 @@ private fun HomeScreen(
                 PermissionLine(
                     "运行通知",
                     activity.notificationsGranted,
-                    statusOverride = when {
-                        android.os.Build.VERSION.SDK_INT < 33 && activity.notificationsGranted -> "系统默认允许"
-                        android.os.Build.VERSION.SDK_INT < 33 -> "系统通知已关闭"
-                        activity.notificationsGranted -> "已授权"
-                        else -> "可选，未开启"
-                    },
-                    statusColorOverride = if (activity.notificationsGranted) {
-                        Color(0xFF16845B)
-                    } else MaterialTheme.colorScheme.onSurfaceVariant
+                    onClick = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        { activity.requestNotificationsIfNeeded() }
+                    } else null
                 )
                 PermissionLine("授权摄像头", activity.cameraGranted) {
                     activity.requestCamera()
@@ -482,20 +498,10 @@ private fun HomeScreen(
                 PermissionLine("开启使用情况访问", activity.usageAccessGranted) {
                     activity.openUsageAccess()
                 }
-                PermissionLine(
-                    "允许显示在其他应用上层",
-                    activity.overlayPermissionGranted,
-                    statusOverride = if (activity.overlayPermissionGranted) "已授权" else "可选，未开启",
-                    statusColorOverride = if (activity.overlayPermissionGranted) Color(0xFF16845B) else MaterialTheme.colorScheme.onSurfaceVariant
-                ) {
+                PermissionLine("允许显示在其他应用上层", activity.overlayPermissionGranted) {
                     activity.openOverlayPermission()
                 }
-                PermissionLine(
-                    "激活自动锁屏权限",
-                    activity.adminActive,
-                    statusOverride = if (activity.adminActive) "已授权" else "可选，未开启",
-                    statusColorOverride = if (activity.adminActive) Color(0xFF16845B) else MaterialTheme.colorScheme.onSurfaceVariant
-                ) {
+                PermissionLine("激活自动锁屏权限", activity.adminActive) {
                     activity.openAdminActivation()
                 }
                 Text(
@@ -527,7 +533,6 @@ private fun PermissionLine(
     label: String,
     granted: Boolean,
     statusOverride: String? = null,
-    statusColorOverride: Color? = null,
     onClick: (() -> Unit)? = null
 ) {
     val rowModifier = Modifier.fillMaxWidth()
@@ -545,7 +550,7 @@ private fun PermissionLine(
         )
         Text(
             statusOverride ?: if (granted) "已授权" else "未授权",
-            color = statusColorOverride ?: if (granted) Color(0xFF16845B) else MaterialTheme.colorScheme.error,
+            color = if (granted) Color(0xFF16845B) else MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium
         )
     }
