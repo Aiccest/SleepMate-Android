@@ -341,13 +341,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (foregroundCheckpointLoaded) return lastUsageEventQueryAt > 0L
         foregroundCheckpointLoaded = true
         val prefs = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-        val version = prefs.getInt(KEY_FOREGROUND_CHECKPOINT_VERSION, 0)
-        val checkpoint = ForegroundCheckpoint(
-            queryThroughTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH, 0L),
-            latestResumedActivityKey = prefs.getString(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY, null),
-            lastForegroundEventTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT, 0L),
-            savedAtTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_SAVED_AT, 0L)
-        )
+        val stored = try {
+            val version = prefs.getInt(KEY_FOREGROUND_CHECKPOINT_VERSION, 0)
+            val checkpoint = ForegroundCheckpoint(
+                queryThroughTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH, 0L),
+                latestResumedActivityKey = prefs.getString(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY, null),
+                lastForegroundEventTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT, 0L),
+                savedAtTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_SAVED_AT, 0L)
+            )
+            version to checkpoint
+        } catch (e: Exception) {
+            clearForegroundCheckpoint()
+            SleepMateLog.add(this, "前台状态检查点读取失败或数据类型异常；已丢弃检查点并回退到最近10秒事件：${e.javaClass.simpleName}")
+            return false
+        }
+        val version = stored.first
+        val checkpoint = stored.second
         val hasStoredCheckpoint = version != 0 || checkpoint.queryThroughTimestamp != 0L ||
             checkpoint.savedAtTimestamp != 0L || checkpoint.latestResumedActivityKey != null
         val valid = version == FOREGROUND_CHECKPOINT_VERSION &&
@@ -355,9 +364,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             checkpoint.savedAtTimestamp > 0L &&
             checkpoint.savedAtTimestamp <= now &&
             checkpoint.queryThroughTimestamp <= now &&
+            checkpoint.savedAtTimestamp >= checkpoint.queryThroughTimestamp &&
             now - checkpoint.savedAtTimestamp <= MAX_FOREGROUND_REPLAY_AGE_MS &&
             now - checkpoint.queryThroughTimestamp <= MAX_FOREGROUND_REPLAY_AGE_MS &&
-            checkpoint.lastForegroundEventTimestamp <= checkpoint.queryThroughTimestamp
+            checkpoint.lastForegroundEventTimestamp >= 0L &&
+            checkpoint.lastForegroundEventTimestamp <= checkpoint.queryThroughTimestamp &&
+            (checkpoint.latestResumedActivityKey == null ||
+                (checkpoint.lastForegroundEventTimestamp > 0L &&
+                    checkpoint.latestResumedActivityKey.contains('\\u0000') &&
+                    checkpoint.latestResumedActivityKey.substringBefore('\\u0000').isNotBlank()))
         if (!valid) {
             clearForegroundCheckpoint()
             if (hasStoredCheckpoint) {
