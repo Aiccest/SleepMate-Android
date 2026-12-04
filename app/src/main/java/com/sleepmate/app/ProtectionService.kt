@@ -240,7 +240,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     SleepMateLog.add(this, "服务恢复请求已提交；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=$ACTION_RECOVER")
                 } catch (e: Exception) {
                     SleepMateLog.add(this, "实例创建后的RECOVER补发失败：${e.javaClass.simpleName}: ${e.message}")
-                    Log.e(TAG, "Deferred service recovery request failed", e)
+                    Log.e(TAG, "延迟服务恢复请求失败", e)
                 }
             }
         }, 250L)
@@ -310,7 +310,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     throw e
                 } catch (e: Exception) {
                     SleepMateLog.add(this@ProtectionService, "前台监测循环异常，稍后继续：${e.javaClass.simpleName}: ${e.message}")
-                    Log.e(TAG, "Foreground monitor iteration failed", e)
+                    Log.e(TAG, "前台应用监测循环执行失败", e)
                 }
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastMonitorHeartbeatAt >= MONITOR_HEARTBEAT_LOG_INTERVAL_MS) {
@@ -344,7 +344,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             usageStatsManager.queryEvents(eventWindowStart, now)
         } catch (e: Exception) {
             SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}")
-            Log.e(TAG, "UsageStats queryEvents failed", e)
+            Log.e(TAG, "前台应用事件查询失败", e)
             // A failed query cannot prove that the previously observed selected app
             // is still foreground. Pause detection until a later query succeeds.
             setTargetAppForeground(false)
@@ -1448,7 +1448,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Media pause attempt failed; continuing protection flow", e)
+            Log.w(TAG, "尝试暂停媒体失败；继续执行保护流程", e)
             SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
         }
         if (!screenInteractive || !power.isInteractive || !isProtectionDesired(this)) {
@@ -1459,16 +1459,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val adminActive = dpm.isAdminActive(ComponentName(this, SleepGuardAdminReceiver::class.java))
         val overlayAllowed = Settings.canDrawOverlays(this)
-        Log.i(TAG, "HOME_DIAG: SYSTEM_ALERT_WINDOW granted=$overlayAllowed")
+        Log.i(TAG, "返回桌面诊断：悬浮窗特殊权限已授权=$overlayAllowed")
         SleepMateLog.add(this, "悬浮窗特殊权限（SYSTEM_ALERT_WINDOW）已授权=$overlayAllowed")
-        Log.i(TAG, "HOME_DIAG: sleep confirmed; adminActive=$adminActive; currentForeground=$lastForegroundPackage; targetForeground=$targetAppForeground")
+        Log.i(TAG, "返回桌面诊断：已确认睡眠；设备管理员已启用=$adminActive；当前前台=$lastForegroundPackage；目标应用在前台=$targetAppForeground")
         SleepMateLog.add(this, "确认睡眠；设备管理员已启用=$adminActive；当前前台=$lastForegroundPackage；目标应用前台=$targetAppForeground")
 
         val homeIntent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_HOME)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val homeHandler = homeIntent.resolveActivity(packageManager)
-        Log.i(TAG, "HOME_DIAG: resolvedHomeActivity=$homeHandler")
+        Log.i(TAG, "返回桌面诊断：解析到的默认桌面=$homeHandler")
         SleepMateLog.add(this, "解析到的默认桌面=$homeHandler")
 
         var returnedToLauncher = false
@@ -1482,7 +1482,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val homeRequestAt = System.currentTimeMillis()
             updateNotification("已确认睡眠；正在先返回桌面")
             startActivity(homeIntent)
-            Log.i(TAG, "HOME_DIAG: explicit launcher startActivity returned without exception")
+            Log.i(TAG, "返回桌面诊断：已调用默认桌面跳转且未发生异常")
             SleepMateLog.add(this, "已向默认桌面发送明确组件跳转请求；等待确认前台切换")
 
             var previousCheckAt = 0L
@@ -1495,14 +1495,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 returnedToLauncher = usageQuerySucceeded && freshLauncherEvent &&
                     lastForegroundPackage == homeHandler.packageName
                 val message = "发出HOME请求后${checkAtMs}毫秒：前台=$lastForegroundPackage；默认桌面=${homeHandler.packageName}；UsageStats查询成功=$usageQuerySucceeded；HOME请求后新前台事件=$freshLauncherEvent；已回桌面=$returnedToLauncher；屏幕亮起=$screenInteractive"
-                Log.i(TAG, "HOME_DIAG: $message")
+                Log.i(TAG, "返回桌面诊断：$message")
                 SleepMateLog.add(this, message)
                 if (returnedToLauncher) break
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "HOME_DIAG: launcher return attempt failed; lock will still be evaluated", e)
+            Log.e(TAG, "返回桌面诊断：返回桌面尝试失败；仍将检查锁屏条件", e)
             SleepMateLog.add(this, "返回桌面尝试失败：${e.javaClass.simpleName}: ${e.message}；继续检查锁屏条件")
         }
 
@@ -1529,7 +1529,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 dpm.lockNow()
                 SleepMateLog.add(this, "设备管理员锁屏请求已调用")
             } catch (e: Exception) {
-                Log.e(TAG, "HOME_DIAG: device-admin lock failed", e)
+                Log.e(TAG, "返回桌面诊断：设备管理员锁屏失败", e)
                 SleepMateLog.add(this, "设备管理员锁屏调用失败：${e.javaClass.simpleName}: ${e.message}")
                 updateNotification("自动锁屏失败；请检查设备管理员权限")
             }
@@ -1656,7 +1656,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.add(this, "通知刷新完成；instance=$instance；内容=$message")
         } catch (e: Exception) {
             SleepMateLog.add(this, "通知刷新失败；instance=$instance；异常=${e.javaClass.simpleName}: ${e.message}")
-            Log.e(TAG, "Notification update failed", e)
+            Log.e(TAG, "通知更新失败", e)
         }
     }
 
