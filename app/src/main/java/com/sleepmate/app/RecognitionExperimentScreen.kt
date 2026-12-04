@@ -346,6 +346,16 @@ internal fun RecognitionExperimentScreen(
                                     Text("右眼：原图 ${eyeStateText(item.report.rightEye?.originalState)} → 增强图 ${eyeStateText(item.report.rightEye?.enhancedState)}；睁眼概率 ${item.report.rightEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.rightEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
                                     Text("人工标注准确性：左眼 原图 ${accuracyText(item.originalLeftCorrect)} / 增强图 ${accuracyText(item.enhancedLeftCorrect)}；右眼 原图 ${accuracyText(item.originalRightCorrect)} / 增强图 ${accuracyText(item.enhancedRightCorrect)}")
                                     Text("增强处理+识别耗时：${item.processingNanos / 1_000_000} ms")
+                                    Text("增强图检测耗时：${item.enhancedDetectionNanos / 1_000_000} ms")
+                                    if (item.enhancedDetectionError != null) {
+                                        Text(
+                                            "增强图检测异常：${item.enhancedDetectionError}",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    } else {
+                                        Text("增强图检测到的人脸数：${item.enhancedFaceCount ?: "未知"}")
+                                        Text("增强图符合画面宽度至少 5% 条件的人脸数：${item.enhancedEligibleFaceCount ?: "未知"}")
+                                    }
                                     Text(
                                         "注意：一致性不等于正确；准确性以人工标注为准。UNKNOWN 不计为正确或错误。",
                                         style = MaterialTheme.typography.bodySmall,
