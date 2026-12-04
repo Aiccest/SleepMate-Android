@@ -256,7 +256,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         lastStartAction = intent?.action ?: "系统重建（intent=null）"
         lastStartId = startId
         if (!foregroundStateInitialized) {
-            restoreForegroundStateOnNextQuery =
+            restoreForegroundStateOnNextQuery = restoreForegroundStateOnNextQuery ||
                 intent == null || intent.action == ACTION_RECOVER
         }
         SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；需要恢复前台快照=$restoreForegroundStateOnNextQuery")
