@@ -1,8 +1,11 @@
 package com.sleepmate.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Properties
 
 internal enum class SampleEyeLabel(val storedValue: String, val displayName: String) {
@@ -53,6 +56,43 @@ internal class RecognitionExperimentStore(context: Context) {
         }
         val id = "sample_${System.currentTimeMillis()}_${(0..9999).random().toString().padStart(4, '0')}"
         return File(directory, "$id.jpg")
+    }
+
+    fun registerAnalysisFrame(
+        frameBitmap: Bitmap,
+        rotationDegrees: Int,
+        lightingCondition: SampleLightingCondition
+    ): RecognitionExperimentSample {
+        require(frameBitmap.width > 0 && frameBitmap.height > 0) { "分析帧图像无效" }
+        val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
+        val orientedBitmap = if (normalizedRotation == 0) {
+            frameBitmap
+        } else {
+            val matrix = Matrix().apply { postRotate(normalizedRotation.toFloat()) }
+            Bitmap.createBitmap(
+                frameBitmap,
+                0,
+                0,
+                frameBitmap.width,
+                frameBitmap.height,
+                matrix,
+                true
+            )
+        }
+        val imageFile = createCaptureFile()
+        try {
+            FileOutputStream(imageFile).use { output ->
+                if (!orientedBitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+                    throw IllegalStateException("分析帧 JPEG 编码失败")
+                }
+            }
+            return registerCapture(imageFile, 0, lightingCondition)
+        } catch (error: Exception) {
+            imageFile.delete()
+            throw error
+        } finally {
+            if (orientedBitmap !== frameBitmap) orientedBitmap.recycle()
+        }
     }
 
     fun registerCapture(
