@@ -140,6 +140,17 @@ internal object RecognitionExperimentRunner {
         return if (actual == PairedEyeState.UNKNOWN) null else actual == expected
     }
 
+    internal fun enhanceLivePreview(source: Bitmap, frameId: Long): Bitmap =
+        enhanceBitmap(
+            source,
+            frameId,
+            LowLightEnhancementConfig(
+                enableClahe = true,
+                enableBilateral = false,
+                enableTemporalDenoise = false
+            )
+        )
+
     private fun enhanceBitmap(
         source: Bitmap,
         frameId: Long,
