@@ -665,7 +665,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：同一张照片分别送入原图和 Gamma + CLAHE 增强图进行独立 ML Kit 检测，结果按人工标注统计。它只用于实验分析，不会进入正式睡眠判断。",
+            "自动对比仅在本机运行：对保存的同一张原始样本生成彩色增强图，再分别进行 ML Kit 检测。没有人工标注时只比较识别结果与一致性，不代表准确率；人工标注准确率验证为可选功能。所有结果仅用于实验分析，不会进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
