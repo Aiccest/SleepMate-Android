@@ -97,7 +97,7 @@ internal fun RecognitionExperimentScreen(
     LaunchedEffect(store) {
         samples = withContext(Dispatchers.IO) { store.listSamples() }
     }
-    LaunchedEffect(selectedSample?.id) {
+    LaunchedEffect(selectedSample?.id, selectedSample?.analysisFrameId) {
         val imagePath = selectedSample?.imageFile?.absolutePath
         val enhancedPath = selectedSample?.enhancedImageFile?.absolutePath
         val previews = withContext(Dispatchers.IO) {
@@ -293,8 +293,13 @@ internal fun RecognitionExperimentScreen(
                                 0,
                                 requestedLighting.get()
                             )
+                            // 以刚刚落盘的 JPEG 作为两路共同输入，确保分析对象与保存样本完全一致。
+                            val storedOriginal = BitmapFactory.decodeFile(sample.imageFile.absolutePath)
+                                ?: throw IllegalStateException("无法重新读取已保存的原始样本")
+                            originalBitmap?.recycle()
+                            originalBitmap = storedOriginal
                             enhancedBitmap = RecognitionExperimentRunner.enhanceLivePreview(
-                                originalBitmap!!,
+                                storedOriginal,
                                 frameId
                             )
                             ContextCompat.getMainExecutor(activity).execute {
@@ -442,6 +447,10 @@ internal fun RecognitionExperimentScreen(
                                 Text("等待摄像头画面")
                             }
                         }
+                        Text(
+                            "人脸状态：保存样本后检测",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         Text(
                             "采集预览仅显示原始画面；此时不运行人脸识别和图像增强。保存后才对该样本执行双路分析。",
                             style = MaterialTheme.typography.bodySmall,
