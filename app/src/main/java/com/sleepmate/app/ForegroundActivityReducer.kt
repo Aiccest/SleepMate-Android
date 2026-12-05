@@ -1,19 +1,16 @@
 package com.sleepmate.app
 
 /**
- * Pure reducer for UsageEvents Activity lifecycle observations.
+ * Reduces per-Activity UsageEvents into the best available foreground candidate.
  *
- * The LinkedHashMap order is the resume order: the last entry is the best
- * available foreground candidate. A pause/stop removes only that Activity,
- * allowing a still-resumed Activity underneath it to become current again.
+ * LinkedHashMap order is resume order. Removing the latest Activity falls back
+ * to the most recently resumed Activity that is still present in the set.
+ * Device and screen state are handled by the service's authoritative lifecycle
+ * flow, not inferred from unrelated historical UsageEvents.
  */
 internal object ForegroundActivityReducer {
     const val ACTIVITY_RESUMED = 1
     const val ACTIVITY_PAUSED = 2
-    // Android UsageEvents.Event: DEVICE_SHUTDOWN=26, DEVICE_STARTUP=27.
-    const val DEVICE_SHUTDOWN = 26
-    const val DEVICE_STARTUP = 27
-    const val SCREEN_NON_INTERACTIVE = 16
     const val ACTIVITY_STOPPED = 23
     const val ACTIVITY_DESTROYED = 24
 
@@ -33,10 +30,6 @@ internal object ForegroundActivityReducer {
             ACTIVITY_PAUSED, ACTIVITY_STOPPED, ACTIVITY_DESTROYED -> {
                 activities.remove(activityKey)
                 if (currentKey == activityKey) activities.keys.lastOrNull() else currentKey
-            }
-            DEVICE_SHUTDOWN, DEVICE_STARTUP, SCREEN_NON_INTERACTIVE -> {
-                activities.clear()
-                null
             }
             else -> currentKey
         }
