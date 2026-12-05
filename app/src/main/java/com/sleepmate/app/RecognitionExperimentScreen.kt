@@ -82,11 +82,8 @@ internal fun RecognitionExperimentScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var liveEnhancedFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var liveFrameId by remember { mutableStateOf(0L) }
-    var liveOriginalDiagnostic by remember { mutableStateOf("等待原图检测……") }
-    var liveEnhancedDiagnostic by remember { mutableStateOf("等待增强图检测……") }
-    var liveDiagnostic by remember { mutableStateOf("等待同帧原图与增强图的 ML Kit 对照结果……") }
+    var sampleEnhancedPreview by remember { mutableStateOf<Bitmap?>(null) }
+    var showManualValidation by rememberSaveable { mutableStateOf(false) }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -102,9 +99,13 @@ internal fun RecognitionExperimentScreen(
     }
     LaunchedEffect(selectedSample?.id) {
         val imagePath = selectedSample?.imageFile?.absolutePath
-        samplePreview = if (imagePath == null) null else withContext(Dispatchers.IO) {
-            BitmapFactory.decodeFile(imagePath)
+        val enhancedPath = selectedSample?.enhancedImageFile?.absolutePath
+        val previews = withContext(Dispatchers.IO) {
+            (if (imagePath == null) null else BitmapFactory.decodeFile(imagePath)) to
+                (if (enhancedPath == null) null else BitmapFactory.decodeFile(enhancedPath))
         }
+        samplePreview = previews.first
+        sampleEnhancedPreview = previews.second
     }
     DisposableEffect(samplePreview) {
         val displayedSample = samplePreview
@@ -116,8 +117,8 @@ internal fun RecognitionExperimentScreen(
         onDispose { displayedFrame?.recycle() }
     }
 
-    DisposableEffect(liveEnhancedFrame) {
-        val displayedFrame = liveEnhancedFrame
+    DisposableEffect(sampleEnhancedPreview) {
+        val displayedFrame = sampleEnhancedPreview
         onDispose { displayedFrame?.recycle() }
     }
 
@@ -206,7 +207,7 @@ internal fun RecognitionExperimentScreen(
                     val analysis = builder.build()
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
                         val now = android.os.SystemClock.elapsedRealtime()
-                        // 同一帧必须同时生成预览图、增强图并完成两路检测；整组仍限频 5 FPS。
+                        // 采集区只做低频原图预览；只有用户按下保存时才执行增强和双路 ML Kit。
                         val previousStart = lastMlKitStart.get()
                         val rateLimited = previousStart != Long.MIN_VALUE &&
                             now - previousStart < ML_KIT_MIN_INTERVAL_MS
@@ -217,16 +218,6 @@ internal fun RecognitionExperimentScreen(
                             return@setAnalyzer
                         }
 
-                        val mediaImage = proxy.image
-                        if (mediaImage == null) {
-                            proxy.close()
-                            mlKitInFlight.set(false)
-                            ContextCompat.getMainExecutor(activity).execute {
-                                if (!disposed.get()) liveDiagnostic = "ImageProxy.image=null；本帧未进入双路识别"
-                            }
-                            return@setAnalyzer
-                        }
-
                         lastMlKitStart.set(now)
                         inFlight.incrementAndGet()
                         exposureController?.onImageFrame(proxy)
@@ -234,69 +225,89 @@ internal fun RecognitionExperimentScreen(
                         var enhancedBitmap: Bitmap? = null
                         val frameId = nextFrameId.incrementAndGet()
 
-                        fun finishFrame(originalResult: String, enhancedResult: String) {
+                        fun finishFrame(originalResult: String, enhancedResult: String, sampleId: String) {
                             val originalForUi = originalBitmap
-                            val enhancedForUi = enhancedBitmap
-                            ContextCompat.getMainExecutor(activity).execute {
-                                if (disposed.get()) {
-                                    originalForUi?.recycle()
-                                    enhancedForUi?.recycle()
-                                } else {
-                                    originalForUi?.let { liveFrame = it }
-                                    enhancedForUi?.let { liveEnhancedFrame = it }
-                                    liveFrameId = frameId
-                                    liveOriginalDiagnostic = originalResult
-                                    liveEnhancedDiagnostic = enhancedResult
-                                    liveDiagnostic = "同一分析帧 #" + frameId +
-                                        "；两路使用独立 FaceValidationEngine；睁眼概率阈值 0.25（仅实验显示，不执行睡眠判断）" +
-                                        "；曝光控制：" + (exposureController?.summary() ?: "初始化中")
+                            val enhancedForSave = enhancedBitmap
+                            try {
+                                val updatedSample = store.saveAnalysisComparison(
+                                    sampleId,
+                                    enhancedForSave ?: throw IllegalStateException("增强图为空"),
+                                    frameId,
+                                    originalResult,
+                                    enhancedResult
+                                )
+                                enhancedForSave.recycle()
+                                enhancedBitmap = null
+                                ContextCompat.getMainExecutor(activity).execute {
+                                    if (!disposed.get()) {
+                                        originalForUi?.let { liveFrame = it }
+                                        samples = (listOf(updatedSample) + samples.filterNot { it.id == updatedSample.id })
+                                            .sortedByDescending { it.capturedAtMillis }
+                                        selectedId = updatedSample.id
+                                        status = "样本已保存并完成双路分析：" + updatedSample.id
+                                        capturing = false
+                                    } else {
+                                        originalForUi?.recycle()
+                                    }
                                 }
+                                originalBitmap = null
+                            } catch (error: Exception) {
+                                originalForUi?.recycle()
+                                enhancedForSave?.recycle()
+                                originalBitmap = null
+                                enhancedBitmap = null
+                                ContextCompat.getMainExecutor(activity).execute {
+                                    if (!disposed.get()) {
+                                        status = "对比结果保存失败：" + (error.message ?: error.javaClass.simpleName)
+                                        capturing = false
+                                    }
+                                }
+                            } finally {
+                                proxy.close()
+                                mlKitInFlight.set(false)
+                                inFlight.decrementAndGet()
+                                finishIfDrained()
                             }
-                            proxy.close()
-                            mlKitInFlight.set(false)
-                            inFlight.decrementAndGet()
-                            finishIfDrained()
                         }
 
                         try {
                             val rawBitmap = proxy.toBitmap()
                             originalBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
                             if (originalBitmap !== rawBitmap) rawBitmap.recycle()
+
+                            if (!captureRequested.compareAndSet(true, false)) {
+                                val preview = originalBitmap
+                                originalBitmap = null
+                                ContextCompat.getMainExecutor(activity).execute {
+                                    if (!disposed.get()) preview?.let { liveFrame = it } else preview?.recycle()
+                                }
+                                proxy.close()
+                                mlKitInFlight.set(false)
+                                inFlight.decrementAndGet()
+                                finishIfDrained()
+                                return@setAnalyzer
+                            }
+
+                            val sample = store.registerAnalysisFrame(
+                                originalBitmap!!,
+                                0,
+                                requestedLighting.get()
+                            )
                             enhancedBitmap = RecognitionExperimentRunner.enhanceLivePreview(
                                 originalBitmap!!,
                                 frameId
                             )
-
-                            if (captureRequested.compareAndSet(true, false)) {
-                                try {
-                                    val sample = store.registerAnalysisFrame(
-                                        originalBitmap!!,
-                                        0,
-                                        requestedLighting.get()
-                                    )
-                                    ContextCompat.getMainExecutor(activity).execute {
-                                        if (!disposed.get()) {
-                                            samples = (listOf(sample) + samples.filterNot { it.id == sample.id })
-                                                .sortedByDescending { it.capturedAtMillis }
-                                            selectedId = sample.id
-                                            status = "已保存同一帧原始分析图像样本：" + sample.id
-                                            capturing = false
-                                        }
-                                    }
-                                } catch (error: Exception) {
-                                    ContextCompat.getMainExecutor(activity).execute {
-                                        if (!disposed.get()) {
-                                            status = "样本保存失败：" + (error.message ?: error.javaClass.simpleName)
-                                            capturing = false
-                                        }
-                                    }
+                            ContextCompat.getMainExecutor(activity).execute {
+                                if (!disposed.get()) {
+                                    samples = (listOf(sample) + samples.filterNot { it.id == sample.id })
+                                        .sortedByDescending { it.capturedAtMillis }
+                                    selectedId = sample.id
+                                    status = "原始样本已保存，正在分析同一帧的原图和增强图……"
                                 }
                             }
 
                             val originalStarted = System.nanoTime()
-                            val originalTask = detector.process(
-                                InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
-                            )
+                            val originalTask = detector.process(InputImage.fromBitmap(originalBitmap!!, 0))
                             originalTask.addOnCompleteListener(analysisExecutor!!) { originalCompleted ->
                                 val originalElapsed = System.nanoTime() - originalStarted
                                 val originalResult = if (originalCompleted.isSuccessful) {
@@ -314,12 +325,9 @@ internal fun RecognitionExperimentScreen(
                                     "原图检测失败：" + (originalCompleted.exception?.message ?: "未知错误")
                                 }
 
-                                // 原图任务完成后才提交增强图，避免同一个 Detector 并发处理。
                                 try {
                                     val enhancedStarted = System.nanoTime()
-                                    val enhancedTask = detector.process(
-                                        InputImage.fromBitmap(enhancedBitmap!!, 0)
-                                    )
+                                    val enhancedTask = detector.process(InputImage.fromBitmap(enhancedBitmap!!, 0))
                                     enhancedTask.addOnCompleteListener(analysisExecutor!!) { enhancedCompleted ->
                                         val enhancedElapsed = System.nanoTime() - enhancedStarted
                                         val enhancedResult = if (enhancedCompleted.isSuccessful) {
@@ -336,29 +344,42 @@ internal fun RecognitionExperimentScreen(
                                         } else {
                                             "增强图检测失败：" + (enhancedCompleted.exception?.message ?: "未知错误")
                                         }
-                                        finishFrame(originalResult, enhancedResult)
+                                        finishFrame(originalResult, enhancedResult, sample.id)
                                     }
                                 } catch (error: Exception) {
                                     finishFrame(
                                         originalResult,
-                                        "增强图输入失败：" + (error.message ?: error.javaClass.simpleName)
+                                        "增强图输入失败：" + (error.message ?: error.javaClass.simpleName),
+                                        sample.id
                                     )
                                 }
                             }
                         } catch (error: Exception) {
-                            val message = "本帧图像转换/增强失败：" +
-                                error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
-                            finishFrame(message, "未执行（增强图生成失败）")
+                            captureRequested.set(false)
+                            originalBitmap?.recycle()
+                            enhancedBitmap?.recycle()
+                            originalBitmap = null
+                            enhancedBitmap = null
+                            ContextCompat.getMainExecutor(activity).execute {
+                                if (!disposed.get()) {
+                                    status = "采集/分析失败：" + error.javaClass.simpleName + "：" +
+                                        (error.message ?: "未知错误")
+                                    capturing = false
+                                }
+                            }
+                            proxy.close()
+                            mlKitInFlight.set(false)
+                            inFlight.decrementAndGet()
+                            finishIfDrained()
                         }
                     }
                     val boundCamera = provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
                     boundAnalysis = analysis
                     exposureController = CameraExposureController(boundCamera, analysisExecutor!!) { }
                     cameraReady = true
-                    status = "同帧双路实时识别已就绪：原图与 Gamma + CLAHE 增强图分别送入 ML Kit"
+                    status = "摄像头预览已就绪；保存样本后才执行原图/增强图双路识别"
                 } catch (error: Exception) {
                     status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
-                    liveDiagnostic = status
                 }
             }, ContextCompat.getMainExecutor(activity))
         }
@@ -372,7 +393,7 @@ internal fun RecognitionExperimentScreen(
             }
             runCatching { exposureController?.close() }
             liveFrame = null
-            liveEnhancedFrame = null
+            sampleEnhancedPreview = null
             cameraReady = false
             finishIfDrained()
         }
@@ -405,58 +426,27 @@ internal fun RecognitionExperimentScreen(
                     }
                     else -> {
                         val currentFrame = liveFrame
-                        val currentEnhancedFrame = liveEnhancedFrame
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("原始图像", style = MaterialTheme.typography.labelLarge)
-                                if (currentFrame != null) {
-                                    Image(
-                                        bitmap = currentFrame.asImageBitmap(),
-                                        contentDescription = "原始摄像头图像",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth().height(180.dp)
-                                    )
-                                } else {
-                                    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                                        Text("等待图像")
-                                    }
-                                }
-                            }
-                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("增强图像（Gamma + CLAHE）", style = MaterialTheme.typography.labelLarge)
-                                if (currentEnhancedFrame != null) {
-                                    Image(
-                                        bitmap = currentEnhancedFrame.asImageBitmap(),
-                                        contentDescription = "Gamma 和 CLAHE 增强后的摄像头图像",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth().height(180.dp)
-                                    )
-                                } else {
-                                    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                                        Text(if (currentFrame == null) "等待图像" else "正在生成增强图")
-                                    }
-                                }
+                        Text(
+                            if (cameraReady) "摄像头状态：已连接" else "摄像头状态：正在初始化",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (currentFrame != null) {
+                            Image(
+                                bitmap = currentFrame.asImageBitmap(),
+                                contentDescription = "前置摄像头实时原始画面",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().height(240.dp)
+                            )
+                        } else {
+                            Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
+                                Text("等待摄像头画面")
                             }
                         }
-                        Text("当前对照帧：#" + liveFrameId, style = MaterialTheme.typography.labelMedium)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Card(Modifier.weight(1f)) {
-                                Column(Modifier.padding(8.dp)) {
-                                    Text("原图识别结果", style = MaterialTheme.typography.labelLarge)
-                                    Text(liveOriginalDiagnostic, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            Card(Modifier.weight(1f)) {
-                                Column(Modifier.padding(8.dp)) {
-                                    Text("增强图识别结果", style = MaterialTheme.typography.labelLarge)
-                                    Text(liveEnhancedDiagnostic, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                        Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "采集预览仅显示原始画面；此时不运行人脸识别和图像增强。保存后才对该样本执行双路分析。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
                         LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
                         Text(status, style = MaterialTheme.typography.bodySmall)
@@ -472,7 +462,7 @@ internal fun RecognitionExperimentScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (capturing) CircularProgressIndicator(Modifier.size(18.dp))
-                            else Text("保存下一帧分析样本")
+                            else Text("保存样本并分析对比")
                         }
                     }
                 }
@@ -492,126 +482,163 @@ internal fun RecognitionExperimentScreen(
                 if (selectedSample == null) {
                     Text("还没有样本。先用前置摄像头拍摄一张。", style = MaterialTheme.typography.bodySmall)
                 } else {
-                    val bitmap = samplePreview
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "实验样本照片",
-                            modifier = Modifier.fillMaxWidth().height(220.dp)
-                        )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("原始图像", style = MaterialTheme.typography.labelLarge)
+                            samplePreview?.let { bitmap ->
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "保存的原始样本图",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxWidth().height(180.dp)
+                                )
+                            } ?: Text("暂无原图")
+                        }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("彩色增强图", style = MaterialTheme.typography.labelLarge)
+                            sampleEnhancedPreview?.let { bitmap ->
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "同一样本生成的彩色增强图",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxWidth().height(180.dp)
+                                )
+                            } ?: Text("等待保存后生成")
+                        }
                     }
+                    Text(
+                        selectedSample.originalDiagnostic ?: "原图识别结果：尚未完成分析",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        selectedSample.enhancedDiagnostic ?: "增强图识别结果：尚未完成分析",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "帧编号：" + (selectedSample.analysisFrameId?.toString() ?: "待分析"),
+                        style = MaterialTheme.typography.labelSmall
+                    )
                     Text(
                         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
                             .format(Date(selectedSample.capturedAtMillis)),
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Text("核对光照环境，并按照片中的真实状态填写双眼；左右眼按被拍摄者自身左右区分，不按屏幕左右判断。不要按算法结果填写。")
-                    LightingConditionPicker(lightingCondition) { lightingCondition = it }
-                    EyeLabelPicker("左眼", leftLabel) { leftLabel = it }
-                    EyeLabelPicker("右眼", rightLabel) { rightLabel = it }
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                runCatching {
-                                    withContext(Dispatchers.IO) {
-                                        store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition)
-                                        store.listSamples()
-                                    }
-                                }.onSuccess { updatedSamples ->
-                                    samples = updatedSamples
-                                    status = "人工标注已保存在本机。"
-                                }.onFailure { status = "保存标注失败：${it.message}" }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("保存人工标注") }
-                    Text("样本：${selectedSample.id}", style = MaterialTheme.typography.labelSmall)
-                    Button(
-                        onClick = {
-                            if (comparing) return@Button
-                            comparing = true
-                            comparisonResult = null
-                            status = "正在运行原图与增强图识别对照……"
-                            scope.launch {
-                                runCatching {
-                                    withContext(Dispatchers.Default) {
-                                        RecognitionExperimentRunner.run(selectedSample)
-                                    }
-                                }.onSuccess { result ->
-                                    comparisonResult = result
-                                    status = "识别对照完成。结果仅供实验分析，不作为睡眠判断。"
-                                }.onFailure { error ->
-                                    status = "识别对照失败：${error.message ?: error.javaClass.simpleName}"
-                                }
-                                comparing = false
-                            }
-                        },
-                        enabled = selectedSample.annotated && !comparing,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (comparing) CircularProgressIndicator(Modifier.size(18.dp))
-                        else Text("运行原图 / 增强图识别对照")
+                    TextButton(onClick = { showManualValidation = !showManualValidation }) {
+                        Text(if (showManualValidation) "收起人工标注准确率验证" else "人工标注准确率验证（可选）")
                     }
-                    if (!selectedSample.annotated) {
-                        Text(
-                            "请先保存左右眼人工标注，才能运行准确率对照。",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    comparisonResult?.let { result ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(
-                                Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("本次对照结果", style = MaterialTheme.typography.titleMedium)
-                                Text("光照：${result.lightingCondition.displayName}")
-                                Text("原图识别耗时：${result.originalDetectionNanos / 1_000_000} ms")
-                                if (result.originalDetectionError != null) {
-                                    Text("原图检测异常：${result.originalDetectionError}")
-                                } else {
-                                    Text("原图检测到的人脸数：${result.originalFaceCount}")
-                                    Text("符合画面宽度至少 5% 条件的人脸数：${result.originalEligibleFaceCount}")
-                                    Text(
-                                        when (result.originalEligibleFaceCount) {
-                                            0 -> "原图结果：未检测到符合条件的人脸"
-                                            1 -> "原图结果：检测到一张符合条件的人脸"
-                                            else -> "原图结果：检测到多张符合条件的人脸，无法唯一确定目标脸"
+                    if (showManualValidation) {
+                        Text("核对光照环境，并按照片中的真实状态填写双眼；左右眼按被拍摄者自身左右区分，不按屏幕左右判断。不要按算法结果填写。")
+                        LightingConditionPicker(lightingCondition) { lightingCondition = it }
+                        EyeLabelPicker("左眼", leftLabel) { leftLabel = it }
+                        EyeLabelPicker("右眼", rightLabel) { rightLabel = it }
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition)
+                                            store.listSamples()
                                         }
-                                    )
+                                    }.onSuccess { updatedSamples ->
+                                        samples = updatedSamples
+                                        status = "人工标注已保存在本机。"
+                                    }.onFailure { status = "保存标注失败：${it.message}" }
                                 }
-                                Text("原图左眼：${eyeStateText(result.originalObservation.leftEye?.state)}；睁眼概率：${result.originalObservation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
-                                Text("原图右眼：${eyeStateText(result.originalObservation.rightEye?.state)}；睁眼概率：${result.originalObservation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
-                                result.originalObservation.faceBox?.let { box ->
-                                    Text("原图人脸框（归一化）：左 ${String.format(Locale.US, "%.3f", box.left)}，上 ${String.format(Locale.US, "%.3f", box.top)}，右 ${String.format(Locale.US, "%.3f", box.right)}，下 ${String.format(Locale.US, "%.3f", box.bottom)}")
-                                }
-                                result.results.forEach { item ->
-                                    Text(item.variantName, style = MaterialTheme.typography.titleSmall)
-                                    Text("识别对照结论：${consistencyText(item.report.result)}")
-                                    Text("人脸框重叠度（IoU）：${item.report.faceIou?.let { String.format(Locale.US, "%.3f", it) } ?: "不可比较"}")
-                                    Text("左眼：原图 ${eyeStateText(item.report.leftEye?.originalState)} → 增强图 ${eyeStateText(item.report.leftEye?.enhancedState)}；睁眼概率 ${item.report.leftEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.leftEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
-                                    Text("右眼：原图 ${eyeStateText(item.report.rightEye?.originalState)} → 增强图 ${eyeStateText(item.report.rightEye?.enhancedState)}；睁眼概率 ${item.report.rightEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.rightEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
-                                    Text("人工标注准确性：左眼 原图 ${accuracyText(item.originalLeftCorrect)} / 增强图 ${accuracyText(item.enhancedLeftCorrect)}；右眼 原图 ${accuracyText(item.originalRightCorrect)} / 增强图 ${accuracyText(item.enhancedRightCorrect)}")
-                                    Text("增强处理+识别耗时：${item.processingNanos / 1_000_000} ms")
-                                    Text("增强图检测耗时：${item.enhancedDetectionNanos / 1_000_000} ms")
-                                    if (item.enhancedDetectionError != null) {
-                                        Text(
-                                            "增强图检测异常：${item.enhancedDetectionError}",
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    } else {
-                                        Text("增强图检测到的人脸数：${item.enhancedFaceCount ?: "未知"}")
-                                        Text("增强图符合画面宽度至少 5% 条件的人脸数：${item.enhancedEligibleFaceCount ?: "未知"}")
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("保存人工标注") }
+                        Text("样本：${selectedSample.id}", style = MaterialTheme.typography.labelSmall)
+                        Button(
+                            onClick = {
+                                if (comparing) return@Button
+                                comparing = true
+                                comparisonResult = null
+                                status = "正在运行原图与增强图识别对照……"
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.Default) {
+                                            RecognitionExperimentRunner.run(selectedSample)
+                                        }
+                                    }.onSuccess { result ->
+                                        comparisonResult = result
+                                        status = "识别对照完成。结果仅供实验分析，不作为睡眠判断。"
+                                    }.onFailure { error ->
+                                        status = "识别对照失败：${error.message ?: error.javaClass.simpleName}"
                                     }
-                                    Text(
-                                        "注意：一致性不等于正确；准确性以人工标注为准。UNKNOWN 不计为正确或错误。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    comparing = false
+                                }
+                            },
+                            enabled = selectedSample.annotated && !comparing,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (comparing) CircularProgressIndicator(Modifier.size(18.dp))
+                            else Text("运行原图 / 增强图识别对照")
+                        }
+                        if (!selectedSample.annotated) {
+                            Text(
+                                "请先保存左右眼人工标注，才能运行准确率对照。",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        comparisonResult?.let { result ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(
+                                    Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("本次对照结果", style = MaterialTheme.typography.titleMedium)
+                                    Text("光照：${result.lightingCondition.displayName}")
+                                    Text("原图识别耗时：${result.originalDetectionNanos / 1_000_000} ms")
+                                    if (result.originalDetectionError != null) {
+                                        Text("原图检测异常：${result.originalDetectionError}")
+                                    } else {
+                                        Text("原图检测到的人脸数：${result.originalFaceCount}")
+                                        Text("符合画面宽度至少 5% 条件的人脸数：${result.originalEligibleFaceCount}")
+                                        Text(
+                                            when (result.originalEligibleFaceCount) {
+                                                0 -> "原图结果：未检测到符合条件的人脸"
+                                                1 -> "原图结果：检测到一张符合条件的人脸"
+                                                else -> "原图结果：检测到多张符合条件的人脸，无法唯一确定目标脸"
+                                            }
+                                        )
+                                    }
+                                    Text("原图左眼：${eyeStateText(result.originalObservation.leftEye?.state)}；睁眼概率：${result.originalObservation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                    Text("原图右眼：${eyeStateText(result.originalObservation.rightEye?.state)}；睁眼概率：${result.originalObservation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                    result.originalObservation.faceBox?.let { box ->
+                                        Text("原图人脸框（归一化）：左 ${String.format(Locale.US, "%.3f", box.left)}，上 ${String.format(Locale.US, "%.3f", box.top)}，右 ${String.format(Locale.US, "%.3f", box.right)}，下 ${String.format(Locale.US, "%.3f", box.bottom)}")
+                                    }
+                                    result.results.forEach { item ->
+                                        Text(item.variantName, style = MaterialTheme.typography.titleSmall)
+                                        Text("识别对照结论：${consistencyText(item.report.result)}")
+                                        Text("人脸框重叠度（IoU）：${item.report.faceIou?.let { String.format(Locale.US, "%.3f", it) } ?: "不可比较"}")
+                                        Text("左眼：原图 ${eyeStateText(item.report.leftEye?.originalState)} → 增强图 ${eyeStateText(item.report.leftEye?.enhancedState)}；睁眼概率 ${item.report.leftEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.leftEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                        Text("右眼：原图 ${eyeStateText(item.report.rightEye?.originalState)} → 增强图 ${eyeStateText(item.report.rightEye?.enhancedState)}；睁眼概率 ${item.report.rightEye?.originalOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"} / ${item.report.rightEye?.enhancedOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}")
+                                        Text("人工标注准确性：左眼 原图 ${accuracyText(item.originalLeftCorrect)} / 增强图 ${accuracyText(item.enhancedLeftCorrect)}；右眼 原图 ${accuracyText(item.originalRightCorrect)} / 增强图 ${accuracyText(item.enhancedRightCorrect)}")
+                                        Text("增强处理+识别耗时：${item.processingNanos / 1_000_000} ms")
+                                        Text("增强图检测耗时：${item.enhancedDetectionNanos / 1_000_000} ms")
+                                        if (item.enhancedDetectionError != null) {
+                                            Text(
+                                                "增强图检测异常：${item.enhancedDetectionError}",
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        } else {
+                                            Text("增强图检测到的人脸数：${item.enhancedFaceCount ?: "未知"}")
+                                            Text("增强图符合画面宽度至少 5% 条件的人脸数：${item.enhancedEligibleFaceCount ?: "未知"}")
+                                        }
+                                        Text(
+                                            "注意：一致性不等于正确；准确性以人工标注为准。UNKNOWN 不计为正确或错误。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
+    
                     }
                 }
                 if (samples.size > 1) {
