@@ -2,6 +2,7 @@ package com.sleepmate.app
 
 import android.graphics.Rect
 import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -17,6 +18,18 @@ internal data class FaceFrameValidation(
     val acceptedIndexes: Set<Int>,
     val candidates: List<FaceCandidateValidation>
 )
+
+/**
+ * Shared ML Kit configuration. Formal monitoring and the recognition experiment
+ * must use the same detector options so single-frame results are comparable.
+ */
+internal fun createSleepMateFaceDetectorOptions(): FaceDetectorOptions =
+    FaceDetectorOptions.Builder()
+        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+        .build()
 
 /**
  * Validates face boxes and tracks one stable face for a single camera window.
