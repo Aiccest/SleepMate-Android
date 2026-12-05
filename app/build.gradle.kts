@@ -9,7 +9,7 @@ val targetAbis = providers.gradleProperty("targetAbi").orNull ?: "arm64-v8a"
 
 android {
     namespace = "com.sleepmate.app"
-    compileSdk = 37
+    compileSdk = 35
     defaultConfig {
         applicationId = "com.sleepmate.app"
         minSdk = 28
