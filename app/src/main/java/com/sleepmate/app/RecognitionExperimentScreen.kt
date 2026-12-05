@@ -3,6 +3,7 @@ package com.sleepmate.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.util.Log
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
@@ -189,18 +190,22 @@ internal fun RecognitionExperimentScreen(
 
         if (cameraGranted && !protectionRunning) {
             // 只有确实具备摄像头使用条件时才初始化 ML Kit；查看样本或等待授权时不创建识别器。
+            var initializationStage = "FaceDetectorOptions.Builder"
             detector = try {
-                FaceDetection.getClient(
-                    FaceDetectorOptions.Builder()
-                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-                        .build()
-                )
+                val options = FaceDetectorOptions.Builder()
+                    .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                    .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                    .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                    .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+                    .build()
+                initializationStage = "FaceDetection.getClient"
+                FaceDetection.getClient(options)
             } catch (error: Exception) {
-                status = "人脸识别器初始化失败：" + error.javaClass.simpleName + "：" +
-                    (error.message ?: "未知错误")
+                val detail = Log.getStackTraceString(error)
+                Log.e("SleepMateFaceInit", "ML Kit face detector initialization failed at $initializationStage", error)
+                status = "人脸识别器初始化失败（阶段：$initializationStage）：" +
+                    error.javaClass.simpleName + "：" + (error.message ?: "未知错误") +
+                    "\n\n完整异常堆栈：\n" + detail
                 null
             }
             val activeDetector = detector
