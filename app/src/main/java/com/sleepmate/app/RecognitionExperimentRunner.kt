@@ -171,9 +171,20 @@ internal object RecognitionExperimentRunner {
             GrayFrame(frameId, width, height, gray),
             config
         ).frame.pixels
+
+        // Apply the enhanced luminance as a per-pixel brightness delta.
+        // Keeping the original RGB channel differences preserves the source colors
+        // instead of turning the preview into a grayscale image.
         val output = IntArray(enhanced.size) { index ->
-            val value = enhanced[index].toInt() and 0xff
-            (0xff shl 24) or (value shl 16) or (value shl 8) or value
+            val color = argb[index]
+            val originalLuma = gray[index].toInt() and 0xff
+            val enhancedLuma = enhanced[index].toInt() and 0xff
+            val delta = enhancedLuma - originalLuma
+            val alpha = (color ushr 24) and 0xff
+            val red = (((color shr 16) and 0xff) + delta).coerceIn(0, 255)
+            val green = (((color shr 8) and 0xff) + delta).coerceIn(0, 255)
+            val blue = ((color and 0xff) + delta).coerceIn(0, 255)
+            (alpha shl 24) or (red shl 16) or (green shl 8) or blue
         }
         return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
             it.setPixels(output, 0, width, 0, 0, width, height)
