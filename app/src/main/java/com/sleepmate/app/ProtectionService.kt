@@ -336,7 +336,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         lastLoggedForegroundPackage = null
         SleepMateLog.add(
             this,
-            "前台Activity状态已按屏幕状态重置；reason=\${reason}；清理页面数=\${previousCount}；屏幕恢复后使用10秒短窗口重新确认"
+            "前台Activity状态已按屏幕状态重置；reason=${reason}；清理页面数=${previousCount}；屏幕恢复后使用10秒短窗口重新确认"
         )
     }
 
@@ -357,7 +357,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } catch (e: Exception) {
             SleepMateLog.add(
                 this,
-                "UsageStats前台事件查询失败：\${e.javaClass.simpleName}: \${e.message}；本轮不更新前台状态，稍后重试"
+                "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；本轮不更新前台状态，稍后重试"
             )
             Log.e(TAG, "前台应用事件查询失败", e)
             setTargetAppForeground(false)
@@ -373,9 +373,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         lastUsageEventQueryAt = now
         val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
-        val selectedAppResumed = foreground in selected
+        val selectedAppResumed = ForegroundActivityReducer.hasAnyResumedPackage(resumedActivities, selected)
         if (lastLoggedForegroundPackage != foreground) {
-            SleepMateLog.add(this, "前台应用识别变化：\${lastLoggedForegroundPackage ?: "无/未知"} → \${foreground ?: "无/未知"}；所选应用仍有RESUMED页面=\${selectedAppResumed}；活动页面数=\${resumedActivities.size}")
+            SleepMateLog.add(this, "前台候选变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${foreground ?: "无/未知"}；所选应用任一Activity仍处于RESUMED=${selectedAppResumed}；活动页面数=${resumedActivities.size}")
             lastLoggedForegroundPackage = foreground
         }
         setTargetAppForeground(selectedAppResumed)
@@ -398,13 +398,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (eventTypeName == null) continue
 
             val className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) event.className else null
-            val eventKey = "\${event.timeStamp}:\${event.eventType}:\${event.packageName}:\${className.orEmpty()}"
+            val eventKey = "${event.timeStamp}:${event.eventType}:${event.packageName}:${className.orEmpty()}"
             if (!processedUsageEvents.add(eventKey)) continue
             if (processedUsageEvents.size > MAX_REMEMBERED_USAGE_EVENTS) {
                 processedUsageEvents.remove(processedUsageEvents.firstOrNull())
             }
 
-            val activityKey = "\${event.packageName}\u0000\${className ?: "<unknown-activity>"}"
+            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
             val previousLatest = latestResumedActivityKey
             latestResumedActivityKey = ForegroundActivityReducer.apply(
                 activities = resumedActivities,
@@ -428,11 +428,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val activePages = resumedActivities.entries
                     .filter { it.key.substringBefore('\u0000') in selected }
                     .joinToString(",") { entry ->
-                        "\${entry.key.substringBefore('\u0000')}/\${entry.key.substringAfter('\u0000')}@\${entry.value}"
+                        "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}@${entry.value}"
                     }
                 SleepMateLog.add(
                     this,
-                    "前台Activity事件诊断：type=\${eventTypeName}；package=\${eventPackage}；class=\${className ?: "<null>"}；timestamp=\${event.timeStamp}；className为空=\${className == null}；当前候选=\${latestResumedActivityKey ?: "无"}；候选变化=\${previousLatest != latestResumedActivityKey}；所选应用RESUMED页面=[\${activePages.ifEmpty { "无" }}]"
+                    "前台Activity事件诊断：type=${eventTypeName}；package=${eventPackage}；class=${className ?: "<null>"}；timestamp=${event.timeStamp}；className为空=${className == null}；当前候选=${latestResumedActivityKey ?: "无"}；候选变化=${previousLatest != latestResumedActivityKey}；所选应用RESUMED页面=[${activePages.ifEmpty { "无" }}]"
                 )
             }
         }
