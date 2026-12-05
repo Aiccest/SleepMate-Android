@@ -40,7 +40,11 @@ internal data class RecognitionExperimentSample(
     val lightingCondition: SampleLightingCondition,
     val leftEye: SampleEyeLabel,
     val rightEye: SampleEyeLabel,
-    val annotated: Boolean
+    val annotated: Boolean,
+    val enhancedImageFile: File? = null,
+    val originalDiagnostic: String? = null,
+    val enhancedDiagnostic: String? = null,
+    val analysisFrameId: Long? = null
 )
 
 /**
@@ -130,6 +134,36 @@ internal class RecognitionExperimentStore(context: Context) {
             ?: emptyList()
     }
 
+    fun saveAnalysisComparison(
+        id: String,
+        enhancedBitmap: Bitmap,
+        frameId: Long,
+        originalDiagnostic: String,
+        enhancedDiagnostic: String
+    ): RecognitionExperimentSample {
+        require(id.matches(Regex("sample_[A-Za-z0-9_]+"))) { "无效样本编号" }
+        require(enhancedBitmap.width > 0 && enhancedBitmap.height > 0) { "增强图无效" }
+        val originalFile = File(directory, "$id.jpg")
+        require(originalFile.isFile) { "原始样本不存在" }
+        val enhancedFile = File(directory, "$id-enhanced.jpg")
+        try {
+            FileOutputStream(enhancedFile).use { output ->
+                if (!enhancedBitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+                    throw IllegalStateException("增强图 JPEG 编码失败")
+                }
+            }
+            val properties = readProperties(id)
+            properties.setProperty("analysisFrameId", frameId.toString())
+            properties.setProperty("originalDiagnostic", originalDiagnostic)
+            properties.setProperty("enhancedDiagnostic", enhancedDiagnostic)
+            writeProperties(id, properties)
+            return readSample(originalFile, properties)
+        } catch (error: Exception) {
+            enhancedFile.delete()
+            throw error
+        }
+    }
+
     fun saveLabels(
         id: String,
         leftEye: SampleEyeLabel,
@@ -180,7 +214,12 @@ internal class RecognitionExperimentStore(context: Context) {
         lightingCondition = SampleLightingCondition.fromStored(properties.getProperty("lightingCondition")),
         leftEye = SampleEyeLabel.fromStored(properties.getProperty("leftEye")),
         rightEye = SampleEyeLabel.fromStored(properties.getProperty("rightEye")),
-        annotated = properties.getProperty("annotated") == "true"
+        annotated = properties.getProperty("annotated") == "true",
+        enhancedImageFile = File(directory, "${image.nameWithoutExtension}-enhanced.jpg")
+            .takeIf { it.isFile },
+        originalDiagnostic = properties.getProperty("originalDiagnostic"),
+        enhancedDiagnostic = properties.getProperty("enhancedDiagnostic"),
+        analysisFrameId = properties.getProperty("analysisFrameId")?.toLongOrNull()
     )
 
     private companion object {
