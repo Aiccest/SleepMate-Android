@@ -82,6 +82,7 @@ internal fun RecognitionExperimentScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var liveEnhancedFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveDiagnostic by remember { mutableStateOf("等待正式检测路径的分析帧与 ML Kit 结果……") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
@@ -109,6 +110,34 @@ internal fun RecognitionExperimentScreen(
 
     DisposableEffect(liveFrame) {
         val displayedFrame = liveFrame
+        onDispose { displayedFrame?.recycle() }
+    }
+
+    LaunchedEffect(liveFrame) {
+        val source = liveFrame
+        liveEnhancedFrame = null
+        if (source != null && !source.isRecycled) {
+            val enhanced = withContext(Dispatchers.Default) {
+                val sourceCopy = source.copy(Bitmap.Config.ARGB_8888, false)
+                try {
+                    RecognitionExperimentRunner.enhanceLivePreview(
+                        sourceCopy,
+                        android.os.SystemClock.elapsedRealtime()
+                    )
+                } finally {
+                    sourceCopy.recycle()
+                }
+            }
+            if (liveFrame === source) {
+                liveEnhancedFrame = enhanced
+            } else {
+                enhanced.recycle()
+            }
+        }
+    }
+
+    DisposableEffect(liveEnhancedFrame) {
+        val displayedFrame = liveEnhancedFrame
         onDispose { displayedFrame?.recycle() }
     }
 
@@ -332,18 +361,41 @@ internal fun RecognitionExperimentScreen(
                     }
                     else -> {
                         val currentFrame = liveFrame
-                        if (currentFrame != null) {
-                            Image(
-                                bitmap = currentFrame.asImageBitmap(),
-                                contentDescription = "摄像头实时分析帧预览",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth().height(300.dp)
-                            )
-                        } else {
-                            Box(
-                                Modifier.fillMaxWidth().height(300.dp),
-                                contentAlignment = Alignment.Center
-                            ) { Text("正在获取摄像头分析帧……") }
+                        val currentEnhancedFrame = liveEnhancedFrame
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("原始图像", style = MaterialTheme.typography.labelLarge)
+                                if (currentFrame != null) {
+                                    Image(
+                                        bitmap = currentFrame.asImageBitmap(),
+                                        contentDescription = "原始摄像头图像",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxWidth().height(180.dp)
+                                    )
+                                } else {
+                                    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                                        Text("等待图像")
+                                    }
+                                }
+                            }
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("增强图像（Gamma + CLAHE）", style = MaterialTheme.typography.labelLarge)
+                                if (currentEnhancedFrame != null) {
+                                    Image(
+                                        bitmap = currentEnhancedFrame.asImageBitmap(),
+                                        contentDescription = "Gamma 和 CLAHE 增强后的摄像头图像",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxWidth().height(180.dp)
+                                    )
+                                } else {
+                                    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                                        Text(if (currentFrame == null) "等待图像" else "正在生成增强图")
+                                    }
+                                }
+                            }
                         }
                         Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
