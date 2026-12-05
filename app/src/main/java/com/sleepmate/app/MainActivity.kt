@@ -56,7 +56,7 @@ data class InstalledMonitorApp(
 )
 
 private enum class Screen {
-    HOME, SETTINGS, MONITOR_APPS, STRATEGY, ABOUT, LOGS, THEME
+    HOME, SETTINGS, MONITOR_APPS, STRATEGY, ABOUT, LOGS, THEME, RECOGNITION_EXPERIMENT
 }
 
 private enum class ThemeMode(val label: String) {
@@ -276,6 +276,7 @@ private fun SleepMateApp(activity: MainActivity) {
                     onAbout = { screen = Screen.ABOUT.name },
                     onLogs = { screen = Screen.LOGS.name },
                     onTheme = { screen = Screen.THEME.name },
+                    onRecognitionExperiment = { screen = Screen.RECOGNITION_EXPERIMENT.name },
                     onTestLock = {
                         activity.refreshPermissions()
                         if (activity.adminActive) {
@@ -292,6 +293,13 @@ private fun SleepMateApp(activity: MainActivity) {
                 Screen.STRATEGY -> StrategyScreen(onBack = { screen = Screen.SETTINGS.name })
                 Screen.ABOUT -> AboutScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
                 Screen.LOGS -> LogsScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
+                Screen.RECOGNITION_EXPERIMENT -> RecognitionExperimentScreen(
+                    activity = activity,
+                    protectionRunning = running,
+                    cameraGranted = activity.cameraGranted,
+                    onRequestCamera = { activity.requestCamera() },
+                    onBack = { screen = Screen.SETTINGS.name }
+                )
                 Screen.THEME -> ThemeScreen(
                     selected = themeMode,
                     onBack = { screen = Screen.SETTINGS.name },
@@ -529,6 +537,7 @@ private fun SettingsScreen(
     onAbout: () -> Unit,
     onLogs: () -> Unit,
     onTheme: () -> Unit,
+    onRecognitionExperiment: () -> Unit,
     onTestLock: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -540,6 +549,7 @@ private fun SettingsScreen(
             SettingsEntry("监测应用管理", "选择需要纳入睡眠保护的应用", onMonitorApps)
             SettingsEntry("低功耗监测策略", "了解监测流程、低功耗设计与系统限制", onStrategy)
             SettingsEntry("运行日志", "查看最近运行记录，方便排查问题", onLogs)
+            SettingsEntry("图像识别实验", "采集本机样本并比较四种图像处理路径", onRecognitionExperiment)
             SettingsEntry("外观主题", "跟随系统或手动选择浅色、深色", onTheme)
             SettingsEntry("关于 SleepMate", "项目用途、版本状态、隐私说明与项目介绍", onAbout)
             Spacer(Modifier.height(8.dp))
