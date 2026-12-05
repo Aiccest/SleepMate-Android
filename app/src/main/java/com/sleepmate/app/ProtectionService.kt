@@ -1021,13 +1021,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private fun beginDetectorTask(): FaceDetector? = synchronized(detectorLock) {
         if (detectorClosing.get()) return@synchronized null
         val activeDetector = detector ?: run {
-            val options = FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-                .build()
-            FaceDetection.getClient(options).also { detector = it }
+            FaceDetection.getClient(createSleepMateFaceDetectorOptions()).also { detector = it }
         }
         inFlightDetectorTasks.incrementAndGet()
         activeDetector
