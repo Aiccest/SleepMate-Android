@@ -240,7 +240,7 @@ internal fun RecognitionExperimentScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (capturing) CircularProgressIndicator(Modifier.size(18.dp))
-                            else Text("保存当前分析帧样本")
+                            else Text("保存下一帧分析样本")
                         }
                     }
                 }
