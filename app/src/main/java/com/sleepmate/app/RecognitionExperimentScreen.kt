@@ -178,12 +178,24 @@ internal fun RecognitionExperimentScreen(
                 1 -> "唯一合格人脸已选取（单帧实验）"
                 else -> "存在多张合格人脸，目标不唯一"
             }
-            val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
-            val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
+            val leftProbability = target?.leftEyeOpenProbability
+            val rightProbability = target?.rightEyeOpenProbability
+            // Match formal monitoring: both probabilities must be present, finite and within [0, 1].
+            val probabilitiesValid = leftProbability != null && rightProbability != null &&
+                leftProbability.isFinite() && rightProbability.isFinite() &&
+                leftProbability in 0f..1f && rightProbability in 0f..1f
+            val left = if (probabilitiesValid) String.format(Locale.US, "%.2f", leftProbability) else "无法判断"
+            val right = if (probabilitiesValid) String.format(Locale.US, "%.2f", rightProbability) else "无法判断"
+            val eyeState = when {
+                !probabilitiesValid -> "无法判断"
+                leftProbability!! >= 0.25f && rightProbability!! >= 0.25f -> "双眼同时睁开"
+                else -> "未满足双眼同时睁开"
+            }
             return label + "：检测到人脸 " + faces.size +
                 "；通过 5% 人脸框校验 " + eligibleIndexes.size +
                 "；单帧选择 " + targetStatus +
                 "；左眼 " + left + "；右眼 " + right +
+                "；双眼状态 " + eyeState +
                 "；检测耗时 " + (elapsedNanos / 1_000_000L) + " ms"
         }
 
