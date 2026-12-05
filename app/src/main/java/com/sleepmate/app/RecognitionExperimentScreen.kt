@@ -149,9 +149,6 @@ internal fun RecognitionExperimentScreen(
                 .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
                 .build()
         )
-        // 两路校验状态相互独立，避免原图状态影响增强图结果。
-        val originalValidationEngine = FaceValidationEngine()
-        val enhancedValidationEngine = FaceValidationEngine()
         val lastMlKitStart = AtomicLong(Long.MIN_VALUE)
         val nextFrameId = AtomicLong(0L)
         val mlKitInFlight = AtomicBoolean(false)
@@ -168,19 +165,26 @@ internal fun RecognitionExperimentScreen(
         fun diagnosticFor(
             label: String,
             faces: List<com.google.mlkit.vision.face.Face>,
-            engine: FaceValidationEngine,
             width: Int,
             height: Int,
             elapsedNanos: Long
         ): String {
-            val validation = engine.validateFrameDetailed(faces, width, height)
-            val targetIndex = engine.targetIndexForFrame(faces, validation.acceptedIndexes)
-            val target = targetIndex?.let { faces.getOrNull(it) }
+            // 实验分析的是一张静态样本，不具备连续帧跟踪条件。
+            // 只在本帧恰好有一张通过 5% 校验的人脸时读取眼睛概率；
+            // 不调用正式多帧目标脸锁定流程，也不改变 FaceValidationEngine 的正式规则。
+            val validation = FaceValidationEngine().validateFrameDetailed(faces, width, height)
+            val eligibleIndexes = validation.acceptedIndexes
+            val target = eligibleIndexes.singleOrNull()?.let { faces.getOrNull(it) }
+            val targetStatus = when (eligibleIndexes.size) {
+                0 -> "无符合条件的人脸"
+                1 -> "唯一合格人脸已选取（单帧实验）"
+                else -> "存在多张合格人脸，目标不唯一"
+            }
             val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
             val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
             return label + "：检测到人脸 " + faces.size +
-                "；通过 5% 人脸框校验 " + validation.acceptedIndexes.size +
-                "；目标脸 " + (if (target != null) "已锁定" else "尚未锁定/无法唯一确定") +
+                "；通过 5% 人脸框校验 " + eligibleIndexes.size +
+                "；单帧选择 " + targetStatus +
                 "；左眼 " + left + "；右眼 " + right +
                 "；检测耗时 " + (elapsedNanos / 1_000_000L) + " ms"
         }
@@ -320,7 +324,6 @@ internal fun RecognitionExperimentScreen(
                                         diagnosticFor(
                                             "原图 ML Kit",
                                             originalCompleted.result,
-                                            originalValidationEngine,
                                             originalBitmap!!.width,
                                             originalBitmap!!.height,
                                             originalElapsed
@@ -340,8 +343,7 @@ internal fun RecognitionExperimentScreen(
                                                 diagnosticFor(
                                                     "增强图 ML Kit",
                                                     enhancedCompleted.result,
-                                                    enhancedValidationEngine,
-                                                    enhancedBitmap!!.width,
+                                                        enhancedBitmap!!.width,
                                                     enhancedBitmap!!.height,
                                                     enhancedElapsed
                                                 )
@@ -484,7 +486,10 @@ internal fun RecognitionExperimentScreen(
                     Text("本机样本", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.weight(1f))
                     Text("${samples.size} 张", style = MaterialTheme.typography.labelLarge)
-                    TextButton(onClick = { confirmClear = true }, enabled = samples.isNotEmpty()) {
+                    TextButton(
+                        onClick = { if (!capturing && !comparing) confirmClear = true },
+                        enabled = samples.isNotEmpty() && !capturing && !comparing
+                    ) {
                         Text("清空")
                     }
                 }
@@ -677,15 +682,20 @@ internal fun RecognitionExperimentScreen(
             title = { Text("清空全部实验样本？") },
             text = { Text("将删除应用内部保存的全部实验照片和标注，无法恢复。") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmClear = false
-                    scope.launch {
-                        withContext(Dispatchers.IO) { store.deleteAll() }
-                        samples = emptyList()
-                        selectedId = null
-                        status = "本机实验样本已清空。"
-                    }
-                }) { Text("删除全部") }
+                TextButton(
+                    onClick = {
+                        confirmClear = false
+                        if (!capturing && !comparing) {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { store.deleteAll() }
+                                samples = emptyList()
+                                selectedId = null
+                                status = "本机实验样本已清空。"
+                            }
+                        }
+                    },
+                    enabled = !capturing && !comparing
+                ) { Text("删除全部") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClear = false }) { Text("取消") }
