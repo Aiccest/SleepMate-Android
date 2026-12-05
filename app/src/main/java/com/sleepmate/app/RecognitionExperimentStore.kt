@@ -104,7 +104,7 @@ internal class RecognitionExperimentStore(context: Context) {
         val id = imageFile.nameWithoutExtension
         val properties = Properties().apply {
             setProperty("capturedAtMillis", System.currentTimeMillis().toString())
-            val exifRotation = runCatching { ExifInterface(imageFile).rotationDegrees }
+            val exifRotation = runCatching { ExifInterface(imageFile.absolutePath).rotationDegrees }
                 .getOrDefault(rotationDegrees)
             setProperty("rotationDegrees", exifRotation.toString())
             setProperty("lightingCondition", lightingCondition.storedValue)
