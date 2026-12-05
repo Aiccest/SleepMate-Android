@@ -1,7 +1,7 @@
 package com.sleepmate.app
 
 /**
- * Reduces per-Activity UsageEvents into the best available foreground candidate.
+ * Reduces per-Activity UsageEvents into the best available foreground candidates.
  *
  * The LinkedHashMap order is the order in which Activities most recently entered
  * RESUMED. PAUSED, STOPPED and DESTROYED remove only the matching Activity. If
@@ -27,16 +27,24 @@ internal object ForegroundActivityReducer {
     ): String? {
         return when (eventType) {
             ACTIVITY_RESUMED -> {
-                // A new RESUMED event refreshes this Activity's recency.
                 activities.remove(activityKey)
                 activities[activityKey] = timestamp
                 activities.keys.lastOrNull()
             }
             ACTIVITY_PAUSED, ACTIVITY_STOPPED, ACTIVITY_DESTROYED -> {
                 activities.remove(activityKey)
-                if (currentKey == activityKey) activities.keys.lastOrNull() else currentKey
+                currentKey?.takeIf { it in activities } ?: activities.keys.lastOrNull()
             }
-            else -> currentKey
+            else -> currentKey?.takeIf { it in activities } ?: activities.keys.lastOrNull()
         }
     }
+
+    /**
+     * In multi-resume/multi-window, more than one app may legitimately remain
+     * RESUMED. A selected app is active while any of its Activities remains so.
+     */
+    fun hasAnyResumedPackage(
+        activities: Map<String, Long>,
+        packages: Set<String>
+    ): Boolean = activities.keys.any { it.substringBefore('\u0000') in packages }
 }
