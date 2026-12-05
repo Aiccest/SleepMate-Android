@@ -130,12 +130,13 @@ internal fun RecognitionExperimentScreen(
                         try {
                             if (shouldUpdate) {
                                 val rawBitmap = proxy.toBitmap()
-                                frameBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
-                                if (frameBitmap !== rawBitmap) rawBitmap.recycle()
+                                val orientedBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
+                                frameBitmap = orientedBitmap
+                                if (orientedBitmap !== rawBitmap) rawBitmap.recycle()
                                 lastPreviewUpdate.set(now)
                                 if (captureRequested.compareAndSet(true, false)) {
                                     savedSample = store.registerAnalysisFrame(
-                                        frameBitmap,
+                                        orientedBitmap,
                                         0,
                                         requestedLighting.get()
                                     )
