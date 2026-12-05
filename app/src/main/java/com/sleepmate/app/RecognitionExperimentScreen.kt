@@ -100,12 +100,14 @@ internal fun RecognitionExperimentScreen(
     LaunchedEffect(selectedSample?.id, selectedSample?.analysisFrameId) {
         val imagePath = selectedSample?.imageFile?.absolutePath
         val enhancedPath = selectedSample?.enhancedImageFile?.absolutePath
-        val previews = withContext(Dispatchers.IO) {
-            (if (imagePath == null) null else BitmapFactory.decodeFile(imagePath)) to
-                (if (enhancedPath == null) null else BitmapFactory.decodeFile(enhancedPath))
+        // 先让页面完成首帧显示，再按需在 IO 线程逐张加载缩略预览。
+        kotlinx.coroutines.yield()
+        samplePreview = withContext(Dispatchers.IO) {
+            decodeExperimentPreview(imagePath)
         }
-        samplePreview = previews.first
-        sampleEnhancedPreview = previews.second
+        sampleEnhancedPreview = withContext(Dispatchers.IO) {
+            decodeExperimentPreview(enhancedPath)
+        }
     }
     DisposableEffect(samplePreview) {
         val displayedSample = samplePreview
@@ -701,6 +703,34 @@ internal fun RecognitionExperimentScreen(
                 TextButton(onClick = { confirmClear = false }) { Text("取消") }
             }
         )
+    }
+}
+
+
+/**
+ * Experiment cards display images at a small fixed height. Avoid decoding
+ * full-resolution camera JPEGs into two large bitmaps when the page opens.
+ */
+private fun decodeExperimentPreview(path: String?): Bitmap? {
+    if (path.isNullOrBlank()) return null
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > 1200 || bounds.outHeight / sampleSize > 1200) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        BitmapFactory.decodeFile(path, options)
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: Exception) {
+        null
     }
 }
 
