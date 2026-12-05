@@ -541,21 +541,6 @@ private fun eyeStateText(value: PairedEyeState?): String = when (value) {
     PairedEyeState.UNKNOWN, null -> "无法判断"
 }
 
-private fun consistencyText(value: EnhancementConsistency): String = when (value) {
-    EnhancementConsistency.CONSISTENT -> "原图与增强图识别一致"
-    EnhancementConsistency.BOTH_FACE_MISSING -> "原图和增强图均未检测到人脸"
-    EnhancementConsistency.FACE_MISSING_IN_ENHANCED -> "原图检测到人脸，增强图未检测到"
-    EnhancementConsistency.FACE_ONLY_IN_ENHANCED -> "仅增强图检测到人脸"
-    EnhancementConsistency.FACE_IDENTITY_MISMATCH -> "两张图的人脸位置不匹配"
-    EnhancementConsistency.LEFT_EYE_STATE_DISAGREEMENT -> "左眼识别结果不一致"
-    EnhancementConsistency.RIGHT_EYE_STATE_DISAGREEMENT -> "右眼识别结果不一致"
-    EnhancementConsistency.BOTH_EYE_STATE_DISAGREEMENT -> "左右眼识别结果均不一致"
-    EnhancementConsistency.EYE_STATE_UNKNOWN -> "至少一只眼睛无法判断"
-    EnhancementConsistency.ORIGINAL_INVALID -> "原图检测无效"
-    EnhancementConsistency.ENHANCED_INVALID -> "增强图检测无效"
-    EnhancementConsistency.FRAME_MISMATCH -> "对照图像帧不匹配"
-}
-
 private fun accuracyText(value: Boolean?): String = when (value) {
     true -> "正确"
     false -> "错误"
