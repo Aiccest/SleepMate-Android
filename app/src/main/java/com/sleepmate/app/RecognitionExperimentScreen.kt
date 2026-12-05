@@ -1,10 +1,8 @@
 package com.sleepmate.app
 
 import android.graphics.BitmapFactory
-import android.view.Surface
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -53,6 +51,9 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @Composable
 internal fun RecognitionExperimentScreen(
@@ -69,7 +70,9 @@ internal fun RecognitionExperimentScreen(
     var rightLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
     var lightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
     var captureLightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
-    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    val captureRequested = remember { AtomicBoolean(false) }
+    val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
@@ -79,6 +82,10 @@ internal fun RecognitionExperimentScreen(
     var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
     val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
+
+    DisposableEffect(analysisExecutor) {
+        onDispose { analysisExecutor.shutdown() }
+    }
 
     LaunchedEffect(samples, selectedId) {
         val sample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
@@ -94,35 +101,70 @@ internal fun RecognitionExperimentScreen(
     DisposableEffect(activity, cameraGranted, protectionRunning, previewView) {
         var provider: ProcessCameraProvider? = null
         var boundPreview: Preview? = null
-        var boundCapture: ImageCapture? = null
-        var disposed = false
-        imageCapture = null
+        var boundAnalysis: ImageAnalysis? = null
+        val disposed = AtomicBoolean(false)
+        captureRequested.set(false)
         cameraReady = false
 
         if (cameraGranted && !protectionRunning && previewView != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
-                if (disposed) return@addListener
+                if (disposed.get()) return@addListener
                 try {
                     provider = future.get()
                     val preview = Preview.Builder().build().also {
                         it.setSurfaceProvider(previewView?.surfaceProvider)
                     }
-                    val capture = ImageCapture.Builder()
-                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                        .setTargetRotation(previewView?.display?.rotation ?: Surface.ROTATION_0)
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
+                    analysis.setAnalyzer(analysisExecutor) { proxy ->
+                        var savedSample: RecognitionExperimentSample? = null
+                        var captureError: Exception? = null
+                        try {
+                            if (captureRequested.compareAndSet(true, false)) {
+                                val frameBitmap = proxy.toBitmap()
+                                try {
+                                    savedSample = store.registerAnalysisFrame(
+                                        frameBitmap,
+                                        proxy.imageInfo.rotationDegrees,
+                                        requestedLighting.get()
+                                    )
+                                } finally {
+                                    frameBitmap.recycle()
+                                }
+                            }
+                        } catch (error: Exception) {
+                            captureError = error
+                        } finally {
+                            proxy.close()
+                        }
+
+                        if (savedSample != null || captureError != null) {
+                            ContextCompat.getMainExecutor(activity).execute {
+                                if (disposed.get()) return@execute
+                                savedSample?.let { sample ->
+                                    samples = store.listSamples()
+                                    selectedId = sample.id
+                                    status = "已保存分析帧样本：${sample.id}"
+                                }
+                                captureError?.let { error ->
+                                    status = "保存分析帧失败：${error.message ?: error.javaClass.simpleName}"
+                                }
+                                capturing = false
+                            }
+                        }
+                    }
                     provider?.bindToLifecycle(
                         activity,
                         CameraSelector.DEFAULT_FRONT_CAMERA,
                         preview,
-                        capture
+                        analysis
                     )
                     boundPreview = preview
-                    boundCapture = capture
-                    imageCapture = capture
+                    boundAnalysis = analysis
                     cameraReady = true
-                    status = "前置摄像头已就绪。请保持脸部和双眼完整入镜。"
+                    status = "前置摄像头已就绪。样本将直接取自摄像头分析帧。"
                 } catch (error: Exception) {
                     status = "摄像头启动失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
                 }
@@ -130,13 +172,14 @@ internal fun RecognitionExperimentScreen(
         }
 
         onDispose {
-            disposed = true
+            disposed.set(true)
+            captureRequested.set(false)
             val preview = boundPreview
-            val capture = boundCapture
-            if (preview != null && capture != null) {
-                runCatching { provider?.unbind(preview, capture) }
+            val analysis = boundAnalysis
+            if (preview != null && analysis != null) {
+                analysis.clearAnalyzer()
+                runCatching { provider?.unbind(preview, analysis) }
             }
-            imageCapture = null
             cameraReady = false
         }
     }
@@ -186,49 +229,17 @@ internal fun RecognitionExperimentScreen(
                         Text(status, style = MaterialTheme.typography.bodySmall)
                         Button(
                             onClick = {
-                                val capture = imageCapture
-                                if (capture == null || capturing) return@Button
+                                if (!cameraReady || capturing) return@Button
                                 capturing = true
-                                status = "正在保存样本……"
-                                val file = runCatching { store.createCaptureFile() }.getOrElse {
-                                    capturing = false
-                                    status = "创建样本文件失败：${it.message}"
-                                    return@Button
-                                }
-                                val rotation = previewView?.display?.rotation ?: Surface.ROTATION_0
-                                capture.targetRotation = rotation
-                                val options = ImageCapture.OutputFileOptions.Builder(file).build()
-                                capture.takePicture(
-                                    options,
-                                    ContextCompat.getMainExecutor(activity),
-                                    object : ImageCapture.OnImageSavedCallback {
-                                        override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                            runCatching { store.registerCapture(file, rotationToDegrees(rotation), captureLightingCondition) }
-                                                .onSuccess { sample ->
-                                                    samples = store.listSamples()
-                                                    selectedId = sample.id
-                                                    status = "已保存样本：${sample.id}"
-                                                }
-                                                .onFailure {
-                                                    file.delete()
-                                                    status = "登记样本失败：${it.message}"
-                                                }
-                                            capturing = false
-                                        }
-
-                                        override fun onError(exception: ImageCaptureException) {
-                                            file.delete()
-                                            capturing = false
-                                            status = "拍摄失败：${exception.message ?: exception.javaClass.simpleName}"
-                                        }
-                                    }
-                                )
+                                requestedLighting.set(captureLightingCondition)
+                                captureRequested.set(true)
+                                status = "等待下一帧摄像头分析图像并保存……"
                             },
                             enabled = cameraReady && !capturing,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (capturing) CircularProgressIndicator(Modifier.size(18.dp))
-                            else Text("拍摄并保存样本")
+                            else Text("保存当前分析帧样本")
                         }
                     }
                 }
@@ -480,9 +491,3 @@ private fun accuracyText(value: Boolean?): String = when (value) {
     null -> "未判定"
 }
 
-private fun rotationToDegrees(rotation: Int): Int = when (rotation) {
-    Surface.ROTATION_90 -> 90
-    Surface.ROTATION_180 -> 180
-    Surface.ROTATION_270 -> 270
-    else -> 0
-}
