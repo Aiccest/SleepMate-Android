@@ -88,6 +88,38 @@ class ForegroundActivityReducerTest {
     }
 
     @Test
+    fun selectedAppRemainsActiveWhenAnotherWindowIsAlsoResumed() {
+        val selectedActivity = "browser\u0000Browser"
+        val otherWindowActivity = "maps\u0000Map"
+        val activities = linkedMapOf(
+            selectedActivity to 100L,
+            otherWindowActivity to 200L
+        )
+
+        assertEquals(
+            true,
+            ForegroundActivityReducer.hasAnyResumedPackage(activities, setOf("browser"))
+        )
+        assertEquals(
+            false,
+            ForegroundActivityReducer.hasAnyResumedPackage(activities, setOf("mail"))
+        )
+    }
+
+    @Test
+    fun staleCurrentKeyIsReconciledToLastActivityStillInSet() {
+        val activityA = "browser\u0000Browser"
+        val activityB = "browser\u0000Detail"
+        val activities = linkedMapOf(activityA to 100L, activityB to 200L)
+
+        val current = ForegroundActivityReducer.apply(
+            activities, "browser\u0000Missing", 999, "", 300
+        )
+
+        assertEquals(activityB, current)
+    }
+
+    @Test
     fun deviceEventsDoNotPretendToBeActivityLifecycleEvents() {
         listOf(12, 13, 16, 26, 27).forEach { eventType ->
             val activityA = "browser\u0000Browser"
