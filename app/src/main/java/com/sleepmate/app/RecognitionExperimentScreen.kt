@@ -168,9 +168,8 @@ internal fun RecognitionExperimentScreen(
             height: Int,
             elapsedNanos: Long
         ): String {
-            // 实验分析的是一张静态样本，不具备连续帧跟踪条件。
-            // 只在本帧恰好有一张通过 5% 校验的人脸时读取眼睛概率；
-            // 不调用正式多帧目标脸锁定流程，也不改变 FaceValidationEngine 的正式规则。
+            // 单帧校验直接复用正式监测的 FaceValidationEngine 规则。
+            // 本页不模拟多帧目标脸锁定；多帧跟踪仍只由正式监测负责。
             val validation = FaceValidationEngine().validateFrameDetailed(faces, width, height)
             val eligibleIndexes = validation.acceptedIndexes
             val target = eligibleIndexes.singleOrNull()?.let { faces.getOrNull(it) }
@@ -192,14 +191,8 @@ internal fun RecognitionExperimentScreen(
             // 只有确实具备摄像头使用条件时才初始化 ML Kit；查看样本或等待授权时不创建识别器。
             var initializationStage = "FaceDetectorOptions.Builder"
             detector = try {
-                val options = FaceDetectorOptions.Builder()
-                    .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                    .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                    .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                    .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-                    .build()
                 initializationStage = "FaceDetection.getClient"
-                FaceDetection.getClient(options)
+                FaceDetection.getClient(createSleepMateFaceDetectorOptions())
             } catch (error: Exception) {
                 val detail = Log.getStackTraceString(error)
                 Log.e("SleepMateFaceInit", "ML Kit face detector initialization failed at $initializationStage", error)
@@ -335,8 +328,16 @@ internal fun RecognitionExperimentScreen(
                                 }
                             }
 
+                            // 关键：原图识别直接使用正式监测同款 CameraX MediaImage 输入与旋转角度。
+                            // ImageProxy 必须保持打开，直到原图和增强图两路识别全部完成。
+                            val mediaImage = proxy.image
+                                ?: throw IllegalStateException("CameraX 当前帧没有可用的 MediaImage")
+                            val rotationDegrees = proxy.imageInfo.rotationDegrees
+                            val orientedWidth = if (rotationDegrees == 90 || rotationDegrees == 270) proxy.height else proxy.width
+                            val orientedHeight = if (rotationDegrees == 90 || rotationDegrees == 270) proxy.width else proxy.height
+                            val originalInputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
                             val originalStarted = System.nanoTime()
-                            val originalTask = activeDetector.process(InputImage.fromBitmap(originalBitmap!!, 0))
+                            val originalTask = activeDetector.process(originalInputImage)
                             originalTask.addOnCompleteListener(analysisExecutor!!) { originalCompleted ->
                                 val originalElapsed = System.nanoTime() - originalStarted
                                 val originalResult = if (originalCompleted.isSuccessful) {
@@ -344,8 +345,8 @@ internal fun RecognitionExperimentScreen(
                                         diagnosticFor(
                                             "原图 ML Kit",
                                             originalCompleted.result,
-                                            originalBitmap!!.width,
-                                            originalBitmap!!.height,
+                                            orientedWidth,
+                                            orientedHeight,
                                             originalElapsed
                                         )
                                     }.getOrElse { "原图结果校验失败：" + (it.message ?: it.javaClass.simpleName) }
