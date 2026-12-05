@@ -73,7 +73,7 @@ internal fun RecognitionExperimentScreen(
     onBack: () -> Unit
 ) {
     val store = remember(activity) { RecognitionExperimentStore(activity) }
-    var samples by remember { mutableStateOf(store.listSamples()) }
+    var samples by remember { mutableStateOf(emptyList<RecognitionExperimentSample>()) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var leftLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
     var rightLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
@@ -91,6 +91,21 @@ internal fun RecognitionExperimentScreen(
     var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
     val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
+    var samplePreview by remember(selectedSample?.id) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(store) {
+        samples = withContext(Dispatchers.IO) { store.listSamples() }
+    }
+    LaunchedEffect(selectedSample?.id) {
+        val imagePath = selectedSample?.imageFile?.absolutePath
+        samplePreview = if (imagePath == null) null else withContext(Dispatchers.IO) {
+            BitmapFactory.decodeFile(imagePath)
+        }
+    }
+    DisposableEffect(samplePreview) {
+        val displayedSample = samplePreview
+        onDispose { displayedSample?.recycle() }
+    }
 
     DisposableEffect(liveFrame) {
         val displayedFrame = liveFrame
@@ -126,6 +141,8 @@ internal fun RecognitionExperimentScreen(
         )
         val faceValidationEngine = FaceValidationEngine()
         val lastPreviewUpdate = AtomicLong(0L)
+        val lastMlKitStart = AtomicLong(Long.MIN_VALUE)
+        val mlKitInFlight = AtomicBoolean(false)
         captureRequested.set(false)
         cameraReady = false
 
@@ -188,7 +205,8 @@ internal fun RecognitionExperimentScreen(
                                 }
                                 deliveredFrame?.let { liveFrame = it }
                                 savedSample?.let { sample ->
-                                    samples = store.listSamples()
+                                    samples = (listOf(sample) + samples.filterNot { it.id == sample.id })
+                                        .sortedByDescending { it.capturedAtMillis }
                                     selectedId = sample.id
                                     status = "已保存这张 ML Kit 分析帧：" + sample.id
                                 }
@@ -206,8 +224,17 @@ internal fun RecognitionExperimentScreen(
                             return@setAnalyzer
                         }
 
-                        // Same ImageProxy feeds CameraExposureController and ML Kit.
+                        // Exposure sampling remains independent of the ML Kit rate limit.
                         exposureController?.onImageFrame(proxy)
+                        val previousMlKitStart = lastMlKitStart.get()
+                        val rateLimited = previousMlKitStart != Long.MIN_VALUE &&
+                            now - previousMlKitStart < ML_KIT_MIN_INTERVAL_MS
+                        if (rateLimited || !mlKitInFlight.compareAndSet(false, true)) {
+                            // This frame was not submitted; release it immediately instead of queuing it.
+                            proxy.close()
+                            return@setAnalyzer
+                        }
+                        lastMlKitStart.set(now)
                         inFlight.incrementAndGet()
                         try {
                             val task = detector.process(InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees))
@@ -237,11 +264,13 @@ internal fun RecognitionExperimentScreen(
                                 }
                             }.addOnCompleteListener(analysisExecutor!!) {
                                 proxy.close()
+                                mlKitInFlight.set(false)
                                 inFlight.decrementAndGet()
                                 finishIfDrained()
                             }
                         } catch (error: Exception) {
                             proxy.close()
+                            mlKitInFlight.set(false)
                             inFlight.decrementAndGet()
                             val message = "ML Kit 输入失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
                             ContextCompat.getMainExecutor(activity).execute {
@@ -352,9 +381,7 @@ internal fun RecognitionExperimentScreen(
                 if (selectedSample == null) {
                     Text("还没有样本。先用前置摄像头拍摄一张。", style = MaterialTheme.typography.bodySmall)
                 } else {
-                    val bitmap = remember(selectedSample.id) {
-                        BitmapFactory.decodeFile(selectedSample.imageFile.absolutePath)
-                    }
+                    val bitmap = samplePreview
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
@@ -373,11 +400,17 @@ internal fun RecognitionExperimentScreen(
                     EyeLabelPicker("右眼", rightLabel) { rightLabel = it }
                     Button(
                         onClick = {
-                            runCatching {
-                                store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition)
-                                samples = store.listSamples()
-                                status = "人工标注已保存在本机。"
-                            }.onFailure { status = "保存标注失败：${it.message}" }
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition)
+                                        store.listSamples()
+                                    }
+                                }.onSuccess { updatedSamples ->
+                                    samples = updatedSamples
+                                    status = "人工标注已保存在本机。"
+                                }.onFailure { status = "保存标注失败：${it.message}" }
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("保存人工标注") }
@@ -498,11 +531,13 @@ internal fun RecognitionExperimentScreen(
             text = { Text("将删除应用内部保存的全部实验照片和标注，无法恢复。") },
             confirmButton = {
                 TextButton(onClick = {
-                    store.deleteAll()
-                    samples = emptyList()
-                    selectedId = null
                     confirmClear = false
-                    status = "本机实验样本已清空。"
+                    scope.launch {
+                        withContext(Dispatchers.IO) { store.deleteAll() }
+                        samples = emptyList()
+                        selectedId = null
+                        status = "本机实验样本已清空。"
+                    }
                 }) { Text("删除全部") }
             },
             dismissButton = {
@@ -585,6 +620,8 @@ private fun accuracyText(value: Boolean?): String = when (value) {
 }
 
 
+
+private const val ML_KIT_MIN_INTERVAL_MS = 200L
 
 private fun rotateAnalysisFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
     val normalized = ((rotationDegrees % 360) + 360) % 360
