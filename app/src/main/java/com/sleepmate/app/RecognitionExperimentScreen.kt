@@ -11,6 +11,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.foundation.Image
@@ -143,14 +144,7 @@ internal fun RecognitionExperimentScreen(
         val inFlight = AtomicInteger(0)
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
-        val detector = FaceDetection.getClient(
-            FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-                .build()
-        )
+        var detector: FaceDetector? = null
         val lastMlKitStart = AtomicLong(Long.MIN_VALUE)
         val nextFrameId = AtomicLong(0L)
         val mlKitInFlight = AtomicBoolean(false)
@@ -159,7 +153,9 @@ internal fun RecognitionExperimentScreen(
 
         fun finishIfDrained() {
             if (disposed.get() && inFlight.get() == 0) {
-                if (detectorClosed.compareAndSet(false, true)) runCatching { detector.close() }
+                if (detectorClosed.compareAndSet(false, true)) {
+                    detector?.let { activeDetector -> runCatching { activeDetector.close() } }
+                }
                 analysisExecutor?.shutdown()
             }
         }
@@ -192,6 +188,23 @@ internal fun RecognitionExperimentScreen(
         }
 
         if (cameraGranted && !protectionRunning) {
+            // 只有确实具备摄像头使用条件时才初始化 ML Kit；查看样本或等待授权时不创建识别器。
+            detector = try {
+                FaceDetection.getClient(
+                    FaceDetectorOptions.Builder()
+                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+                        .build()
+                )
+            } catch (error: Exception) {
+                status = "人脸识别器初始化失败：" + error.javaClass.simpleName + "：" +
+                    (error.message ?: "未知错误")
+                null
+            }
+            val activeDetector = detector
+            if (activeDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
                 if (disposed.get()) return@addListener
@@ -318,7 +331,7 @@ internal fun RecognitionExperimentScreen(
                             }
 
                             val originalStarted = System.nanoTime()
-                            val originalTask = detector.process(InputImage.fromBitmap(originalBitmap!!, 0))
+                            val originalTask = activeDetector.process(InputImage.fromBitmap(originalBitmap!!, 0))
                             originalTask.addOnCompleteListener(analysisExecutor!!) { originalCompleted ->
                                 val originalElapsed = System.nanoTime() - originalStarted
                                 val originalResult = if (originalCompleted.isSuccessful) {
@@ -337,7 +350,7 @@ internal fun RecognitionExperimentScreen(
 
                                 try {
                                     val enhancedStarted = System.nanoTime()
-                                    val enhancedTask = detector.process(InputImage.fromBitmap(enhancedBitmap!!, 0))
+                                    val enhancedTask = activeDetector.process(InputImage.fromBitmap(enhancedBitmap!!, 0))
                                     enhancedTask.addOnCompleteListener(analysisExecutor!!) { enhancedCompleted ->
                                         val enhancedElapsed = System.nanoTime() - enhancedStarted
                                         val enhancedResult = if (enhancedCompleted.isSuccessful) {
@@ -391,6 +404,7 @@ internal fun RecognitionExperimentScreen(
                     status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
                 }
             }, ContextCompat.getMainExecutor(activity))
+            }
         }
 
         onDispose {
