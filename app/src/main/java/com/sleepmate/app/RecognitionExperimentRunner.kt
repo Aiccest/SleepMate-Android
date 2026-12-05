@@ -49,14 +49,7 @@ internal object RecognitionExperimentRunner {
     private const val EYE_OPEN_THRESHOLD = 0.25f
     private const val MAX_ANALYSIS_DIMENSION = 1280
 
-    private val detectorOptions by lazy {
-        FaceDetectorOptions.Builder()
-            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-            .build()
-    }
+    private val detectorOptions by lazy { createSleepMateFaceDetectorOptions() }
 
     suspend fun run(sample: RecognitionExperimentSample): RecognitionExperimentRun {
         require(sample.annotated) { "请先保存左右眼人工标注，再运行识别对照。" }
