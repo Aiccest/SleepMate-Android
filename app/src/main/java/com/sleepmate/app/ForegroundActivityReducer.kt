@@ -1,19 +1,20 @@
 package com.sleepmate.app
 
 /**
- * Pure reducer for UsageEvents Activity lifecycle observations.
+ * Reduces per-Activity UsageEvents into the best available foreground candidate.
  *
- * The LinkedHashMap order is the resume order: the last entry is the best
- * available foreground candidate. A pause/stop removes only that Activity,
- * allowing a still-resumed Activity underneath it to become current again.
+ * The LinkedHashMap order is the order in which Activities most recently entered
+ * RESUMED. PAUSED, STOPPED and DESTROYED remove only the matching Activity. If
+ * the current candidate leaves RESUMED, the most recently resumed Activity still
+ * present in the set becomes the candidate.
+ *
+ * Device and screen events are deliberately not handled here: device events are
+ * not proof that a live Activity stopped, and screen state is authoritative only
+ * through ProtectionService's live SCREEN_OFF/SCREEN_ON receiver.
  */
 internal object ForegroundActivityReducer {
     const val ACTIVITY_RESUMED = 1
     const val ACTIVITY_PAUSED = 2
-    // Android UsageEvents.Event: DEVICE_SHUTDOWN=26, DEVICE_STARTUP=27.
-    const val DEVICE_SHUTDOWN = 26
-    const val DEVICE_STARTUP = 27
-    const val SCREEN_NON_INTERACTIVE = 16
     const val ACTIVITY_STOPPED = 23
     const val ACTIVITY_DESTROYED = 24
 
@@ -26,6 +27,7 @@ internal object ForegroundActivityReducer {
     ): String? {
         return when (eventType) {
             ACTIVITY_RESUMED -> {
+                // A new RESUMED event refreshes this Activity's recency.
                 activities.remove(activityKey)
                 activities[activityKey] = timestamp
                 activities.keys.lastOrNull()
@@ -33,10 +35,6 @@ internal object ForegroundActivityReducer {
             ACTIVITY_PAUSED, ACTIVITY_STOPPED, ACTIVITY_DESTROYED -> {
                 activities.remove(activityKey)
                 if (currentKey == activityKey) activities.keys.lastOrNull() else currentKey
-            }
-            DEVICE_SHUTDOWN, DEVICE_STARTUP, SCREEN_NON_INTERACTIVE -> {
-                activities.clear()
-                null
             }
             else -> currentKey
         }
