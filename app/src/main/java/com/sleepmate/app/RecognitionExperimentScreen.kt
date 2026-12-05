@@ -3,8 +3,15 @@ package com.sleepmate.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +62,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 
 @Composable
 internal fun RecognitionExperimentScreen(
@@ -74,6 +82,7 @@ internal fun RecognitionExperimentScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var liveDiagnostic by remember { mutableStateOf("等待正式检测路径的分析帧与 ML Kit 结果……") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -102,14 +111,30 @@ internal fun RecognitionExperimentScreen(
     DisposableEffect(activity, cameraGranted, protectionRunning) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
+        var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
-        val analysisExecutor = if (cameraGranted && !protectionRunning) {
-            Executors.newSingleThreadExecutor()
-        } else {
-            null
-        }
+        val inFlight = AtomicInteger(0)
+        val detectorClosed = AtomicBoolean(false)
+        val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
+        val detector = FaceDetection.getClient(
+            FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+                .build()
+        )
+        val faceValidationEngine = FaceValidationEngine()
+        val lastPreviewUpdate = AtomicLong(0L)
         captureRequested.set(false)
         cameraReady = false
+
+        fun finishIfDrained() {
+            if (disposed.get() && inFlight.get() == 0) {
+                if (detectorClosed.compareAndSet(false, true)) runCatching { detector.close() }
+                analysisExecutor?.shutdown()
+            }
+        }
 
         if (cameraGranted && !protectionRunning) {
             val future = ProcessCameraProvider.getInstance(activity)
@@ -117,40 +142,45 @@ internal fun RecognitionExperimentScreen(
                 if (disposed.get()) return@addListener
                 try {
                     provider = future.get()
-                    val analysis = ImageAnalysis.Builder()
+                    val builder = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-                    val lastPreviewUpdate = AtomicLong(0L)
+                    Camera2Interop.Extender(builder).setSessionCaptureCallback(
+                        object : CameraCaptureSession.CaptureCallback() {
+                            override fun onCaptureCompleted(
+                                session: CameraCaptureSession,
+                                request: CaptureRequest,
+                                result: TotalCaptureResult
+                            ) {
+                                exposureController?.onCaptureResult(result)
+                            }
+                        }
+                    )
+                    val analysis = builder.build()
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val shouldCreateBitmap = captureRequested.get() || now - lastPreviewUpdate.get() >= 200L
                         var frameBitmap: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
-                        var captureError: Exception? = null
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        val shouldUpdate = captureRequested.get() || now - lastPreviewUpdate.get() >= 200L
-                        try {
-                            if (shouldUpdate) {
+                        var bitmapError: String? = null
+
+                        if (shouldCreateBitmap) {
+                            try {
                                 val rawBitmap = proxy.toBitmap()
                                 val orientedBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
                                 frameBitmap = orientedBitmap
                                 if (orientedBitmap !== rawBitmap) rawBitmap.recycle()
                                 lastPreviewUpdate.set(now)
                                 if (captureRequested.compareAndSet(true, false)) {
-                                    savedSample = store.registerAnalysisFrame(
-                                        orientedBitmap,
-                                        0,
-                                        requestedLighting.get()
-                                    )
+                                    savedSample = store.registerAnalysisFrame(orientedBitmap, 0, requestedLighting.get())
                                 }
+                            } catch (error: Exception) {
+                                bitmapError = error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
+                                if (captureRequested.get()) captureRequested.set(false)
                             }
-                        } catch (error: Exception) {
-                            captureError = error
-                            if (captureRequested.get()) captureRequested.set(false)
-                        } finally {
-                            proxy.close()
                         }
 
-                        if (frameBitmap != null || captureError != null) {
-                            val deliveredFrame = frameBitmap
+                        val deliveredFrame = frameBitmap
+                        if (deliveredFrame != null || savedSample != null || bitmapError != null) {
                             ContextCompat.getMainExecutor(activity).execute {
                                 if (disposed.get()) {
                                     deliveredFrame?.recycle()
@@ -160,25 +190,74 @@ internal fun RecognitionExperimentScreen(
                                 savedSample?.let { sample ->
                                     samples = store.listSamples()
                                     selectedId = sample.id
-                                    status = "已保存当前预览帧样本：${sample.id}"
+                                    status = "已保存这张 ML Kit 分析帧：" + sample.id
                                 }
-                                captureError?.let { error ->
-                                    status = "采集分析帧失败：${error.message ?: error.javaClass.simpleName}"
-                                }
-                                if (savedSample != null || captureError != null) capturing = false
+                                bitmapError?.let { status = "分析帧显示/保存失败：" + it }
+                                if (savedSample != null || bitmapError != null) capturing = false
                             }
                         }
+
+                        val mediaImage = proxy.image
+                        if (mediaImage == null) {
+                            proxy.close()
+                            ContextCompat.getMainExecutor(activity).execute {
+                                if (!disposed.get()) liveDiagnostic = "ImageProxy.image=null；本帧未送入 ML Kit"
+                            }
+                            return@setAnalyzer
+                        }
+
+                        // Same ImageProxy feeds CameraExposureController and ML Kit.
+                        exposureController?.onImageFrame(proxy)
+                        inFlight.incrementAndGet()
+                        try {
+                            val task = detector.process(InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees))
+                            task.addOnSuccessListener(analysisExecutor!!) { faces ->
+                                val rotation = proxy.imageInfo.rotationDegrees
+                                val width = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
+                                val height = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
+                                val validation = faceValidationEngine.validateFrameDetailed(faces, width, height)
+                                val targetIndex = faceValidationEngine.targetIndexForFrame(faces, validation.acceptedIndexes)
+                                val target = targetIndex?.let { faces.getOrNull(it) }
+                                val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
+                                val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
+                                val diagnostic = "正式路径 ML Kit 输入：ImageProxy.mediaImage（同一帧）" +
+                                    "\n分析帧：" + proxy.width + "×" + proxy.height + "，旋转 " + rotation + "°" +
+                                    "\nML Kit 人脸：" + faces.size + "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
+                                    "\n稳定目标脸：" + if (target != null) "已锁定" else "尚未锁定/无法唯一确定" +
+                                    "\n目标左眼概率：" + left + "；右眼概率：" + right +
+                                    "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
+                                    "\n曝光控制：" + (exposureController?.summary() ?: "初始化中")
+                                ContextCompat.getMainExecutor(activity).execute {
+                                    if (!disposed.get()) liveDiagnostic = diagnostic
+                                }
+                            }.addOnFailureListener(analysisExecutor!!) { error ->
+                                val message = "ML Kit 检测失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
+                                ContextCompat.getMainExecutor(activity).execute {
+                                    if (!disposed.get()) liveDiagnostic = message
+                                }
+                            }.addOnCompleteListener(analysisExecutor!!) {
+                                proxy.close()
+                                inFlight.decrementAndGet()
+                                finishIfDrained()
+                            }
+                        } catch (error: Exception) {
+                            proxy.close()
+                            inFlight.decrementAndGet()
+                            val message = "ML Kit 输入失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
+                            ContextCompat.getMainExecutor(activity).execute {
+                                if (!disposed.get()) liveDiagnostic = message
+                            }
+                            finishIfDrained()
+                        }
                     }
-                    provider?.bindToLifecycle(
-                        activity,
-                        CameraSelector.DEFAULT_FRONT_CAMERA,
-                        analysis
-                    )
+                    val boundCamera = provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
                     boundAnalysis = analysis
+                    exposureController = CameraExposureController(boundCamera, analysisExecutor!!) { }
                     cameraReady = true
-                    status = "前置摄像头已就绪。预览、识别样本均来自同一分析帧。"
+                    status = "正式检测同源分析已就绪：显示帧、ML Kit 输入和保存样本均来自 ImageAnalysis"
                 } catch (error: Exception) {
-                    status = "摄像头启动失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
+                    status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
+                    liveDiagnostic = status
                 }
             }, ContextCompat.getMainExecutor(activity))
         }
@@ -186,17 +265,16 @@ internal fun RecognitionExperimentScreen(
         onDispose {
             disposed.set(true)
             captureRequested.set(false)
-            val analysis = boundAnalysis
-            if (analysis != null) {
+            boundAnalysis?.let { analysis ->
                 analysis.clearAnalyzer()
                 runCatching { provider?.unbind(analysis) }
             }
+            runCatching { exposureController?.close() }
             liveFrame = null
-            analysisExecutor?.shutdown()
             cameraReady = false
+            finishIfDrained()
         }
     }
-
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -238,6 +316,7 @@ internal fun RecognitionExperimentScreen(
                                 contentAlignment = Alignment.Center
                             ) { Text("正在获取摄像头分析帧……") }
                         }
+                        Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
                         LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
                         Text(status, style = MaterialTheme.typography.bodySmall)
