@@ -11,6 +11,30 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.sqrt
+import kotlin.math.roundToInt
+
+internal enum class PairedEyeState { OPEN, CLOSED, UNKNOWN }
+
+internal data class PairedEyeObservation(
+    val state: PairedEyeState,
+    val openProbability: Float? = null
+)
+
+internal data class NormalizedFaceBox(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
+internal data class PairedFaceObservation(
+    val frameId: Long,
+    val faceDetected: Boolean,
+    val faceBox: NormalizedFaceBox?,
+    val leftEye: PairedEyeObservation?,
+    val rightEye: PairedEyeObservation?,
+    val valid: Boolean
+)
 
 internal data class RecognitionPathResult(
     val pathName: String,
@@ -82,50 +106,48 @@ internal object RecognitionExperimentRunner {
                 enableTemporalDenoise = false
             )
 
-            val paths = mutableListOf<Pair<String, ByteArray>>()
-            paths += "A 原图基准（统一灰度）" to basePixels.copyOf()
-            paths += "B Gamma + CLAHE" to LowLightEnhancementLab.enhance(
-                GrayFrame(frameId, width, height, basePixels.copyOf()), config
-            ).frame.pixels
-            paths += "C 软件 EV +1" to applySoftwareEv(basePixels, SOFTWARE_EV_STOPS)
-            paths += "D 软件 EV +1 → Gamma + CLAHE" to LowLightEnhancementLab.enhance(
-                GrayFrame(
-                    frameId, width, height,
+            data class PreparedPath(val name: String, val pixels: ByteArray, val enhancementNanos: Long)
+            fun prepare(name: String, transform: () -> ByteArray): PreparedPath {
+                val started = System.nanoTime()
+                val pixels = transform()
+                return PreparedPath(name, pixels, System.nanoTime() - started)
+            }
+
+            val paths = listOf(
+                PreparedPath("A 原图基准（统一灰度）", basePixels.copyOf(), 0L),
+                prepare("B Gamma + CLAHE") {
+                    LowLightEnhancementLab.enhance(
+                        GrayFrame(frameId, width, height, basePixels.copyOf()), config
+                    ).frame.pixels
+                },
+                prepare("C 软件 EV +1") {
                     applySoftwareEv(basePixels, SOFTWARE_EV_STOPS)
-                ),
-                config
-            ).frame.pixels
+                },
+                prepare("D 软件 EV +1 → Gamma + CLAHE") {
+                    LowLightEnhancementLab.enhance(
+                        GrayFrame(
+                            frameId, width, height,
+                            applySoftwareEv(basePixels, SOFTWARE_EV_STOPS)
+                        ),
+                        config
+                    ).frame.pixels
+                }
+            )
 
             val results = mutableListOf<RecognitionPathResult>()
-            for ((index, path) in paths.withIndex()) {
-                val (name, pixels) = path
-                val enhancementNanos = when (index) {
-                    0 -> 0L
-                    1 -> measureEnhancementNanos {
-                        LowLightEnhancementLab.enhance(
-                            GrayFrame(frameId, width, height, basePixels.copyOf()), config
-                        )
-                    }
-                    2 -> measureEnhancementNanos { applySoftwareEv(basePixels, SOFTWARE_EV_STOPS) }
-                    else -> measureEnhancementNanos {
-                        LowLightEnhancementLab.enhance(
-                            GrayFrame(frameId, width, height, applySoftwareEv(basePixels, SOFTWARE_EV_STOPS)),
-                            config
-                        )
-                    }
-                }
-                val bitmap = grayBitmap(pixels, width, height)
+            for (path in paths) {
+                val bitmap = grayBitmap(path.pixels, width, height)
                 outputBitmaps += bitmap
                 val detection = detect(bitmap, frameId)
-                val stats = statistics(pixels)
+                val stats = statistics(path.pixels)
                 results += RecognitionPathResult(
-                    pathName = name,
+                    pathName = path.name,
                     bitmap = bitmap,
                     observation = detection.observation,
                     faceCount = detection.detectedFaceCount,
                     eligibleFaceCount = detection.eligibleFaceCount,
                     detectionError = detection.errorMessage,
-                    enhancementNanos = enhancementNanos,
+                    enhancementNanos = path.enhancementNanos,
                     inferenceNanos = detection.elapsedNanos,
                     meanLuma = stats.mean,
                     standardDeviation = stats.standardDeviation,
@@ -144,17 +166,11 @@ internal object RecognitionExperimentRunner {
         }
     }
 
-    private inline fun measureEnhancementNanos(block: () -> Any): Long {
-        val started = System.nanoTime()
-        block()
-        return System.nanoTime() - started
-    }
-
     private fun applySoftwareEv(input: ByteArray, stops: Double): ByteArray {
         val multiplier = Math.pow(2.0, stops.coerceIn(-2.0, 2.0))
         return ByteArray(input.size) { index ->
             val value = input[index].toInt() and 0xff
-            (value * multiplier).toInt().coerceIn(0, 255).toByte()
+            (value * multiplier).roundToInt().coerceIn(0, 255).toByte()
         }
     }
 
