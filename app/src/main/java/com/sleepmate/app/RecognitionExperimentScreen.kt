@@ -84,6 +84,8 @@ internal fun RecognitionExperimentScreen(
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveEnhancedFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveFrameId by remember { mutableStateOf(0L) }
+    var liveOriginalDiagnostic by remember { mutableStateOf("等待原图检测……") }
+    var liveEnhancedDiagnostic by remember { mutableStateOf("等待增强图检测……") }
     var liveDiagnostic by remember { mutableStateOf("等待同帧原图与增强图的 ML Kit 对照结果……") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
@@ -243,11 +245,11 @@ internal fun RecognitionExperimentScreen(
                                     originalForUi?.let { liveFrame = it }
                                     enhancedForUi?.let { liveEnhancedFrame = it }
                                     liveFrameId = frameId
+                                    liveOriginalDiagnostic = originalResult
+                                    liveEnhancedDiagnostic = enhancedResult
                                     liveDiagnostic = "同一分析帧 #" + frameId +
-                                        "\n左：原始 ImageProxy.mediaImage → ML Kit\n" + originalResult +
-                                        "\n右：同帧 Gamma + CLAHE 增强 Bitmap → ML Kit\n" + enhancedResult +
-                                        "\n睁眼概率阈值：0.25（仅显示实验识别结果，不执行睡眠判断）" +
-                                        "\n曝光控制：" + (exposureController?.summary() ?: "初始化中")
+                                        "；两路使用独立 FaceValidationEngine；睁眼概率阈值 0.25（仅实验显示，不执行睡眠判断）" +
+                                        "；曝光控制：" + (exposureController?.summary() ?: "初始化中")
                                 }
                             }
                             proxy.close()
@@ -440,6 +442,20 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         Text("当前对照帧：#" + liveFrameId, style = MaterialTheme.typography.labelMedium)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Card(Modifier.weight(1f)) {
+                                Column(Modifier.padding(8.dp)) {
+                                    Text("原图识别结果", style = MaterialTheme.typography.labelLarge)
+                                    Text(liveOriginalDiagnostic, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Card(Modifier.weight(1f)) {
+                                Column(Modifier.padding(8.dp)) {
+                                    Text("增强图识别结果", style = MaterialTheme.typography.labelLarge)
+                                    Text(liveEnhancedDiagnostic, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                         Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
                         LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
