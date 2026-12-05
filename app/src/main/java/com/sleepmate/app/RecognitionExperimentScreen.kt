@@ -237,7 +237,7 @@ internal fun RecognitionExperimentScreen(
                             finishIfDrained()
                         }
                     }
-                    val boundCamera = provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
+                    provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
                     boundAnalysis = analysis
                     cameraReady = true
                     status = "实验摄像头已就绪：预览、ML Kit 实时结果和保存样本均来自 ImageAnalysis；曝光使用手机原生自动曝光"
@@ -407,7 +407,7 @@ internal fun RecognitionExperimentScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text("四路同帧对照结果", style = MaterialTheme.typography.titleMedium)
-                                Text("样本：\${result.sampleId}；光照：\${result.lightingCondition.displayName}")
+                                Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
                                 Text("四组统一使用同一张样本、同一尺寸、同一旋转方向、同一灰度转换和相同 ML Kit 参数。")
                                 result.paths.forEach { path ->
                                     Card(Modifier.fillMaxWidth()) {
@@ -424,18 +424,18 @@ internal fun RecognitionExperimentScreen(
                                             )
                                             if (path.detectionError != null) {
                                                 Text(
-                                                    "检测异常：\${path.detectionError}",
+                                                    "检测异常：${path.detectionError}",
                                                     color = MaterialTheme.colorScheme.error
                                                 )
                                             } else {
-                                                Text("检测人脸：\${path.faceCount}；符合宽度至少 5% 条件：\${path.eligibleFaceCount}")
-                                                Text("左眼：\${eyeStateText(path.observation.leftEye?.state)}（\${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("右眼：\${eyeStateText(path.observation.rightEye?.state)}（\${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("人工标注准确性：左眼 \${accuracyText(path.leftEyeCorrect)}；右眼 \${accuracyText(path.rightEyeCorrect)}")
+                                                Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
+                                                Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                                Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                                Text("人工标注准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
                                             }
-                                            Text("平均亮度：\${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：\${String.format(Locale.US, "%.1f", path.standardDeviation)}")
-                                            Text("高光裁切比例（像素值≥250）：\${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
-                                            Text("增强处理：\${path.enhancementNanos / 1_000_000} ms；ML Kit：\${path.inferenceNanos / 1_000_000} ms")
+                                            Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
+                                            Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
+                                            Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit：${path.inferenceNanos / 1_000_000} ms")
                                         }
                                     }
                                 }
