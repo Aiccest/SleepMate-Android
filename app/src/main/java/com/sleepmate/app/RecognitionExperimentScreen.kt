@@ -72,7 +72,6 @@ internal fun RecognitionExperimentScreen(
     var captureLightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
@@ -82,10 +81,6 @@ internal fun RecognitionExperimentScreen(
     var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
     val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
-
-    DisposableEffect(analysisExecutor) {
-        onDispose { analysisExecutor.shutdown() }
-    }
 
     LaunchedEffect(samples, selectedId) {
         val sample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
@@ -103,6 +98,11 @@ internal fun RecognitionExperimentScreen(
         var boundPreview: Preview? = null
         var boundAnalysis: ImageAnalysis? = null
         val disposed = AtomicBoolean(false)
+        val analysisExecutor = if (cameraGranted && !protectionRunning && previewView != null) {
+            Executors.newSingleThreadExecutor()
+        } else {
+            null
+        }
         captureRequested.set(false)
         cameraReady = false
 
@@ -118,7 +118,7 @@ internal fun RecognitionExperimentScreen(
                     val analysis = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
-                    analysis.setAnalyzer(analysisExecutor) { proxy ->
+                    analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
                         var savedSample: RecognitionExperimentSample? = null
                         var captureError: Exception? = null
                         try {
@@ -180,6 +180,7 @@ internal fun RecognitionExperimentScreen(
                 analysis.clearAnalyzer()
                 runCatching { provider?.unbind(preview, analysis) }
             }
+            analysisExecutor?.shutdown()
             cameraReady = false
         }
     }
