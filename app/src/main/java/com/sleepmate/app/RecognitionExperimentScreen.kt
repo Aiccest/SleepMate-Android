@@ -223,7 +223,7 @@ internal fun RecognitionExperimentScreen(
                                 val diagnostic = "正式路径 ML Kit 输入：ImageProxy.mediaImage（同一帧）" +
                                     "\n分析帧：" + proxy.width + "×" + proxy.height + "，旋转 " + rotation + "°" +
                                     "\nML Kit 人脸：" + faces.size + "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
-                                    "\n稳定目标脸：" + if (target != null) "已锁定" else "尚未锁定/无法唯一确定" +
+                                    "\n稳定目标脸：" + (if (target != null) "已锁定" else "尚未锁定/无法唯一确定") +
                                     "\n目标左眼概率：" + left + "；右眼概率：" + right +
                                     "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
                                     "\n曝光控制：" + (exposureController?.summary() ?: "初始化中")
