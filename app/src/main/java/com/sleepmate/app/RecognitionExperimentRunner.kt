@@ -66,6 +66,8 @@ private data class FaceDetectionRun(
     val errorMessage: String? = null
 )
 
+private data class PreparedPath(val name: String, val pixels: ByteArray, val enhancementNanos: Long)
+
 private data class PixelStatistics(
     val mean: Float,
     val standardDeviation: Float,
@@ -106,7 +108,6 @@ internal object RecognitionExperimentRunner {
                 enableTemporalDenoise = false
             )
 
-            data class PreparedPath(val name: String, val pixels: ByteArray, val enhancementNanos: Long)
             fun prepare(name: String, transform: () -> ByteArray): PreparedPath {
                 val started = System.nanoTime()
                 val pixels = transform()
