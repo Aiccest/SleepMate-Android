@@ -83,7 +83,8 @@ internal fun RecognitionExperimentScreen(
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveEnhancedFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var liveDiagnostic by remember { mutableStateOf("等待正式检测路径的分析帧与 ML Kit 结果……") }
+    var liveFrameId by remember { mutableStateOf(0L) }
+    var liveDiagnostic by remember { mutableStateOf("等待同帧原图与增强图的 ML Kit 对照结果……") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -111,29 +112,6 @@ internal fun RecognitionExperimentScreen(
     DisposableEffect(liveFrame) {
         val displayedFrame = liveFrame
         onDispose { displayedFrame?.recycle() }
-    }
-
-    LaunchedEffect(liveFrame) {
-        val source = liveFrame
-        liveEnhancedFrame = null
-        if (source != null && !source.isRecycled) {
-            val enhanced = withContext(Dispatchers.Default) {
-                val sourceCopy = source.copy(Bitmap.Config.ARGB_8888, false)
-                try {
-                    RecognitionExperimentRunner.enhanceLivePreview(
-                        sourceCopy,
-                        android.os.SystemClock.elapsedRealtime()
-                    )
-                } finally {
-                    sourceCopy.recycle()
-                }
-            }
-            if (liveFrame === source) {
-                liveEnhancedFrame = enhanced
-            } else {
-                enhanced.recycle()
-            }
-        }
     }
 
     DisposableEffect(liveEnhancedFrame) {
@@ -168,9 +146,11 @@ internal fun RecognitionExperimentScreen(
                 .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
                 .build()
         )
-        val faceValidationEngine = FaceValidationEngine()
-        val lastPreviewUpdate = AtomicLong(0L)
+        // 两路校验状态相互独立，避免原图状态影响增强图结果。
+        val originalValidationEngine = FaceValidationEngine()
+        val enhancedValidationEngine = FaceValidationEngine()
         val lastMlKitStart = AtomicLong(Long.MIN_VALUE)
+        val nextFrameId = AtomicLong(0L)
         val mlKitInFlight = AtomicBoolean(false)
         captureRequested.set(false)
         cameraReady = false
@@ -180,6 +160,26 @@ internal fun RecognitionExperimentScreen(
                 if (detectorClosed.compareAndSet(false, true)) runCatching { detector.close() }
                 analysisExecutor?.shutdown()
             }
+        }
+
+        fun diagnosticFor(
+            label: String,
+            faces: List<com.google.mlkit.vision.face.Face>,
+            engine: FaceValidationEngine,
+            width: Int,
+            height: Int,
+            elapsedNanos: Long
+        ): String {
+            val validation = engine.validateFrameDetailed(faces, width, height)
+            val targetIndex = engine.targetIndexForFrame(faces, validation.acceptedIndexes)
+            val target = targetIndex?.let { faces.getOrNull(it) }
+            val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
+            val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
+            return label + "：检测到人脸 " + faces.size +
+                "；通过 5% 人脸框校验 " + validation.acceptedIndexes.size +
+                "；目标脸 " + (if (target != null) "已锁定" else "尚未锁定/无法唯一确定") +
+                "；左眼 " + left + "；右眼 " + right +
+                "；检测耗时 " + (elapsedNanos / 1_000_000L) + " ms"
         }
 
         if (cameraGranted && !protectionRunning) {
@@ -204,115 +204,156 @@ internal fun RecognitionExperimentScreen(
                     val analysis = builder.build()
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
                         val now = android.os.SystemClock.elapsedRealtime()
-                        val shouldCreateBitmap = captureRequested.get() || now - lastPreviewUpdate.get() >= 200L
-                        var frameBitmap: Bitmap? = null
-                        var savedSample: RecognitionExperimentSample? = null
-                        var bitmapError: String? = null
-
-                        if (shouldCreateBitmap) {
-                            try {
-                                val rawBitmap = proxy.toBitmap()
-                                val orientedBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
-                                frameBitmap = orientedBitmap
-                                if (orientedBitmap !== rawBitmap) rawBitmap.recycle()
-                                lastPreviewUpdate.set(now)
-                                if (captureRequested.compareAndSet(true, false)) {
-                                    savedSample = store.registerAnalysisFrame(orientedBitmap, 0, requestedLighting.get())
-                                }
-                            } catch (error: Exception) {
-                                bitmapError = error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
-                                if (captureRequested.get()) captureRequested.set(false)
-                            }
-                        }
-
-                        val deliveredFrame = frameBitmap
-                        if (deliveredFrame != null || savedSample != null || bitmapError != null) {
-                            ContextCompat.getMainExecutor(activity).execute {
-                                if (disposed.get()) {
-                                    deliveredFrame?.recycle()
-                                    return@execute
-                                }
-                                deliveredFrame?.let { liveFrame = it }
-                                savedSample?.let { sample ->
-                                    samples = (listOf(sample) + samples.filterNot { it.id == sample.id })
-                                        .sortedByDescending { it.capturedAtMillis }
-                                    selectedId = sample.id
-                                    status = "已保存这张 ML Kit 分析帧：" + sample.id
-                                }
-                                bitmapError?.let { status = "分析帧显示/保存失败：" + it }
-                                if (savedSample != null || bitmapError != null) capturing = false
-                            }
+                        // 同一帧必须同时生成预览图、增强图并完成两路检测；整组仍限频 5 FPS。
+                        val previousStart = lastMlKitStart.get()
+                        val rateLimited = previousStart != Long.MIN_VALUE &&
+                            now - previousStart < ML_KIT_MIN_INTERVAL_MS
+                        val forceCapture = captureRequested.get()
+                        if ((rateLimited && !forceCapture) || !mlKitInFlight.compareAndSet(false, true)) {
+                            exposureController?.onImageFrame(proxy)
+                            proxy.close()
+                            return@setAnalyzer
                         }
 
                         val mediaImage = proxy.image
                         if (mediaImage == null) {
                             proxy.close()
+                            mlKitInFlight.set(false)
                             ContextCompat.getMainExecutor(activity).execute {
-                                if (!disposed.get()) liveDiagnostic = "ImageProxy.image=null；本帧未送入 ML Kit"
+                                if (!disposed.get()) liveDiagnostic = "ImageProxy.image=null；本帧未进入双路识别"
                             }
                             return@setAnalyzer
                         }
 
-                        // Exposure sampling remains independent of the ML Kit rate limit.
-                        exposureController?.onImageFrame(proxy)
-                        val previousMlKitStart = lastMlKitStart.get()
-                        val rateLimited = previousMlKitStart != Long.MIN_VALUE &&
-                            now - previousMlKitStart < ML_KIT_MIN_INTERVAL_MS
-                        if (rateLimited || !mlKitInFlight.compareAndSet(false, true)) {
-                            // This frame was not submitted; release it immediately instead of queuing it.
-                            proxy.close()
-                            return@setAnalyzer
-                        }
                         lastMlKitStart.set(now)
                         inFlight.incrementAndGet()
-                        try {
-                            val task = detector.process(InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees))
-                            task.addOnSuccessListener(analysisExecutor!!) { faces ->
-                                val rotation = proxy.imageInfo.rotationDegrees
-                                val width = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
-                                val height = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
-                                val validation = faceValidationEngine.validateFrameDetailed(faces, width, height)
-                                val targetIndex = faceValidationEngine.targetIndexForFrame(faces, validation.acceptedIndexes)
-                                val target = targetIndex?.let { faces.getOrNull(it) }
-                                val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
-                                val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
-                                val diagnostic = "正式路径 ML Kit 输入：ImageProxy.mediaImage（同一帧）" +
-                                    "\n分析帧：" + proxy.width + "×" + proxy.height + "，旋转 " + rotation + "°" +
-                                    "\nML Kit 人脸：" + faces.size + "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
-                                    "\n稳定目标脸：" + (if (target != null) "已锁定" else "尚未锁定/无法唯一确定") +
-                                    "\n目标左眼概率：" + left + "；右眼概率：" + right +
-                                    "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
-                                    "\n曝光控制：" + (exposureController?.summary() ?: "初始化中")
-                                ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = diagnostic
+                        exposureController?.onImageFrame(proxy)
+                        var originalBitmap: Bitmap? = null
+                        var enhancedBitmap: Bitmap? = null
+                        val frameId = nextFrameId.incrementAndGet()
+
+                        fun finishFrame(originalResult: String, enhancedResult: String) {
+                            val originalForUi = originalBitmap
+                            val enhancedForUi = enhancedBitmap
+                            ContextCompat.getMainExecutor(activity).execute {
+                                if (disposed.get()) {
+                                    originalForUi?.recycle()
+                                    enhancedForUi?.recycle()
+                                } else {
+                                    originalForUi?.let { liveFrame = it }
+                                    enhancedForUi?.let { liveEnhancedFrame = it }
+                                    liveFrameId = frameId
+                                    liveDiagnostic = "同一分析帧 #" + frameId +
+                                        "\n左：原始 ImageProxy.mediaImage → ML Kit\n" + originalResult +
+                                        "\n右：同帧 Gamma + CLAHE 增强 Bitmap → ML Kit\n" + enhancedResult +
+                                        "\n睁眼概率阈值：0.25（仅显示实验识别结果，不执行睡眠判断）" +
+                                        "\n曝光控制：" + (exposureController?.summary() ?: "初始化中")
                                 }
-                            }.addOnFailureListener(analysisExecutor!!) { error ->
-                                val message = "ML Kit 检测失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
-                                ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = message
-                                }
-                            }.addOnCompleteListener(analysisExecutor!!) {
-                                proxy.close()
-                                mlKitInFlight.set(false)
-                                inFlight.decrementAndGet()
-                                finishIfDrained()
                             }
-                        } catch (error: Exception) {
                             proxy.close()
                             mlKitInFlight.set(false)
                             inFlight.decrementAndGet()
-                            val message = "ML Kit 输入失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
-                            ContextCompat.getMainExecutor(activity).execute {
-                                if (!disposed.get()) liveDiagnostic = message
-                            }
                             finishIfDrained()
+                        }
+
+                        try {
+                            val rawBitmap = proxy.toBitmap()
+                            originalBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
+                            if (originalBitmap !== rawBitmap) rawBitmap.recycle()
+                            enhancedBitmap = RecognitionExperimentRunner.enhanceLivePreview(
+                                originalBitmap!!,
+                                frameId
+                            )
+
+                            if (captureRequested.compareAndSet(true, false)) {
+                                try {
+                                    val sample = store.registerAnalysisFrame(
+                                        originalBitmap!!,
+                                        0,
+                                        requestedLighting.get()
+                                    )
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) {
+                                            samples = (listOf(sample) + samples.filterNot { it.id == sample.id })
+                                                .sortedByDescending { it.capturedAtMillis }
+                                            selectedId = sample.id
+                                            status = "已保存同一帧原始分析图像样本：" + sample.id
+                                            capturing = false
+                                        }
+                                    }
+                                } catch (error: Exception) {
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) {
+                                            status = "样本保存失败：" + (error.message ?: error.javaClass.simpleName)
+                                            capturing = false
+                                        }
+                                    }
+                                }
+                            }
+
+                            val originalStarted = System.nanoTime()
+                            val originalTask = detector.process(
+                                InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
+                            )
+                            originalTask.addOnCompleteListener(analysisExecutor!!) { originalCompleted ->
+                                val originalElapsed = System.nanoTime() - originalStarted
+                                val originalResult = if (originalCompleted.isSuccessful) {
+                                    runCatching {
+                                        diagnosticFor(
+                                            "原图 ML Kit",
+                                            originalCompleted.result,
+                                            originalValidationEngine,
+                                            originalBitmap!!.width,
+                                            originalBitmap!!.height,
+                                            originalElapsed
+                                        )
+                                    }.getOrElse { "原图结果校验失败：" + (it.message ?: it.javaClass.simpleName) }
+                                } else {
+                                    "原图检测失败：" + (originalCompleted.exception?.message ?: "未知错误")
+                                }
+
+                                // 原图任务完成后才提交增强图，避免同一个 Detector 并发处理。
+                                try {
+                                    val enhancedStarted = System.nanoTime()
+                                    val enhancedTask = detector.process(
+                                        InputImage.fromBitmap(enhancedBitmap!!, 0)
+                                    )
+                                    enhancedTask.addOnCompleteListener(analysisExecutor!!) { enhancedCompleted ->
+                                        val enhancedElapsed = System.nanoTime() - enhancedStarted
+                                        val enhancedResult = if (enhancedCompleted.isSuccessful) {
+                                            runCatching {
+                                                diagnosticFor(
+                                                    "增强图 ML Kit",
+                                                    enhancedCompleted.result,
+                                                    enhancedValidationEngine,
+                                                    enhancedBitmap!!.width,
+                                                    enhancedBitmap!!.height,
+                                                    enhancedElapsed
+                                                )
+                                            }.getOrElse { "增强图结果校验失败：" + (it.message ?: it.javaClass.simpleName) }
+                                        } else {
+                                            "增强图检测失败：" + (enhancedCompleted.exception?.message ?: "未知错误")
+                                        }
+                                        finishFrame(originalResult, enhancedResult)
+                                    }
+                                } catch (error: Exception) {
+                                    finishFrame(
+                                        originalResult,
+                                        "增强图输入失败：" + (error.message ?: error.javaClass.simpleName)
+                                    )
+                                }
+                            }
+                        } catch (error: Exception) {
+                            val message = "本帧图像转换/增强失败：" +
+                                error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
+                            finishFrame(message, "未执行（增强图生成失败）")
                         }
                     }
                     val boundCamera = provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
                     boundAnalysis = analysis
                     exposureController = CameraExposureController(boundCamera, analysisExecutor!!) { }
                     cameraReady = true
-                    status = "正式检测同源分析已就绪：显示帧、ML Kit 输入和保存样本均来自 ImageAnalysis"
+                    status = "同帧双路实时识别已就绪：原图与 Gamma + CLAHE 增强图分别送入 ML Kit"
                 } catch (error: Exception) {
                     status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
                     liveDiagnostic = status
@@ -329,6 +370,7 @@ internal fun RecognitionExperimentScreen(
             }
             runCatching { exposureController?.close() }
             liveFrame = null
+            liveEnhancedFrame = null
             cameraReady = false
             finishIfDrained()
         }
@@ -397,6 +439,7 @@ internal fun RecognitionExperimentScreen(
                                 }
                             }
                         }
+                        Text("当前对照帧：#" + liveFrameId, style = MaterialTheme.typography.labelMedium)
                         Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
                         LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
