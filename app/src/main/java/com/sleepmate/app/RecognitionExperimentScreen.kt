@@ -87,15 +87,9 @@ internal fun RecognitionExperimentScreen(
     val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
 
-    DisposableEffect(liveFrame) {
-        val displayedFrame = liveFrame
-        onDispose { displayedFrame?.recycle() }
-    }
-
-    DisposableEffect(comparisonResult) {
-        val displayedResult = comparisonResult
-        onDispose { displayedResult?.paths?.forEach { runCatching { it.bitmap.recycle() } } }
-    }
+    // Do not manually recycle bitmaps when these state values change.
+    // Compose may still be drawing the previous ImageBitmap on another frame;
+    // Bitmap is reclaimed by GC after the old composition releases its reference.
 
     LaunchedEffect(samples, selectedId) {
         val sample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
