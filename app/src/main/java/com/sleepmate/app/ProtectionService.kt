@@ -76,24 +76,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastForegroundPackage: String? = null
     private var lastForegroundEventTimestamp = 0L
     private var lastUsageEventQueryAt = 0L
-    private var foregroundCheckpointLoaded = false
-    private var lastForegroundCheckpointSavedAt = 0L
-    // UsageEvents lifecycle events are per-Activity, not per-package.
-    // Keep insertion order so PAUSED/STOPPED on the newest Activity can fall
-    // back to the most recently resumed Activity that is still in the set.
-    // STOPPED/DESTROYED and device/screen lifecycle events prune stale records;
-    // an OEM that omits all matching lifecycle events remains inherently uncertain.
+    // In-memory lifecycle state only. The first query uses main's short 10-second
+    // window; subsequent queries are incremental with a 5-second overlap.
     private val resumedActivities = LinkedHashMap<String, Long>()
     private var latestResumedActivityKey: String? = null
     private val processedUsageEvents = LinkedHashSet<String>()
-    private data class ForegroundCheckpoint(
-        val queryThroughTimestamp: Long,
-        val latestResumedActivityKey: String?,
-        val resumedActivitiesEncoded: String,
-        val processedEventsEncoded: String,
-        val lastForegroundEventTimestamp: Long,
-        val savedAtTimestamp: Long
-    )
     private var foregroundMonitorJob: Job? = null
     private var lastMonitorHeartbeatAt = 0L
     private var lastLoggedForegroundPackage: String? = null
@@ -177,6 +164,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 Intent.ACTION_SCREEN_OFF -> {
                     SleepMateLog.add(this@ProtectionService, "屏幕关闭广播；暂停前台应用监测")
                     screenInteractive = false
+                    resetForegroundActivityState("屏幕关闭广播")
                     stopForegroundMonitor()
                     // Screen-off is an explicit termination condition for a committed
                     // protection run; cancel it before clearing the candidate state.
@@ -337,169 +325,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         foregroundMonitorJob = null
     }
 
-    private fun encodeResumedActivities(): String =
-        resumedActivities.entries.joinToString(";") { (key, timestamp) ->
-            val encodedKey = android.util.Base64.encodeToString(
-                key.toByteArray(Charsets.UTF_8),
-                android.util.Base64.NO_WRAP
-            )
-            "$encodedKey:$timestamp"
-        }
-
-    private fun decodeResumedActivities(encoded: String): LinkedHashMap<String, Long>? {
-        val result = LinkedHashMap<String, Long>()
-        if (encoded.isEmpty()) return result
-        return try {
-            encoded.split(';').forEach { item ->
-                val separator = item.lastIndexOf(':')
-                if (separator <= 0 || separator == item.lastIndex) return null
-                val key = String(
-                    android.util.Base64.decode(item.substring(0, separator), android.util.Base64.NO_WRAP),
-                    Charsets.UTF_8
-                )
-                val timestamp = item.substring(separator + 1).toLong()
-                if (!key.contains('\u0000') ||
-                    key.substringBefore('\u0000').isBlank() ||
-                    timestamp <= 0L ||
-                    result.containsKey(key)
-                ) return null
-                result[key] = timestamp
-            }
-            result
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun encodeProcessedEvents(): String =
-        processedUsageEvents.joinToString(";") { eventKey ->
-            android.util.Base64.encodeToString(
-                eventKey.toByteArray(Charsets.UTF_8),
-                android.util.Base64.NO_WRAP
-            )
-        }
-
-    private fun decodeProcessedEvents(encoded: String): LinkedHashSet<String>? {
-        val result = LinkedHashSet<String>()
-        if (encoded.isEmpty()) return result
-        return try {
-            encoded.split(';').forEach { item ->
-                if (item.isEmpty()) return null
-                val value = String(
-                    android.util.Base64.decode(item, android.util.Base64.NO_WRAP),
-                    Charsets.UTF_8
-                )
-                if (value.isBlank() || !result.add(value)) return null
-            }
-            if (result.size > MAX_REMEMBERED_USAGE_EVENTS) return null
-            result
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun restoreForegroundCheckpoint(now: Long): Boolean {
-        if (foregroundCheckpointLoaded) return lastUsageEventQueryAt > 0L
-        foregroundCheckpointLoaded = true
-        val prefs = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-        val stored = try {
-            val version = prefs.getInt(KEY_FOREGROUND_CHECKPOINT_VERSION, 0)
-            val checkpoint = ForegroundCheckpoint(
-                queryThroughTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH, 0L),
-                latestResumedActivityKey = prefs.getString(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY, null),
-                resumedActivitiesEncoded = prefs.getString(KEY_FOREGROUND_CHECKPOINT_ACTIVITIES, "") ?: "",
-                processedEventsEncoded = prefs.getString(KEY_FOREGROUND_CHECKPOINT_PROCESSED_EVENTS, "") ?: "",
-                lastForegroundEventTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT, 0L),
-                savedAtTimestamp = prefs.getLong(KEY_FOREGROUND_CHECKPOINT_SAVED_AT, 0L)
-            )
-            version to checkpoint
-        } catch (e: Exception) {
-            clearForegroundCheckpoint()
-            SleepMateLog.add(this, "前台状态检查点读取失败或数据类型异常；已丢弃检查点并启动渐进式事件恢复：${e.javaClass.simpleName}")
-            return false
-        }
-        val version = stored.first
-        val checkpoint = stored.second
-        val restoredActivities = decodeResumedActivities(checkpoint.resumedActivitiesEncoded)
-        val restoredProcessedEvents = decodeProcessedEvents(checkpoint.processedEventsEncoded)
-        val restoredLatest = restoredActivities?.keys?.lastOrNull()
-        val hasStoredCheckpoint = version != 0 || checkpoint.queryThroughTimestamp != 0L ||
-            checkpoint.savedAtTimestamp != 0L || checkpoint.latestResumedActivityKey != null ||
-            checkpoint.resumedActivitiesEncoded.isNotEmpty() || checkpoint.processedEventsEncoded.isNotEmpty()
-        val valid = version == FOREGROUND_CHECKPOINT_VERSION &&
-            checkpoint.queryThroughTimestamp > 0L &&
-            checkpoint.savedAtTimestamp > 0L &&
-            checkpoint.savedAtTimestamp <= now &&
-            checkpoint.queryThroughTimestamp <= now &&
-            checkpoint.savedAtTimestamp >= checkpoint.queryThroughTimestamp &&
-            now - checkpoint.savedAtTimestamp <= MAX_FOREGROUND_REPLAY_AGE_MS &&
-            now - checkpoint.queryThroughTimestamp <= MAX_FOREGROUND_REPLAY_AGE_MS &&
-            checkpoint.lastForegroundEventTimestamp >= 0L &&
-            checkpoint.lastForegroundEventTimestamp <= checkpoint.queryThroughTimestamp &&
-            restoredActivities != null &&
-            restoredProcessedEvents != null &&
-            restoredActivities.values.all { it <= checkpoint.queryThroughTimestamp } &&
-            restoredLatest == checkpoint.latestResumedActivityKey
-        if (!valid) {
-            clearForegroundCheckpoint()
-            if (hasStoredCheckpoint) {
-                SleepMateLog.add(this, "前台状态检查点已过期或无效；放弃旧Activity集合，启动渐进式事件恢复")
-            } else {
-                SleepMateLog.add(this, "没有可用的前台状态检查点；使用渐进式UsageEvents窗口建立初始状态")
-            }
-            return false
-        }
-
-        lastUsageEventQueryAt = checkpoint.queryThroughTimestamp
+    private fun resetForegroundActivityState(reason: String) {
+        val previousCount = resumedActivities.size
         resumedActivities.clear()
-        resumedActivities.putAll(restoredActivities!!)
-        processedUsageEvents.clear()
-        processedUsageEvents.addAll(restoredProcessedEvents!!)
-        latestResumedActivityKey = restoredLatest
-        lastForegroundEventTimestamp = checkpoint.lastForegroundEventTimestamp
-        lastForegroundPackage = latestResumedActivityKey?.substringBefore('\u0000')
-        lastForegroundCheckpointSavedAt = checkpoint.savedAtTimestamp
-        SleepMateLog.add(this, "已恢复前台状态检查点；距上次事件查询=${now - checkpoint.queryThroughTimestamp}毫秒；恢复Activity数量=${resumedActivities.size}；恢复的前台包名=${lastForegroundPackage ?: "无/未知"}；接下来继续回放UsageEvents")
-        return true
-    }
-
-    private fun clearForegroundCheckpoint() {
-        lastUsageEventQueryAt = 0L
         latestResumedActivityKey = null
-        lastForegroundEventTimestamp = 0L
         lastForegroundPackage = null
-        resumedActivities.clear()
+        lastForegroundEventTimestamp = 0L
+        lastUsageEventQueryAt = 0L
         processedUsageEvents.clear()
-        lastForegroundCheckpointSavedAt = 0L
-        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
-            .remove(KEY_FOREGROUND_CHECKPOINT_VERSION)
-            .remove(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH)
-            .remove(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY)
-            .remove(KEY_FOREGROUND_CHECKPOINT_ACTIVITIES)
-            .remove(KEY_FOREGROUND_CHECKPOINT_PROCESSED_EVENTS)
-            .remove(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT)
-            .remove(KEY_FOREGROUND_CHECKPOINT_SAVED_AT)
-            .apply()
-    }
-
-    private fun saveForegroundCheckpoint(now: Long, force: Boolean) {
-        if (lastUsageEventQueryAt <= 0L) return
-        if (!force && now - lastForegroundCheckpointSavedAt < FOREGROUND_CHECKPOINT_SAVE_INTERVAL_MS) return
-        val editor = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_FOREGROUND_CHECKPOINT_VERSION, FOREGROUND_CHECKPOINT_VERSION)
-            .putLong(KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH, lastUsageEventQueryAt)
-            .putString(KEY_FOREGROUND_CHECKPOINT_ACTIVITIES, encodeResumedActivities())
-            .putString(KEY_FOREGROUND_CHECKPOINT_PROCESSED_EVENTS, encodeProcessedEvents())
-            .putLong(KEY_FOREGROUND_CHECKPOINT_LAST_EVENT, lastForegroundEventTimestamp)
-            .putLong(KEY_FOREGROUND_CHECKPOINT_SAVED_AT, now)
-        if (latestResumedActivityKey == null) {
-            editor.remove(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY)
-        } else {
-            editor.putString(KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY, latestResumedActivityKey)
-        }
-        // Activity state and query cursor are committed in one preference transaction.
-        editor.apply()
-        lastForegroundCheckpointSavedAt = now
+        lastLoggedForegroundPackage = null
+        SleepMateLog.add(
+            this,
+            "前台Activity状态已按屏幕状态重置；reason=\${reason}；清理页面数=\${previousCount}；屏幕恢复后使用10秒短窗口重新确认"
+        )
     }
 
     private fun refreshForegroundState(): Boolean {
@@ -507,72 +345,37 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (!hasUsageAccess()) { setTargetAppForeground(false); return false }
         val selected = MediaAppPreferences.getSelectedPackages(this)
         val now = System.currentTimeMillis()
-        if (!foregroundCheckpointLoaded) restoreForegroundCheckpoint(now)
-        if (lastUsageEventQueryAt > 0L &&
-            (now < lastUsageEventQueryAt || now - lastUsageEventQueryAt > MAX_FOREGROUND_REPLAY_AGE_MS)
-        ) {
-            clearForegroundCheckpoint()
-            foregroundCheckpointLoaded = true
-            SleepMateLog.add(this, "前台事件检查点时间跨度超出安全恢复范围；放弃旧状态，改用渐进式事件窗口重新建立状态")
-        }
-        val previousLatestActivityKey = latestResumedActivityKey
-        val previousLastForegroundEventTimestamp = lastForegroundEventTimestamp
-        if (lastUsageEventQueryAt == 0L) {
-            // Cold recovery only: expand the lookback progressively. Large windows
-            // are never used by the normal polling loop.
-            val recoveryWindows = listOf(
-                60_000L, 600_000L, 3_600_000L, 21_600_000L, 86_400_000L, 172_800_000L
-            )
-            for (windowMs in recoveryWindows) {
-                val recoveryEvents = try {
-                    usageStatsManager.queryEvents((now - windowMs).coerceAtLeast(0L), now)
-                } catch (e: Exception) {
-                    SleepMateLog.add(this, "UsageStats前台事件恢复查询失败；窗口=${windowMs}毫秒；${e.javaClass.simpleName}: ${e.message}")
-                    Log.e(TAG, "前台应用事件恢复查询失败", e)
-                    setTargetAppForeground(false)
-                    return false
-                }
-                if (recoveryEvents == null) {
-                    SleepMateLog.add(this, "UsageStats前台事件恢复查询暂不可用（queryEvents返回null）；窗口=${windowMs}毫秒；不推进检查点")
-                    setTargetAppForeground(false)
-                    return false
-                }
-                applyUsageEvents(recoveryEvents, selected)
-                if (resumedActivities.isNotEmpty()) {
-                    if (windowMs > recoveryWindows.first()) {
-                        SleepMateLog.add(this, "前台状态通过渐进恢复窗口重建；实际查询窗口=${windowMs}毫秒；有效Activity数量=${resumedActivities.size}")
-                    }
-                    break
-                }
-            }
+        // Keep main's short-window strategy: 10 seconds on a fresh state,
+        // then incremental queries with a 5-second overlap for event-boundary safety.
+        val eventWindowStart = if (lastUsageEventQueryAt == 0L) {
+            (now - INITIAL_USAGE_EVENT_WINDOW_MS).coerceAtLeast(0L)
         } else {
-            val eventWindowStart = (lastUsageEventQueryAt - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
-            val events: UsageEvents? = try {
-                usageStatsManager.queryEvents(eventWindowStart, now)
-            } catch (e: Exception) {
-                SleepMateLog.add(this, "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；本轮暂停目标应用检测，稍后重试")
-                Log.e(TAG, "前台应用事件查询失败", e)
-                setTargetAppForeground(false)
-                return false
-            }
-            if (events == null) {
-                SleepMateLog.add(this, "UsageStats前台事件查询暂不可用（queryEvents返回null）；不推进检查点，暂停本轮检测并等待重试")
-                setTargetAppForeground(false)
-                return false
-            }
-            applyUsageEvents(events, selected)
+            (lastUsageEventQueryAt - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
+        }
+        val events: UsageEvents? = try {
+            usageStatsManager.queryEvents(eventWindowStart, now)
+        } catch (e: Exception) {
+            SleepMateLog.add(
+                this,
+                "UsageStats前台事件查询失败：\${e.javaClass.simpleName}: \${e.message}；本轮不更新前台状态，稍后重试"
+            )
+            Log.e(TAG, "前台应用事件查询失败", e)
+            setTargetAppForeground(false)
+            return false
+        }
+        if (events == null) {
+            SleepMateLog.add(this, "UsageStats前台事件查询暂不可用（queryEvents返回null）；不推进查询位置，等待短窗口重试")
+            setTargetAppForeground(false)
+            return false
         }
 
-        val foregroundStateChanged = previousLatestActivityKey != latestResumedActivityKey ||
-            previousLastForegroundEventTimestamp != lastForegroundEventTimestamp
+        applyUsageEvents(events, selected)
         lastUsageEventQueryAt = now
-        saveForegroundCheckpoint(now, force = foregroundStateChanged)
-        val foreground = latestResumedActivityKey
-            ?.substringBefore('\u0000')
+        val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
         val selectedAppResumed = foreground in selected
         if (lastLoggedForegroundPackage != foreground) {
-            SleepMateLog.add(this, "前台应用识别变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${foreground ?: "无/未知"}；所选应用仍有恢复中的页面=$selectedAppResumed")
+            SleepMateLog.add(this, "前台应用识别变化：\${lastLoggedForegroundPackage ?: "无/未知"} → \${foreground ?: "无/未知"}；所选应用仍有RESUMED页面=\${selectedAppResumed}；活动页面数=\${resumedActivities.size}")
             lastLoggedForegroundPackage = foreground
         }
         setTargetAppForeground(selectedAppResumed)
@@ -583,24 +386,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val event = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
+            val eventTypeName = when (event.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
+                UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
+                ForegroundActivityReducer.ACTIVITY_STOPPED -> "STOPPED"
+                ForegroundActivityReducer.ACTIVITY_DESTROYED -> "DESTROYED"
+                else -> null
+            }
+            // Ignore device startup/shutdown and screen-state UsageEvents here.
+            // Screen state is authoritative only through the live screen receiver.
+            if (eventTypeName == null) continue
+
             val className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) event.className else null
-            val eventKey = "${event.timeStamp}:${event.eventType}:${event.packageName}:${className.orEmpty()}"
+            val eventKey = "\${event.timeStamp}:\${event.eventType}:\${event.packageName}:\${className.orEmpty()}"
             if (!processedUsageEvents.add(eventKey)) continue
             if (processedUsageEvents.size > MAX_REMEMBERED_USAGE_EVENTS) {
                 processedUsageEvents.remove(processedUsageEvents.firstOrNull())
             }
 
-            val eventTypeName = when (event.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
-                UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
-                UsageEvents.Event.ACTIVITY_STOPPED -> "STOPPED"
-                ForegroundActivityReducer.ACTIVITY_DESTROYED -> "DESTROYED"
-                ForegroundActivityReducer.DEVICE_SHUTDOWN -> "DEVICE_SHUTDOWN"
-                ForegroundActivityReducer.DEVICE_STARTUP -> "DEVICE_STARTUP"
-                ForegroundActivityReducer.SCREEN_NON_INTERACTIVE -> "SCREEN_NON_INTERACTIVE"
-                else -> null
-            }
-            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
+            val activityKey = "\${event.packageName}\u0000\${className ?: "<unknown-activity>"}"
+            val previousLatest = latestResumedActivityKey
             latestResumedActivityKey = ForegroundActivityReducer.apply(
                 activities = resumedActivities,
                 currentKey = latestResumedActivityKey,
@@ -613,23 +418,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ) {
                 lastForegroundEventTimestamp = event.timeStamp
             }
-            if (eventTypeName != null) {
-                val eventPackage = event.packageName
-                val relevant = eventPackage in selected ||
-                    eventPackage == lastForegroundPackage ||
-                    eventPackage == packageName ||
-                    eventPackage == getDefaultLauncherPackage()
-                if (relevant) {
-                    val activePages = resumedActivities.entries
-                        .filter { it.key.substringBefore('\u0000') in selected }
-                        .joinToString(",") { entry ->
-                            "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}@${entry.value}"
-                        }
-                    SleepMateLog.add(
-                        this,
-                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；timestamp=${event.timeStamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
-                    )
-                }
+
+            val eventPackage = event.packageName
+            val relevant = eventPackage in selected ||
+                eventPackage == lastForegroundPackage ||
+                eventPackage == packageName ||
+                eventPackage == getDefaultLauncherPackage()
+            if (relevant) {
+                val activePages = resumedActivities.entries
+                    .filter { it.key.substringBefore('\u0000') in selected }
+                    .joinToString(",") { entry ->
+                        "\${entry.key.substringBefore('\u0000')}/\${entry.key.substringAfter('\u0000')}@\${entry.value}"
+                    }
+                SleepMateLog.add(
+                    this,
+                    "前台Activity事件诊断：type=\${eventTypeName}；package=\${eventPackage}；class=\${className ?: "<null>"}；timestamp=\${event.timeStamp}；className为空=\${className == null}；当前候选=\${latestResumedActivityKey ?: "无"}；候选变化=\${previousLatest != latestResumedActivityKey}；所选应用RESUMED页面=[\${activePages.ifEmpty { "无" }}]"
+                )
             }
         }
     }
@@ -1913,17 +1717,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
         private const val MIN_AWAKE_RATIO = 0.30f
         private const val MAX_UNKNOWN_FRAME_RATIO = 0.50f
+        private const val INITIAL_USAGE_EVENT_WINDOW_MS = 10_000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
-        private const val MAX_FOREGROUND_REPLAY_AGE_MS = 6 * 60 * 60_000L
-        private const val FOREGROUND_CHECKPOINT_SAVE_INTERVAL_MS = 15_000L
-        private const val FOREGROUND_CHECKPOINT_VERSION = 3
-        private const val KEY_FOREGROUND_CHECKPOINT_VERSION = "foreground_checkpoint_version"
-        private const val KEY_FOREGROUND_CHECKPOINT_QUERY_THROUGH = "foreground_checkpoint_query_through"
-        private const val KEY_FOREGROUND_CHECKPOINT_LATEST_ACTIVITY = "foreground_checkpoint_latest_activity"
-        private const val KEY_FOREGROUND_CHECKPOINT_ACTIVITIES = "foreground_checkpoint_activities"
-        private const val KEY_FOREGROUND_CHECKPOINT_PROCESSED_EVENTS = "foreground_checkpoint_processed_events"
-        private const val KEY_FOREGROUND_CHECKPOINT_LAST_EVENT = "foreground_checkpoint_last_event"
-        private const val KEY_FOREGROUND_CHECKPOINT_SAVED_AT = "foreground_checkpoint_saved_at"
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
         const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
         private const val CAMERA_WINDOW_MS = 10_000L
