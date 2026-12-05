@@ -6,6 +6,9 @@ import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 
 internal enum class SampleEyeLabel(val storedValue: String, val displayName: String) {
@@ -84,15 +87,20 @@ internal class RecognitionExperimentStore(context: Context) {
             )
         }
         val imageFile = createCaptureFile()
+        val temporaryImageFile = File(directory, imageFile.name + ".tmp")
         try {
-            FileOutputStream(imageFile).use { output ->
+            FileOutputStream(temporaryImageFile).use { output ->
                 if (!orientedBitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
                     throw IllegalStateException("分析帧 JPEG 编码失败")
                 }
+                output.fd.sync()
             }
+            moveReplacing(temporaryImageFile, imageFile)
             return registerCapture(imageFile, 0, lightingCondition)
         } catch (error: Exception) {
+            temporaryImageFile.delete()
             imageFile.delete()
+            File(directory, imageFile.nameWithoutExtension + ".properties").delete()
             throw error
         } finally {
             if (orientedBitmap !== frameBitmap) orientedBitmap.recycle()
@@ -146,20 +154,24 @@ internal class RecognitionExperimentStore(context: Context) {
         val originalFile = File(directory, "$id.jpg")
         require(originalFile.isFile) { "原始样本不存在" }
         val enhancedFile = File(directory, "$id-enhanced.jpg")
+        val temporaryEnhancedFile = File(directory, "$id-enhanced.jpg.tmp")
         try {
-            FileOutputStream(enhancedFile).use { output ->
+            FileOutputStream(temporaryEnhancedFile).use { output ->
                 if (!enhancedBitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
                     throw IllegalStateException("增强图 JPEG 编码失败")
                 }
+                output.fd.sync()
             }
             val properties = readProperties(id)
             properties.setProperty("analysisFrameId", frameId.toString())
             properties.setProperty("originalDiagnostic", originalDiagnostic)
             properties.setProperty("enhancedDiagnostic", enhancedDiagnostic)
+            // 两个文件分别先完整写入临时文件，再在同一目录内替换，避免留下半截 JPEG/属性文件。
+            moveReplacing(temporaryEnhancedFile, enhancedFile)
             writeProperties(id, properties)
             return readSample(originalFile, properties)
         } catch (error: Exception) {
-            enhancedFile.delete()
+            temporaryEnhancedFile.delete()
             throw error
         }
     }
@@ -200,8 +212,30 @@ internal class RecognitionExperimentStore(context: Context) {
         if (!directory.exists() && !directory.mkdirs()) {
             throw IllegalStateException("无法创建实验标注目录")
         }
-        File(directory, "$id.properties").outputStream().use {
-            properties.store(it, "SleepMate local recognition experiment sample")
+        val destination = File(directory, "$id.properties")
+        val temporary = File(directory, "$id.properties.tmp")
+        try {
+            FileOutputStream(temporary).use { output ->
+                properties.store(output, "SleepMate local recognition experiment sample")
+                output.fd.sync()
+            }
+            moveReplacing(temporary, destination)
+        } catch (error: Exception) {
+            temporary.delete()
+            throw error
+        }
+    }
+
+    private fun moveReplacing(source: File, destination: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                destination.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(source.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
 
