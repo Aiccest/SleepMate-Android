@@ -227,11 +227,12 @@ internal fun RecognitionExperimentScreen(
 
                         fun finishFrame(originalResult: String, enhancedResult: String, sampleId: String) {
                             val originalForUi = originalBitmap
-                            val enhancedForSave = enhancedBitmap
                             try {
+                                val enhancedForSave = enhancedBitmap
+                                    ?: throw IllegalStateException("增强图为空")
                                 val updatedSample = store.saveAnalysisComparison(
                                     sampleId,
-                                    enhancedForSave ?: throw IllegalStateException("增强图为空"),
+                                    enhancedForSave,
                                     frameId,
                                     originalResult,
                                     enhancedResult
