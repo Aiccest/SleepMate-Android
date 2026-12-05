@@ -1,71 +1,104 @@
 package com.sleepmate.app
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ForegroundActivityReducerTest {
     @Test
     fun pausingLatestActivityFallsBackToStillResumedActivity() {
+        val activityA = "browser\u0000Browser"
+        val activityB = "browser\u0000Detail"
         val activities = linkedMapOf<String, Long>()
         var current: String? = null
-        current = ForegroundActivityReducer.apply(activities, current, 1, "browser\\u0000Browser", 100)
-        current = ForegroundActivityReducer.apply(activities, current, 1, "launcher\\u0000Home", 200)
-        current = ForegroundActivityReducer.apply(activities, current, 2, "launcher\\u0000Home", 300)
-        assertEquals("browser\\u0000Browser", current)
-        assertEquals(listOf("browser\\u0000Browser"), activities.keys.toList())
+
+        current = ForegroundActivityReducer.apply(
+            activities, current, ForegroundActivityReducer.ACTIVITY_RESUMED, activityA, 100
+        )
+        current = ForegroundActivityReducer.apply(
+            activities, current, ForegroundActivityReducer.ACTIVITY_RESUMED, activityB, 200
+        )
+        current = ForegroundActivityReducer.apply(
+            activities, current, ForegroundActivityReducer.ACTIVITY_PAUSED, activityB, 300
+        )
+
+        assertEquals(activityA, current)
+        assertEquals(listOf(activityA), activities.keys.toList())
     }
 
     @Test
-    fun pausingOlderActivityDoesNotChangeLatest() {
-        val activities = linkedMapOf("browser\\u0000Browser" to 100L, "launcher\\u0000Home" to 200L)
+    fun pausingOlderActivityDoesNotChangeLatestCandidate() {
+        val activityA = "browser\u0000Browser"
+        val activityB = "browser\u0000Detail"
+        val activities = linkedMapOf(activityA to 100L, activityB to 200L)
+
         val current = ForegroundActivityReducer.apply(
-            activities, "launcher\\u0000Home", 2, "browser\\u0000Browser", 300
+            activities, activityB, ForegroundActivityReducer.ACTIVITY_PAUSED, activityA, 300
         )
-        assertEquals("launcher\\u0000Home", current)
-        assertEquals(listOf("launcher\\u0000Home"), activities.keys.toList())
+
+        assertEquals(activityB, current)
+        assertEquals(listOf(activityB), activities.keys.toList())
     }
 
     @Test
-    fun stoppedAndDestroyedActivitiesAreRemoved() {
-        val activities = linkedMapOf("browser\\u0000Browser" to 100L, "launcher\\u0000Home" to 200L)
+    fun stoppedLatestActivityFallsBackToStillResumedActivity() {
+        val activityA = "browser\u0000Browser"
+        val activityB = "browser\u0000Detail"
+        val activities = linkedMapOf(activityA to 100L, activityB to 200L)
+
         val current = ForegroundActivityReducer.apply(
-            activities, "launcher\\u0000Home", ForegroundActivityReducer.ACTIVITY_STOPPED,
-            "launcher\\u0000Home", 300
+            activities, activityB, ForegroundActivityReducer.ACTIVITY_STOPPED, activityB, 300
         )
-        assertEquals("browser\\u0000Browser", current)
-        ForegroundActivityReducer.apply(
-            activities, current, ForegroundActivityReducer.ACTIVITY_DESTROYED,
-            "browser\\u0000Browser", 400
+
+        assertEquals(activityA, current)
+        assertEquals(listOf(activityA), activities.keys.toList())
+    }
+
+    @Test
+    fun destroyedLatestActivityFallsBackToStillResumedActivity() {
+        val activityA = "browser\u0000Browser"
+        val activityB = "browser\u0000Detail"
+        val activities = linkedMapOf(activityA to 100L, activityB to 200L)
+
+        val current = ForegroundActivityReducer.apply(
+            activities, activityB, ForegroundActivityReducer.ACTIVITY_DESTROYED, activityB, 300
         )
+
+        assertEquals(activityA, current)
+        assertEquals(listOf(activityA), activities.keys.toList())
+    }
+
+    @Test
+    fun duplicatePauseAndStopEventsAreIdempotent() {
+        val activityA = "browser\u0000Browser"
+        val activities = linkedMapOf(activityA to 100L)
+        var current: String? = activityA
+
+        current = ForegroundActivityReducer.apply(
+            activities, current, ForegroundActivityReducer.ACTIVITY_PAUSED, activityA, 200
+        )
+        current = ForegroundActivityReducer.apply(
+            activities, current, ForegroundActivityReducer.ACTIVITY_STOPPED, activityA, 300
+        )
+        current = ForegroundActivityReducer.apply(
+            activities, current, ForegroundActivityReducer.ACTIVITY_DESTROYED, activityA, 400
+        )
+
+        assertEquals(null, current)
         assertEquals(0, activities.size)
     }
 
     @Test
-    fun eventTypes12And13DoNotClearResumedActivities() {
-        listOf(12, 13).forEach { eventType ->
-            val activities = linkedMapOf("browser\\u0000Browser" to 100L)
-            val current = ForegroundActivityReducer.apply(
-                activities, "browser\\u0000Browser", eventType, "", 200
-            )
-            assertEquals("browser\\u0000Browser", current)
-            assertEquals(listOf("browser\\u0000Browser"), activities.keys.toList())
-        }
-    }
+    fun deviceEventsDoNotPretendToBeActivityLifecycleEvents() {
+        listOf(12, 13, 16, 26, 27).forEach { eventType ->
+            val activityA = "browser\u0000Browser"
+            val activities = linkedMapOf(activityA to 100L)
 
-    @Test
-    fun shutdownStartupAndScreenOffInvalidateAllActivities() {
-        listOf(
-            ForegroundActivityReducer.DEVICE_SHUTDOWN,
-            ForegroundActivityReducer.DEVICE_STARTUP,
-            ForegroundActivityReducer.SCREEN_NON_INTERACTIVE
-        ).forEach { eventType ->
-            val activities = linkedMapOf("browser\\u0000Browser" to 100L)
             val current = ForegroundActivityReducer.apply(
-                activities, "browser\\u0000Browser", eventType, "", 200
+                activities, activityA, eventType, "", 200
             )
-            assertNull(current)
-            assertEquals(0, activities.size)
+
+            assertEquals(activityA, current)
+            assertEquals(listOf(activityA), activities.keys.toList())
         }
     }
 }
