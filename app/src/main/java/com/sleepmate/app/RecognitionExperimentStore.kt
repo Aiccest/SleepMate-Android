@@ -172,6 +172,7 @@ internal class RecognitionExperimentStore(context: Context) {
             return readSample(originalFile, properties)
         } catch (error: Exception) {
             temporaryEnhancedFile.delete()
+            enhancedFile.delete()
             throw error
         }
     }
@@ -250,7 +251,12 @@ internal class RecognitionExperimentStore(context: Context) {
         rightEye = SampleEyeLabel.fromStored(properties.getProperty("rightEye")),
         annotated = properties.getProperty("annotated") == "true",
         enhancedImageFile = File(directory, "${image.nameWithoutExtension}-enhanced.jpg")
-            .takeIf { it.isFile },
+            .takeIf {
+                it.isFile &&
+                    properties.getProperty("analysisFrameId")?.toLongOrNull() != null &&
+                    properties.containsKey("originalDiagnostic") &&
+                    properties.containsKey("enhancedDiagnostic")
+            },
         originalDiagnostic = properties.getProperty("originalDiagnostic"),
         enhancedDiagnostic = properties.getProperty("enhancedDiagnostic"),
         analysisFrameId = properties.getProperty("analysisFrameId")?.toLongOrNull()
