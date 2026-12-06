@@ -3,11 +3,8 @@ package com.sleepmate.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.content.Context
-import android.hardware.display.DisplayManager
-import android.os.Handler
-import android.os.Looper
-import android.view.Display
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import com.google.mlkit.vision.common.InputImage
@@ -77,25 +74,26 @@ internal fun RecognitionExperimentScreen(
     val store = remember(activity) { RecognitionExperimentStore(activity) }
     val deviceOrientation = LocalConfiguration.current.orientation
     var displayRotation by remember(activity) { mutableStateOf(activity.windowManager.defaultDisplay.rotation) }
+    var sensorOrientation by remember(activity) { mutableStateOf(OrientationEventListener.ORIENTATION_UNKNOWN) }
 
+    // Use the phone's physical orientation sensor to choose CameraX's target rotation.
+    // CameraX then combines this target rotation with the front camera's sensor mounting angle.
     DisposableEffect(activity) {
-        val displayManager = activity.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val mainHandler = Handler(Looper.getMainLooper())
-        val listener = object : DisplayManager.DisplayListener {
-            private fun refreshRotation() {
-                displayRotation = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
-                    ?: activity.windowManager.defaultDisplay.rotation
-            }
-            override fun onDisplayAdded(displayId: Int) = Unit
-            override fun onDisplayRemoved(displayId: Int) = Unit
-            override fun onDisplayChanged(displayId: Int) {
-                if (displayId == Display.DEFAULT_DISPLAY) refreshRotation()
+        val listener = object : OrientationEventListener(activity) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                sensorOrientation = orientation
+                val rotation = when {
+                    orientation >= 315 || orientation < 45 -> Surface.ROTATION_0
+                    orientation >= 45 && orientation < 135 -> Surface.ROTATION_270
+                    orientation >= 135 && orientation < 225 -> Surface.ROTATION_180
+                    else -> Surface.ROTATION_90
+                }
+                if (displayRotation != rotation) displayRotation = rotation
             }
         }
-        displayManager.registerDisplayListener(listener, mainHandler)
-        displayRotation = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
-            ?: activity.windowManager.defaultDisplay.rotation
-        onDispose { displayManager.unregisterDisplayListener(listener) }
+        if (listener.canDetectOrientation()) listener.enable()
+        onDispose { listener.disable() }
     }
     var samples by remember { mutableStateOf(emptyList<RecognitionExperimentSample>()) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
