@@ -7,6 +7,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.foundation.Image
@@ -68,7 +69,7 @@ internal fun RecognitionExperimentScreen(
     onBack: () -> Unit
 ) {
     val store = remember(activity) { RecognitionExperimentStore(activity) }
-    var samples by remember { mutableStateOf(store.listSamples()) }
+    var samples by remember { mutableStateOf(emptyList<RecognitionExperimentSample>()) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var leftLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
     var rightLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
@@ -86,6 +87,22 @@ internal fun RecognitionExperimentScreen(
     var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
     val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
+    var samplePreview by remember { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(store) {
+        samples = withContext(Dispatchers.IO) { store.listSamples() }
+    }
+
+    LaunchedEffect(selectedSample?.id) {
+        val imagePath = selectedSample?.imageFile?.absolutePath
+        samplePreview = null
+        if (imagePath != null) {
+            kotlinx.coroutines.yield()
+            samplePreview = withContext(Dispatchers.IO) {
+                decodeExperimentPreview(imagePath)
+            }
+        }
+    }
 
     // Do not manually recycle bitmaps when these state values change.
     // Compose may still be drawing the previous ImageBitmap on another frame;
@@ -109,14 +126,7 @@ internal fun RecognitionExperimentScreen(
         val inFlight = AtomicInteger(0)
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
-        val detector = FaceDetection.getClient(
-            FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-                .build()
-        )
+        var detector: FaceDetector? = null
         val faceValidationEngine = FaceValidationEngine()
         val lastPreviewUpdate = AtomicLong(0L)
         captureRequested.set(false)
@@ -124,12 +134,33 @@ internal fun RecognitionExperimentScreen(
 
         fun finishIfDrained() {
             if (disposed.get() && inFlight.get() == 0) {
-                if (detectorClosed.compareAndSet(false, true)) runCatching { detector.close() }
+                if (detectorClosed.compareAndSet(false, true)) {
+                    detector?.let { activeDetector -> runCatching { activeDetector.close() } }
+                }
                 analysisExecutor?.shutdown()
             }
         }
 
         if (cameraGranted && !protectionRunning) {
+            // Only initialize ML Kit when camera use is actually permitted.
+            // A detector initialization failure must be shown in the page, not crash navigation.
+            detector = try {
+                FaceDetection.getClient(
+                    FaceDetectorOptions.Builder()
+                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+                        .build()
+                )
+            } catch (error: Exception) {
+                status = "人脸识别器初始化失败：" + error.javaClass.simpleName + "：" +
+                    (error.message ?: "未知错误")
+                liveDiagnostic = status
+                null
+            }
+            val activeDetector = detector
+            if (activeDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
                 if (disposed.get()) return@addListener
@@ -170,7 +201,9 @@ internal fun RecognitionExperimentScreen(
                                 }
                                 deliveredFrame?.let { liveFrame = it }
                                 savedSample?.let { sample ->
-                                    samples = store.listSamples()
+                                    scope.launch {
+                                        samples = withContext(Dispatchers.IO) { store.listSamples() }
+                                    }
                                     selectedId = sample.id
                                     status = "已保存这张 ML Kit 分析帧：" + sample.id
                                 }
@@ -190,7 +223,7 @@ internal fun RecognitionExperimentScreen(
 
                         inFlight.incrementAndGet()
                         try {
-                            val task = detector.process(InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees))
+                            val task = activeDetector.process(InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees))
                             task.addOnSuccessListener(analysisExecutor!!) { faces ->
                                 val rotation = proxy.imageInfo.rotationDegrees
                                 val width = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
@@ -239,6 +272,7 @@ internal fun RecognitionExperimentScreen(
                     liveDiagnostic = status
                 }
             }, ContextCompat.getMainExecutor(activity))
+            }
         }
 
         onDispose {
@@ -330,15 +364,15 @@ internal fun RecognitionExperimentScreen(
                 if (selectedSample == null) {
                     Text("还没有样本。先用前置摄像头拍摄一张。", style = MaterialTheme.typography.bodySmall)
                 } else {
-                    val bitmap = remember(selectedSample.id) {
-                        BitmapFactory.decodeFile(selectedSample.imageFile.absolutePath)
-                    }
+                    val bitmap = samplePreview
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
                             contentDescription = "实验样本照片",
                             modifier = Modifier.fillMaxWidth().height(220.dp)
                         )
+                    } else {
+                        Text("正在加载样本缩略预览……", style = MaterialTheme.typography.bodySmall)
                     }
                     Text(
                         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
@@ -353,7 +387,9 @@ internal fun RecognitionExperimentScreen(
                         onClick = {
                             runCatching {
                                 store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition)
-                                samples = store.listSamples()
+                                scope.launch {
+                                    samples = withContext(Dispatchers.IO) { store.listSamples() }
+                                }
                                 status = "人工标注已保存在本机。"
                             }.onFailure { status = "保存标注失败：${it.message}" }
                         },
@@ -541,6 +577,29 @@ private fun accuracyText(value: Boolean?): String = when (value) {
 }
 
 
+
+private fun decodeExperimentPreview(path: String?): Bitmap? {
+    if (path.isNullOrBlank()) return null
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > 1200 || bounds.outHeight / sampleSize > 1200) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        BitmapFactory.decodeFile(path, options)
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: Exception) {
+        null
+    }
+}
 
 private fun rotateAnalysisFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
     val normalized = ((rotationDegrees % 360) + 360) % 360
