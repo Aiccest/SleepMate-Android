@@ -215,7 +215,7 @@ internal fun RecognitionExperimentScreen(
             fastDetector = null
             bitmapRotateDetector = null
             val activeDetector = detector
-            val activeFastDetector: FaceDetector? = null
+            val activeFastDetector = activeDetector
             val activeBitmapRotateDetector: FaceDetector? = null
             if (activeDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
