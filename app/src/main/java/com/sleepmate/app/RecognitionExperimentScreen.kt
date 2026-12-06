@@ -209,38 +209,15 @@ internal fun RecognitionExperimentScreen(
                 liveDiagnostic = status
                 null
             }
-            fastDetector = try {
-                FaceDetection.getClient(
-                    FaceDetectorOptions.Builder()
-                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                        .build()
-                )
-            } catch (error: Exception) {
-                status = "FAST 对照检测器初始化失败：" + error.javaClass.simpleName + "：" +
-                    (error.message ?: "未知错误")
-                liveDiagnostic = status
-                null
-            }
+            // Isolation build: keep only the formal ACCURATE media.Image detector active.
+            // FAST and live rotated-Bitmap detectors are intentionally disabled to test
+            // whether concurrent same-frame inference is related to the first-frame crash.
+            fastDetector = null
+            bitmapRotateDetector = null
             val activeDetector = detector
-            bitmapRotateDetector = try {
-                FaceDetection.getClient(
-                    FaceDetectorOptions.Builder()
-                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                        .build()
-                )
-            } catch (error: Exception) {
-                status = "BITMAP 旋转对照检测器初始化失败：" + error.javaClass.simpleName + "：" +
-                    (error.message ?: "未知错误")
-                liveDiagnostic = status
-                null
-            }
-            val activeFastDetector = fastDetector
-            val activeBitmapRotateDetector = bitmapRotateDetector
-            if (activeDetector != null && activeFastDetector != null) {
+            val activeFastDetector: FaceDetector? = null
+            val activeBitmapRotateDetector: FaceDetector? = null
+            if (activeDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
                 if (disposed.get()) return@addListener
@@ -435,7 +412,7 @@ internal fun RecognitionExperimentScreen(
                             val accurateStartedAt = android.os.SystemClock.elapsedRealtime()
                             val fastStartedAt = android.os.SystemClock.elapsedRealtime()
                             val accurateSummary = AtomicReference<String>("ACCURATE：等待检测结果")
-                            val fastSummary = AtomicReference<String>("FAST：等待检测结果")
+                            val fastSummary = AtomicReference<String>("FAST：本次隔离测试已停用")
                             val rotate90Bitmap = bitmapRotate90
                             val rotate270Bitmap = bitmapRotate270
                             val rotate90Summary = AtomicReference<String>(
@@ -446,7 +423,7 @@ internal fun RecognitionExperimentScreen(
                             )
                             val rotateTaskCount = (if (rotate90Bitmap != null) 1 else 0) +
                                 (if (rotate270Bitmap != null) 1 else 0)
-                            val includeFastComparison = !burstFrameForComparison
+                            val includeFastComparison = false
                             val remainingTasks = AtomicInteger(1 + (if (includeFastComparison) 1 else 0) + rotateTaskCount)
 
                             fun finishModeComparison() {
@@ -454,7 +431,7 @@ internal fun RecognitionExperimentScreen(
                                 proxy.close()
                                 inFlight.decrementAndGet()
                                 val combinedDiagnostic =
-                                    "同一帧双模式对照：ImageProxy.mediaImage；输入图像与 rotationDegrees 完全相同" +
+                                    "单检测器隔离测试：仅 ACCURATE media.Image；FAST 与实时旋转 Bitmap 检测已停用" +
                                     "\n" + accurateSummary.get() +
                                     "\n" + fastSummary.get() +
                                     "\n" + rotate90Summary.get() +
