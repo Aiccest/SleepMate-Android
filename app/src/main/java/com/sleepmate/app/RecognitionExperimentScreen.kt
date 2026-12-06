@@ -233,10 +233,33 @@ internal fun RecognitionExperimentScreen(
                                 val target = targetIndex?.let { faces.getOrNull(it) }
                                 val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
                                 val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
+                                val validationDetails = if (validation.candidates.isEmpty()) {
+                                    "无检测人脸"
+                                } else {
+                                    validation.candidates.joinToString("\n") { candidate ->
+                                        val faceName = "Face ${candidate.index + 1}"
+                                        if (candidate.accepted) {
+                                            faceName + "：通过"
+                                        } else {
+                                            val reason = when (candidate.rejectionReason) {
+                                                "face_too_small" -> "人脸框宽度不足"
+                                                "face_bounds_outside_image", "face_bounds_exceed_image" -> "超出图像边界"
+                                                "invalid_face_bounds" -> "人脸框尺寸无效"
+                                                "invalid_frame_dimensions" -> "图像尺寸无效"
+                                                else -> candidate.rejectionReason ?: "未通过校验"
+                                            }
+                                            faceName + "：未通过（" + reason + "）"
+                                        }
+                                    }
+                                }
+                                val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
                                 val diagnostic = "实验页实时 ML Kit 输入：ImageProxy.mediaImage（同一帧）" +
                                     "\n分析帧：" + proxy.width + "×" + proxy.height + "，旋转 " + rotation + "°" +
-                                    "\nML Kit 人脸：" + faces.size + "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
-                                    "\n稳定目标脸：" + (if (target != null) "已锁定" else "尚未锁定/无法唯一确定") +
+                                    "\nML Kit 人脸：" + faces.size +
+                                    "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
+                                    "；未通过正式人脸框校验：" + rejectedCount +
+                                    "\n人脸框校验明细：\n" + validationDetails +
+                                    "\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
                                     "\n目标左眼概率：" + left + "；右眼概率：" + right +
                                     "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
                                     "\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
@@ -435,22 +458,27 @@ internal fun RecognitionExperimentScreen(
                                 Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("四路同帧对照结果", style = MaterialTheme.typography.titleMedium)
+                                Text("四路同帧对照结果（2×2）", style = MaterialTheme.typography.titleMedium)
                                 Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
-                                Text("四组统一使用同一张样本、同一尺寸、同一旋转方向、同一灰度转换和相同 ML Kit 参数。")
-                                result.paths.forEach { path ->
-                                    Card(Modifier.fillMaxWidth()) {
-                                        Column(
-                                            Modifier.padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(path.pathName, style = MaterialTheme.typography.titleSmall)
-                                            Image(
-                                                bitmap = path.bitmap.asImageBitmap(),
-                                                contentDescription = path.pathName,
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier.fillMaxWidth().height(170.dp)
-                                            )
+                                Text("四组统一使用同一张原始彩色样本、同一尺寸、同一旋转方向和相同 ML Kit 参数；增强只作用于各路径独立副本。")
+                                result.paths.chunked(2).forEach { rowPaths ->
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowPaths.forEach { path ->
+                                            Card(Modifier.weight(1f)) {
+                                                Column(
+                                                    Modifier.padding(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Text(path.pathName, style = MaterialTheme.typography.titleSmall)
+                                                    Image(
+                                                        bitmap = path.bitmap.asImageBitmap(),
+                                                        contentDescription = path.pathName,
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier.fillMaxWidth().height(125.dp)
+                                                    )
                                             if (path.detectionError != null) {
                                                 Text(
                                                     "检测异常：${path.detectionError}",
@@ -464,7 +492,12 @@ internal fun RecognitionExperimentScreen(
                                             }
                                             Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
                                             Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
-                                            Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit：${path.inferenceNanos / 1_000_000} ms")
+                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit：${path.inferenceNanos / 1_000_000} ms")
+                                                }
+                                            }
+                                        }
+                                        if (rowPaths.size == 1) {
+                                            Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
@@ -492,7 +525,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：同一张样本生成原图基准、Gamma + CLAHE、软件 EV +1、软件 EV +1 后 Gamma + CLAHE 四路图像，使用相同 ML Kit 参数独立检测。它只用于实验分析，不会进入正式睡眠判断。",
+            "当前对照仅在本机运行：同一张原始彩色样本生成 A 原始彩色图、B Gamma + CLAHE、C 软件 EV +1、D 软件 EV +1 后 Gamma + CLAHE 四路彩色图像，使用相同 ML Kit 参数独立检测。它只用于实验分析，不会进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

@@ -66,7 +66,12 @@ private data class FaceDetectionRun(
     val errorMessage: String? = null
 )
 
-private data class PreparedPath(val name: String, val pixels: ByteArray, val enhancementNanos: Long)
+private data class PreparedPath(
+    val name: String,
+    val bitmap: Bitmap,
+    val lumaPixels: ByteArray,
+    val enhancementNanos: Long
+)
 
 private data class PixelStatistics(
     val mean: Float,
@@ -101,49 +106,69 @@ internal object RecognitionExperimentRunner {
             val width = analysisBitmap.width
             val height = analysisBitmap.height
             val frameId = sample.capturedAtMillis
-            val basePixels = toGrayPixels(analysisBitmap)
             val config = LowLightEnhancementConfig(
                 enableClahe = true,
                 enableBilateral = false,
                 enableTemporalDenoise = false
             )
 
-            fun prepare(name: String, transform: () -> ByteArray): PreparedPath {
+            val paths = mutableListOf<PreparedPath>()
+            paths += PreparedPath(
+                "A 原始彩色图",
+                requireNotNull(analysisBitmap.copy(Bitmap.Config.ARGB_8888, false)),
+                toLumaPixels(analysisBitmap),
+                0L
+            )
+            outputBitmaps += paths.last().bitmap
+
+            run {
                 val started = System.nanoTime()
-                val pixels = transform()
-                return PreparedPath(name, pixels, System.nanoTime() - started)
+                val enhanced = enhanceColorLuma(analysisBitmap, frameId, config)
+                paths += PreparedPath(
+                    "B Gamma + CLAHE",
+                    enhanced,
+                    toLumaPixels(enhanced),
+                    System.nanoTime() - started
+                )
+                outputBitmaps += enhanced
             }
 
-            val paths = listOf(
-                PreparedPath("A 原图基准（统一灰度）", basePixels.copyOf(), 0L),
-                prepare("B Gamma + CLAHE") {
-                    LowLightEnhancementLab.enhance(
-                        GrayFrame(frameId, width, height, basePixels.copyOf()), config
-                    ).frame.pixels
-                },
-                prepare("C 软件 EV +1") {
-                    applySoftwareEv(basePixels, SOFTWARE_EV_STOPS)
-                },
-                prepare("D 软件 EV +1 → Gamma + CLAHE") {
-                    LowLightEnhancementLab.enhance(
-                        GrayFrame(
-                            frameId, width, height,
-                            applySoftwareEv(basePixels, SOFTWARE_EV_STOPS)
-                        ),
-                        config
-                    ).frame.pixels
+            run {
+                val started = System.nanoTime()
+                val evBitmap = applySoftwareEvColor(analysisBitmap, SOFTWARE_EV_STOPS)
+                paths += PreparedPath(
+                    "C 软件 EV +1",
+                    evBitmap,
+                    toLumaPixels(evBitmap),
+                    System.nanoTime() - started
+                )
+                outputBitmaps += evBitmap
+            }
+
+            run {
+                val started = System.nanoTime()
+                val evBitmap = applySoftwareEvColor(analysisBitmap, SOFTWARE_EV_STOPS)
+                val enhanced = try {
+                    enhanceColorLuma(evBitmap, frameId, config)
+                } finally {
+                    evBitmap.recycle()
                 }
-            )
+                paths += PreparedPath(
+                    "D 软件 EV +1 → Gamma + CLAHE",
+                    enhanced,
+                    toLumaPixels(enhanced),
+                    System.nanoTime() - started
+                )
+                outputBitmaps += enhanced
+            }
 
             val results = mutableListOf<RecognitionPathResult>()
             for (path in paths) {
-                val bitmap = grayBitmap(path.pixels, width, height)
-                outputBitmaps += bitmap
-                val detection = detect(bitmap, frameId)
-                val stats = statistics(path.pixels)
+                val detection = detect(path.bitmap, frameId)
+                val stats = statistics(path.lumaPixels)
                 results += RecognitionPathResult(
                     pathName = path.name,
-                    bitmap = bitmap,
+                    bitmap = path.bitmap,
                     observation = detection.observation,
                     faceCount = detection.detectedFaceCount,
                     eligibleFaceCount = detection.eligibleFaceCount,
@@ -167,15 +192,27 @@ internal object RecognitionExperimentRunner {
         }
     }
 
-    private fun applySoftwareEv(input: ByteArray, stops: Double): ByteArray {
-        val multiplier = Math.pow(2.0, stops.coerceIn(-2.0, 2.0))
-        return ByteArray(input.size) { index ->
-            val value = input[index].toInt() and 0xff
-            (value * multiplier).roundToInt().coerceIn(0, 255).toByte()
+    private fun applySoftwareEvColor(source: Bitmap, stops: Double): Bitmap {
+        val multiplier = Math.pow(2.0, stops.coerceIn(-2.0, 2.0)).toFloat()
+        val width = source.width
+        val height = source.height
+        val input = IntArray(width * height)
+        val output = IntArray(input.size)
+        source.getPixels(input, 0, width, 0, 0, width, height)
+        for (index in input.indices) {
+            val color = input[index]
+            val alpha = (color ushr 24) and 0xff
+            val red = (((color shr 16) and 0xff) * multiplier).roundToInt().coerceIn(0, 255)
+            val green = (((color shr 8) and 0xff) * multiplier).roundToInt().coerceIn(0, 255)
+            val blue = ((color and 0xff) * multiplier).roundToInt().coerceIn(0, 255)
+            output[index] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+        }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            it.setPixels(output, 0, width, 0, 0, width, height)
         }
     }
 
-    private fun toGrayPixels(source: Bitmap): ByteArray {
+    private fun toLumaPixels(source: Bitmap): ByteArray {
         val width = source.width
         val height = source.height
         val argb = IntArray(width * height)
@@ -185,17 +222,55 @@ internal object RecognitionExperimentRunner {
             val red = (color shr 16) and 0xff
             val green = (color shr 8) and 0xff
             val blue = color and 0xff
-            ((red * 299 + green * 587 + blue * 114) / 1000).toByte()
+            (red * 0.299f + green * 0.587f + blue * 0.114f).roundToInt()
+                .coerceIn(0, 255).toByte()
         }
     }
 
-    private fun grayBitmap(pixels: ByteArray, width: Int, height: Int): Bitmap {
-        val output = IntArray(pixels.size) { index ->
-            val value = pixels[index].toInt() and 0xff
-            (0xff shl 24) or (value shl 16) or (value shl 8) or value
+    /**
+     * Reuses the experiment's existing adaptive-Gamma + CLAHE pipeline on
+     * luminance only, then reconstructs RGB while retaining the source chroma.
+     */
+    private fun enhanceColorLuma(
+        source: Bitmap,
+        frameId: Long,
+        config: LowLightEnhancementConfig
+    ): Bitmap {
+        val width = source.width
+        val height = source.height
+        val inputPixels = IntArray(width * height)
+        source.getPixels(inputPixels, 0, width, 0, 0, width, height)
+        val luma = ByteArray(inputPixels.size) { index ->
+            val color = inputPixels[index]
+            val red = (color shr 16) and 0xff
+            val green = (color shr 8) and 0xff
+            val blue = color and 0xff
+            (red * 0.299f + green * 0.587f + blue * 0.114f).roundToInt()
+                .coerceIn(0, 255).toByte()
+        }
+        val enhancedLuma = LowLightEnhancementLab.enhance(
+            GrayFrame(frameId, width, height, luma), config
+        ).frame.pixels
+        val outputPixels = IntArray(inputPixels.size)
+        for (index in inputPixels.indices) {
+            val color = inputPixels[index]
+            val alpha = (color ushr 24) and 0xff
+            val red = ((color shr 16) and 0xff).toFloat()
+            val green = ((color shr 8) and 0xff).toFloat()
+            val blue = (color and 0xff).toFloat()
+            val oldY = red * 0.299f + green * 0.587f + blue * 0.114f
+            val cb = (blue - oldY) / 1.772f
+            val cr = (red - oldY) / 1.402f
+            val newY = enhancedLuma[index].toInt() and 0xff
+            val outRed = (newY + 1.402f * cr).roundToInt().coerceIn(0, 255)
+            val outGreen = (newY - 0.344136f * cb - 0.714136f * cr)
+                .roundToInt().coerceIn(0, 255)
+            val outBlue = (newY + 1.772f * cb).roundToInt().coerceIn(0, 255)
+            outputPixels[index] = (alpha shl 24) or (outRed shl 16) or
+                (outGreen shl 8) or outBlue
         }
         return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-            it.setPixels(output, 0, width, 0, 0, width, height)
+            it.setPixels(outputPixels, 0, width, 0, 0, width, height)
         }
     }
 
