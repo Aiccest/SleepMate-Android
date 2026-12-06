@@ -116,6 +116,7 @@ internal fun RecognitionExperimentScreen(
     var burstFormalSummary by remember { mutableStateOf("") }
     var burstPreviews by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     val burstActive = remember { AtomicBoolean(false) }
+    val burstFrameBusy = remember { AtomicBoolean(false) }
     val burstPostureRef = remember { AtomicReference("站立") }
     val burstFrameCount = remember { AtomicInteger(0) }
     val burstFramesSubmitted = remember { AtomicInteger(0) }
@@ -254,7 +255,7 @@ internal fun RecognitionExperimentScreen(
                     val analysis = builder.build()
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
                         val now = android.os.SystemClock.elapsedRealtime()
-                        val burstSubmission = if (burstActive.get()) burstFramesSubmitted.incrementAndGet() else 0
+                        val burstSubmission = if (burstActive.get() && burstFrameBusy.compareAndSet(false, true)) burstFramesSubmitted.incrementAndGet() else 0
                         val burstFrameForComparison = burstSubmission in 1..30
                         if (burstSubmission >= 30) burstActive.set(false)
                         val shouldCreateBitmap = captureRequested.get() || burstFrameForComparison || now - lastPreviewUpdate.get() >= 200L
@@ -309,6 +310,7 @@ internal fun RecognitionExperimentScreen(
                                     val serialDetector = burstDetectors[0]
                                     fun runBurstBitmap(index: Int) {
                                         if (index >= variants.size) {
+                                            burstFrameBusy.set(false)
                                             val frames = burstFrameCount.incrementAndGet()
                                             if (frames >= 30) burstActive.set(false)
                                             if (frames == 30 || frames % 5 == 0) {
@@ -366,6 +368,7 @@ internal fun RecognitionExperimentScreen(
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (!disposed.get()) burstSummary =
                                             "连续测试检测器初始化失败，未将该帧计入有效样本。"
+                                        burstFrameBusy.set(false)
                                     }
                                 }
                                 // Experimental copies from this exact ImageProxy frame; not used by formal monitoring.
@@ -381,6 +384,7 @@ internal fun RecognitionExperimentScreen(
                                     savedSample = store.registerAnalysisFrame(orientedBitmap, 0, requestedLighting.get())
                                 }
                             } catch (error: Exception) {
+                                if (burstFrameForComparison) burstFrameBusy.set(false)
                                 bitmapError = error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
                                 if (captureRequested.get()) captureRequested.set(false)
                             }
