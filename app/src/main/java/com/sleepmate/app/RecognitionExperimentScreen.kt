@@ -285,7 +285,7 @@ internal fun RecognitionExperimentScreen(
                                 val rotatedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
                                 val rotatedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
                                 val diagnostic = "实验页实时 ML Kit 输入：ImageProxy.mediaImage（同一帧）" +
-                                    "\n屏幕方向配置值：" + deviceOrientation + "；Display rotation：" + displayRotation + "；CameraX targetRotation：" + targetRotation +
+                                    "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation + "°；传感器换算的 CameraX targetRotation：" + targetRotation +
                                     "\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + rotation + "°；旋转后尺寸：" + rotatedWidth + "×" + rotatedHeight +
                                     "\nML Kit 人脸：" + faces.size +
                                     "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
