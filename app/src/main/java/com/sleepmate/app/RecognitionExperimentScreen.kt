@@ -280,7 +280,7 @@ internal fun RecognitionExperimentScreen(
                                         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                                         .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
                                         .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                                                        .build()
+                                        .build()
                                     runCatching { FaceDetection.getClient(burstOptions) }
                                         .onSuccess { burstDetectors += it }
                                         .onFailure { error ->
