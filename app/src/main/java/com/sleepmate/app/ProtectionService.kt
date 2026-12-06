@@ -1098,7 +1098,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val rotation = proxy.imageInfo.rotationDegrees
         val orientedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
         val orientedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
-        return "camera input diagnostic: size=${proxy.width}x${proxy.height} orientedSize=${orientedWidth}x${orientedHeight} " +
+        val configurationOrientation = when (resources.configuration.orientation) {
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE -> "LANDSCAPE"
+            android.content.res.Configuration.ORIENTATION_PORTRAIT -> "PORTRAIT"
+            else -> "UNDEFINED"
+        }
+        val displayRotation = windowManager.defaultDisplay.rotation
+        return "camera input diagnostic: configOrientation=$configurationOrientation displayRotation=$displayRotation " +
+            "size=${proxy.width}x${proxy.height} orientedSize=${orientedWidth}x${orientedHeight} " +
             "format=${proxy.format} rotation=$rotation planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
     }
 
@@ -1211,7 +1218,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
                                 "ML Kit face result: window=$windowId frame=$analyzedFrameCount faces=${faces.size} " +
-                                    "input=${proxy.width}x${proxy.height} format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees}"
+                                    "input=${proxy.width}x${proxy.height} format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} " +
+                                    "configOrientation=${resources.configuration.orientation} displayRotation=${windowManager.defaultDisplay.rotation}"
                             )
                         }
 
