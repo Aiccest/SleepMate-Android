@@ -111,6 +111,15 @@ internal fun RecognitionExperimentScreen(
     var confirmClear by remember { mutableStateOf(false) }
     var comparing by remember { mutableStateOf(false) }
     var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
+    var burstPosture by rememberSaveable { mutableStateOf("站立") }
+    var burstSummary by remember { mutableStateOf("") }
+    var burstPreviews by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    val burstActive = remember { AtomicBoolean(false) }
+    val burstPostureRef = remember { AtomicReference("站立") }
+    val burstFrameCount = remember { AtomicInteger(0) }
+    val burstSuccess = remember { Array(4) { AtomicInteger(0) } }
+    val burstErrors = remember { Array(4) { AtomicInteger(0) } }
+    val burstTimeMs = remember { Array(4) { AtomicLong(0L) } }
     val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
     var samplePreview by remember { mutableStateOf<Bitmap?>(null) }
@@ -155,6 +164,7 @@ internal fun RecognitionExperimentScreen(
         var detector: FaceDetector? = null
         var fastDetector: FaceDetector? = null
         var bitmapRotateDetector: FaceDetector? = null
+        val burstDetectors = mutableListOf<FaceDetector>()
         // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
         val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
         val lastPreviewUpdate = AtomicLong(0L)
@@ -167,6 +177,7 @@ internal fun RecognitionExperimentScreen(
                     detector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     fastDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     bitmapRotateDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
+                    burstDetectors.forEach { activeDetector -> runCatching { activeDetector.close() } }
                 }
                 analysisExecutor?.shutdown()
             }
@@ -223,6 +234,8 @@ internal fun RecognitionExperimentScreen(
             }
             val activeFastDetector = fastDetector
             val activeBitmapRotateDetector = bitmapRotateDetector
+            val burstOptions = FaceDetectorOptions.Builder().setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE).setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL).setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL).setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL).build()
+            repeat(4) { runCatching { FaceDetection.getClient(burstOptions) }.onSuccess { burstDetectors += it } }
             if (activeDetector != null && activeFastDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
@@ -236,7 +249,7 @@ internal fun RecognitionExperimentScreen(
                     val analysis = builder.build()
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
                         val now = android.os.SystemClock.elapsedRealtime()
-                        val shouldCreateBitmap = captureRequested.get() || now - lastPreviewUpdate.get() >= 200L
+                        val shouldCreateBitmap = captureRequested.get() || burstActive.get() || now - lastPreviewUpdate.get() >= 200L
                         var frameBitmap: Bitmap? = null
                         var bitmapRotate90: Bitmap? = null
                         var bitmapRotate270: Bitmap? = null
@@ -246,6 +259,57 @@ internal fun RecognitionExperimentScreen(
                         if (shouldCreateBitmap) {
                             try {
                                 val rawBitmap = proxy.toBitmap()
+                                if (burstActive.get() && burstDetectors.size == 4) {
+                                    val rotation = proxy.imageInfo.rotationDegrees
+                                    val variants = listOf(rawBitmap.copy(Bitmap.Config.ARGB_8888, false), rotateExperimentBitmap(rawBitmap, 90), rotateExperimentBitmap(rawBitmap, 180), rotateExperimentBitmap(rawBitmap, 270))
+                                    if (burstPreviews.isEmpty()) {
+                                        val formal = rotateAnalysisFrame(rawBitmap, rotation)
+                                        val previews = listOf(rawBitmap.copy(Bitmap.Config.ARGB_8888, false), variants[1].copy(Bitmap.Config.ARGB_8888, false), variants[2].copy(Bitmap.Config.ARGB_8888, false), variants[3].copy(Bitmap.Config.ARGB_8888, false), formal.copy(Bitmap.Config.ARGB_8888, false))
+                                        if (formal !== rawBitmap) formal.recycle()
+                                        ContextCompat.getMainExecutor(activity).execute { if (!disposed.get()) burstPreviews = previews else previews.forEach { it.recycle() } }
+                                    }
+                                    val frameRemaining = AtomicInteger(4)
+                                    variants.forEachIndexed { index, bitmap ->
+                                        val startedAt = android.os.SystemClock.elapsedRealtime()
+                                        try {
+                                            burstDetectors[index].process(InputImage.fromBitmap(bitmap, 0)).addOnCompleteListener(analysisExecutor!!) { completed ->
+                                                val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+                                                if (completed.isSuccessful) {
+                                                    if (completed.result.isNotEmpty()) burstSuccess[index].incrementAndGet()
+                                                    burstTimeMs[index].addAndGet(elapsed)
+                                                } else burstErrors[index].incrementAndGet()
+                                                runCatching { bitmap.recycle() }
+                                                if (frameRemaining.decrementAndGet() == 0) {
+                                                    val frames = burstFrameCount.incrementAndGet()
+                                                    if (frames >= 30) burstActive.set(false)
+                                                    if (frames == 30 || frames % 5 == 0) {
+                                                        val report = buildString {
+                                                            append("姿势：").append(burstPostureRef.get()).append("；完成帧数：").append(frames).append("/30\n")
+                                                            listOf("Bitmap 0°", "Bitmap +90°", "Bitmap +180°", "Bitmap +270°").forEachIndexed { i, name ->
+                                                                val ok = burstSuccess[i].get()
+                                                                val errors = burstErrors[i].get()
+                                                                val valid = frames - errors
+                                                                val avg = if (valid > 0) burstTimeMs[i].get() / valid else 0L
+                                                                append(name).append("：").append(ok).append("/").append(frames).append("；成功率 ")
+                                                                    .append(String.format(Locale.US, "%.1f", ok * 100.0 / frames)).append("%；平均 ")
+                                                                    .append(avg).append(" ms；异常 ").append(errors).append("\n")
+                                                            }
+                                                            if (frames == 30) append("连续30帧测试完成；检测异常单独统计。")
+                                                        }
+                                                        ContextCompat.getMainExecutor(activity).execute { if (!disposed.get()) burstSummary = report }
+                                                    }
+                                                }
+                                            }
+                                        } catch (_: Exception) {
+                                            burstErrors[index].incrementAndGet()
+                                            runCatching { bitmap.recycle() }
+                                            if (frameRemaining.decrementAndGet() == 0) burstFrameCount.incrementAndGet()
+                                        }
+                                    }
+                                } else if (burstActive.get()) {
+                                    burstActive.set(false)
+                                    ContextCompat.getMainExecutor(activity).execute { if (!disposed.get()) burstSummary = "四方向检测器未全部初始化，无法开始测试。" }
+                                }
                                 // Experimental copies from this exact ImageProxy frame; not used by formal monitoring.
                                 if (activeBitmapRotateDetector != null) {
                                     bitmapRotate90 = rotateExperimentBitmap(rawBitmap, 90)
@@ -547,6 +611,31 @@ internal fun RecognitionExperimentScreen(
                             if (capturing) CircularProgressIndicator(Modifier.size(18.dp))
                             else Text("保存下一帧分析样本")
                         }
+                        Text("姿势连续测试（实验页）", style = MaterialTheme.typography.titleSmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            listOf("站立", "左侧卧", "右侧卧").forEach { posture ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = burstPosture == posture, onClick = { burstPosture = posture })
+                                    Text(posture, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        Button(onClick = {
+                            burstFrameCount.set(0); burstSuccess.forEach { it.set(0) }; burstErrors.forEach { it.set(0) }; burstTimeMs.forEach { it.set(0L) }
+                            burstPostureRef.set(burstPosture); burstPreviews = emptyList()
+                            burstSummary = "请保持当前姿势和手机方向不变，正在采集连续30帧……"
+                            burstActive.set(true)
+                        }, enabled = cameraReady && !burstActive.get(), modifier = Modifier.fillMaxWidth()) {
+                            Text("开始30帧四方向测试")
+                        }
+                        if (burstPreviews.isNotEmpty()) {
+                            Text("首帧五张图像预览：原始图、+90°、+180°、+270°、正式输入方向")
+                            listOf("原始像素 0°", "像素 +90°", "像素 +180°", "像素 +270°", "正式输入方向").forEachIndexed { i, label ->
+                                Text(label, style = MaterialTheme.typography.labelMedium)
+                                Image(bitmap = burstPreviews[i].asImageBitmap(), contentDescription = label, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(170.dp))
+                            }
+                        }
+                        if (burstSummary.isNotBlank()) Text(burstSummary, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
