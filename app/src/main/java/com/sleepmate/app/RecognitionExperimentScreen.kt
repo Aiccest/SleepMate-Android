@@ -284,9 +284,9 @@ internal fun RecognitionExperimentScreen(
                                 inFlight.decrementAndGet()
                                 val combinedDiagnostic =
                                     "同一帧双模式对照：ImageProxy.mediaImage；输入图像与 rotationDegrees 完全相同" +
-                                    "\\n" + accurateSummary.get() +
-                                    "\\n" + fastSummary.get() +
-                                    "\\n说明：本对照仅用于实验页，不参与正式睡眠判断。"
+                                    "\n" + accurateSummary.get() +
+                                    "\n" + fastSummary.get() +
+                                    "\n说明：本对照仅用于实验页，不参与正式睡眠判断。"
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) liveDiagnostic = combinedDiagnostic
                                 }
@@ -311,7 +311,7 @@ internal fun RecognitionExperimentScreen(
                                     val validationDetails = if (validation.candidates.isEmpty()) {
                                         "无检测人脸"
                                     } else {
-                                        validation.candidates.joinToString("\\n") { candidate ->
+                                        validation.candidates.joinToString("\n") { candidate ->
                                             val faceName = "Face ${candidate.index + 1}"
                                             if (candidate.accepted) {
                                                 faceName + "：通过"
@@ -331,17 +331,17 @@ internal fun RecognitionExperimentScreen(
                                     val rotatedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
                                     val rotatedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
                                     val diagnostic = "ACCURATE 检测：" +
-                                        "\\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation + "°；传感器换算的 CameraX targetRotation：" + targetRotation +
-                                        "\\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + rotation + "°；旋转后尺寸：" + rotatedWidth + "×" + rotatedHeight +
-                                        "\\nML Kit 人脸：" + faces.size +
+                                        "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation + "°；传感器换算的 CameraX targetRotation：" + targetRotation +
+                                        "\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + rotation + "°；旋转后尺寸：" + rotatedWidth + "×" + rotatedHeight +
+                                        "\nML Kit 人脸：" + faces.size +
                                         "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
                                         "；未通过正式人脸框校验：" + rejectedCount +
-                                        "\\n人脸框校验明细：\\n" + validationDetails +
-                                        "\\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
-                                        "\\n目标左眼概率：" + left + "；右眼概率：" + right +
-                                        "\\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
-                                        "\\n检测耗时：" + elapsed + " ms" +
-                                        "\\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
+                                        "\n人脸框校验明细：\n" + validationDetails +
+                                        "\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
+                                        "\n目标左眼概率：" + left + "；右眼概率：" + right +
+                                        "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
+                                        "\n检测耗时：" + elapsed + " ms" +
+                                        "\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
                                     accurateSummary.set(diagnostic)
                                 } else {
                                     val error = completed.exception
@@ -378,7 +378,6 @@ internal fun RecognitionExperimentScreen(
                             }
                             finishIfDrained()
                         }
-                    }
                     }
                     provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
                     boundAnalysis = analysis
