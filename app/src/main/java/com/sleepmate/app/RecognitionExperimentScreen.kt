@@ -257,6 +257,10 @@ internal fun RecognitionExperimentScreen(
                         val now = android.os.SystemClock.elapsedRealtime()
                         val burstSubmission = if (burstActive.get() && burstFrameBusy.compareAndSet(false, true)) burstFramesSubmitted.incrementAndGet() else 0
                         val burstFrameForComparison = burstSubmission in 1..30
+                        val burstFrameRoutesRemaining = if (burstFrameForComparison) AtomicInteger(2) else null
+                        fun finishBurstRoute() {
+                            if (burstFrameRoutesRemaining?.decrementAndGet() == 0) burstFrameBusy.set(false)
+                        }
                         if (burstSubmission >= 30) burstActive.set(false)
                         val shouldCreateBitmap = captureRequested.get() || burstFrameForComparison || now - lastPreviewUpdate.get() >= 200L
                         var frameBitmap: Bitmap? = null
@@ -310,7 +314,7 @@ internal fun RecognitionExperimentScreen(
                                     val serialDetector = burstDetectors[0]
                                     fun runBurstBitmap(index: Int) {
                                         if (index >= variants.size) {
-                                            burstFrameBusy.set(false)
+                                            finishBurstRoute()
                                             val frames = burstFrameCount.incrementAndGet()
                                             if (frames >= 30) burstActive.set(false)
                                             if (frames == 30 || frames % 5 == 0) {
@@ -368,7 +372,7 @@ internal fun RecognitionExperimentScreen(
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (!disposed.get()) burstSummary =
                                             "连续测试检测器初始化失败，未将该帧计入有效样本。"
-                                        burstFrameBusy.set(false)
+                                        finishBurstRoute()
                                     }
                                 }
                                 // Experimental copies from this exact ImageProxy frame; not used by formal monitoring.
@@ -384,7 +388,7 @@ internal fun RecognitionExperimentScreen(
                                     savedSample = store.registerAnalysisFrame(orientedBitmap, 0, requestedLighting.get())
                                 }
                             } catch (error: Exception) {
-                                if (burstFrameForComparison) burstFrameBusy.set(false)
+                                if (burstFrameForComparison) finishBurstRoute()
                                 bitmapError = error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
                                 if (captureRequested.get()) captureRequested.set(false)
                             }
@@ -412,6 +416,7 @@ internal fun RecognitionExperimentScreen(
 
                         val mediaImage = proxy.image
                         if (mediaImage == null) {
+                            if (burstFrameForComparison) finishBurstRoute()
                             proxy.close()
                             ContextCompat.getMainExecutor(activity).execute {
                                 if (!disposed.get()) liveDiagnostic = "ImageProxy.image=null；本帧未送入 ML Kit"
@@ -536,6 +541,7 @@ internal fun RecognitionExperimentScreen(
                                             "：" + (error?.message ?: "未知错误") + "；耗时：" + elapsed + " ms"
                                     )
                                 }
+                                if (burstFrameForComparison) finishBurstRoute()
                                 finishModeComparison()
                             }
 
