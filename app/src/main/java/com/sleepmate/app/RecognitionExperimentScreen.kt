@@ -154,6 +154,7 @@ internal fun RecognitionExperimentScreen(
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: FaceDetector? = null
         var fastDetector: FaceDetector? = null
+        var bitmapRotateDetector: FaceDetector? = null
         // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
         val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
         val lastPreviewUpdate = AtomicLong(0L)
@@ -165,6 +166,7 @@ internal fun RecognitionExperimentScreen(
                 if (detectorClosed.compareAndSet(false, true)) {
                     detector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     fastDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
+                    bitmapRotateDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                 }
                 analysisExecutor?.shutdown()
             }
@@ -204,8 +206,24 @@ internal fun RecognitionExperimentScreen(
                 null
             }
             val activeDetector = detector
+            bitmapRotateDetector = try {
+                FaceDetection.getClient(
+                    FaceDetectorOptions.Builder()
+                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+                        .build()
+                )
+            } catch (error: Exception) {
+                status = "BITMAP 旋转对照检测器初始化失败：" + error.javaClass.simpleName + "：" +
+                    (error.message ?: "未知错误")
+                liveDiagnostic = status
+                null
+            }
             val activeFastDetector = fastDetector
-            if (activeDetector != null && activeFastDetector != null) {
+            val activeBitmapRotateDetector = bitmapRotateDetector
+            if (activeDetector != null && activeFastDetector != null && activeBitmapRotateDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
                 if (disposed.get()) return@addListener
@@ -220,12 +238,17 @@ internal fun RecognitionExperimentScreen(
                         val now = android.os.SystemClock.elapsedRealtime()
                         val shouldCreateBitmap = captureRequested.get() || now - lastPreviewUpdate.get() >= 200L
                         var frameBitmap: Bitmap? = null
+                        var bitmapRotate90: Bitmap? = null
+                        var bitmapRotate270: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
                         var bitmapError: String? = null
 
                         if (shouldCreateBitmap) {
                             try {
                                 val rawBitmap = proxy.toBitmap()
+                                // Experimental copies from this exact ImageProxy frame; not used by formal monitoring.
+                                bitmapRotate90 = rotateExperimentBitmap(rawBitmap, 90)
+                                bitmapRotate270 = rotateExperimentBitmap(rawBitmap, 270)
                                 val orientedBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
                                 frameBitmap = orientedBitmap
                                 if (orientedBitmap !== rawBitmap) rawBitmap.recycle()
@@ -276,7 +299,17 @@ internal fun RecognitionExperimentScreen(
                             val fastStartedAt = android.os.SystemClock.elapsedRealtime()
                             val accurateSummary = AtomicReference<String>("ACCURATE：等待检测结果")
                             val fastSummary = AtomicReference<String>("FAST：等待检测结果")
-                            val remainingTasks = AtomicInteger(2)
+                            val rotate90Bitmap = bitmapRotate90
+                            val rotate270Bitmap = bitmapRotate270
+                            val rotate90Summary = AtomicReference<String>(
+                                if (rotate90Bitmap != null) "BITMAP +90°：等待检测结果" else "BITMAP +90°：未生成测试图像"
+                            )
+                            val rotate270Summary = AtomicReference<String>(
+                                if (rotate270Bitmap != null) "BITMAP +270°：等待检测结果" else "BITMAP +270°：未生成测试图像"
+                            )
+                            val rotateTaskCount = (if (rotate90Bitmap != null) 1 else 0) +
+                                (if (rotate270Bitmap != null) 1 else 0)
+                            val remainingTasks = AtomicInteger(2 + rotateTaskCount)
 
                             fun finishModeComparison() {
                                 if (remainingTasks.decrementAndGet() != 0) return
@@ -286,6 +319,9 @@ internal fun RecognitionExperimentScreen(
                                     "同一帧双模式对照：ImageProxy.mediaImage；输入图像与 rotationDegrees 完全相同" +
                                     "\n" + accurateSummary.get() +
                                     "\n" + fastSummary.get() +
+                                    "\n" + rotate90Summary.get() +
+                                    "\n" + rotate270Summary.get() +
+                                    "\nBITMAP 使用同一 ImageProxy 帧的像素副本，先旋转像素，再以 rotation=0° 输入 ML Kit。" +
                                     "\n说明：本对照仅用于实验页，不参与正式睡眠判断。"
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) liveDiagnostic = combinedDiagnostic
@@ -369,7 +405,47 @@ internal fun RecognitionExperimentScreen(
                                 }
                                 finishModeComparison()
                             }
+
+                            fun runRotatedBitmap(bitmap: Bitmap?, rotation: Int, summary: AtomicReference<String>) {
+                                if (bitmap == null) return
+                                val startedAt = android.os.SystemClock.elapsedRealtime()
+                                try {
+                                    val task = activeBitmapRotateDetector.process(InputImage.fromBitmap(bitmap, 0))
+                                    task.addOnCompleteListener(analysisExecutor!!) { completed ->
+                                        val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+                                        if (completed.isSuccessful) {
+                                            summary.set(
+                                                "BITMAP 像素旋转 +" + rotation + "°：图像 " +
+                                                    bitmap.width + "×" + bitmap.height +
+                                                    "；ML Kit 人脸 " + completed.result.size +
+                                                    "；耗时：" + elapsed + " ms"
+                                            )
+                                        } else {
+                                            val error = completed.exception
+                                            summary.set(
+                                                "BITMAP 像素旋转 +" + rotation + "° 检测异常：" +
+                                                    (error?.javaClass?.simpleName ?: "未知异常") + "：" +
+                                                    (error?.message ?: "未知错误") + "；耗时：" + elapsed + " ms"
+                                            )
+                                        }
+                                        runCatching { bitmap.recycle() }
+                                        finishModeComparison()
+                                    }
+                                } catch (error: Exception) {
+                                    summary.set(
+                                        "BITMAP 像素旋转 +" + rotation + "° 输入异常：" +
+                                            error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
+                                    )
+                                    runCatching { bitmap.recycle() }
+                                    finishModeComparison()
+                                }
+                            }
+
+                            runRotatedBitmap(rotate90Bitmap, 90, rotate90Summary)
+                            runRotatedBitmap(rotate270Bitmap, 270, rotate270Summary)
                         } catch (error: Exception) {
+                            runCatching { bitmapRotate90?.recycle() }
+                            runCatching { bitmapRotate270?.recycle() }
                             proxy.close()
                             inFlight.decrementAndGet()
                             val message = "ML Kit 双模式输入失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
@@ -725,6 +801,11 @@ private fun decodeExperimentPreview(path: String?): Bitmap? {
     } catch (_: Exception) {
         null
     }
+}
+
+private fun rotateExperimentBitmap(source: Bitmap, degrees: Int): Bitmap {
+    val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
+    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
 }
 
 private fun rotateAnalysisFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
