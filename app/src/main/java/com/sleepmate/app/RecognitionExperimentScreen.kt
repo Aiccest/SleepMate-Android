@@ -113,10 +113,17 @@ internal fun RecognitionExperimentScreen(
     var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
     var burstPosture by rememberSaveable { mutableStateOf("站立") }
     var burstSummary by remember { mutableStateOf("") }
+    var burstFormalSummary by remember { mutableStateOf("") }
     var burstPreviews by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     val burstActive = remember { AtomicBoolean(false) }
     val burstPostureRef = remember { AtomicReference("站立") }
     val burstFrameCount = remember { AtomicInteger(0) }
+    val burstFramesSubmitted = remember { AtomicInteger(0) }
+    val burstFormalCompleted = remember { AtomicInteger(0) }
+    val burstFormalSuccess = remember { AtomicInteger(0) }
+    val burstFormalPassed = remember { AtomicInteger(0) }
+    val burstFormalErrors = remember { AtomicInteger(0) }
+    val burstFormalTimeMs = remember { AtomicLong(0L) }
     val burstSuccess = remember { Array(4) { AtomicInteger(0) } }
     val burstErrors = remember { Array(4) { AtomicInteger(0) } }
     val burstTimeMs = remember { Array(4) { AtomicLong(0L) } }
@@ -249,7 +256,10 @@ internal fun RecognitionExperimentScreen(
                     val analysis = builder.build()
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
                         val now = android.os.SystemClock.elapsedRealtime()
-                        val shouldCreateBitmap = captureRequested.get() || burstActive.get() || now - lastPreviewUpdate.get() >= 200L
+                        val burstSubmission = if (burstActive.get()) burstFramesSubmitted.incrementAndGet() else 0
+                        val burstFrameForComparison = burstSubmission in 1..30
+                        if (burstSubmission >= 30) burstActive.set(false)
+                        val shouldCreateBitmap = captureRequested.get() || burstFrameForComparison || now - lastPreviewUpdate.get() >= 200L
                         var frameBitmap: Bitmap? = null
                         var bitmapRotate90: Bitmap? = null
                         var bitmapRotate270: Bitmap? = null
@@ -259,7 +269,7 @@ internal fun RecognitionExperimentScreen(
                         if (shouldCreateBitmap) {
                             try {
                                 val rawBitmap = proxy.toBitmap()
-                                if (burstActive.get() && burstDetectors.size == 4) {
+                                if (burstFrameForComparison && burstDetectors.size == 4) {
                                     val rotation = proxy.imageInfo.rotationDegrees
                                     val variants = listOf(rawBitmap.copy(Bitmap.Config.ARGB_8888, false), rotateExperimentBitmap(rawBitmap, 90), rotateExperimentBitmap(rawBitmap, 180), rotateExperimentBitmap(rawBitmap, 270))
                                     if (burstPreviews.isEmpty()) {
@@ -445,8 +455,29 @@ internal fun RecognitionExperimentScreen(
                                         "\n检测耗时：" + elapsed + " ms" +
                                         "\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
                                     accurateSummary.set(diagnostic)
+                                    if (burstFrameForComparison) {
+                                        if (faces.isNotEmpty()) burstFormalSuccess.incrementAndGet()
+                                        if (validation.acceptedIndexes.isNotEmpty()) burstFormalPassed.incrementAndGet()
+                                        burstFormalTimeMs.addAndGet(elapsed)
+                                        burstFormalCompleted.incrementAndGet()
+                                        val formalReport = "正式路径 media.Image：完成 " + burstFormalCompleted.get() + "/30；检测到人脸 " +
+                                            burstFormalSuccess.get() + "；通过正式人脸框校验 " + burstFormalPassed.get() +
+                                            "；异常 " + burstFormalErrors.get() + "；平均耗时 " +
+                                            (burstFormalTimeMs.get() / burstFormalCompleted.get().coerceAtLeast(1)) + " ms"
+                                        ContextCompat.getMainExecutor(activity).execute { if (!disposed.get()) burstFormalSummary = formalReport }
+                                    }
                                 } else {
                                     val error = completed.exception
+                                    if (burstFrameForComparison) {
+                                        burstFormalErrors.incrementAndGet()
+                                        burstFormalTimeMs.addAndGet(elapsed)
+                                        burstFormalCompleted.incrementAndGet()
+                                        val formalReport = "正式路径 media.Image：完成 " + burstFormalCompleted.get() + "/30；检测到人脸 " +
+                                            burstFormalSuccess.get() + "；通过正式人脸框校验 " + burstFormalPassed.get() +
+                                            "；异常 " + burstFormalErrors.get() + "；平均耗时 " +
+                                            (burstFormalTimeMs.get() / burstFormalCompleted.get().coerceAtLeast(1)) + " ms"
+                                        ContextCompat.getMainExecutor(activity).execute { if (!disposed.get()) burstFormalSummary = formalReport }
+                                    }
                                     accurateSummary.set(
                                         "ACCURATE 检测异常：" + (error?.javaClass?.simpleName ?: "未知异常") +
                                             "：" + (error?.message ?: "未知错误") + "；耗时：" + elapsed + " ms"
@@ -621,7 +652,10 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         Button(onClick = {
-                            burstFrameCount.set(0); burstSuccess.forEach { it.set(0) }; burstErrors.forEach { it.set(0) }; burstTimeMs.forEach { it.set(0L) }
+                            burstFrameCount.set(0); burstFramesSubmitted.set(0)
+                            burstFormalCompleted.set(0); burstFormalSuccess.set(0); burstFormalPassed.set(0); burstFormalErrors.set(0); burstFormalTimeMs.set(0L)
+                            burstFormalSummary = "正式路径 media.Image：等待同帧检测结果"
+                            burstSuccess.forEach { it.set(0) }; burstErrors.forEach { it.set(0) }; burstTimeMs.forEach { it.set(0L) }
                             burstPostureRef.set(burstPosture); burstPreviews = emptyList()
                             burstSummary = "请保持当前姿势和手机方向不变，正在采集连续30帧……"
                             burstActive.set(true)
@@ -636,6 +670,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         if (burstSummary.isNotBlank()) Text(burstSummary, style = MaterialTheme.typography.bodySmall)
+                        if (burstFormalSummary.isNotBlank()) Text(burstFormalSummary, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
