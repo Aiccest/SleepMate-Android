@@ -607,6 +607,7 @@ internal fun RecognitionExperimentScreen(
                             runRotatedBitmap(rotate90Bitmap, 90, rotate90Summary)
                             runRotatedBitmap(rotate270Bitmap, 270, rotate270Summary)
                         } catch (error: Exception) {
+                            if (burstFrameForComparison) finishBurstRoute()
                             runCatching { bitmapRotate90?.recycle() }
                             runCatching { bitmapRotate270?.recycle() }
                             proxy.close()
