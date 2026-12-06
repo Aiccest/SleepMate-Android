@@ -223,7 +223,7 @@ internal fun RecognitionExperimentScreen(
             }
             val activeFastDetector = fastDetector
             val activeBitmapRotateDetector = bitmapRotateDetector
-            if (activeDetector != null && activeFastDetector != null && activeBitmapRotateDetector != null) {
+            if (activeDetector != null && activeFastDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
                 if (disposed.get()) return@addListener
@@ -247,8 +247,10 @@ internal fun RecognitionExperimentScreen(
                             try {
                                 val rawBitmap = proxy.toBitmap()
                                 // Experimental copies from this exact ImageProxy frame; not used by formal monitoring.
-                                bitmapRotate90 = rotateExperimentBitmap(rawBitmap, 90)
-                                bitmapRotate270 = rotateExperimentBitmap(rawBitmap, 270)
+                                if (activeBitmapRotateDetector != null) {
+                                    bitmapRotate90 = rotateExperimentBitmap(rawBitmap, 90)
+                                    bitmapRotate270 = rotateExperimentBitmap(rawBitmap, 270)
+                                }
                                 val orientedBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
                                 frameBitmap = orientedBitmap
                                 if (orientedBitmap !== rawBitmap) rawBitmap.recycle()
