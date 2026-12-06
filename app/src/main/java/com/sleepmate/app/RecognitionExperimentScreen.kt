@@ -412,7 +412,14 @@ internal fun RecognitionExperimentScreen(
                                 if (bitmap == null) return
                                 val startedAt = android.os.SystemClock.elapsedRealtime()
                                 try {
-                                    val task = activeBitmapRotateDetector.process(InputImage.fromBitmap(bitmap, 0))
+                                    val rotateDetector = activeBitmapRotateDetector
+                                    if (rotateDetector == null) {
+                                        summary.set("BITMAP 像素旋转 +" + rotation + "°：检测器未初始化")
+                                        runCatching { bitmap.recycle() }
+                                        finishModeComparison()
+                                        return
+                                    }
+                                    val task = rotateDetector.process(InputImage.fromBitmap(bitmap, 0))
                                     task.addOnCompleteListener(analysisExecutor!!) { completed ->
                                         val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
                                         if (completed.isSuccessful) {
