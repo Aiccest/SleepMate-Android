@@ -27,8 +27,8 @@ internal class FaceValidationEngine(
     private val minimumVisibleAreaRatio: Float = 1f
 ) {
     init {
-        require(minimumVisibleAreaRatio in 0.5f..1f) {
-            "minimumVisibleAreaRatio must be between 0.5 and 1"
+        require(minimumVisibleAreaRatio in 0.45f..1f) {
+            "minimumVisibleAreaRatio must be between 0.45 and 1"
         }
     }
     private data class Track(
@@ -138,7 +138,7 @@ internal class FaceValidationEngine(
                 box.left >= -1 && box.top >= -1 &&
                     box.right <= frameWidth + 1 && box.bottom <= frameHeight + 1
             } else {
-                centerInside && visibleRatio >= minimumVisibleAreaRatio
+                visibleRatio >= minimumVisibleAreaRatio
             }
             val reason = when {
                 frameWidth <= 0 || frameHeight <= 0 -> "invalid_frame_dimensions"
