@@ -90,6 +90,19 @@ jobs:
             --notes "Signed ARM64 APK. ML Kit R8 registrar keep-rule validation build. This is a prerelease build." \
             --prerelease
 
+      - name: Publish side-lying experiment APK to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/side-lying-fast-vs-accurate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-side-lying-exp-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate side-lying FAST ACCURATE Bitmap experiment - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK for same-frame FAST/ACCURATE and pixel-rotated 90/270 degree Bitmap comparison. Experimental diagnostics only; formal monitoring and sleep rules are unchanged." \
+            --prerelease --latest=false
+
       - name: Upload signed APK as a downloadable Actions artifact
         uses: actions/upload-artifact@v4
         continue-on-error: true
