@@ -153,6 +153,7 @@ internal fun RecognitionExperimentScreen(
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: FaceDetector? = null
+        var fastDetector: FaceDetector? = null
         // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
         val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
         val lastPreviewUpdate = AtomicLong(0L)
@@ -163,6 +164,7 @@ internal fun RecognitionExperimentScreen(
             if (disposed.get() && inFlight.get() == 0) {
                 if (detectorClosed.compareAndSet(false, true)) {
                     detector?.let { activeDetector -> runCatching { activeDetector.close() } }
+                    fastDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                 }
                 analysisExecutor?.shutdown()
             }
@@ -186,8 +188,24 @@ internal fun RecognitionExperimentScreen(
                 liveDiagnostic = status
                 null
             }
+            fastDetector = try {
+                FaceDetection.getClient(
+                    FaceDetectorOptions.Builder()
+                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+                        .build()
+                )
+            } catch (error: Exception) {
+                status = "FAST 对照检测器初始化失败：" + error.javaClass.simpleName + "：" +
+                    (error.message ?: "未知错误")
+                liveDiagnostic = status
+                null
+            }
             val activeDetector = detector
-            if (activeDetector != null) {
+            val activeFastDetector = fastDetector
+            if (activeDetector != null && activeFastDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
                 if (disposed.get()) return@addListener
@@ -252,71 +270,115 @@ internal fun RecognitionExperimentScreen(
 
                         inFlight.incrementAndGet()
                         try {
-                            val task = activeDetector.process(InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees))
-                            task.addOnSuccessListener(analysisExecutor!!) { faces ->
-                                val rotation = proxy.imageInfo.rotationDegrees
-                                val width = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
-                                val height = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
-                                val validation = faceValidationEngine.validateFrameDetailed(faces, width, height)
-                                val targetIndex = faceValidationEngine.targetIndexForFrame(faces, validation.acceptedIndexes)
-                                val target = targetIndex?.let { faces.getOrNull(it) }
-                                val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
-                                val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
-                                val validationDetails = if (validation.candidates.isEmpty()) {
-                                    "无检测人脸"
-                                } else {
-                                    validation.candidates.joinToString("\n") { candidate ->
-                                        val faceName = "Face ${candidate.index + 1}"
-                                        if (candidate.accepted) {
-                                            faceName + "：通过"
-                                        } else {
-                                            val reason = when (candidate.rejectionReason) {
-                                                "face_too_small" -> "人脸框宽度不足"
-                                                "face_bounds_outside_image", "face_bounds_exceed_image" -> "超出图像边界"
-                                                "invalid_face_bounds" -> "人脸框尺寸无效"
-                                                "invalid_frame_dimensions" -> "图像尺寸无效"
-                                                else -> candidate.rejectionReason ?: "未通过校验"
-                                            }
-                                            faceName + "：未通过（" + reason + "）"
-                                        }
-                                    }
-                                }
-                                val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
-                                val rotatedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
-                                val rotatedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
-                                val diagnostic = "实验页实时 ML Kit 输入：ImageProxy.mediaImage（同一帧）" +
-                                    "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation + "°；传感器换算的 CameraX targetRotation：" + targetRotation +
-                                    "\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + rotation + "°；旋转后尺寸：" + rotatedWidth + "×" + rotatedHeight +
-                                    "\nML Kit 人脸：" + faces.size +
-                                    "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
-                                    "；未通过正式人脸框校验：" + rejectedCount +
-                                    "\n人脸框校验明细：\n" + validationDetails +
-                                    "\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
-                                    "\n目标左眼概率：" + left + "；右眼概率：" + right +
-                                    "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
-                                    "\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
-                                ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = diagnostic
-                                }
-                            }.addOnFailureListener(analysisExecutor!!) { error ->
-                                val message = "ML Kit 检测失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
-                                ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = message
-                                }
-                            }.addOnCompleteListener(analysisExecutor!!) {
+                            val frameRotation = proxy.imageInfo.rotationDegrees
+                            val inputImage = InputImage.fromMediaImage(mediaImage, frameRotation)
+                            val accurateStartedAt = android.os.SystemClock.elapsedRealtime()
+                            val fastStartedAt = android.os.SystemClock.elapsedRealtime()
+                            val accurateSummary = AtomicReference<String>("ACCURATE：等待检测结果")
+                            val fastSummary = AtomicReference<String>("FAST：等待检测结果")
+                            val remainingTasks = AtomicInteger(2)
+
+                            fun finishModeComparison() {
+                                if (remainingTasks.decrementAndGet() != 0) return
                                 proxy.close()
                                 inFlight.decrementAndGet()
+                                val combinedDiagnostic =
+                                    "同一帧双模式对照：ImageProxy.mediaImage；输入图像与 rotationDegrees 完全相同" +
+                                    "\\n" + accurateSummary.get() +
+                                    "\\n" + fastSummary.get() +
+                                    "\\n说明：本对照仅用于实验页，不参与正式睡眠判断。"
+                                ContextCompat.getMainExecutor(activity).execute {
+                                    if (!disposed.get()) liveDiagnostic = combinedDiagnostic
+                                }
                                 finishIfDrained()
+                            }
+
+                            val accurateTask = activeDetector.process(inputImage)
+                            val fastTask = activeFastDetector.process(inputImage)
+
+                            accurateTask.addOnCompleteListener(analysisExecutor!!) { completed ->
+                                val elapsed = android.os.SystemClock.elapsedRealtime() - accurateStartedAt
+                                if (completed.isSuccessful) {
+                                    val faces = completed.result
+                                    val rotation = frameRotation
+                                    val width = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
+                                    val height = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
+                                    val validation = faceValidationEngine.validateFrameDetailed(faces, width, height)
+                                    val targetIndex = faceValidationEngine.targetIndexForFrame(faces, validation.acceptedIndexes)
+                                    val target = targetIndex?.let { faces.getOrNull(it) }
+                                    val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
+                                    val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
+                                    val validationDetails = if (validation.candidates.isEmpty()) {
+                                        "无检测人脸"
+                                    } else {
+                                        validation.candidates.joinToString("\\n") { candidate ->
+                                            val faceName = "Face ${candidate.index + 1}"
+                                            if (candidate.accepted) {
+                                                faceName + "：通过"
+                                            } else {
+                                                val reason = when (candidate.rejectionReason) {
+                                                    "face_too_small" -> "人脸框宽度不足"
+                                                    "face_bounds_outside_image", "face_bounds_exceed_image" -> "超出图像边界"
+                                                    "invalid_face_bounds" -> "人脸框尺寸无效"
+                                                    "invalid_frame_dimensions" -> "图像尺寸无效"
+                                                    else -> candidate.rejectionReason ?: "未通过校验"
+                                                }
+                                                faceName + "：未通过（" + reason + "）"
+                                            }
+                                        }
+                                    }
+                                    val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
+                                    val rotatedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
+                                    val rotatedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
+                                    val diagnostic = "ACCURATE 检测：" +
+                                        "\\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation + "°；传感器换算的 CameraX targetRotation：" + targetRotation +
+                                        "\\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + rotation + "°；旋转后尺寸：" + rotatedWidth + "×" + rotatedHeight +
+                                        "\\nML Kit 人脸：" + faces.size +
+                                        "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
+                                        "；未通过正式人脸框校验：" + rejectedCount +
+                                        "\\n人脸框校验明细：\\n" + validationDetails +
+                                        "\\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
+                                        "\\n目标左眼概率：" + left + "；右眼概率：" + right +
+                                        "\\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
+                                        "\\n检测耗时：" + elapsed + " ms" +
+                                        "\\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
+                                    accurateSummary.set(diagnostic)
+                                } else {
+                                    val error = completed.exception
+                                    accurateSummary.set(
+                                        "ACCURATE 检测异常：" + (error?.javaClass?.simpleName ?: "未知异常") +
+                                            "：" + (error?.message ?: "未知错误") + "；耗时：" + elapsed + " ms"
+                                    )
+                                }
+                                finishModeComparison()
+                            }
+
+                            fastTask.addOnCompleteListener(analysisExecutor!!) { completed ->
+                                val elapsed = android.os.SystemClock.elapsedRealtime() - fastStartedAt
+                                if (completed.isSuccessful) {
+                                    fastSummary.set(
+                                        "FAST 检测：ML Kit 人脸 " + completed.result.size +
+                                            "；检测耗时：" + elapsed + " ms"
+                                    )
+                                } else {
+                                    val error = completed.exception
+                                    fastSummary.set(
+                                        "FAST 检测异常：" + (error?.javaClass?.simpleName ?: "未知异常") +
+                                            "：" + (error?.message ?: "未知错误") + "；耗时：" + elapsed + " ms"
+                                    )
+                                }
+                                finishModeComparison()
                             }
                         } catch (error: Exception) {
                             proxy.close()
                             inFlight.decrementAndGet()
-                            val message = "ML Kit 输入失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
+                            val message = "ML Kit 双模式输入失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
                             ContextCompat.getMainExecutor(activity).execute {
                                 if (!disposed.get()) liveDiagnostic = message
                             }
                             finishIfDrained()
                         }
+                    }
                     }
                     provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
                     boundAnalysis = analysis
