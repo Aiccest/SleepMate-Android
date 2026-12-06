@@ -1219,7 +1219,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 this@ProtectionService,
                                 "ML Kit face result: window=$windowId frame=$analyzedFrameCount faces=${faces.size} " +
                                     "input=${proxy.width}x${proxy.height} format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} " +
-                                    "configOrientation=${resources.configuration.orientation} displayRotation=${windowManager.defaultDisplay.rotation}"
+                                    "configOrientation=${resources.configuration.orientation} displayRotation=${(getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay?.rotation ?: -1}"
                             )
                         }
 
