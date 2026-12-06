@@ -315,6 +315,8 @@ internal fun RecognitionExperimentScreen(
                                     fun runBurstBitmap(index: Int) {
                                         if (index >= variants.size) {
                                             finishBurstRoute()
+                                            inFlight.decrementAndGet()
+                                            finishIfDrained()
                                             val frames = burstFrameCount.incrementAndGet()
                                             if (frames >= 30) burstActive.set(false)
                                             if (frames == 30 || frames % 5 == 0) {
@@ -366,6 +368,7 @@ internal fun RecognitionExperimentScreen(
                                             runBurstBitmap(index + 1)
                                         }
                                     }
+                                    inFlight.incrementAndGet()
                                     runBurstBitmap(0)
                                 } else if (burstFrameForComparison) {
                                     burstActive.set(false)
