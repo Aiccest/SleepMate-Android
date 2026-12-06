@@ -66,14 +66,6 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk SleepMate-arm64-v8a.apk
           test -s SleepMate-arm64-v8a.apk
 
-      - name: Upload signed APK as a downloadable Actions artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SleepMate-MLKit-R8-fix-arm64
-          path: SleepMate-arm64-v8a.apk
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Publish signed APK directly to GitHub Pre-release
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/build617-restore-mlkit-r8-rules'
         env:
@@ -86,6 +78,15 @@ jobs:
             --title "SleepMate 1.3.1 - Build ${{ github.run_number }}" \
             --notes "Signed ARM64 APK. ML Kit R8 registrar keep-rule validation build. This is a prerelease build." \
             --prerelease
+
+      - name: Upload signed APK as a downloadable Actions artifact
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: SleepMate-MLKit-R8-fix-arm64
+          path: SleepMate-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Publish experimental signed APK to GitHub Pre-release
         if: github.ref == 'refs/heads/experiment/four-path-exposure-enhancement'
