@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,7 @@ internal fun RecognitionExperimentScreen(
     onBack: () -> Unit
 ) {
     val store = remember(activity) { RecognitionExperimentStore(activity) }
+    val deviceOrientation = LocalConfiguration.current.orientation
     var samples by remember { mutableStateOf(emptyList<RecognitionExperimentSample>()) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var leftLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
@@ -119,7 +121,7 @@ internal fun RecognitionExperimentScreen(
         }
     }
 
-    DisposableEffect(activity, cameraGranted, protectionRunning) {
+    DisposableEffect(activity, cameraGranted, protectionRunning, deviceOrientation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
         val disposed = AtomicBoolean(false)
@@ -127,7 +129,8 @@ internal fun RecognitionExperimentScreen(
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: FaceDetector? = null
-        val faceValidationEngine = FaceValidationEngine()
+        // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
+        val faceValidationEngine = FaceValidationEngine(edgeToleranceRatio = 0.03f)
         val lastPreviewUpdate = AtomicLong(0L)
         captureRequested.set(false)
         cameraReady = false
@@ -166,7 +169,9 @@ internal fun RecognitionExperimentScreen(
                 if (disposed.get()) return@addListener
                 try {
                     provider = future.get()
+                    val targetRotation = activity.windowManager.defaultDisplay.rotation
                     val builder = ImageAnalysis.Builder()
+                        .setTargetRotation(targetRotation)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     val analysis = builder.build()
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
