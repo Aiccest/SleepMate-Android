@@ -130,7 +130,7 @@ internal fun RecognitionExperimentScreen(
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: FaceDetector? = null
         // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
-        val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.5f)
+        val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
         val lastPreviewUpdate = AtomicLong(0L)
         captureRequested.set(false)
         cameraReady = false
@@ -258,8 +258,11 @@ internal fun RecognitionExperimentScreen(
                                     }
                                 }
                                 val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
+                                val rotatedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
+                                val rotatedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
                                 val diagnostic = "实验页实时 ML Kit 输入：ImageProxy.mediaImage（同一帧）" +
-                                    "\n分析帧：" + proxy.width + "×" + proxy.height + "，旋转 " + rotation + "°" +
+                                    "\n屏幕方向配置值：" + deviceOrientation + "；CameraX targetRotation：" + targetRotation +
+                                    "\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + rotation + "°；旋转后尺寸：" + rotatedWidth + "×" + rotatedHeight +
                                     "\nML Kit 人脸：" + faces.size +
                                     "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
                                     "；未通过正式人脸框校验：" + rejectedCount +
