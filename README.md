@@ -134,6 +134,8 @@ gradle --no-daemon assembleDebug
 
 ## 版本发布
 
+侧卧识别对照实验分支的 ARM64 测试 APK 由 GitHub Actions 自动发布为预发布版本，可从该分支对应的 GitHub Releases 页面直接下载。
+
 正式版本、版本号、APK 和更新说明由项目维护者审核并发布。自动构建产物仅用于开发验证，不等同于正式稳定版。
 
 ---
