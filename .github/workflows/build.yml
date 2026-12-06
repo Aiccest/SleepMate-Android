@@ -1,5 +1,6 @@
 name: Build and publish SleepMate ARM64 APK
 # Camera exposure feature branch is built independently before merge; CI validates the current exposure controller revision.
+# Side-lying experiment branch includes same-frame FAST/ACCURATE and pixel-rotated bitmap diagnostics.
 
 on:
   workflow_dispatch:
