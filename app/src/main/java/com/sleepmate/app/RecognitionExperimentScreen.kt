@@ -241,8 +241,6 @@ internal fun RecognitionExperimentScreen(
             }
             val activeFastDetector = fastDetector
             val activeBitmapRotateDetector = bitmapRotateDetector
-            val burstOptions = FaceDetectorOptions.Builder().setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE).setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL).setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL).setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL).build()
-            repeat(4) { runCatching { FaceDetection.getClient(burstOptions) }.onSuccess { burstDetectors += it } }
             if (activeDetector != null && activeFastDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
@@ -269,6 +267,20 @@ internal fun RecognitionExperimentScreen(
                         if (shouldCreateBitmap) {
                             try {
                                 val rawBitmap = proxy.toBitmap()
+                                // Initialize the four comparison detectors only after the user starts a burst test.
+                                // Keeping them unloaded during page entry avoids unnecessary model/native-memory pressure.
+                                if (burstFrameForComparison && burstDetectors.isEmpty()) {
+                                    val burstOptions = FaceDetectorOptions.Builder()
+                                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+                                        .build()
+                                    repeat(4) {
+                                        runCatching { FaceDetection.getClient(burstOptions) }
+                                            .onSuccess { burstDetectors += it }
+                                    }
+                                }
                                 if (burstFrameForComparison && burstDetectors.size == 4) {
                                     val rotation = proxy.imageInfo.rotationDegrees
                                     val variants = listOf(rawBitmap.copy(Bitmap.Config.ARGB_8888, false), rotateExperimentBitmap(rawBitmap, 90), rotateExperimentBitmap(rawBitmap, 180), rotateExperimentBitmap(rawBitmap, 270))
