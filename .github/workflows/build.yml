@@ -6,8 +6,6 @@ on:
   push:
     branches:
       - experiment/side-lying-fast-vs-accurate
-  push:
-    branches:
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
 
