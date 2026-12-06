@@ -1103,7 +1103,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             android.content.res.Configuration.ORIENTATION_PORTRAIT -> "PORTRAIT"
             else -> "UNDEFINED"
         }
-        val displayRotation = windowManager.defaultDisplay.rotation
+        val displayRotation = (getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay?.rotation ?: -1
         return "camera input diagnostic: configOrientation=$configurationOrientation displayRotation=$displayRotation " +
             "size=${proxy.width}x${proxy.height} orientedSize=${orientedWidth}x${orientedHeight} " +
             "format=${proxy.format} rotation=$rotation planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
