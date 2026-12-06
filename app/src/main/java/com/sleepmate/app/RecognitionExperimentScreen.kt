@@ -267,8 +267,8 @@ internal fun RecognitionExperimentScreen(
                         if (shouldCreateBitmap) {
                             try {
                                 val rawBitmap = proxy.toBitmap()
-                                // Initialize the four comparison detectors only after the user starts a burst test.
-                                // Keeping them unloaded during page entry avoids unnecessary model/native-memory pressure.
+                                // The burst reuses one ACCURATE Bitmap detector and runs four pixel rotations
+                                // sequentially, avoiding four extra native detectors and parallel inference.
                                 if (burstFrameForComparison && burstDetectors.isEmpty()) {
                                     val burstOptions = FaceDetectorOptions.Builder()
                                         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
@@ -276,64 +276,100 @@ internal fun RecognitionExperimentScreen(
                                         .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
                                         .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
                                         .build()
-                                    repeat(4) {
-                                        runCatching { FaceDetection.getClient(burstOptions) }
-                                            .onSuccess { burstDetectors += it }
-                                    }
+                                    runCatching { FaceDetection.getClient(burstOptions) }
+                                        .onSuccess { burstDetectors += it }
+                                        .onFailure { error ->
+                                            bitmapError = "连续测试检测器初始化失败：" + error.javaClass.simpleName +
+                                                "：" + (error.message ?: "未知错误")
+                                        }
                                 }
-                                if (burstFrameForComparison && burstDetectors.size == 4) {
+                                if (burstFrameForComparison && burstDetectors.size == 1) {
                                     val rotation = proxy.imageInfo.rotationDegrees
-                                    val variants = listOf(rawBitmap.copy(Bitmap.Config.ARGB_8888, false), rotateExperimentBitmap(rawBitmap, 90), rotateExperimentBitmap(rawBitmap, 180), rotateExperimentBitmap(rawBitmap, 270))
+                                    val variants = listOf(
+                                        rawBitmap.copy(Bitmap.Config.ARGB_8888, false),
+                                        rotateExperimentBitmap(rawBitmap, 90),
+                                        rotateExperimentBitmap(rawBitmap, 180),
+                                        rotateExperimentBitmap(rawBitmap, 270)
+                                    )
                                     if (burstPreviews.isEmpty()) {
                                         val formal = rotateAnalysisFrame(rawBitmap, rotation)
-                                        val previews = listOf(rawBitmap.copy(Bitmap.Config.ARGB_8888, false), variants[1].copy(Bitmap.Config.ARGB_8888, false), variants[2].copy(Bitmap.Config.ARGB_8888, false), variants[3].copy(Bitmap.Config.ARGB_8888, false), formal.copy(Bitmap.Config.ARGB_8888, false))
+                                        val previews = listOf(
+                                            variants[0].copy(Bitmap.Config.ARGB_8888, false),
+                                            variants[1].copy(Bitmap.Config.ARGB_8888, false),
+                                            variants[2].copy(Bitmap.Config.ARGB_8888, false),
+                                            variants[3].copy(Bitmap.Config.ARGB_8888, false),
+                                            formal.copy(Bitmap.Config.ARGB_8888, false)
+                                        )
                                         if (formal !== rawBitmap) formal.recycle()
-                                        ContextCompat.getMainExecutor(activity).execute { if (!disposed.get()) burstPreviews = previews else previews.forEach { it.recycle() } }
-                                    }
-                                    val frameRemaining = AtomicInteger(4)
-                                    variants.forEachIndexed { index, bitmap ->
-                                        val startedAt = android.os.SystemClock.elapsedRealtime()
-                                        try {
-                                            burstDetectors[index].process(InputImage.fromBitmap(bitmap, 0)).addOnCompleteListener(analysisExecutor!!) { completed ->
-                                                val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
-                                                if (completed.isSuccessful) {
-                                                    if (completed.result.isNotEmpty()) burstSuccess[index].incrementAndGet()
-                                                    burstTimeMs[index].addAndGet(elapsed)
-                                                } else burstErrors[index].incrementAndGet()
-                                                runCatching { bitmap.recycle() }
-                                                if (frameRemaining.decrementAndGet() == 0) {
-                                                    val frames = burstFrameCount.incrementAndGet()
-                                                    if (frames >= 30) burstActive.set(false)
-                                                    if (frames == 30 || frames % 5 == 0) {
-                                                        val report = buildString {
-                                                            append("姿势：").append(burstPostureRef.get()).append("；完成帧数：").append(frames).append("/30\n")
-                                                            listOf("Bitmap 0°", "Bitmap +90°", "Bitmap +180°", "Bitmap +270°").forEachIndexed { i, name ->
-                                                                val ok = burstSuccess[i].get()
-                                                                val errors = burstErrors[i].get()
-                                                                val valid = frames - errors
-                                                                val avg = if (valid > 0) burstTimeMs[i].get() / valid else 0L
-                                                                append(name).append("：").append(ok).append("/").append(frames).append("；成功率 ")
-                                                                    .append(String.format(Locale.US, "%.1f", ok * 100.0 / frames)).append("%；平均 ")
-                                                                    .append(avg).append(" ms；异常 ").append(errors).append("\n")
-                                                            }
-                                                            if (frames == 30) append("连续30帧测试完成；检测异常单独统计。")
-                                                        }
-                                                        ContextCompat.getMainExecutor(activity).execute { if (!disposed.get()) burstSummary = report }
-                                                    }
-                                                }
-                                            }
-                                        } catch (_: Exception) {
-                                            burstErrors[index].incrementAndGet()
-                                            runCatching { bitmap.recycle() }
-                                            if (frameRemaining.decrementAndGet() == 0) burstFrameCount.incrementAndGet()
+                                        ContextCompat.getMainExecutor(activity).execute {
+                                            if (!disposed.get()) burstPreviews = previews
+                                            else previews.forEach { it.recycle() }
                                         }
                                     }
-                                } else if (burstActive.get()) {
+                                    val serialDetector = burstDetectors[0]
+                                    fun runBurstBitmap(index: Int) {
+                                        if (index >= variants.size) {
+                                            val frames = burstFrameCount.incrementAndGet()
+                                            if (frames >= 30) burstActive.set(false)
+                                            if (frames == 30 || frames % 5 == 0) {
+                                                val report = buildString {
+                                                    append("姿势：").append(burstPostureRef.get())
+                                                        .append("；四方向完整帧数：").append(frames).append("/30\n")
+                                                    listOf("Bitmap 0°", "Bitmap +90°", "Bitmap +180°", "Bitmap +270°")
+                                                        .forEachIndexed { i, name ->
+                                                            val ok = burstSuccess[i].get()
+                                                            val errors = burstErrors[i].get()
+                                                            val valid = (frames - errors).coerceAtLeast(0)
+                                                            val avg = if (valid > 0) burstTimeMs[i].get() / valid else 0L
+                                                            append(name).append("：").append(ok).append("/").append(frames)
+                                                                .append("；成功率 ")
+                                                                .append(String.format(Locale.US, "%.1f", ok * 100.0 / frames))
+                                                                .append("%；平均 ").append(avg).append(" ms；异常 ")
+                                                                .append(errors).append("\n")
+                                                        }
+                                                    if (frames == 30) append("四种 Bitmap 方向各完成30次；异常单独统计。")
+                                                }
+                                                ContextCompat.getMainExecutor(activity).execute {
+                                                    if (!disposed.get()) burstSummary = report
+                                                }
+                                            }
+                                            return
+                                        }
+                                        val bitmap = variants[index]
+                                        val startedAt = android.os.SystemClock.elapsedRealtime()
+                                        try {
+                                            serialDetector.process(InputImage.fromBitmap(bitmap, 0))
+                                                .addOnCompleteListener(analysisExecutor!!) { completed ->
+                                                    val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+                                                    if (completed.isSuccessful) {
+                                                        if (completed.result.isNotEmpty()) burstSuccess[index].incrementAndGet()
+                                                        burstTimeMs[index].addAndGet(elapsed)
+                                                    } else {
+                                                        burstErrors[index].incrementAndGet()
+                                                        burstTimeMs[index].addAndGet(elapsed)
+                                                    }
+                                                    runCatching { bitmap.recycle() }
+                                                    runBurstBitmap(index + 1)
+                                                }
+                                        } catch (error: Exception) {
+                                            burstErrors[index].incrementAndGet()
+                                            burstTimeMs[index].addAndGet(
+                                                android.os.SystemClock.elapsedRealtime() - startedAt
+                                            )
+                                            runCatching { bitmap.recycle() }
+                                            runBurstBitmap(index + 1)
+                                        }
+                                    }
+                                    runBurstBitmap(0)
+                                } else if (burstFrameForComparison) {
                                     burstActive.set(false)
-                                    ContextCompat.getMainExecutor(activity).execute { if (!disposed.get()) burstSummary = "四方向检测器未全部初始化，无法开始测试。" }
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) burstSummary =
+                                            "连续测试检测器初始化失败，未将该帧计入有效样本。"
+                                    }
                                 }
                                 // Experimental copies from this exact ImageProxy frame; not used by formal monitoring.
-                                if (activeBitmapRotateDetector != null) {
+                                if (!burstFrameForComparison && activeBitmapRotateDetector != null) {
                                     bitmapRotate90 = rotateExperimentBitmap(rawBitmap, 90)
                                     bitmapRotate270 = rotateExperimentBitmap(rawBitmap, 270)
                                 }
@@ -397,7 +433,8 @@ internal fun RecognitionExperimentScreen(
                             )
                             val rotateTaskCount = (if (rotate90Bitmap != null) 1 else 0) +
                                 (if (rotate270Bitmap != null) 1 else 0)
-                            val remainingTasks = AtomicInteger(2 + rotateTaskCount)
+                            val includeFastComparison = !burstFrameForComparison
+                            val remainingTasks = AtomicInteger(1 + (if (includeFastComparison) 1 else 0) + rotateTaskCount)
 
                             fun finishModeComparison() {
                                 if (remainingTasks.decrementAndGet() != 0) return
@@ -418,7 +455,7 @@ internal fun RecognitionExperimentScreen(
                             }
 
                             val accurateTask = activeDetector.process(inputImage)
-                            val fastTask = activeFastDetector.process(inputImage)
+                            val fastTask = if (includeFastComparison) activeFastDetector.process(inputImage) else null
 
                             accurateTask.addOnCompleteListener(analysisExecutor!!) { completed ->
                                 val elapsed = android.os.SystemClock.elapsedRealtime() - accurateStartedAt
@@ -498,7 +535,7 @@ internal fun RecognitionExperimentScreen(
                                 finishModeComparison()
                             }
 
-                            fastTask.addOnCompleteListener(analysisExecutor!!) { completed ->
+                            fastTask?.addOnCompleteListener(analysisExecutor!!) { completed ->
                                 val elapsed = android.os.SystemClock.elapsedRealtime() - fastStartedAt
                                 if (completed.isSuccessful) {
                                     fastSummary.set(
