@@ -130,7 +130,7 @@ internal fun RecognitionExperimentScreen(
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: FaceDetector? = null
         // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
-        val faceValidationEngine = FaceValidationEngine(edgeToleranceRatio = 0.03f)
+        val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.5f)
         val lastPreviewUpdate = AtomicLong(0L)
         captureRequested.set(false)
         cameraReady = false

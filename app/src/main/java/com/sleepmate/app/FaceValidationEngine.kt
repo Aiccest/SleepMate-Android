@@ -5,7 +5,6 @@ import com.google.mlkit.vision.face.Face
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
-import kotlin.math.roundToInt
 
 internal data class FaceCandidateValidation(
     val index: Int,
@@ -25,10 +24,12 @@ internal data class FaceFrameValidation(
  * a missed target frame produces UNKNOWN rather than switching to another face.
  */
 internal class FaceValidationEngine(
-    private val edgeToleranceRatio: Float = 0f
+    private val minimumVisibleAreaRatio: Float = 1f
 ) {
     init {
-        require(edgeToleranceRatio in 0f..0.1f) { "edgeToleranceRatio must be between 0 and 0.1" }
+        require(minimumVisibleAreaRatio in 0.5f..1f) {
+            "minimumVisibleAreaRatio must be between 0.5 and 1"
+        }
     }
     private data class Track(
         val id: Int,
@@ -122,17 +123,28 @@ internal class FaceValidationEngine(
             val width = box.width()
             val height = box.height()
             val ratio = if (frameWidth > 0) width.toFloat() / frameWidth else null
-            // Default remains the original 1px allowance. The experiment opts into
-            // a small proportional edge margin without changing production callers.
-            val horizontalTolerance = max(1, (frameWidth * edgeToleranceRatio).roundToInt())
-            val verticalTolerance = max(1, (frameHeight * edgeToleranceRatio).roundToInt())
+            val centerX = (box.left.toLong() + box.right.toLong()) / 2L
+            val centerY = (box.top.toLong() + box.bottom.toLong()) / 2L
+            val centerInside = centerX >= 0L && centerX < frameWidth.toLong() &&
+                centerY >= 0L && centerY < frameHeight.toLong()
+            val boxArea = width.toLong() * height.toLong()
+            val visibleWidth = max(0, min(frameWidth, box.right) - max(0, box.left))
+            val visibleHeight = max(0, min(frameHeight, box.bottom) - max(0, box.top))
+            val visibleArea = visibleWidth.toLong() * visibleHeight.toLong()
+            val visibleRatio = if (boxArea > 0L) visibleArea.toFloat() / boxArea.toFloat() else 0f
+            // The default 100% requirement preserves production's strict boundary behavior
+            // (including its original 1px allowance). The experiment can accept partial crops.
+            val boundaryAccepted = if (minimumVisibleAreaRatio >= 1f) {
+                box.left >= -1 && box.top >= -1 &&
+                    box.right <= frameWidth + 1 && box.bottom <= frameHeight + 1
+            } else {
+                centerInside && visibleRatio >= minimumVisibleAreaRatio
+            }
             val reason = when {
                 frameWidth <= 0 || frameHeight <= 0 -> "invalid_frame_dimensions"
                 width <= 0 || height <= 0 -> "invalid_face_bounds"
                 box.right <= 0 || box.bottom <= 0 || box.left >= frameWidth || box.top >= frameHeight -> "face_bounds_outside_image"
-                box.left < -horizontalTolerance || box.top < -verticalTolerance ||
-                    box.right > frameWidth + horizontalTolerance ||
-                    box.bottom > frameHeight + verticalTolerance -> "face_bounds_exceed_image"
+                !boundaryAccepted -> "face_bounds_exceed_image"
                 ratio == null || ratio < MIN_FACE_WIDTH_RATIO -> "face_too_small"
                 else -> null
             }
