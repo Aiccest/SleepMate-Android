@@ -176,6 +176,7 @@ internal fun RecognitionExperimentScreen(
         // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
         val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
         val lastPreviewUpdate = AtomicLong(0L)
+        val diagnosticFrameSequence = AtomicInteger(0)
         captureRequested.set(false)
         cameraReady = false
 
@@ -200,7 +201,6 @@ internal fun RecognitionExperimentScreen(
                         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                         .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
                         .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
                         .build()
                 )
             } catch (error: Exception) {
@@ -215,7 +215,6 @@ internal fun RecognitionExperimentScreen(
                         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
                         .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
                         .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
                         .build()
                 )
             } catch (error: Exception) {
@@ -231,7 +230,6 @@ internal fun RecognitionExperimentScreen(
                         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                         .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
                         .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
                         .build()
                 )
             } catch (error: Exception) {
@@ -254,6 +252,8 @@ internal fun RecognitionExperimentScreen(
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     val analysis = builder.build()
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
+                        val diagnosticFrame = diagnosticFrameSequence.incrementAndGet()
+                        if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame analyzer-enter size=${proxy.width}x${proxy.height} rotation=${proxy.imageInfo.rotationDegrees}")
                         val now = android.os.SystemClock.elapsedRealtime()
                         val burstSubmission = if (burstActive.get() && burstFrameBusy.compareAndSet(false, true)) burstFramesSubmitted.incrementAndGet() else 0
                         val burstFrameForComparison = burstSubmission in 1..30
@@ -272,6 +272,7 @@ internal fun RecognitionExperimentScreen(
                         if (shouldCreateBitmap) {
                             try {
                                 val rawBitmap = proxy.toBitmap()
+                                if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame proxy.toBitmap-ok size=${rawBitmap.width}x${rawBitmap.height}")
                                 // The burst reuses one ACCURATE Bitmap detector and runs four pixel rotations
                                 // sequentially, avoiding four extra native detectors and parallel inference.
                                 if (burstFrameForComparison && burstDetectors.isEmpty()) {
@@ -279,8 +280,7 @@ internal fun RecognitionExperimentScreen(
                                         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                                         .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
                                         .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-                                        .build()
+                                                        .build()
                                     runCatching { FaceDetection.getClient(burstOptions) }
                                         .onSuccess { burstDetectors += it }
                                         .onFailure { error ->
@@ -431,6 +431,7 @@ internal fun RecognitionExperimentScreen(
                         try {
                             val frameRotation = proxy.imageInfo.rotationDegrees
                             val inputImage = InputImage.fromMediaImage(mediaImage, frameRotation)
+                            if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame mediaImage-input-created rotation=$frameRotation")
                             val accurateStartedAt = android.os.SystemClock.elapsedRealtime()
                             val fastStartedAt = android.os.SystemClock.elapsedRealtime()
                             val accurateSummary = AtomicReference<String>("ACCURATE：等待检测结果")
@@ -466,10 +467,12 @@ internal fun RecognitionExperimentScreen(
                                 finishIfDrained()
                             }
 
+                            if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame detector-process-start fast=$includeFastComparison bitmap90=${rotate90Bitmap != null} bitmap270=${rotate270Bitmap != null}")
                             val accurateTask = activeDetector.process(inputImage)
                             val fastTask = if (includeFastComparison) activeFastDetector.process(inputImage) else null
 
                             accurateTask.addOnCompleteListener(analysisExecutor!!) { completed ->
+                                if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame accurate-complete success=${completed.isSuccessful}")
                                 val elapsed = android.os.SystemClock.elapsedRealtime() - accurateStartedAt
                                 if (completed.isSuccessful) {
                                     val faces = completed.result
@@ -549,6 +552,7 @@ internal fun RecognitionExperimentScreen(
                             }
 
                             fastTask?.addOnCompleteListener(analysisExecutor!!) { completed ->
+                                if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame fast-complete success=${completed.isSuccessful}")
                                 val elapsed = android.os.SystemClock.elapsedRealtime() - fastStartedAt
                                 if (completed.isSuccessful) {
                                     fastSummary.set(
@@ -610,6 +614,7 @@ internal fun RecognitionExperimentScreen(
                             runRotatedBitmap(rotate90Bitmap, 90, rotate90Summary)
                             runRotatedBitmap(rotate270Bitmap, 270, rotate270Summary)
                         } catch (error: Exception) {
+                            android.util.Log.e("SleepMateCameraExp", "frame#$diagnosticFrame analyzer-failed", error)
                             if (burstFrameForComparison) finishBurstRoute()
                             runCatching { bitmapRotate90?.recycle() }
                             runCatching { bitmapRotate270?.recycle() }
