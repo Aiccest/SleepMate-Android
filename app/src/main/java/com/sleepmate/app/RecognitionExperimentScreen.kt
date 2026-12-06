@@ -3,6 +3,11 @@ package com.sleepmate.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import com.google.mlkit.vision.common.InputImage
@@ -71,6 +76,27 @@ internal fun RecognitionExperimentScreen(
 ) {
     val store = remember(activity) { RecognitionExperimentStore(activity) }
     val deviceOrientation = LocalConfiguration.current.orientation
+    var displayRotation by remember(activity) { mutableStateOf(activity.windowManager.defaultDisplay.rotation) }
+
+    DisposableEffect(activity) {
+        val displayManager = activity.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val mainHandler = Handler(Looper.getMainLooper())
+        val listener = object : DisplayManager.DisplayListener {
+            private fun refreshRotation() {
+                displayRotation = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+                    ?: activity.windowManager.defaultDisplay.rotation
+            }
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) refreshRotation()
+            }
+        }
+        displayManager.registerDisplayListener(listener, mainHandler)
+        displayRotation = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+            ?: activity.windowManager.defaultDisplay.rotation
+        onDispose { displayManager.unregisterDisplayListener(listener) }
+    }
     var samples by remember { mutableStateOf(emptyList<RecognitionExperimentSample>()) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var leftLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
@@ -121,7 +147,7 @@ internal fun RecognitionExperimentScreen(
         }
     }
 
-    DisposableEffect(activity, cameraGranted, protectionRunning, deviceOrientation) {
+    DisposableEffect(activity, cameraGranted, protectionRunning, deviceOrientation, displayRotation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
         val disposed = AtomicBoolean(false)
@@ -169,7 +195,7 @@ internal fun RecognitionExperimentScreen(
                 if (disposed.get()) return@addListener
                 try {
                     provider = future.get()
-                    val targetRotation = activity.windowManager.defaultDisplay.rotation
+                    val targetRotation = displayRotation
                     val builder = ImageAnalysis.Builder()
                         .setTargetRotation(targetRotation)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -261,7 +287,7 @@ internal fun RecognitionExperimentScreen(
                                 val rotatedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
                                 val rotatedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
                                 val diagnostic = "实验页实时 ML Kit 输入：ImageProxy.mediaImage（同一帧）" +
-                                    "\n屏幕方向配置值：" + deviceOrientation + "；CameraX targetRotation：" + targetRotation +
+                                    "\n屏幕方向配置值：" + deviceOrientation + "；Display rotation：" + displayRotation + "；CameraX targetRotation：" + targetRotation +
                                     "\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + rotation + "°；旋转后尺寸：" + rotatedWidth + "×" + rotatedHeight +
                                     "\nML Kit 人脸：" + faces.size +
                                     "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
