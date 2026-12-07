@@ -500,13 +500,9 @@ internal fun RecognitionExperimentScreen(
                                 proxy.close()
                                 inFlight.decrementAndGet()
                                 val combinedDiagnostic =
-                                    "实时双路径对照：ACCURATE整帧基准 + YuNet定位裁剪后的ML Kit眼部分析；FAST与旋转Bitmap检测停用" +
+                                    "实时双路径对照" +
                                     "\n" + accurateSummary.get() +
                                     "\n" + guidedSummary.get() +
-                                    "\n" + fastSummary.get() +
-                                    "\n" + rotate90Summary.get() +
-                                    "\n" + rotate270Summary.get() +
-                                    "\nBITMAP 使用同一 ImageProxy 帧的像素副本，先旋转像素，再以 rotation=0° 输入 ML Kit。" +
                                     "\n说明：本对照仅用于实验页，不参与正式睡眠判断。"
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) liveDiagnostic = combinedDiagnostic
@@ -796,12 +792,18 @@ internal fun RecognitionExperimentScreen(
                                 contentAlignment = Alignment.Center
                             ) { Text("正在获取摄像头分析帧……") }
                         }
-                        Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            liveYuNetDiagnostic,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Card(Modifier.fillMaxWidth().height(360.dp)) {
+                            Column(
+                                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    liveDiagnostic,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                         Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
                         LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
                         Text(status, style = MaterialTheme.typography.bodySmall)
