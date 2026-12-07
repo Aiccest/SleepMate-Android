@@ -220,40 +220,38 @@ internal fun RecognitionExperimentScreen(
                                 var errorText = faceResult.errorMessage.orEmpty()
 
                                 if (errorText.isBlank()) {
-                                    when {
-                                        eligibleFaces.isEmpty() -> {
-                                            if (faceResult.faceCount > 0) {
-                                                errorText = "检测到人脸，但没有人脸框同时满足宽度≥画面宽度5%、画面内可见面积≥45%。"
-                                            }
+                                    if (eligibleFaces.isEmpty()) {
+                                        if (faceResult.faceCount > 0) {
+                                            errorText = "检测到人脸，但没有人脸框同时满足宽度≥画面宽度5%、画面内可见面积≥45%。"
                                         }
-                                        eligibleFaces.size > 1 -> {
-                                            errorText = "检测到多张合格人脸，本帧不选择识别目标。"
+                                    } else {
+                                        // BlazeFace already returns faces in descending confidence order.
+                                        // Multiple eligible faces are allowed; use the highest-confidence
+                                        // eligible face as this frame's single eye-analysis target.
+                                        val targetFace = eligibleFaces.first()
+                                        val eyeResult = activeEyeClassifier.classify(
+                                            orientedBitmap,
+                                            targetFace
+                                        )
+                                        fun formatEye(value: PairedEyeObservation): String {
+                                            val probability = value.openProbability?.let {
+                                                String.format(Locale.US, "%.3f", it)
+                                            } ?: "无概率"
+                                            return probability + "（" + eyeStateText(value.state) + "）"
                                         }
-                                        else -> {
-                                            val eyeResult = activeEyeClassifier.classify(
-                                                orientedBitmap,
-                                                eligibleFaces.single()
-                                            )
-                                            fun formatEye(value: PairedEyeObservation): String {
-                                                val probability = value.openProbability?.let {
-                                                    String.format(Locale.US, "%.3f", it)
-                                                } ?: "无概率"
-                                                return eyeStateText(value.state) + "（睁眼概率 " + probability + "）"
-                                            }
-                                            leftEyeText = formatEye(eyeResult.leftEye.observation)
-                                            rightEyeText = formatEye(eyeResult.rightEye.observation)
-                                            eyeAnalysisTime = String.format(
-                                                Locale.US,
-                                                "%.2f ms",
-                                                eyeResult.elapsedNanos / 1_000_000.0
-                                            )
-                                            val cropErrors = listOfNotNull(
-                                                eyeResult.leftEye.errorMessage?.let { "左眼：" + it },
-                                                eyeResult.rightEye.errorMessage?.let { "右眼：" + it }
-                                            )
-                                            if (cropErrors.isNotEmpty()) {
-                                                errorText = cropErrors.joinToString("；")
-                                            }
+                                        leftEyeText = formatEye(eyeResult.leftEye.observation)
+                                        rightEyeText = formatEye(eyeResult.rightEye.observation)
+                                        eyeAnalysisTime = String.format(
+                                            Locale.US,
+                                            "%.2f ms",
+                                            eyeResult.elapsedNanos / 1_000_000.0
+                                        )
+                                        val cropErrors = listOfNotNull(
+                                            eyeResult.leftEye.errorMessage?.let { "左眼：" + it },
+                                            eyeResult.rightEye.errorMessage?.let { "右眼：" + it }
+                                        )
+                                        if (cropErrors.isNotEmpty()) {
+                                            errorText = cropErrors.joinToString("；")
                                         }
                                     }
                                 }
@@ -261,8 +259,32 @@ internal fun RecognitionExperimentScreen(
                                 val faceDetails = faceResult.faces.mapIndexed { index, face ->
                                     val rightEye = face.keypoints.getOrNull(0)
                                     val leftEye = face.keypoints.getOrNull(1)
-                                    "Face " + (index + 1) + "：置信度 " +
-                                        String.format(Locale.US, "%.2f", face.score) +
+                                    val boxWidth = face.right - face.left
+                                    val widthRatio = if (orientedBitmap.width > 0) {
+                                        boxWidth / orientedBitmap.width.toFloat()
+                                    } else 0f
+                                    val visibleRatio = faceVisibleAreaRatio(
+                                        face, orientedBitmap.width, orientedBitmap.height
+                                    )
+                                    val validBounds = face.left.isFinite() && face.top.isFinite() &&
+                                        face.right.isFinite() && face.bottom.isFinite() &&
+                                        face.right > face.left && face.bottom > face.top
+                                    val reasons = buildList {
+                                        if (!validBounds) add("人脸框坐标无效")
+                                        else {
+                                            if (widthRatio < 0.05f) add("宽度不足5%")
+                                            if (visibleRatio < MIN_VISIBLE_FACE_AREA_RATIO) add("画面内可见面积不足45%")
+                                        }
+                                    }
+                                    val validation = if (reasons.isEmpty()) {
+                                        "通过"
+                                    } else {
+                                        "未通过：" + reasons.joinToString("、")
+                                    }
+                                    "Face " + (index + 1) + "：校验" + validation +
+                                        "；宽度 " + String.format(Locale.US, "%.1f%%", widthRatio * 100f) +
+                                        "；可见面积 " + String.format(Locale.US, "%.1f%%", visibleRatio * 100f) +
+                                        "；置信度 " + String.format(Locale.US, "%.2f", face.score) +
                                         "；框 [" + face.left.toInt() + "," + face.top.toInt() + "–" +
                                         face.right.toInt() + "," + face.bottom.toInt() + "]；" +
                                         "关键点0 " +
@@ -294,8 +316,8 @@ internal fun RecognitionExperimentScreen(
                                         }
                                         liveFrame = previewBitmap
                                         liveMediaPipeFaceCount =
-                                            "检测到人脸：" + faceResult.faceCount +
-                                                " 张；宽度≥5%且可见面积≥45%：" + eligibleFaces.size + " 张"
+                                            "BlazeFace人脸：" + faceResult.faceCount +
+                                                "；通过正式人脸框校验：" + eligibleFaces.size
                                         liveMediaPipeFaceDetails = faceDetails
                                         liveMediaPipeLeftEye = leftEyeText
                                         liveMediaPipeRightEye = rightEyeText
@@ -442,10 +464,10 @@ internal fun RecognitionExperimentScreen(
                             ) {
                                 Text("MediaPipe BlazeFace + OCEC-S", style = MaterialTheme.typography.titleSmall)
                                 Text(liveMediaPipeFaceCount, style = MaterialTheme.typography.bodySmall)
-                                Text("人脸框与六点关键点：", style = MaterialTheme.typography.bodySmall)
+                                Text("人脸框校验明细：", style = MaterialTheme.typography.bodySmall)
                                 Text(liveMediaPipeFaceDetails, style = MaterialTheme.typography.bodySmall)
-                                Text("左眼：" + liveMediaPipeLeftEye, style = MaterialTheme.typography.bodySmall)
-                                Text("右眼：" + liveMediaPipeRightEye, style = MaterialTheme.typography.bodySmall)
+                                Text("目标左眼概率：" + liveMediaPipeLeftEye, style = MaterialTheme.typography.bodySmall)
+                                Text("目标右眼概率：" + liveMediaPipeRightEye, style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "BlazeFace：" + liveMediaPipeDetectionTime +
                                         "；OCEC-S 双眼分类：" + liveMediaPipeEyeAnalysisTime,
