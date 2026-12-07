@@ -480,35 +480,7 @@ internal fun RecognitionExperimentScreen(
                             if (capturing) CircularProgressIndicator(Modifier.size(18.dp))
                             else Text("保存下一帧分析样本")
                         }
-                        Text("姿势连续测试（实验页）", style = MaterialTheme.typography.titleSmall)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            listOf("站立", "左侧卧", "右侧卧").forEach { posture ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = burstPosture == posture, onClick = { burstPosture = posture })
-                                    Text(posture, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                        Button(onClick = {
-                            burstFrameCount.set(0); burstFramesSubmitted.set(0)
-                            burstFormalCompleted.set(0); burstFormalSuccess.set(0); burstFormalPassed.set(0); burstFormalErrors.set(0); burstFormalTimeMs.set(0L)
-                            burstFormalSummary = "正式路径 media.Image：等待同帧检测结果"
-                            burstSuccess.forEach { it.set(0) }; burstErrors.forEach { it.set(0) }; burstTimeMs.forEach { it.set(0L) }
-                            burstPostureRef.set(burstPosture); burstPreviews = emptyList()
-                            burstSummary = "请保持当前姿势和手机方向不变，正在采集连续30帧……"
-                            burstActive.set(true)
-                        }, enabled = cameraReady && !burstActive.get(), modifier = Modifier.fillMaxWidth()) {
-                            Text("开始30帧四方向测试")
-                        }
-                        if (burstPreviews.isNotEmpty()) {
-                            Text("首帧五张图像预览：原始图、+90°、+180°、+270°、正式输入方向")
-                            listOf("原始像素 0°", "像素 +90°", "像素 +180°", "像素 +270°", "正式输入方向").forEachIndexed { i, label ->
-                                Text(label, style = MaterialTheme.typography.labelMedium)
-                                Image(bitmap = burstPreviews[i].asImageBitmap(), contentDescription = label, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(170.dp))
-                            }
-                        }
-                        if (burstSummary.isNotBlank()) Text(burstSummary, style = MaterialTheme.typography.bodySmall)
-                        if (burstFormalSummary.isNotBlank()) Text(burstFormalSummary, style = MaterialTheme.typography.bodySmall)
+                        
                     }
                 }
             }
@@ -608,7 +580,7 @@ internal fun RecognitionExperimentScreen(
                             ) {
                                 Text("识别与姿态对照结果", style = MaterialTheme.typography.titleMedium)
                                 Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
-                                Text("各路径统一使用同一张原始彩色样本、同一尺寸和方向；增强及 Roll 校正均只作用于独立副本，眼睛状态统一由 OCEC-S 分类。")
+                                Text("各路径统一使用同一张原始彩色样本、同一尺寸和方向；增强及 Roll 校正均只作用于独立副本，左右眼状态统一由 OCEC-S 分类。")
                                 result.paths.chunked(2).forEach { rowPaths ->
                                     Row(
                                         Modifier.fillMaxWidth(),
@@ -680,7 +652,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：每条样本路径由 MediaPipe BlazeFace 定位唯一人脸，再用 OCEC-S 对左右眼分别分类；BlazeFace 的眼部关键点只用于确定裁剪中心，不直接作为睁眼/闭眼证据。关键点只辅助几何定位，不代表睁眼/闭眼；无效时保留原裁剪，眼睛状态仍由 ML Kit 独立给出。该校正不能消除 Yaw/Pitch 造成的遮挡或透视变化。多人脸、定位异常时不回退到整图结果；实验结果不进入正式睡眠判断。",
+            "当前对照仅在本机运行：每条样本路径由 MediaPipe BlazeFace 定位唯一人脸，再用 OCEC-S 对左右眼分别分类；BlazeFace 的眼部关键点只用于确定裁剪中心，不直接作为睁眼/闭眼证据。BlazeFace 关键点只用于确定眼部裁剪中心，眼睛状态由 OCEC-S 输出。该校正不能消除 Yaw/Pitch 造成的遮挡或透视变化。多人脸、定位异常时不回退到整图结果；实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
