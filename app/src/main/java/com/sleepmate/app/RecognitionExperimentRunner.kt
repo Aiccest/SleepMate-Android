@@ -1,17 +1,9 @@
 package com.sleepmate.app
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.face.Face
-import com.google.mlkit.vision.face.FaceContour
-import com.google.mlkit.vision.face.FaceDetection
-import com.google.mlkit.vision.face.FaceLandmark
-import com.google.mlkit.vision.face.FaceDetectorOptions
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlin.math.sqrt
 import kotlin.math.atan2
 import kotlin.math.abs
@@ -99,16 +91,8 @@ internal object RecognitionExperimentRunner {
     private const val MAX_ANALYSIS_DIMENSION = 1280
     private const val SOFTWARE_EV_STOPS = 1.0
 
-    private val detectorOptions by lazy {
-        FaceDetectorOptions.Builder()
-            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-            .build()
-    }
 
-    suspend fun run(sample: RecognitionExperimentSample): RecognitionExperimentRun {
+    suspend fun run(sample: RecognitionExperimentSample, context: Context): RecognitionExperimentRun {
         require(sample.annotated) { "请先保存左右眼人工标注，再运行识别对照。" }
         val decoded = BitmapFactory.decodeFile(sample.imageFile.absolutePath)
             ?: throw IllegalStateException("无法解码样本照片")
@@ -117,7 +101,13 @@ internal object RecognitionExperimentRunner {
 
         val analysisBitmap = scaleForAnalysis(oriented, MAX_ANALYSIS_DIMENSION)
         val outputBitmaps = mutableListOf<Bitmap>()
+        var faceDetector: MediaPipeBlazeFaceDetector? = null
+        var eyeClassifier: OcecEyeClassifier? = null
         try {
+            faceDetector = MediaPipeBlazeFaceDetector(context.applicationContext)
+            eyeClassifier = OcecEyeClassifier(context.applicationContext)
+            val activeFaceDetector = requireNotNull(faceDetector)
+            val activeEyeClassifier = requireNotNull(eyeClassifier)
             val width = analysisBitmap.width
             val height = analysisBitmap.height
             val frameId = sample.capturedAtMillis
@@ -179,7 +169,7 @@ internal object RecognitionExperimentRunner {
 
             val results = mutableListOf<RecognitionPathResult>()
             for (path in paths) {
-                val detection = detect(path.bitmap, frameId)
+                val detection = detect(path.bitmap, frameId, activeFaceDetector, activeEyeClassifier)
                 val stats = statistics(path.lumaPixels)
                 results += RecognitionPathResult(
                     pathName = path.name,
@@ -204,7 +194,7 @@ internal object RecognitionExperimentRunner {
                 val correction = -eyeLineAngle
                 val corrected = rotateBitmap(analysisBitmap, correction)
                 try {
-                    val detection = detect(corrected, frameId)
+                    val detection = detect(corrected, frameId, activeFaceDetector, activeEyeClassifier)
                     val stats = statistics(toLumaPixels(corrected))
                     results += RecognitionPathResult(
                         pathName = "E 原图 + 动态 Roll 校正（${String.format(java.util.Locale.US, "%.1f", correction)}°）",
@@ -234,6 +224,8 @@ internal object RecognitionExperimentRunner {
             outputBitmaps.forEach { runCatching { it.recycle() } }
             throw error
         } finally {
+            runCatching { eyeClassifier?.close() }
+            runCatching { faceDetector?.close() }
             if (analysisBitmap !== oriented) analysisBitmap.recycle()
             oriented.recycle()
         }
@@ -375,161 +367,111 @@ internal object RecognitionExperimentRunner {
     }
 
     /**
-     * YuNet is the face locator for this experiment path. ML Kit receives only a
-     * padded crop derived from YuNet's selected face box; it does not search the
-     * full frame independently. Eye probabilities still come from ML Kit.
+     * The experiment now uses BlazeFace as the sole face locator and OCEC-S
+     * for independent left/right eye-state probabilities. No ML Kit or native
+     * face detector is used by this saved-sample comparison path.
      */
-    private suspend fun detect(bitmap: Bitmap, frameId: Long): FaceDetectionRun {
+    private fun detect(
+        bitmap: Bitmap,
+        frameId: Long,
+        faceDetector: MediaPipeBlazeFaceDetector,
+        eyeClassifier: OcecEyeClassifier
+    ): FaceDetectionRun {
         val started = System.nanoTime()
-        val nativeDetection = YuNetNative.detect(bitmap)
-        if (nativeDetection.errorMessage != null) {
+        val detection = faceDetector.detect(bitmap)
+        val elapsedAfterFace = System.nanoTime()
+        if (detection.errorMessage != null) {
             return FaceDetectionRun(
                 PairedFaceObservation(frameId, false, null, null, null, valid = false),
-                System.nanoTime() - started, null, null,
-                "YuNet 定位异常：" + nativeDetection.errorMessage,
-                nativeDetection
-            )
-        }
-        val eligibleYuNetFaces = nativeDetection.faces.filter {
-            it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() &&
-                it.right > it.left && it.bottom > it.top &&
-                (it.right - it.left) / bitmap.width.toFloat() >= 0.05f
-        }
-        if (eligibleYuNetFaces.isEmpty()) {
-            return FaceDetectionRun(
-                PairedFaceObservation(frameId, false, null, null, null, valid = true),
-                System.nanoTime() - started, nativeDetection.faceCount, 0,
-                nativeDetection = nativeDetection
-            )
-        }
-        if (eligibleYuNetFaces.size > 1) {
-            return FaceDetectionRun(
-                PairedFaceObservation(frameId, false, null, null, null, valid = false),
-                System.nanoTime() - started, nativeDetection.faceCount, eligibleYuNetFaces.size,
-                "YuNet 定位到多张符合尺寸的人脸，本轮不选择眼睛识别目标。",
-                nativeDetection
+                System.nanoTime() - started,
+                detection.faceCount,
+                detection.eligibleFaceCount,
+                "BlazeFace 检测异常：" + detection.errorMessage
             )
         }
 
-        val locatedFace = eligibleYuNetFaces.single()
-        val faceWidth = locatedFace.right - locatedFace.left
-        val faceHeight = locatedFace.bottom - locatedFace.top
-        val padX = (faceWidth * 0.22f).roundToInt()
-        val padY = (faceHeight * 0.22f).roundToInt()
-        val cropLeft = (locatedFace.left.roundToInt() - padX).coerceIn(0, bitmap.width - 1)
-        val cropTop = (locatedFace.top.roundToInt() - padY).coerceIn(0, bitmap.height - 1)
-        val cropRight = (locatedFace.right.roundToInt() + padX).coerceIn(cropLeft + 1, bitmap.width)
-        val cropBottom = (locatedFace.bottom.roundToInt() + padY).coerceIn(cropTop + 1, bitmap.height)
-        val crop = Bitmap.createBitmap(
-            bitmap, cropLeft, cropTop, cropRight - cropLeft, cropBottom - cropTop
-        )
-        val detector = FaceDetection.getClient(detectorOptions)
+        val faceBoxes = detection.faces.map { face ->
+            NormalizedFaceBox(
+                face.left / bitmap.width.toFloat(),
+                face.top / bitmap.height.toFloat(),
+                face.right / bitmap.width.toFloat(),
+                face.bottom / bitmap.height.toFloat()
+            )
+        }
+        val eligibleFaces = detection.faces.filter { face ->
+            face.left.isFinite() && face.top.isFinite() &&
+                face.right.isFinite() && face.bottom.isFinite() &&
+                face.right > face.left && face.bottom > face.top &&
+                (face.right - face.left) / bitmap.width.toFloat() >= 0.05f
+        }
+        if (eligibleFaces.isEmpty()) {
+            return FaceDetectionRun(
+                PairedFaceObservation(frameId, false, null, null, null, valid = true),
+                System.nanoTime() - started,
+                detection.faceCount,
+                0,
+                faceBoxes = faceBoxes
+            )
+        }
+        if (eligibleFaces.size > 1) {
+            return FaceDetectionRun(
+                PairedFaceObservation(frameId, false, null, null, null, valid = false),
+                System.nanoTime() - started,
+                detection.faceCount,
+                eligibleFaces.size,
+                "BlazeFace 检测到多张符合尺寸的人脸，本轮不选择眼睛识别目标。",
+                faceBoxes = faceBoxes
+            )
+        }
+
         return try {
-            val faces = detector.process(InputImage.fromBitmap(crop, 0)).awaitResult()
-            val eligible = faces.filter {
-                it.boundingBox.width().toFloat() / crop.width >= 0.05f &&
-                    it.boundingBox.width() > 0 && it.boundingBox.height() > 0
-            }
-            val observation = when {
-                eligible.isEmpty() -> PairedFaceObservation(frameId, true, null, null, null, valid = false)
-                eligible.size > 1 -> PairedFaceObservation(frameId, true, null, null, null, valid = false)
-                else -> {
-                    val local = eligible.single().toObservation(frameId, crop.width, crop.height)
-                    val localBox = local.faceBox
-                    local.copy(faceBox = localBox?.let {
-                        NormalizedFaceBox(
-                            (cropLeft + it.left * crop.width) / bitmap.width.toFloat(),
-                            (cropTop + it.top * crop.height) / bitmap.height.toFloat(),
-                            (cropLeft + it.right * crop.width) / bitmap.width.toFloat(),
-                            (cropTop + it.bottom * crop.height) / bitmap.height.toFloat()
-                        )
-                    })
-                }
-            }
-            val boxes = faces.map { face ->
-                val box = face.boundingBox
-                NormalizedFaceBox(
-                    (cropLeft + box.left).toFloat() / bitmap.width,
-                    (cropTop + box.top).toFloat() / bitmap.height,
-                    (cropLeft + box.right).toFloat() / bitmap.width,
-                    (cropTop + box.bottom).toFloat() / bitmap.height
-                )
-            }
+            val face = eligibleFaces.single()
+            val eyes = eyeClassifier.classify(bitmap, face)
+            val rightPoint = face.keypoints.getOrNull(0)
+            val leftPoint = face.keypoints.getOrNull(1)
+            val eyeLineAngle = if (leftPoint != null && rightPoint != null) {
+                val dx = leftPoint.x - rightPoint.x
+                val dy = leftPoint.y - rightPoint.y
+                if (dx.isFinite() && dy.isFinite() &&
+                    kotlin.math.hypot(dx.toDouble(), dy.toDouble()) >= 4.0
+                ) {
+                    var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                    if (angle > 90f) angle -= 180f
+                    if (angle < -90f) angle += 180f
+                    angle
+                } else null
+            } else null
+
             FaceDetectionRun(
-                observation, System.nanoTime() - started, nativeDetection.faceCount,
-                eligible.size, nativeDetection = nativeDetection, faceBoxes = boxes
+                observation = PairedFaceObservation(
+                    frameId = frameId,
+                    faceDetected = true,
+                    faceBox = NormalizedFaceBox(
+                        face.left / bitmap.width.toFloat(),
+                        face.top / bitmap.height.toFloat(),
+                        face.right / bitmap.width.toFloat(),
+                        face.bottom / bitmap.height.toFloat()
+                    ),
+                    leftEye = eyes.leftEye.observation,
+                    rightEye = eyes.rightEye.observation,
+                    valid = true,
+                    eyeLineRollDegrees = eyeLineAngle
+                ),
+                elapsedNanos = System.nanoTime() - started,
+                detectedFaceCount = detection.faceCount,
+                eligibleFaceCount = eligibleFaces.size,
+                faceBoxes = faceBoxes
             )
         } catch (error: Exception) {
             FaceDetectionRun(
                 PairedFaceObservation(frameId, true, null, null, null, valid = false),
-                System.nanoTime() - started, nativeDetection.faceCount, null,
-                "YuNet 已定位人脸，但 ML Kit 眼部分析失败：" +
-                    error.javaClass.simpleName + ": " + (error.message ?: "未知错误"),
-                nativeDetection
+                System.nanoTime() - started,
+                detection.faceCount,
+                eligibleFaces.size,
+                "OCEC-S 双眼分析异常：" + error.javaClass.simpleName +
+                    ": " + (error.message ?: "未知错误"),
+                faceBoxes = faceBoxes
             )
-        } finally {
-            detector.close()
-            crop.recycle()
         }
     }
-
-    private fun Face.toObservation(frameId: Long, imageWidth: Int, imageHeight: Int): PairedFaceObservation {
-        val box = boundingBox
-        fun eye(
-            probability: Float?,
-            landmarkDetected: Boolean,
-            contourPointCount: Int
-        ): PairedEyeObservation {
-            val state = when {
-                probability == null -> PairedEyeState.UNKNOWN
-                probability >= EYE_OPEN_THRESHOLD -> PairedEyeState.OPEN
-                else -> PairedEyeState.CLOSED
-            }
-            return PairedEyeObservation(state, probability, landmarkDetected, contourPointCount)
-        }
-        val leftLandmark = getLandmark(FaceLandmark.LEFT_EYE)
-        val rightLandmark = getLandmark(FaceLandmark.RIGHT_EYE)
-        val leftContourCount = getContour(FaceContour.LEFT_EYE)?.points?.size ?: 0
-        val rightContourCount = getContour(FaceContour.RIGHT_EYE)?.points?.size ?: 0
-        val leftPoint = leftLandmark?.position
-        val rightPoint = rightLandmark?.position
-        val eyeLineAngle = if (leftPoint != null && rightPoint != null) {
-            val dx = rightPoint.x - leftPoint.x
-            val dy = rightPoint.y - leftPoint.y
-            if (dx.isFinite() && dy.isFinite() && kotlin.math.hypot(dx.toDouble(), dy.toDouble()) >= 4.0) {
-                var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                if (angle > 90f) angle -= 180f
-                if (angle < -90f) angle += 180f
-                angle
-            } else null
-        } else null
-        return PairedFaceObservation(
-            frameId = frameId,
-            faceDetected = true,
-            faceBox = NormalizedFaceBox(
-                box.left.toFloat() / imageWidth,
-                box.top.toFloat() / imageHeight,
-                box.right.toFloat() / imageWidth,
-                box.bottom.toFloat() / imageHeight
-            ),
-            leftEye = eye(leftEyeOpenProbability, leftLandmark != null, leftContourCount),
-            rightEye = eye(rightEyeOpenProbability, rightLandmark != null, rightContourCount),
-            valid = true,
-            yawDegrees = headEulerAngleY.takeIf { it.isFinite() },
-            pitchDegrees = headEulerAngleX.takeIf { it.isFinite() },
-            rollEulerDegrees = headEulerAngleZ.takeIf { it.isFinite() },
-            eyeLineRollDegrees = eyeLineAngle
-        )
-    }
-
-    private suspend fun com.google.android.gms.tasks.Task<List<Face>>.awaitResult(): List<Face> =
-        suspendCancellableCoroutine { continuation ->
-            addOnSuccessListener { value ->
-                if (continuation.isActive) continuation.resume(value)
-            }
-            addOnFailureListener { error ->
-                if (continuation.isActive) continuation.resumeWithException(error)
-            }
-            addOnCanceledListener { continuation.cancel() }
-        }
 }
