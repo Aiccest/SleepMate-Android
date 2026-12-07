@@ -116,6 +116,10 @@ internal fun RecognitionExperimentScreen(
     var liveMediaPipeRightEye by remember { mutableStateOf("无法判断") }
     var liveMediaPipeEyeAnalysisTime by remember { mutableStateOf("—") }
     var liveMediaPipeError by remember { mutableStateOf("") }
+    var liveDrowsyGuardLeftEye by remember { mutableStateOf("等待") }
+    var liveDrowsyGuardRightEye by remember { mutableStateOf("等待") }
+    var liveDrowsyGuardTime by remember { mutableStateOf("—") }
+    var liveDrowsyGuardStatus by remember { mutableStateOf("等待模型初始化") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -164,6 +168,7 @@ internal fun RecognitionExperimentScreen(
         var boundAnalysis: ImageAnalysis? = null
         var faceDetector: MediaPipeBlazeFaceDetector? = null
         var eyeClassifier: OcecEyeClassifier? = null
+        var drowsyGuardClassifier: DrowsyGuardEyeClassifier? = null
         val analysisExecutor = if (cameraGranted && !protectionRunning) {
             Executors.newSingleThreadExecutor()
         } else null
@@ -176,6 +181,12 @@ internal fun RecognitionExperimentScreen(
                 faceDetector = MediaPipeBlazeFaceDetector(activity.applicationContext)
                 eyeClassifier = OcecEyeClassifier(activity.applicationContext)
                 liveMediaPipeError = ""
+                runCatching {
+                    drowsyGuardClassifier = DrowsyGuardEyeClassifier(activity.applicationContext)
+                    liveDrowsyGuardStatus = "模型已加载"
+                }.onFailure { error ->
+                    liveDrowsyGuardStatus = "模型初始化失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
+                }
             } catch (error: Exception) {
                 liveMediaPipeError = "识别模型初始化失败：" + error.javaClass.simpleName +
                     "：" + (error.message ?: "未知错误")
@@ -184,6 +195,7 @@ internal fun RecognitionExperimentScreen(
 
             val activeFaceDetector = faceDetector
             val activeEyeClassifier = eyeClassifier
+            val activeDrowsyGuardClassifier = drowsyGuardClassifier
             if (activeFaceDetector != null && activeEyeClassifier != null) {
                 val future = ProcessCameraProvider.getInstance(activity)
                 future.addListener({
@@ -237,6 +249,22 @@ internal fun RecognitionExperimentScreen(
                                                 orientedBitmap,
                                                 eligibleFaces.single()
                                             )
+                                            val drowsyResult = activeDrowsyGuardClassifier?.classify(
+                                                orientedBitmap,
+                                                eyeResult.leftEye.cropBounds,
+                                                eyeResult.rightEye.cropBounds
+                                            )
+                                            if (drowsyResult != null) {
+                                                liveDrowsyGuardLeftEye = eyeStateText(drowsyResult.leftEye.state) + "（睁眼概率 " +
+                                                    (drowsyResult.leftEye.openProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无概率") + "）"
+                                                liveDrowsyGuardRightEye = eyeStateText(drowsyResult.rightEye.state) + "（睁眼概率 " +
+                                                    (drowsyResult.rightEye.openProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无概率") + "）"
+                                                liveDrowsyGuardTime = String.format(Locale.US, "%.2f ms", drowsyResult.elapsedNanos / 1_000_000.0)
+                                            } else {
+                                                liveDrowsyGuardLeftEye = "无法判断"
+                                                liveDrowsyGuardRightEye = "无法判断"
+                                                liveDrowsyGuardTime = "—"
+                                            }
                                             fun formatEye(value: PairedEyeObservation): String {
                                                 val probability = value.openProbability?.let {
                                                     String.format(Locale.US, "%.3f", it)
@@ -336,6 +364,9 @@ internal fun RecognitionExperimentScreen(
                                         liveMediaPipeLeftEye = "无法判断"
                                         liveMediaPipeRightEye = "无法判断"
                                         liveMediaPipeEyeAnalysisTime = "—"
+                                        liveDrowsyGuardLeftEye = "无法判断"
+                                        liveDrowsyGuardRightEye = "无法判断"
+                                        liveDrowsyGuardTime = "—"
                                         if (capturing) {
                                             capturing = false
                                             status = message
@@ -351,6 +382,9 @@ internal fun RecognitionExperimentScreen(
                                         liveMediaPipeLeftEye = "无法判断"
                                         liveMediaPipeRightEye = "无法判断"
                                         liveMediaPipeEyeAnalysisTime = "—"
+                                        liveDrowsyGuardLeftEye = "无法判断"
+                                        liveDrowsyGuardRightEye = "无法判断"
+                                        liveDrowsyGuardTime = "—"
                                         if (capturing) {
                                             capturing = false
                                             status = message
@@ -390,6 +424,7 @@ internal fun RecognitionExperimentScreen(
             cameraReady = false
 
             val cleanup = {
+                runCatching { drowsyGuardClassifier?.close() }
                 runCatching { eyeClassifier?.close() }
                 runCatching { faceDetector?.close() }
                 analysisExecutor?.shutdown()
@@ -475,9 +510,13 @@ internal fun RecognitionExperimentScreen(
                                 Text(liveMediaPipeFaceDetails, style = MaterialTheme.typography.bodySmall)
                                 Text("左眼：" + liveMediaPipeLeftEye, style = MaterialTheme.typography.bodySmall)
                                 Text("右眼：" + liveMediaPipeRightEye, style = MaterialTheme.typography.bodySmall)
+                                Text("DrowsyGuard：" + liveDrowsyGuardStatus, style = MaterialTheme.typography.bodySmall)
+                                Text("DrowsyGuard 左眼：" + liveDrowsyGuardLeftEye, style = MaterialTheme.typography.bodySmall)
+                                Text("DrowsyGuard 右眼：" + liveDrowsyGuardRightEye, style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "BlazeFace：" + liveMediaPipeDetectionTime +
-                                        "；OCEC-S 双眼分类：" + liveMediaPipeEyeAnalysisTime,
+                                        "；OCEC-S 双眼分类：" + liveMediaPipeEyeAnalysisTime +
+                                        "；DrowsyGuard 双眼分类：" + liveDrowsyGuardTime,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 if (liveMediaPipeError.isNotBlank()) {
@@ -490,7 +529,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         Text(
-                            "本实验页只使用 BlazeFace 定位人脸、OCEC-S 分别识别左右眼。人脸过小、多人脸、眼部裁剪无效或推理异常时保留“无法判断”，不把技术性无效当作闭眼；实验结果不参与正式睡眠判断。",
+                            "本实验页由 BlazeFace 定位人脸，OCEC-S 与 DrowsyGuard 使用完全相同的左右眼关键点裁剪框分别分类。DrowsyGuard 输入为 64×64 灰度图；无效裁剪或推理异常保留“无法判断”。实验结果不参与正式睡眠判断。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
