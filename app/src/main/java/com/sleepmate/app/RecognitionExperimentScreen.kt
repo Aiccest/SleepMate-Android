@@ -475,6 +475,7 @@ internal fun RecognitionExperimentScreen(
                             val rotate270Bitmap = bitmapRotate270
                             val guidedCrop = yuNetGuidedCrop
                             val guidedDetector = yuNetGuidedDetector
+                            if (guidedCrop != null && guidedDetector == null) runCatching { guidedCrop.recycle() }
                             val guidedSummary = AtomicReference<String>(when {
                                 yuNetFrameResult?.errorMessage != null -> "YuNet→ML Kit眼部分析：YuNet定位异常，未执行"
                                 guidedCrop == null -> "YuNet→ML Kit眼部分析：没有唯一合格人脸，未执行"
