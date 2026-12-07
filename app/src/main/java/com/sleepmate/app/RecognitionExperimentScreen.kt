@@ -67,6 +67,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 @Composable
@@ -424,7 +426,34 @@ internal fun RecognitionExperimentScreen(
                                     val top = (face.top.roundToInt() - padY).coerceIn(0, orientedBitmap.height - 1)
                                     val right = (face.right.roundToInt() + padX).coerceIn(left + 1, orientedBitmap.width)
                                     val bottom = (face.bottom.roundToInt() + padY).coerceIn(top + 1, orientedBitmap.height)
-                                    yuNetGuidedCrop = Bitmap.createBitmap(orientedBitmap, left, top, right - left, bottom - top)
+                                    val faceCrop = Bitmap.createBitmap(orientedBitmap, left, top, right - left, bottom - top)
+                                    // The five-point model convention is eye, eye, nose, mouth, mouth.
+                                    // Use the eye pair only to correct in-plane roll; landmarks never
+                                    // determine whether either eye is open or closed.
+                                    val eyeLeft = face.landmarks.getOrNull(0)
+                                    val eyeRight = face.landmarks.getOrNull(1)
+                                    val aligned = if (eyeLeft != null && eyeRight != null) {
+                                        alignFaceCropByEyeLandmarks(
+                                            faceCrop,
+                                            eyeLeft.x - left,
+                                            eyeLeft.y - top,
+                                            eyeRight.x - left,
+                                            eyeRight.y - top
+                                        )
+                                    } else null
+                                    if (aligned != null) {
+                                        yuNetGuidedCrop = aligned.first
+                                        if (aligned.first !== faceCrop) faceCrop.recycle()
+                                        yuNetFaceDetails.set(
+                                            "Face 1：通过；眼线 Roll 校正 " +
+                                                String.format(Locale.US, "%.1f", aligned.second) + "°"
+                                        )
+                                    } else {
+                                        // Preserve the unmodified crop when landmarks cannot define a
+                                        // reliable eye line; ML Kit remains the only eye-state judge.
+                                        yuNetGuidedCrop = faceCrop
+                                        yuNetFaceDetails.set("Face 1：通过；眼部关键点无效，未执行 Roll 校正")
+                                    }
                                 }
                                 val yuNetValidationDetails = if (yuNetResult.faces.isEmpty()) {
                                     "无检测人脸"
@@ -1114,7 +1143,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：每条样本路径先由 YuNet 定位人脸，再按 YuNet 人脸框扩展 22% 边界裁剪，将该人脸区域交给 ML Kit 分析双眼概率与姿态；ML Kit 不再独立搜索整张原图。YuNet 未检出、检测异常或出现多张合格人脸时，不回退到整图 ML Kit 结果，眼睛状态保持无法判断。各增强版本分别执行同一流程；实验结果不进入正式睡眠判断。",
+            "当前对照仅在本机运行：每条样本路径先由 libfacedetection CNN 定位人脸，再按人脸框扩展 22% 裁剪；有效的前两个人眼关键点用于校正画面内 Roll 倾斜，校正后图像交给 ML Kit 分析双眼概率与姿态。关键点只辅助几何定位，不代表睁眼/闭眼；无效时保留原裁剪，眼睛状态仍由 ML Kit 独立给出。该校正不能消除 Yaw/Pitch 造成的遮挡或透视变化。多人脸、定位异常时不回退到整图结果；实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1293,6 +1322,34 @@ private fun decodeExperimentPreview(path: String?): Bitmap? {
     } catch (_: OutOfMemoryError) {
         null
     } catch (_: Exception) {
+        null
+    }
+}
+
+private fun alignFaceCropByEyeLandmarks(
+    source: Bitmap,
+    eye1X: Float,
+    eye1Y: Float,
+    eye2X: Float,
+    eye2Y: Float
+): Pair<Bitmap, Float>? {
+    if (!eye1X.isFinite() || !eye1Y.isFinite() || !eye2X.isFinite() || !eye2Y.isFinite()) return null
+    val dx = eye2X - eye1X
+    val dy = eye2Y - eye1Y
+    val eyeDistance = hypot(dx, dy)
+    if (!eyeDistance.isFinite() || eyeDistance < source.width * 0.08f) return null
+    if (eyeDistance > source.width * 0.95f) return null
+
+    val rollDegrees = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+    if (!rollDegrees.isFinite() || kotlin.math.abs(rollDegrees) > 60f) return null
+    if (kotlin.math.abs(rollDegrees) < 1f) return source to rollDegrees
+
+    return try {
+        val matrix = Matrix().apply { postRotate(-rollDegrees) }
+        Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true) to rollDegrees
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
         null
     }
 }
