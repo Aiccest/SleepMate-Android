@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -33,7 +34,10 @@ internal data class PairedFaceObservation(
     val faceBox: NormalizedFaceBox?,
     val leftEye: PairedEyeObservation?,
     val rightEye: PairedEyeObservation?,
-    val valid: Boolean
+    val valid: Boolean,
+    val leftEyeRegion: NormalizedFaceBox? = null,
+    val rightEyeRegion: NormalizedFaceBox? = null,
+    val postureCorrection: String = "未校正"
 )
 
 internal data class RecognitionPathResult(
@@ -49,7 +53,8 @@ internal data class RecognitionPathResult(
     val standardDeviation: Float,
     val highlightClipRatio: Float,
     val leftEyeCorrect: Boolean?,
-    val rightEyeCorrect: Boolean?
+    val rightEyeCorrect: Boolean?,
+    val postureCorrection: String
 )
 
 internal data class RecognitionExperimentRun(
@@ -63,7 +68,8 @@ private data class FaceDetectionRun(
     val elapsedNanos: Long,
     val detectedFaceCount: Int?,
     val eligibleFaceCount: Int?,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val postureCorrection: String = "未校正"
 )
 
 private data class PreparedPath(
@@ -179,7 +185,8 @@ internal object RecognitionExperimentRunner {
                     standardDeviation = stats.standardDeviation,
                     highlightClipRatio = stats.highlightClipRatio,
                     leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye),
-                    rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye)
+                    rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye),
+                    postureCorrection = detection.postureCorrection
                 )
             }
             return RecognitionExperimentRun(sample.id, sample.lightingCondition, results)
@@ -322,36 +329,116 @@ internal object RecognitionExperimentRunner {
         return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
     }
 
+    /**
+     * Experimental posture-aware detector. It first tries the original pixels.
+     * If no face is found, it independently retries 90/270/180-degree pixel
+     * rotations. A detected face's Roll is then normalized and re-detected.
+     * Euler X/Y/Z are all used when projecting the complete eye contours into
+     * pose-aware eye ROIs. This is an approximate 2-D projection, not a full
+     * 3-D facial reconstruction.
+     */
     private suspend fun detect(bitmap: Bitmap, frameId: Long): FaceDetectionRun {
         val detector = FaceDetection.getClient(detectorOptions)
         val started = System.nanoTime()
-        return try {
-            val faces = detector.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
-            val elapsed = System.nanoTime() - started
+        var working: Bitmap = bitmap
+        var ownedWorking: Bitmap? = null
+        var recoveryRotation = 0
+        var rollApplied = 0f
+        try {
+            var faces = detector.process(InputImage.fromBitmap(working, 0)).awaitResult()
+            if (faces.isEmpty()) {
+                for (rotation in listOf(90, 270, 180)) {
+                    val candidate = rotateBitmap(bitmap, rotation)
+                    val candidateFaces = try {
+                        detector.process(InputImage.fromBitmap(candidate, 0)).awaitResult()
+                    } catch (error: Exception) {
+                        if (candidate !== bitmap) candidate.recycle()
+                        throw error
+                    }
+                    if (candidateFaces.isNotEmpty()) {
+                        ownedWorking?.recycle()
+                        working = candidate
+                        ownedWorking = candidate
+                        recoveryRotation = rotation
+                        faces = candidateFaces
+                        break
+                    }
+                    candidate.recycle()
+                }
+            }
+
+            if (faces.isEmpty()) {
+                val elapsed = System.nanoTime() - started
+                return FaceDetectionRun(
+                    PairedFaceObservation(frameId, false, null, null, null, valid = true,
+                        postureCorrection = "原图及 +90°/+270°/+180° 独立恢复均未检测到人脸"),
+                    elapsed, 0, 0, null,
+                    "原图与三种像素旋转方向均未检测到人脸"
+                )
+            }
+
+            val selected = faces.maxByOrNull { it.boundingBox.width().toLong() * it.boundingBox.height().toLong() }!!
+            val initialRoll = selected.headEulerAngleZ
+            if (kotlin.math.abs(initialRoll) >= 8f) {
+                val correction = -initialRoll
+                val normalized = rotateBitmap(working, correction.roundToInt())
+                val normalizedFaces = try {
+                    detector.process(InputImage.fromBitmap(normalized, 0)).awaitResult()
+                } catch (error: Exception) {
+                    if (normalized !== working) normalized.recycle()
+                    throw error
+                }
+                if (normalizedFaces.isNotEmpty()) {
+                    ownedWorking?.let { if (it !== bitmap) it.recycle() }
+                    working = normalized
+                    ownedWorking = normalized
+                    faces = normalizedFaces
+                    rollApplied = correction
+                } else if (normalized !== working) {
+                    normalized.recycle()
+                }
+            }
+
             val eligible = faces.filter {
-                it.boundingBox.width().toFloat() / bitmap.width >= 0.05f &&
+                it.boundingBox.width().toFloat() / working.width >= 0.05f &&
                     it.boundingBox.width() > 0 && it.boundingBox.height() > 0
             }
-            val observation = when {
-                eligible.isEmpty() -> PairedFaceObservation(frameId, false, null, null, null, valid = true)
-                eligible.size > 1 -> PairedFaceObservation(frameId, false, null, null, null, valid = false)
-                else -> eligible.single().toObservation(frameId, bitmap.width, bitmap.height)
+            val target = eligible.maxByOrNull { it.boundingBox.width().toLong() * it.boundingBox.height().toLong() }
+            val elapsed = System.nanoTime() - started
+            val posture = if (target == null) {
+                "检测到人脸但未通过宽度/尺寸校验"
+            } else {
+                "恢复旋转=" + recoveryRotation + "°；Roll=" + fmt(target.headEulerAngleZ) +
+                    "°，已应用Roll校正=" + fmt(rollApplied) + "°；Euler X/Y/Z=" +
+                    fmt(target.headEulerAngleX) + "/" + fmt(target.headEulerAngleY) + "/" +
+                    fmt(target.headEulerAngleZ) + "°；左右眼使用完整轮廓点及三轴姿态投影"
             }
-            FaceDetectionRun(observation, elapsed, faces.size, eligible.size)
+            val observation = if (target == null) {
+                PairedFaceObservation(frameId, false, null, null, null, valid = true, postureCorrection = posture)
+            } else {
+                target.toObservation(frameId, working.width, working.height, posture)
+            }
+            return FaceDetectionRun(observation, elapsed, faces.size, eligible.size, null, posture)
         } catch (error: Exception) {
-            FaceDetectionRun(
-                PairedFaceObservation(frameId, false, null, null, null, valid = false),
-                System.nanoTime() - started,
-                null,
-                null,
-                error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
+            return FaceDetectionRun(
+                PairedFaceObservation(frameId, false, null, null, null, valid = false,
+                    postureCorrection = "检测异常，姿态恢复未完成"),
+                System.nanoTime() - started, null, null,
+                error.javaClass.simpleName + ": " + (error.message ?: "未知错误"),
+                "检测异常"
             )
         } finally {
+            ownedWorking?.let { if (it !== bitmap && !it.isRecycled) it.recycle() }
             detector.close()
         }
     }
 
-    private fun Face.toObservation(frameId: Long, imageWidth: Int, imageHeight: Int): PairedFaceObservation {
+    private fun Face.toObservation(
+        frameId: Long,
+        imageWidth: Int,
+        imageHeight: Int,
+        posture: String
+    ): PairedFaceObservation {
         val box = boundingBox
         fun eye(probability: Float?): PairedEyeObservation {
             val state = when {
@@ -361,6 +448,10 @@ internal object RecognitionExperimentRunner {
             }
             return PairedEyeObservation(state, probability)
         }
+        val leftContour = getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
+        val rightContour = getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
+        val leftRegion = poseProjectedEyeRegion(leftContour, box, headEulerAngleX, headEulerAngleY, headEulerAngleZ, imageWidth, imageHeight)
+        val rightRegion = poseProjectedEyeRegion(rightContour, box, headEulerAngleX, headEulerAngleY, headEulerAngleZ, imageWidth, imageHeight)
         return PairedFaceObservation(
             frameId = frameId,
             faceDetected = true,
@@ -372,9 +463,53 @@ internal object RecognitionExperimentRunner {
             ),
             leftEye = eye(leftEyeOpenProbability),
             rightEye = eye(rightEyeOpenProbability),
-            valid = true
+            valid = true,
+            leftEyeRegion = leftRegion,
+            rightEyeRegion = rightRegion,
+            postureCorrection = posture + "；左右眼轮廓点=" + leftContour.size + "/" + rightContour.size
         )
     }
+
+    /**
+     * Projects every ML Kit eye-contour point with the full X/Y/Z Euler
+     * rotation matrix, then forms a padded eye ROI. X/Y affect ROI geometry.
+     */
+    private fun poseProjectedEyeRegion(
+        points: List<android.graphics.PointF>,
+        faceBox: android.graphics.Rect,
+        eulerX: Float,
+        eulerY: Float,
+        eulerZ: Float,
+        imageWidth: Int,
+        imageHeight: Int
+    ): NormalizedFaceBox? {
+        if (points.size < 4 || imageWidth <= 0 || imageHeight <= 0) return null
+        val rx = Math.toRadians(eulerX.toDouble())
+        val ry = Math.toRadians(eulerY.toDouble())
+        val rz = Math.toRadians(eulerZ.toDouble())
+        val sx = kotlin.math.sin(rx); val cx = kotlin.math.cos(rx)
+        val sy = kotlin.math.sin(ry); val cy = kotlin.math.cos(ry)
+        val sz = kotlin.math.sin(rz); val cz = kotlin.math.cos(rz)
+        val centerX = (faceBox.left + faceBox.right) / 2f
+        val centerY = (faceBox.top + faceBox.bottom) / 2f
+        val projected = points.map { point ->
+            val x = point.x - centerX
+            val y = point.y - centerY
+            val px = cy * cz * x + (sx * sy * cz - cx * sz) * y
+            val py = cy * sz * x + (sx * sy * sz + cx * cz) * y
+            (centerX + px.toFloat()) to (centerY + py.toFloat())
+        }
+        val posePadX = faceBox.width() * (0.025f + kotlin.math.abs(eulerY).coerceIn(0f, 90f) / 90f * 0.075f)
+        val posePadY = faceBox.height() * (0.02f + kotlin.math.abs(eulerX).coerceIn(0f, 90f) / 90f * 0.06f)
+        val left = (projected.minOf { it.first } - posePadX).coerceIn(0f, imageWidth.toFloat())
+        val right = (projected.maxOf { it.first } + posePadX).coerceIn(0f, imageWidth.toFloat())
+        val top = (projected.minOf { it.second } - posePadY).coerceIn(0f, imageHeight.toFloat())
+        val bottom = (projected.maxOf { it.second } + posePadY).coerceIn(0f, imageHeight.toFloat())
+        if (right <= left || bottom <= top) return null
+        return NormalizedFaceBox(left / imageWidth, top / imageHeight, right / imageWidth, bottom / imageHeight)
+    }
+
+    private fun fmt(value: Float): String = String.format(java.util.Locale.US, "%.1f", value)
 
     private suspend fun com.google.android.gms.tasks.Task<List<Face>>.awaitResult(): List<Face> =
         suspendCancellableCoroutine { continuation ->
