@@ -293,11 +293,13 @@ internal fun RecognitionExperimentScreen(
                                                 errorText = "检测到人脸，但没有人脸框同时满足宽度≥画面宽度5%、画面内可见面积≥45%。"
                                             }
                                         }
-                                        eligibleFaces.size > 1 -> {
-                                            errorText = "检测到多张合格人脸，本帧不选择识别目标。"
-                                        }
                                         else -> {
-                                            val selectedFace = eligibleFaces.single()
+                                            // Multiple eligible faces are not a technical failure. Select the
+                                            // largest eligible face, matching the prominent-face policy used
+                                            // by ML Kit contour mode.
+                                            val selectedFace = eligibleFaces.maxByOrNull {
+                                                (it.right - it.left) * (it.bottom - it.top)
+                                            }!!
                                             faceBounds = orientedFaceRegion(selectedFace)
                                             eyeRegionBounds = bilateralEyeRegion(
                                                 selectedFace, orientedBitmap.width, orientedBitmap.height
@@ -421,11 +423,17 @@ internal fun RecognitionExperimentScreen(
                                                 mlKitErrorText = "检测到人脸，但没有人脸框同时满足宽度≥5%、可见面积≥45%。"
                                             }
                                         }
-                                        mlKitEligibleFaces.size > 1 -> {
-                                            mlKitErrorText = "检测到多张合格人脸，本帧不选择识别目标。"
-                                        }
                                         else -> {
-                                            val mlKitFace = mlKitEligibleFaces.single()
+                                            // Prefer the face for which ML Kit returned both eye contours;
+                                            // otherwise use the largest eligible face and report missing contours.
+                                            val mlKitFace = mlKitEligibleFaces.maxByOrNull { face ->
+                                                val index = mlKitResult.faces.indexOf(face)
+                                                val pose = mlKitResult.poseData.getOrNull(index)
+                                                val contourScore = if (pose != null &&
+                                                    pose.leftEyeContour.size >= 6 && pose.rightEyeContour.size >= 6
+                                                ) 1_000_000f else 0f
+                                                contourScore + (face.right - face.left) * (face.bottom - face.top)
+                                            }!!
                                             val mlKitFaceIndex = mlKitResult.faces.indexOf(mlKitFace)
                                             val pose = mlKitResult.poseData.getOrNull(mlKitFaceIndex)
                                             mlKitLeftContour = pose?.leftEyeContour.orEmpty()
