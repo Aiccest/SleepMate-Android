@@ -53,7 +53,6 @@ internal data class RecognitionPathResult(
     val highlightClipRatio: Float,
     val leftEyeCorrect: Boolean?,
     val rightEyeCorrect: Boolean?,
-    val nativeDetection: NativeFaceDetectionResult? = null,
     val faceBoxes: List<NormalizedFaceBox> = emptyList()
 )
 
@@ -69,7 +68,6 @@ private data class FaceDetectionRun(
     val detectedFaceCount: Int?,
     val eligibleFaceCount: Int?,
     val errorMessage: String? = null,
-    val nativeDetection: NativeFaceDetectionResult? = null,
     val faceBoxes: List<NormalizedFaceBox> = emptyList()
 )
 
@@ -87,7 +85,6 @@ private data class PixelStatistics(
 )
 
 internal object RecognitionExperimentRunner {
-    private const val EYE_OPEN_THRESHOLD = 0.25f
     private const val MAX_ANALYSIS_DIMENSION = 1280
     private const val SOFTWARE_EV_STOPS = 1.0
 
@@ -185,7 +182,6 @@ internal object RecognitionExperimentRunner {
                     highlightClipRatio = stats.highlightClipRatio,
                     leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
                     rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility),
-                    nativeDetection = detection.nativeDetection,
                     faceBoxes = detection.faceBoxes
                 )
             }
@@ -210,7 +206,6 @@ internal object RecognitionExperimentRunner {
                         highlightClipRatio = stats.highlightClipRatio,
                         leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
                         rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility),
-                        nativeDetection = detection.nativeDetection,
                         faceBoxes = detection.faceBoxes
                     )
                     outputBitmaps += corrected
