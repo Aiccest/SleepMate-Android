@@ -112,6 +112,10 @@ internal fun RecognitionExperimentScreen(
     var liveEyeRegionBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMlKitFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMlKitEyeRegionBounds by remember { mutableStateOf<OrientedRegion?>(null) }
+    var liveMlKitLeftEyeContour by remember { mutableStateOf(emptyList<MediaPipeFaceKeypoint>()) }
+    var liveMlKitRightEyeContour by remember { mutableStateOf(emptyList<MediaPipeFaceKeypoint>()) }
+    var liveMlKitPoseDetails by remember { mutableStateOf("等待姿态与轮廓数据") }
+    var liveMlKitEyeCropPreview by remember { mutableStateOf<Bitmap?>(null) }
     var liveMlKitFaceCount by remember { mutableStateOf("等待") }
     var liveMlKitFaceDetails by remember { mutableStateOf("等待检测结果") }
     var liveMlKitLeftEye by remember { mutableStateOf("无法判断") }
@@ -390,15 +394,24 @@ internal fun RecognitionExperimentScreen(
                                 var mlKitRightEyeText = "无法判断"
                                 var mlKitEyeAnalysisTime = "—"
                                 var mlKitErrorText = mlKitResult.errorMessage.orEmpty()
+                                var mlKitLeftContour = emptyList<MediaPipeFaceKeypoint>()
+                                var mlKitRightContour = emptyList<MediaPipeFaceKeypoint>()
+                                var mlKitPoseSummary = "未取得姿态数据"
+                                var mlKitCropPreview: Bitmap? = null
                                 var mlKitFaceDetailsText = mlKitResult.faces.mapIndexed { index, face ->
                                     val rightEye = face.keypoints.getOrNull(0)
                                     val leftEye = face.keypoints.getOrNull(1)
+                                    val pose = mlKitResult.poseData.getOrNull(index)
                                     "Face " + (index + 1) + "：框 [" + face.left.toInt() + "," +
                                         face.top.toInt() + "–" + face.right.toInt() + "," + face.bottom.toInt() +
-                                        "]；右眼关键点 " +
+                                        "]；右眼中心 " +
                                         (rightEye?.takeIf { it.x.isFinite() && it.y.isFinite() }?.let { it.x.toInt().toString() + "," + it.y.toInt() } ?: "未提供") +
-                                        "；左眼关键点 " +
-                                        (leftEye?.takeIf { it.x.isFinite() && it.y.isFinite() }?.let { it.x.toInt().toString() + "," + it.y.toInt() } ?: "未提供")
+                                        "；左眼中心 " +
+                                        (leftEye?.takeIf { it.x.isFinite() && it.y.isFinite() }?.let { it.x.toInt().toString() + "," + it.y.toInt() } ?: "未提供") +
+                                        "；Euler X/Y/Z " +
+                                        (pose?.let { String.format(Locale.US, "%.1f/%.1f/%.1f°", it.eulerXDegrees, it.eulerYDegrees, it.eulerZDegrees) } ?: "无") +
+                                        "；眼轮廓点 左/右 " +
+                                        (pose?.let { it.leftEyeContour.size.toString() + "/" + it.rightEyeContour.size } ?: "0/0")
                                 }.let { if (it.isEmpty()) "当前帧未检测到人脸" else it.joinToString("\n") }
 
                                 if (mlKitErrorText.isBlank()) {
@@ -413,13 +426,68 @@ internal fun RecognitionExperimentScreen(
                                         }
                                         else -> {
                                             val mlKitFace = mlKitEligibleFaces.single()
+                                            val mlKitFaceIndex = mlKitResult.faces.indexOf(mlKitFace)
+                                            val pose = mlKitResult.poseData.getOrNull(mlKitFaceIndex)
+                                            mlKitLeftContour = pose?.leftEyeContour.orEmpty()
+                                            mlKitRightContour = pose?.rightEyeContour.orEmpty()
                                             mlKitFaceBounds = orientedFaceRegion(mlKitFace)
                                             mlKitEyeRegionBounds = bilateralEyeRegion(
                                                 mlKitFace, orientedBitmap.width, orientedBitmap.height
                                             )
-                                            val normalized = normalizeFaceToEyeLine(orientedBitmap, mlKitFace)
+                                            mlKitCropPreview = mlKitEyeRegionBounds?.let {
+                                                cropOrientedRegion(orientedBitmap, it)
+                                            }
+
+                                            val rightEye = mlKitFace.keypoints.getOrNull(0)
+                                            val leftEye = mlKitFace.keypoints.getOrNull(1)
+                                            val eyeLineCorrection = if (
+                                                rightEye != null && leftEye != null &&
+                                                rightEye.x.isFinite() && rightEye.y.isFinite() &&
+                                                leftEye.x.isFinite() && leftEye.y.isFinite()
+                                            ) {
+                                                -Math.toDegrees(
+                                                    kotlin.math.atan2(
+                                                        (leftEye.y - rightEye.y).toDouble(),
+                                                        (leftEye.x - rightEye.x).toDouble()
+                                                    )
+                                                ).toFloat()
+                                            } else Float.NaN
+                                            fun angularDifference(a: Float, b: Float): Float {
+                                                val delta = (a - b + 540f) % 360f - 180f
+                                                return kotlin.math.abs(delta)
+                                            }
+                                            val eulerZ = pose?.eulerZDegrees
+                                            val eulerCandidate = eulerZ?.takeIf { it.isFinite() }?.let { z ->
+                                                if (eyeLineCorrection.isFinite() &&
+                                                    angularDifference(z, eyeLineCorrection) <=
+                                                        angularDifference(-z, eyeLineCorrection)
+                                                ) z else -z
+                                            }
+                                            val useEulerZ = eulerCandidate != null &&
+                                                eyeLineCorrection.isFinite() &&
+                                                angularDifference(eulerCandidate, eyeLineCorrection) <= 25f
+                                            val rollCorrection = when {
+                                                useEulerZ -> eulerCandidate!!
+                                                eyeLineCorrection.isFinite() -> eyeLineCorrection
+                                                else -> Float.NaN
+                                            }
+                                            mlKitPoseSummary = if (pose != null) {
+                                                "姿态 Euler X/Y/Z：" +
+                                                    String.format(Locale.US, "%.1f° / %.1f° / %.1f°",
+                                                        pose.eulerXDegrees, pose.eulerYDegrees, pose.eulerZDegrees) +
+                                                    "；眼轮廓点 左/右：" + pose.leftEyeContour.size + "/" +
+                                                    pose.rightEyeContour.size +
+                                                    "；中心来源 左/右：" +
+                                                    (if (pose.leftEyeCenterFromContour) "轮廓质心" else "关键点回退") + "/" +
+                                                    (if (pose.rightEyeCenterFromContour) "轮廓质心" else "关键点回退") +
+                                                    "；Roll校正：" + String.format(Locale.US, "%.1f°", rollCorrection) +
+                                                    (if (useEulerZ) "（采用Euler Z，方向经眼线核对）" else "（Euler Z与眼线差异较大，采用轮廓眼线）")
+                                            } else "未取得姿态数据"
+                                            val normalized = if (rollCorrection.isFinite()) {
+                                                normalizeFaceToEyeLine(orientedBitmap, mlKitFace, rollCorrection)
+                                            } else null
                                             if (normalized == null) {
-                                                mlKitErrorText = "ML Kit 未提供有效双眼关键点，无法进行姿态归一化。"
+                                                mlKitErrorText = "ML Kit 未提供有效双眼轮廓/中心或姿态角，无法进行姿态归一化。"
                                             } else {
                                                 try {
                                                     val prediction = activeEyeClassifier.classify(
@@ -469,6 +537,7 @@ internal fun RecognitionExperimentScreen(
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (disposed.get()) {
                                             previewBitmap.recycle()
+                                            mlKitCropPreview?.recycle()
                                             return@execute
                                         }
                                         liveFrame = previewBitmap
@@ -476,6 +545,10 @@ internal fun RecognitionExperimentScreen(
                                         liveEyeRegionBounds = eyeRegionBounds
                                         liveMlKitFaceBounds = mlKitFaceBounds
                                         liveMlKitEyeRegionBounds = mlKitEyeRegionBounds
+                                        liveMlKitLeftEyeContour = mlKitLeftContour
+                                        liveMlKitRightEyeContour = mlKitRightContour
+                                        liveMlKitPoseDetails = mlKitPoseSummary
+                                        liveMlKitEyeCropPreview = mlKitCropPreview
                                         liveMlKitFaceCount = "检测到人脸：" + mlKitResult.faceCount + " 张；宽度≥5%且可见面积≥45%：" + mlKitEligibleFaces.size + " 张"
                                         liveMlKitFaceDetails = mlKitFaceDetailsText
                                         liveMlKitLeftEye = mlKitLeftEyeText
@@ -507,6 +580,8 @@ internal fun RecognitionExperimentScreen(
                                             capturing = false
                                         }
                                     }
+                                } else {
+                                    mlKitCropPreview?.recycle()
                                 }
                             } catch (error: Exception) {
                                 captureRequested.set(false)
@@ -578,6 +653,9 @@ internal fun RecognitionExperimentScreen(
             liveEyeRegionBounds = null
             liveMlKitFaceBounds = null
             liveMlKitEyeRegionBounds = null
+            liveMlKitLeftEyeContour = emptyList()
+            liveMlKitRightEyeContour = emptyList()
+            liveMlKitEyeCropPreview = null
             cameraReady = false
 
             val cleanup = {
@@ -655,6 +733,19 @@ internal fun RecognitionExperimentScreen(
                                     drawOrientedRegion(liveEyeRegionBounds, Color(0xFF00E5FF))
                                     drawOrientedRegion(liveMlKitFaceBounds, Color(0xFFFF9800))
                                     drawOrientedRegion(liveMlKitEyeRegionBounds, Color(0xFFFF4081))
+                                    fun drawContour(points: List<MediaPipeFaceKeypoint>, color: Color) {
+                                        if (points.size < 3) return
+                                        val path = Path().apply {
+                                            moveTo(offsetX + points[0].x * scale, offsetY + points[0].y * scale)
+                                            points.drop(1).forEach {
+                                                lineTo(offsetX + it.x * scale, offsetY + it.y * scale)
+                                            }
+                                            close()
+                                        }
+                                        drawPath(path, color, style = Stroke(width = strokeWidth * 1.5f))
+                                    }
+                                    drawContour(liveMlKitLeftEyeContour, Color(0xFFFFEB3B))
+                                    drawContour(liveMlKitRightEyeContour, Color(0xFFFF80AB))
                                 }
                             }
                         } else {
@@ -696,7 +787,18 @@ internal fun RecognitionExperimentScreen(
                             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text("Google ML Kit + OCEC-S（橙框/粉框）", style = MaterialTheme.typography.titleSmall)
                                 Text(liveMlKitFaceCount, style = MaterialTheme.typography.bodySmall)
-                                Text("人脸框与双眼关键点：\\n" + liveMlKitFaceDetails, style = MaterialTheme.typography.bodySmall)
+                                Text("人脸框、姿态角与眼轮廓：\\n" + liveMlKitFaceDetails, style = MaterialTheme.typography.bodySmall)
+                                Text(liveMlKitPoseDetails, style = MaterialTheme.typography.bodySmall)
+                                liveMlKitEyeCropPreview?.let { crop ->
+                                    Text("轮廓中心定位的双眼合并裁剪预览（核对区域；OCEC-S仍分别输入左右眼）",
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Image(
+                                        bitmap = crop.asImageBitmap(),
+                                        contentDescription = "ML Kit 双眼区域实际裁剪预览",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxWidth().height(100.dp)
+                                    )
+                                }
                                 Text("左眼：" + liveMlKitLeftEye, style = MaterialTheme.typography.bodySmall)
                                 Text("右眼：" + liveMlKitRightEye, style = MaterialTheme.typography.bodySmall)
                                 Text("ML Kit：" + liveMlKitDetectionTime + "；OCEC-S 双眼分类：" + liveMlKitEyeTime,
@@ -708,7 +810,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         Text(
-                            "画面框颜色：BlazeFace 蓝色人脸框/青色双眼框；ML Kit 橙色人脸框/粉色双眼框。两种检测器处理同一帧，使用相同的 5% 人脸宽度、45% 可见面积筛选，并分别把眼连线旋转到水平后交给同一个 OCEC-S 分类器。对比的是检测框、双眼关键点、归一化效果和眼睛分类结果；ML Kit 未提供双眼关键点时明确显示无法判断。该实验不参与正式睡眠判断。",
+                            "画面框颜色：BlazeFace 蓝色人脸框/青色双眼框；ML Kit 橙色人脸框/粉色双眼框，黄/粉线为 ML Kit 左右眼轮廓。ML Kit 已启用 Euler X/Y/Z 和左右眼轮廓；轮廓质心参与眼部定位，Euler Z 的方向与眼线交叉核对后用于 Roll 归一化。姿态角、轮廓点数量及双眼合并裁剪预览均显示在 ML Kit 面板。注意 ML Kit 轮廓模式只为最显著人脸提供轮廓；Y 角仍可能造成眼部特征缺失。该实验不参与正式睡眠判断。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
