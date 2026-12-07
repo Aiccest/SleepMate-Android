@@ -408,19 +408,10 @@ internal object RecognitionExperimentRunner {
                 faceBoxes = faceBoxes
             )
         }
-        if (eligibleFaces.size > 1) {
-            return FaceDetectionRun(
-                PairedFaceObservation(frameId, false, null, null, null, valid = false),
-                System.nanoTime() - started,
-                detection.faceCount,
-                eligibleFaces.size,
-                "BlazeFace 检测到多张符合尺寸的人脸，本轮不选择眼睛识别目标。",
-                faceBoxes = faceBoxes
-            )
-        }
-
+        // Multiple eligible faces are allowed. Select the highest-confidence
+        // eligible face (the detector output is already sorted by score).
         return try {
-            val face = eligibleFaces.single()
+            val face = eligibleFaces.first()
             val eyes = eyeClassifier.classify(bitmap, face)
             val rightPoint = face.keypoints.getOrNull(0)
             val leftPoint = face.keypoints.getOrNull(1)
