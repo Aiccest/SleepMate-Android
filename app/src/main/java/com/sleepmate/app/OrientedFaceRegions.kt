@@ -186,3 +186,88 @@ internal fun cropOrientedRegion(source: Bitmap, region: OrientedRegion): Bitmap?
         null
     }
 }
+
+internal data class PoseNormalizedFaceFrame(
+    val bitmap: Bitmap,
+    val face: MediaPipeFaceBox,
+    val ownsBitmap: Boolean
+)
+
+/**
+ * Rotate the whole frame so the eye-center line is horizontal, and transform
+ * the face box/keypoints into the same output coordinate system. This lets
+ * the existing single-eye classifier see a consistent orientation while
+ * preserving its original trained input shape and crop proportions.
+ */
+internal fun normalizeFaceToEyeLine(
+    source: Bitmap,
+    face: MediaPipeFaceBox
+): PoseNormalizedFaceFrame? {
+    if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
+    val rightEye = face.keypoints.getOrNull(0) ?: return null
+    val leftEye = face.keypoints.getOrNull(1) ?: return null
+    val dx = leftEye.x - rightEye.x
+    val dy = leftEye.y - rightEye.y
+    if (!dx.isFinite() || !dy.isFinite() || kotlin.math.hypot(dx.toDouble(), dy.toDouble()) < 4.0) {
+        return null
+    }
+    val angleDegrees = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
+    if (!angleDegrees.isFinite()) return null
+    if (kotlin.math.abs(angleDegrees) < 0.5f) {
+        return PoseNormalizedFaceFrame(source, face, ownsBitmap = false)
+    }
+
+    val radians = Math.toRadians(-angleDegrees.toDouble())
+    val cosAngle = kotlin.math.cos(radians).toFloat()
+    val sinAngle = kotlin.math.sin(radians).toFloat()
+    val outputWidth = ceil(
+        kotlin.math.abs(source.width * cosAngle) + kotlin.math.abs(source.height * sinAngle)
+    ).toInt().coerceAtLeast(1)
+    val outputHeight = ceil(
+        kotlin.math.abs(source.height * cosAngle) + kotlin.math.abs(source.width * sinAngle)
+    ).toInt().coerceAtLeast(1)
+
+    fun transform(x: Float, y: Float): PointF {
+        val relativeX = x - source.width / 2f
+        val relativeY = y - source.height / 2f
+        return PointF(
+            cosAngle * relativeX - sinAngle * relativeY + outputWidth / 2f,
+            sinAngle * relativeX + cosAngle * relativeY + outputHeight / 2f
+        )
+    }
+
+    val transformedFaceCorners = listOf(
+        transform(face.left, face.top),
+        transform(face.right, face.top),
+        transform(face.right, face.bottom),
+        transform(face.left, face.bottom)
+    )
+    val transformedKeypoints = face.keypoints.map { transform(it.x, it.y) }
+    val normalizedFace = MediaPipeFaceBox(
+        score = face.score,
+        left = transformedFaceCorners.minOf { it.x },
+        top = transformedFaceCorners.minOf { it.y },
+        right = transformedFaceCorners.maxOf { it.x },
+        bottom = transformedFaceCorners.maxOf { it.y },
+        keypoints = transformedKeypoints.map { MediaPipeFaceKeypoint(it.x, it.y) }
+    )
+
+    return try {
+        val output = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        canvas.drawColor(android.graphics.Color.BLACK)
+        canvas.translate(outputWidth / 2f, outputHeight / 2f)
+        canvas.rotate(-angleDegrees)
+        canvas.drawBitmap(
+            source,
+            -source.width / 2f,
+            -source.height / 2f,
+            Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        )
+        PoseNormalizedFaceFrame(output, normalizedFace, ownsBitmap = true)
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
