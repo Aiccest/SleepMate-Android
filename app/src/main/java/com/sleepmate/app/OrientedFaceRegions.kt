@@ -1,0 +1,188 @@
+package com.sleepmate.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PointF
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * A rectangle defined in the face/eye-aligned coordinate system.
+ * corners are ordered clockwise in source-frame coordinates.
+ */
+internal data class OrientedRegion(
+    val centerX: Float,
+    val centerY: Float,
+    val width: Float,
+    val height: Float,
+    val angleDegrees: Float,
+    val corners: List<PointF>
+)
+
+/**
+ * Estimate the face orientation from the two BlazeFace eye-center points,
+ * then project the detector's face box onto that orientation.
+ *
+ * BlazeFace's six keypoints are approximate points, not face-contour landmarks.
+ * The resulting quadrilateral is an oriented estimate of the detected face box.
+ */
+internal fun orientedFaceRegion(face: MediaPipeFaceBox): OrientedRegion? {
+    val rightEye = face.keypoints.getOrNull(0) ?: return null
+    val leftEye = face.keypoints.getOrNull(1) ?: return null
+    val values = listOf(
+        rightEye.x, rightEye.y, leftEye.x, leftEye.y,
+        face.left, face.top, face.right, face.bottom
+    )
+    if (values.any { !it.isFinite() } || face.right <= face.left || face.bottom <= face.top) return null
+
+    val dx = leftEye.x - rightEye.x
+    val dy = leftEye.y - rightEye.y
+    val distance = sqrt(dx * dx + dy * dy)
+    if (!distance.isFinite() || distance < 4f) return null
+
+    val angle = atan2(dy, dx)
+    val ux = cos(angle)
+    val uy = sin(angle)
+    val vx = -uy
+    val vy = ux
+    val sourceCorners = listOf(
+        PointF(face.left, face.top),
+        PointF(face.right, face.top),
+        PointF(face.right, face.bottom),
+        PointF(face.left, face.bottom)
+    )
+    val projected = sourceCorners.map { point ->
+        (point.x * ux + point.y * uy) to (point.x * vx + point.y * vy)
+    }
+    val minU = projected.minOf { it.first }
+    val maxU = projected.maxOf { it.first }
+    val minV = projected.minOf { it.second }
+    val maxV = projected.maxOf { it.second }
+    val centerU = (minU + maxU) / 2f
+    val centerV = (minV + maxV) / 2f
+    val centerX = centerU * ux + centerV * vx
+    val centerY = centerU * uy + centerV * vy
+    val width = maxU - minU
+    val height = maxV - minV
+    if (width <= 0f || height <= 0f) return null
+
+    return OrientedRegion(
+        centerX, centerY, width, height,
+        Math.toDegrees(angle.toDouble()).toFloat(),
+        orientedCorners(centerX, centerY, width, height, ux, uy, vx, vy)
+    )
+}
+
+/**
+ * One combined bilateral periocular region. Its long axis follows the line
+ * between BlazeFace eye centers, so it follows head roll instead of assuming
+ * that both eyes lie on the screen's horizontal axis.
+ */
+internal fun bilateralEyeRegion(
+    face: MediaPipeFaceBox,
+    frameWidth: Int,
+    frameHeight: Int
+): OrientedRegion? {
+    if (frameWidth <= 0 || frameHeight <= 0) return null
+    val rightEye = face.keypoints.getOrNull(0) ?: return null
+    val leftEye = face.keypoints.getOrNull(1) ?: return null
+    val values = listOf(
+        rightEye.x, rightEye.y, leftEye.x, leftEye.y,
+        face.left, face.top, face.right, face.bottom
+    )
+    if (values.any { !it.isFinite() }) return null
+
+    val faceWidth = face.right - face.left
+    val faceHeight = face.bottom - face.top
+    if (faceWidth <= 0f || faceHeight <= 0f) return null
+
+    val dx = leftEye.x - rightEye.x
+    val dy = leftEye.y - rightEye.y
+    val eyeDistance = sqrt(dx * dx + dy * dy)
+    if (!eyeDistance.isFinite() || eyeDistance < faceWidth * 0.12f ||
+        eyeDistance > faceWidth * 0.80f
+    ) return null
+
+    if (listOf(rightEye, leftEye).any {
+        it.x < face.left - faceWidth * 0.08f || it.x > face.right + faceWidth * 0.08f ||
+            it.y < face.top - faceHeight * 0.08f || it.y > face.bottom + faceHeight * 0.35f
+    }) return null
+
+    val angle = atan2(dy, dx)
+    val ux = cos(angle)
+    val uy = sin(angle)
+    val vx = -uy
+    val vy = ux
+    val centerX = (rightEye.x + leftEye.x) / 2f
+    val centerY = (rightEye.y + leftEye.y) / 2f
+    val width = eyeDistance * 1.96f
+    val height = eyeDistance * 0.96f
+    val corners = orientedCorners(centerX, centerY, width, height, ux, uy, vx, vy)
+
+    // Reject the crop if it would be clipped by the source frame. The displayed
+    // cyan polygon and the extracted pixels must always describe the same region.
+    if (corners.any { it.x < 0f || it.y < 0f || it.x > frameWidth || it.y > frameHeight }) {
+        return null
+    }
+
+    return OrientedRegion(
+        centerX, centerY, width, height,
+        Math.toDegrees(angle.toDouble()).toFloat(),
+        corners
+    )
+}
+
+private fun orientedCorners(
+    centerX: Float,
+    centerY: Float,
+    width: Float,
+    height: Float,
+    ux: Float,
+    uy: Float,
+    vx: Float,
+    vy: Float
+): List<PointF> {
+    val halfW = width / 2f
+    val halfH = height / 2f
+    fun point(u: Float, v: Float) = PointF(
+        centerX + ux * u + vx * v,
+        centerY + uy * u + vy * v
+    )
+    return listOf(
+        point(-halfW, -halfH),
+        point(halfW, -halfH),
+        point(halfW, halfH),
+        point(-halfW, halfH)
+    )
+}
+
+/**
+ * Extract exactly the oriented rectangle represented by [region], rotating its
+ * pixels into a canonical horizontal-eye orientation for downstream review.
+ */
+internal fun cropOrientedRegion(source: Bitmap, region: OrientedRegion): Bitmap? {
+    if (source.isRecycled || region.width <= 0f || region.height <= 0f) return null
+    val width = ceil(region.width).toInt().coerceAtLeast(1)
+    val height = ceil(region.height).toInt().coerceAtLeast(1)
+    if (width > source.width * 2 || height > source.height * 2) return null
+    return try {
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { output ->
+            val canvas = Canvas(output)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            canvas.translate(width / 2f, height / 2f)
+            canvas.rotate(-region.angleDegrees)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            canvas.drawBitmap(source, -region.centerX, -region.centerY, paint)
+        }
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
+    }
+}
