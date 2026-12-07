@@ -155,8 +155,8 @@ internal class RecognitionExperimentStore(context: Context) {
         val image = File(directory, "$id.jpg")
         require(image.isFile) { "样本不存在" }
         val properties = readProperties(id)
-        properties.setProperty("leftEye", leftEye.storedValue)
-        properties.setProperty("rightEye", rightEye.storedValue)
+        properties.setProperty("leftEye", if (leftEyeVisibility == SampleEyeVisibility.VISIBLE) leftEye.storedValue else SampleEyeLabel.UNCERTAIN.storedValue)
+        properties.setProperty("rightEye", if (rightEyeVisibility == SampleEyeVisibility.VISIBLE) rightEye.storedValue else SampleEyeLabel.UNCERTAIN.storedValue)
         properties.setProperty("leftEyeVisibility", leftEyeVisibility.storedValue)
         properties.setProperty("rightEyeVisibility", rightEyeVisibility.storedValue)
         properties.setProperty("lightingCondition", lightingCondition.storedValue)
