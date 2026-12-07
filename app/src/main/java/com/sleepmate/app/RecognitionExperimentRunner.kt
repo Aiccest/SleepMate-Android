@@ -379,7 +379,6 @@ internal object RecognitionExperimentRunner {
     ): FaceDetectionRun {
         val started = System.nanoTime()
         val detection = faceDetector.detect(bitmap)
-        val elapsedAfterFace = System.nanoTime()
         if (detection.errorMessage != null) {
             return FaceDetectionRun(
                 PairedFaceObservation(frameId, false, null, null, null, valid = false),
