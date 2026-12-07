@@ -956,12 +956,15 @@ internal fun RecognitionExperimentScreen(
                                                     verticalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
                                                     Text(path.pathName, style = MaterialTheme.typography.titleSmall)
+                                                    val isMlKitPath = path.pathName.contains("ML Kit")
+                                                    val detectorLabel = if (isMlKitPath) "ML Kit" else "BlazeFace"
                                                     FaceDetectionOverlay(
                                                         bitmap = path.bitmap,
-                                                        blazeFaceBoxes = path.faceBoxes
+                                                        faceBoxes = path.faceBoxes,
+                                                        detectorLabel = detectorLabel
                                                     )
                                                     Text(
-                                                        "框：BlazeFace 人脸定位",
+                                                        "框：${detectorLabel} 独立人脸定位",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -974,7 +977,7 @@ internal fun RecognitionExperimentScreen(
                                                 Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
                                                 Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                                 Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("眼部裁剪：左眼 ${if (path.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (path.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；本模型不使用眼睑轮廓点。")
+                                                Text("眼部定位：${if (isMlKitPath) "ML Kit完整左右眼轮廓裁剪" else "BlazeFace六点关键点中心裁剪"}；左眼 ${if (path.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (path.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；睁闭眼统一由OCEC-S分类。")
                                                 Text("头部姿态：Yaw ${angleText(path.observation.yawDegrees)}；Pitch ${angleText(path.observation.pitchDegrees)}；Euler Roll ${angleText(path.observation.rollEulerDegrees)}")
                                                 Text("双眼连线 Roll：${angleText(path.observation.eyeLineRollDegrees)}；本轮校正：${angleText(path.observation.rollCorrectionDegrees)}")
                                                 Text("人工真值：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
@@ -982,7 +985,7 @@ internal fun RecognitionExperimentScreen(
                                             }
                                             Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
                                             Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
-                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；BlazeFace定位 + OCEC-S双眼分类：${path.inferenceNanos / 1_000_000} ms")
+                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；${detectorLabel}定位 + OCEC-S双眼分类：${path.inferenceNanos / 1_000_000} ms")
                                                 }
                                             }
                                         }
@@ -1015,7 +1018,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：每条样本路径由 MediaPipe BlazeFace 定位唯一人脸，再用 OCEC-S 对左右眼分别分类；BlazeFace 的眼部关键点只用于确定裁剪中心，不直接作为睁眼/闭眼证据。BlazeFace 关键点只用于确定眼部裁剪中心，眼睛状态由 OCEC-S 输出。该校正不能消除 Yaw/Pitch 造成的遮挡或透视变化。多人脸、定位异常时不回退到整图结果；实验结果不进入正式睡眠判断。",
+            "当前对照仅在本机运行：每张样本的原始图及增强图分别交给 BlazeFace 和 ML Kit 独立检测；BlazeFace 使用六点关键点确定左右眼裁剪中心，ML Kit 使用 Euler X/Y/Z 和完整左右眼轮廓生成姿态感知裁剪。两组统一使用 OCEC-S 分类睁闭眼，便于比较检测框、眼部裁剪和分类准确性；多张合格人脸时选择最显著/有完整轮廓的人脸。ML Kit旋转恢复只在初次检测或轮廓缺失时触发，仍不能保证极端侧转/遮挡时恢复。实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1045,12 +1048,13 @@ internal fun RecognitionExperimentScreen(
 @Composable
 private fun FaceDetectionOverlay(
     bitmap: Bitmap,
-    blazeFaceBoxes: List<NormalizedFaceBox>
+    faceBoxes: List<NormalizedFaceBox>,
+    detectorLabel: String
 ) {
     Box(Modifier.fillMaxWidth().height(125.dp)) {
         Image(
             bitmap = bitmap.asImageBitmap(),
-            contentDescription = "BlazeFace 人脸检测框",
+            contentDescription = detectorLabel + " 人脸检测框",
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
         )
@@ -1078,7 +1082,8 @@ private fun FaceDetectionOverlay(
                 )
             }
 
-            blazeFaceBoxes.forEach { drawNormalizedBox(it, Color(0xFF3B82F6)) }
+            val boxColor = if (detectorLabel == "ML Kit") Color(0xFFFF9800) else Color(0xFF3B82F6)
+            faceBoxes.forEach { drawNormalizedBox(it, boxColor) }
         }
     }
 }
