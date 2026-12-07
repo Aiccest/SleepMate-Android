@@ -897,7 +897,7 @@ internal fun RecognitionExperimentScreen(
                                             }
                                             Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
                                             Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
-                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit：${path.inferenceNanos / 1_000_000} ms")
+                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；YuNet定位→ML Kit眼部分析：${path.inferenceNanos / 1_000_000} ms")
                                                 }
                                             }
                                         }
@@ -930,7 +930,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：比较原始图、Gamma + CLAHE、软件 EV +1、EV + Gamma + CLAHE，并在 ML Kit 成功提供双眼关键点且倾斜角处于 2°–45° 时，额外测试一次任意角度 Roll 几何校正。同步记录 ML Kit 的 Yaw/Pitch/Euler Roll。没有可靠双眼关键点时不猜测角度、不校正。实验结果不进入正式睡眠判断。",
+            "当前对照仅在本机运行：每条样本路径先由 YuNet 定位人脸，再按 YuNet 人脸框扩展 22% 边界裁剪，将该人脸区域交给 ML Kit 分析双眼概率与姿态；ML Kit 不再独立搜索整张原图。YuNet 未检出、检测异常或出现多张合格人脸时，不回退到整图 ML Kit 结果，眼睛状态保持无法判断。各增强版本分别执行同一流程；实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
