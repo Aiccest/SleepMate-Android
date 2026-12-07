@@ -209,8 +209,8 @@ internal object RecognitionExperimentRunner {
                         meanLuma = stats.mean,
                         standardDeviation = stats.standardDeviation,
                         highlightClipRatio = stats.highlightClipRatio,
-                        leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye),
-                        rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye)
+                        leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
+                        rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility)
                     )
                     outputBitmaps += corrected
                 } catch (error: Exception) {
