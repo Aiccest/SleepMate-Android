@@ -518,6 +518,8 @@ internal fun RecognitionExperimentScreen(
                                                 )
                                             } else {
                                                 Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
+                                                Text("姿态校正：${path.postureCorrection}")
+                                                Text("ML Kit 完整眼轮廓 ROI：左眼 ${path.observation.leftEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足/无法计算"}；右眼 ${path.observation.rightEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足/无法计算"}")
                                                 Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                                 Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                                 Text("人工标注准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
