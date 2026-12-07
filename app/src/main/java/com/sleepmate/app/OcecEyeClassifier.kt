@@ -40,10 +40,9 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
         private const val RIGHT_EYE_KEYPOINT_INDEX = 0
         private const val LEFT_EYE_KEYPOINT_INDEX = 1
 
-        // Keep an uncertainty band rather than forcing borderline outputs
-        // into OPEN/CLOSED. These are experiment thresholds, not sleep rules.
-        private const val OPEN_THRESHOLD = 0.65f
-        private const val CLOSED_THRESHOLD = 0.35f
+        // Single experiment threshold: >= 0.25 is OPEN; < 0.25 is CLOSED.
+        // Technical failures and invalid crops/outputs remain UNKNOWN.
+        private const val OPEN_THRESHOLD = 0.25f
 
         // OCEC training crops are commonly about 21x11 pixels before resize.
         private const val EYE_CROP_WIDTH_FACE_RATIO = 0.105f
@@ -178,10 +177,10 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
             if (!probability.isFinite() || probability < 0f || probability > 1f) {
                 unknown("OCEC 输出概率无效", bounds)
             } else {
-                val state = when {
-                    probability >= OPEN_THRESHOLD -> PairedEyeState.OPEN
-                    probability <= CLOSED_THRESHOLD -> PairedEyeState.CLOSED
-                    else -> PairedEyeState.UNKNOWN
+                val state = if (probability >= OPEN_THRESHOLD) {
+                    PairedEyeState.OPEN
+                } else {
+                    PairedEyeState.CLOSED
                 }
                 OcecEyePrediction(
                     observation = PairedEyeObservation(
