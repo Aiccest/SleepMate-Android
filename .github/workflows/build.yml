@@ -11,6 +11,7 @@ on:
       - experiment/mediapipe-vs-yunet
       - experiment/blazeface-ocec-eyes
       - experiment/blazeface-ocec-eyes-018
+      - experiment/drowsyguard-eye-cnn
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
 
@@ -156,8 +157,24 @@ jobs:
             --notes "Signed ARM64 APK for the isolated BlazeFace + OCEC-S TFLite eye-state experiment. Existing TensorFlow Lite runtime is reused; production sleep/protection behavior is unchanged." \
             --prerelease --latest=false
 
+      - name: Upload DrowsyGuard eye comparison APK
+        if: github.ref == 'refs/heads/experiment/drowsyguard-eye-cnn'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SleepMate-DrowsyGuard-OCEC-same-crop-arm64
+          path: SleepMate-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish DrowsyGuard eye comparison APK to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/drowsyguard-eye-cnn'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-drowsyguard-eye-build${{ github.run_number }}
+        run: gh release create "$TAG" SleepMate-arm64-v8a.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SleepMate DrowsyGuard + OCEC-S same-crop experiment - Build ${{ github.run_number }}" --notes "Signed ARM64 APK comparing DrowsyGuard eye CNN and OCEC-S on identical BlazeFace keypoint-derived eye crops. Experimental diagnostics only; formal sleep/protection behavior is unchanged." --prerelease --latest=false
+
       - name: Upload signed APK as a downloadable Actions artifact
-        if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch' && github.ref != 'refs/heads/experiment/mediapipe-vs-yunet' && github.ref != 'refs/heads/experiment/blazeface-ocec-eyes'
+        if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch' && github.ref != 'refs/heads/experiment/mediapipe-vs-yunet' && github.ref != 'refs/heads/experiment/blazeface-ocec-eyes' && github.ref != 'refs/heads/experiment/drowsyguard-eye-cnn'
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
