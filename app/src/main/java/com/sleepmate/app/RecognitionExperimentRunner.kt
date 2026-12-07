@@ -402,7 +402,7 @@ internal object RecognitionExperimentRunner {
         val eyeLineAngle = if (leftPoint != null && rightPoint != null) {
             val dx = rightPoint.x - leftPoint.x
             val dy = rightPoint.y - leftPoint.y
-            if (dx.isFinite() && dy.isFinite() && kotlin.math.hypot(dx.toDouble(), dy.toDouble()) >= 4f) {
+            if (dx.isFinite() && dy.isFinite() && kotlin.math.hypot(dx.toDouble(), dy.toDouble()) >= 4.0) {
                 var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
                 if (angle > 90f) angle -= 180f
                 if (angle < -90f) angle += 180f
