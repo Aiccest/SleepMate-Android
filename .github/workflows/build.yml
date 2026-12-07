@@ -10,6 +10,7 @@ on:
       - experiment/pose-roll-yaw-pitch
       - experiment/mediapipe-vs-yunet
       - experiment/blazeface-ocec-eyes
+      - experiment/blazeface-ocec-eyes-018
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
 
