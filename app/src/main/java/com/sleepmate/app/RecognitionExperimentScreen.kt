@@ -450,7 +450,7 @@ internal fun RecognitionExperimentScreen(
                                                 "框 [${face.left.toInt()},${face.top.toInt()}–${face.right.toInt()},${face.bottom.toInt()}]；" +
                                                 "眼部关键点0 ${rightEye?.let { "${it.x.toInt()},${it.y.toInt()}" } ?: "无"}；" +
                                                 "眼部关键点1 ${leftEye?.let { "${it.x.toInt()},${it.y.toInt()}" } ?: "无"}"
-                                        }.ifEmpty { "当前帧未检测到人脸" }.joinToString("\n")
+                                        }.let { lines -> if (lines.isEmpty()) "当前帧未检测到人脸" else lines.joinToString("\n") }
                                     )
                                     mediaPipeDetectionTime.set(
                                         String.format(Locale.US, "%.2f ms", mediaPipeResult.elapsedNanos / 1_000_000.0)
