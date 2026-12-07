@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as DrawSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -516,26 +517,20 @@ internal fun RecognitionExperimentScreen(
                                     val offsetX = (size.width - imageWidth) / 2f
                                     val offsetY = (size.height - imageHeight) / 2f
                                     val strokeWidth = 2.dp.toPx()
-                                    liveFaceBounds?.let { bounds ->
-                                        if (bounds.width() > 0 && bounds.height() > 0) {
-                                            drawRect(
-                                                color = Color(0xFF2979FF),
-                                                topLeft = Offset(offsetX + bounds.left * scale, offsetY + bounds.top * scale),
-                                                size = DrawSize(bounds.width() * scale, bounds.height() * scale),
-                                                style = Stroke(width = strokeWidth)
-                                            )
+                                    fun drawOrientedRegion(region: OrientedRegion?, color: Color) {
+                                        val points = region?.corners ?: return
+                                        if (points.size != 4) return
+                                        val path = Path().apply {
+                                            moveTo(offsetX + points[0].x * scale, offsetY + points[0].y * scale)
+                                            for (index in 1 until points.size) {
+                                                lineTo(offsetX + points[index].x * scale, offsetY + points[index].y * scale)
+                                            }
+                                            close()
                                         }
+                                        drawPath(path, color, style = Stroke(width = strokeWidth))
                                     }
-                                    liveEyeRegionBounds?.let { bounds ->
-                                        if (bounds.width() > 0 && bounds.height() > 0) {
-                                            drawRect(
-                                                color = Color(0xFF00E5FF),
-                                                topLeft = Offset(offsetX + bounds.left * scale, offsetY + bounds.top * scale),
-                                                size = DrawSize(bounds.width() * scale, bounds.height() * scale),
-                                                style = Stroke(width = strokeWidth)
-                                            )
-                                        }
-                                    }
+                                    drawOrientedRegion(liveFaceBounds, Color(0xFF2979FF))
+                                    drawOrientedRegion(liveEyeRegionBounds, Color(0xFF00E5FF))
                                 }
                             }
                         } else {
@@ -630,17 +625,20 @@ internal fun RecognitionExperimentScreen(
                                 val offsetX = (size.width - imageWidth) / 2f
                                 val offsetY = (size.height - imageHeight) / 2f
                                 val strokeWidth = 2.dp.toPx()
-                                fun drawBounds(bounds: Rect?, color: Color) {
-                                    if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0) return
-                                    drawRect(
-                                        color = color,
-                                        topLeft = Offset(offsetX + bounds.left * scale, offsetY + bounds.top * scale),
-                                        size = DrawSize(bounds.width() * scale, bounds.height() * scale),
-                                        style = Stroke(width = strokeWidth)
-                                    )
+                                fun drawOrientedRegion(region: OrientedRegion?, color: Color) {
+                                    val points = region?.corners ?: return
+                                    if (points.size != 4) return
+                                    val path = Path().apply {
+                                        moveTo(offsetX + points[0].x * scale, offsetY + points[0].y * scale)
+                                        for (index in 1 until points.size) {
+                                            lineTo(offsetX + points[index].x * scale, offsetY + points[index].y * scale)
+                                        }
+                                        close()
+                                    }
+                                    drawPath(path, color, style = Stroke(width = strokeWidth))
                                 }
-                                drawBounds(samplePreviewFaceBounds, Color(0xFF2979FF))
-                                drawBounds(samplePreviewEyeBounds, Color(0xFF00E5FF))
+                                drawOrientedRegion(samplePreviewFaceBounds, Color(0xFF2979FF))
+                                drawOrientedRegion(samplePreviewEyeBounds, Color(0xFF00E5FF))
                             }
                         }
                     } else {
