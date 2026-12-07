@@ -501,7 +501,8 @@ internal fun RecognitionExperimentScreen(
                                 val combinedDiagnostic =
                                     "单检测器隔离测试：仅 ACCURATE media.Image；FAST 与实时旋转 Bitmap 检测已停用" +
                                     "\n" + accurateSummary.get() +
-                                    "\n" + guidedSummary.get() +\n" + fastSummary.get() +
+                                    "\n" + guidedSummary.get() +
+                                    "\n" + fastSummary.get() +
                                     "\n" + rotate90Summary.get() +
                                     "\n" + rotate270Summary.get() +
                                     "\nBITMAP 使用同一 ImageProxy 帧的像素副本，先旋转像素，再以 rotation=0° 输入 ML Kit。" +
