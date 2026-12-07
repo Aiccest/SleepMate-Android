@@ -19,6 +19,17 @@ internal enum class SampleEyeLabel(val storedValue: String, val displayName: Str
     }
 }
 
+internal enum class SampleEyeVisibility(val storedValue: String, val displayName: String) {
+    VISIBLE("VISIBLE", "可见"),
+    OCCLUDED("OCCLUDED", "被遮挡"),
+    UNCERTAIN("UNCERTAIN", "不确定");
+
+    companion object {
+        fun fromStored(value: String?): SampleEyeVisibility =
+            entries.firstOrNull { it.storedValue == value } ?: UNCERTAIN
+    }
+}
+
 internal enum class SampleLightingCondition(val storedValue: String, val displayName: String) {
     DARK("DARK", "暗光"),
     BRIGHT("BRIGHT", "强光"),
@@ -40,6 +51,8 @@ internal data class RecognitionExperimentSample(
     val lightingCondition: SampleLightingCondition,
     val leftEye: SampleEyeLabel,
     val rightEye: SampleEyeLabel,
+    val leftEyeVisibility: SampleEyeVisibility = SampleEyeVisibility.UNCERTAIN,
+    val rightEyeVisibility: SampleEyeVisibility = SampleEyeVisibility.UNCERTAIN,
     val annotated: Boolean
 )
 
@@ -134,7 +147,9 @@ internal class RecognitionExperimentStore(context: Context) {
         id: String,
         leftEye: SampleEyeLabel,
         rightEye: SampleEyeLabel,
-        lightingCondition: SampleLightingCondition
+        lightingCondition: SampleLightingCondition,
+        leftEyeVisibility: SampleEyeVisibility = SampleEyeVisibility.UNCERTAIN,
+        rightEyeVisibility: SampleEyeVisibility = SampleEyeVisibility.UNCERTAIN
     ) {
         require(id.matches(Regex("sample_[A-Za-z0-9_]+"))) { "无效样本编号" }
         val image = File(directory, "$id.jpg")
@@ -142,6 +157,8 @@ internal class RecognitionExperimentStore(context: Context) {
         val properties = readProperties(id)
         properties.setProperty("leftEye", leftEye.storedValue)
         properties.setProperty("rightEye", rightEye.storedValue)
+        properties.setProperty("leftEyeVisibility", leftEyeVisibility.storedValue)
+        properties.setProperty("rightEyeVisibility", rightEyeVisibility.storedValue)
         properties.setProperty("lightingCondition", lightingCondition.storedValue)
         properties.setProperty("annotated", "true")
         writeProperties(id, properties)
@@ -180,6 +197,8 @@ internal class RecognitionExperimentStore(context: Context) {
         lightingCondition = SampleLightingCondition.fromStored(properties.getProperty("lightingCondition")),
         leftEye = SampleEyeLabel.fromStored(properties.getProperty("leftEye")),
         rightEye = SampleEyeLabel.fromStored(properties.getProperty("rightEye")),
+        leftEyeVisibility = SampleEyeVisibility.fromStored(properties.getProperty("leftEyeVisibility")),
+        rightEyeVisibility = SampleEyeVisibility.fromStored(properties.getProperty("rightEyeVisibility")),
         annotated = properties.getProperty("annotated") == "true"
     )
 
