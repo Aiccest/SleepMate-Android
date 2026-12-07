@@ -1344,6 +1344,15 @@ private fun EyeVisibilityPicker(
     }
 }
 
+private fun eyeModelProbabilityText(value: EyeModelProbability): String {
+    val open = value.open
+    val closed = value.closed
+    if (open == null || closed == null) return value.reason ?: "无法判断"
+    return value.state + "（睁眼 " +
+        String.format(Locale.US, "%.2f", open) + "；闭眼 " +
+        String.format(Locale.US, "%.2f", closed) + "）"
+}
+
 private fun eyeStateText(value: PairedEyeState?): String = when (value) {
     PairedEyeState.OPEN -> "睁开"
     PairedEyeState.CLOSED -> "闭合"
