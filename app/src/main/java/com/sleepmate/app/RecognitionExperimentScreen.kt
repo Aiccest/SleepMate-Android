@@ -268,7 +268,6 @@ internal fun RecognitionExperimentScreen(
             val activeDetector = detector
             val activeFastDetector = activeDetector
             val activeBitmapRotateDetector: FaceDetector? = null
-            if (activeDetector != null) {
             val future = ProcessCameraProvider.getInstance(activity)
             future.addListener({
                 if (disposed.get()) return@addListener
@@ -572,7 +571,7 @@ internal fun RecognitionExperimentScreen(
                             if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame mediaImage-input-created rotation=$frameRotation")
                             val accurateStartedAt = android.os.SystemClock.elapsedRealtime()
                             val fastStartedAt = android.os.SystemClock.elapsedRealtime()
-                            val accurateSummary = AtomicReference<String>("ACCURATE：等待检测结果")
+                            val accurateSummary = AtomicReference<String>(if (activeDetector == null) "ML Kit 未初始化；独立眼睛模型仍可运行" else "ACCURATE：等待检测结果")
                             val fastSummary = AtomicReference<String>("FAST：本次隔离测试已停用")
                             val rotate90Bitmap = bitmapRotate90
                             val rotate270Bitmap = bitmapRotate270
@@ -600,7 +599,8 @@ internal fun RecognitionExperimentScreen(
                                 (if (rotate270Bitmap != null) 1 else 0)
                             val includeFastComparison = false
                             val guidedTaskCount = if (guidedCrop != null && guidedDetector != null) 1 else 0
-                            val remainingTasks = AtomicInteger(1 + guidedTaskCount + (if (includeFastComparison) 1 else 0) + rotateTaskCount)
+                            val accurateTaskCount = if (activeDetector != null) 1 else 0
+                            val remainingTasks = AtomicInteger(1 + accurateTaskCount + guidedTaskCount + (if (includeFastComparison) 1 else 0) + rotateTaskCount)
 
                             fun finishModeComparison() {
                                 if (remainingTasks.decrementAndGet() != 0) return
@@ -644,8 +644,8 @@ internal fun RecognitionExperimentScreen(
                             }
 
                             if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame detector-process-start fast=$includeFastComparison bitmap90=${rotate90Bitmap != null} bitmap270=${rotate270Bitmap != null}")
-                            val accurateTask = activeDetector.process(inputImage)
-                            val fastTask = if (includeFastComparison) activeFastDetector.process(inputImage) else null
+                            val accurateTask = activeDetector?.process(inputImage)
+                            val fastTask = if (includeFastComparison) activeFastDetector?.process(inputImage) else null
                             if (guidedCrop != null && guidedDetector != null) {
                                 val guidedStartedAt = android.os.SystemClock.elapsedRealtime()
                                 try {
@@ -693,7 +693,7 @@ internal fun RecognitionExperimentScreen(
                                 }
                             }
 
-                            accurateTask.addOnCompleteListener(analysisExecutor!!) { completed ->
+                            accurateTask?.addOnCompleteListener(analysisExecutor!!) { completed ->
                                 if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame accurate-complete success=${completed.isSuccessful}")
                                 val elapsed = android.os.SystemClock.elapsedRealtime() - accurateStartedAt
                                 if (completed.isSuccessful) {
@@ -838,6 +838,8 @@ internal fun RecognitionExperimentScreen(
 
                             runRotatedBitmap(rotate90Bitmap, 90, rotate90Summary)
                             runRotatedBitmap(rotate270Bitmap, 270, rotate270Summary)
+                            // Release the analyzer scheduling hold; ML Kit callbacks are optional.
+                            finishModeComparison()
                         } catch (error: Exception) {
                             android.util.Log.e("SleepMateCameraExp", "frame#$diagnosticFrame analyzer-failed", error)
                             if (burstFrameForComparison) finishBurstRoute()
@@ -861,7 +863,6 @@ internal fun RecognitionExperimentScreen(
                     liveDiagnostic = status
                 }
             }, ContextCompat.getMainExecutor(activity))
-            }
         }
 
         onDispose {
