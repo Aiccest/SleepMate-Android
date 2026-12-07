@@ -323,6 +323,9 @@ internal fun RecognitionExperimentScreen(
                         val mediaPipeFaceDetails = AtomicReference("等待检测结果")
                         val mediaPipeDetectionTime = AtomicReference("—")
                         val mediaPipeError = AtomicReference(liveMediaPipeError)
+                        val mediaPipeLeftEye = AtomicReference("无法判断")
+                        val mediaPipeRightEye = AtomicReference("无法判断")
+                        val mediaPipeEyeAnalysisTime = AtomicReference("—")
                         var bitmapRotate90: Bitmap? = null
                         var bitmapRotate270: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
@@ -1215,10 +1218,7 @@ internal fun RecognitionExperimentScreen(
                                                     Text(path.pathName, style = MaterialTheme.typography.titleSmall)
                                                     FaceDetectionOverlay(
                                                         bitmap = path.bitmap,
-                                                        mlKitBoxes = path.faceBoxes,
-                                                        yuNetFaces = path.nativeDetection
-                                                            ?.takeIf { it.errorMessage == null }
-                                                            ?.faces.orEmpty()
+                                                        blazeFaceBoxes = path.faceBoxes
                                                     )
                                                     Text(
                                                         "框：BlazeFace 人脸定位",
@@ -1234,7 +1234,7 @@ internal fun RecognitionExperimentScreen(
                                                 Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
                                                 Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                                 Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("眼部结构线索：左眼关键点 ${if (path.observation.leftEye?.landmarkDetected == true) "有" else "无"}、轮廓点 ${path.observation.leftEye?.contourPointCount ?: 0}；右眼关键点 ${if (path.observation.rightEye?.landmarkDetected == true) "有" else "无"}、轮廓点 ${path.observation.rightEye?.contourPointCount ?: 0}")
+                                                Text("眼部裁剪：左眼 ${if (path.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (path.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；本模型不使用眼睑轮廓点。")
                                                 Text("头部姿态：Yaw ${angleText(path.observation.yawDegrees)}；Pitch ${angleText(path.observation.pitchDegrees)}；Euler Roll ${angleText(path.observation.rollEulerDegrees)}")
                                                 Text("双眼连线 Roll：${angleText(path.observation.eyeLineRollDegrees)}；本轮校正：${angleText(path.observation.rollCorrectionDegrees)}")
                                                 Text("人工真值：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
@@ -1253,7 +1253,7 @@ internal fun RecognitionExperimentScreen(
                                             }
                                             Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
                                             Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
-                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；YuNet定位→ML Kit眼部分析：${path.inferenceNanos / 1_000_000} ms")
+                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；BlazeFace定位 + OCEC-S双眼分类：${path.inferenceNanos / 1_000_000} ms")
                                                 }
                                             }
                                         }
@@ -1316,13 +1316,12 @@ internal fun RecognitionExperimentScreen(
 @Composable
 private fun FaceDetectionOverlay(
     bitmap: Bitmap,
-    mlKitBoxes: List<NormalizedFaceBox>,
-    yuNetFaces: List<NativeFaceBox>
+    blazeFaceBoxes: List<NormalizedFaceBox>
 ) {
     Box(Modifier.fillMaxWidth().height(125.dp)) {
         Image(
             bitmap = bitmap.asImageBitmap(),
-            contentDescription = "ML Kit 与 YuNet 人脸检测框叠加图",
+            contentDescription = "BlazeFace 人脸检测框",
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
         )
@@ -1350,18 +1349,7 @@ private fun FaceDetectionOverlay(
                 )
             }
 
-            mlKitBoxes.forEach { drawNormalizedBox(it, Color(0xFF22C55E)) }
-            yuNetFaces.forEach { face ->
-                drawNormalizedBox(
-                    NormalizedFaceBox(
-                        face.left / bitmap.width.toFloat(),
-                        face.top / bitmap.height.toFloat(),
-                        face.right / bitmap.width.toFloat(),
-                        face.bottom / bitmap.height.toFloat()
-                    ),
-                    Color(0xFF3B82F6)
-                )
-            }
+            blazeFaceBoxes.forEach { drawNormalizedBox(it, Color(0xFF3B82F6)) }
         }
     }
 }
