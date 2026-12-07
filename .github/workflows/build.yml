@@ -134,11 +134,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: v1.3.1-mediapipe-yunet-build${{ github.run_number }}
         run: |
-          gh release create "$TAG" SleepMate-arm64-v8a.apk \\
-            --repo "$GITHUB_REPOSITORY" \\
-            --target "$GITHUB_SHA" \\
-            --title "SleepMate MediaPipe versus YuNet experiment - Build ${{ github.run_number }}" \\
-            --notes "Signed ARM64 APK for same-frame MediaPipe BlazeFace versus the existing native face detector comparison. Experimental only; no production sleep-detection or protection logic changed." \\
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate MediaPipe versus YuNet experiment - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK for same-frame MediaPipe BlazeFace versus the existing native face detector comparison. Experimental only; no production sleep-detection or protection logic changed." \
             --prerelease --latest=false
 
       - name: Upload signed APK as a downloadable Actions artifact
