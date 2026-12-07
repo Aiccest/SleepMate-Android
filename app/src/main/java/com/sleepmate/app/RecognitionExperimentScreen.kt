@@ -517,14 +517,14 @@ internal fun RecognitionExperimentScreen(
                                                     color = MaterialTheme.colorScheme.error
                                                 )
                                             } else {
-                                                Text("检测到人脸：${path.faceCount}；已逐张处理：${path.eligibleFaceCount}（不限制人数）")
+                                                Text("检测到人脸：${path.faceCount}；达到5%尺寸：${path.eligibleFaceCount}；所有人脸框均保留")
                                                 Text("恢复与姿态流程：${path.postureCorrection}")
                                                 Text("检测框、眼框与校正图使用同一坐标系；青色=左眼 ROI，黄色=右眼 ROI，绿色=人脸框。")
                                                 path.faceObservations.forEach { face ->
                                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                                         Text("人脸 #${face.faceIndex} · Euler X/Y/Z：${String.format(Locale.US, "%.1f/%.1f/%.1f°", face.eulerX, face.eulerY, face.eulerZ)}")
-                                                        Text("左眼 OCEC-S：${eyeStateText(face.leftEye?.state)}（OPEN=${face.leftEye?.openProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；ML Kit=${face.leftEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                        Text("右眼 OCEC-S：${eyeStateText(face.rightEye?.state)}（OPEN=${face.rightEye?.openProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；ML Kit=${face.rightEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                                        Text("左眼 OCEC-S：${eyeStateText(face.leftEye?.state)}（原始=${face.leftEye?.rawOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；校正=${face.leftEye?.poseCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；ML Kit=${face.leftEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                                        Text("右眼 OCEC-S：${eyeStateText(face.rightEye?.state)}（原始=${face.rightEye?.rawOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；校正=${face.rightEye?.poseCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；ML Kit=${face.rightEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                                         Text("左眼 ROI：${face.leftEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足"}；右眼 ROI：${face.rightEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足"}")
                                                         Text(face.postureCorrection)
                                                         if (path.faceObservations.size == 1) {
