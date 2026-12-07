@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceLandmark
 import com.google.mlkit.vision.face.FaceDetectorOptions
@@ -20,7 +21,9 @@ internal enum class PairedEyeState { OPEN, CLOSED, UNKNOWN }
 
 internal data class PairedEyeObservation(
     val state: PairedEyeState,
-    val openProbability: Float? = null
+    val openProbability: Float? = null,
+    val landmarkDetected: Boolean = false,
+    val contourPointCount: Int = 0
 )
 
 internal data class NormalizedFaceBox(
@@ -394,16 +397,24 @@ internal object RecognitionExperimentRunner {
 
     private fun Face.toObservation(frameId: Long, imageWidth: Int, imageHeight: Int): PairedFaceObservation {
         val box = boundingBox
-        fun eye(probability: Float?): PairedEyeObservation {
+        fun eye(
+            probability: Float?,
+            landmarkDetected: Boolean,
+            contourPointCount: Int
+        ): PairedEyeObservation {
             val state = when {
                 probability == null -> PairedEyeState.UNKNOWN
                 probability >= EYE_OPEN_THRESHOLD -> PairedEyeState.OPEN
                 else -> PairedEyeState.CLOSED
             }
-            return PairedEyeObservation(state, probability)
+            return PairedEyeObservation(state, probability, landmarkDetected, contourPointCount)
         }
-        val leftPoint = getLandmark(FaceLandmark.LEFT_EYE)?.position
-        val rightPoint = getLandmark(FaceLandmark.RIGHT_EYE)?.position
+        val leftLandmark = getLandmark(FaceLandmark.LEFT_EYE)
+        val rightLandmark = getLandmark(FaceLandmark.RIGHT_EYE)
+        val leftContourCount = getContour(FaceContour.LEFT_EYE)?.points?.size ?: 0
+        val rightContourCount = getContour(FaceContour.RIGHT_EYE)?.points?.size ?: 0
+        val leftPoint = leftLandmark?.position
+        val rightPoint = rightLandmark?.position
         val eyeLineAngle = if (leftPoint != null && rightPoint != null) {
             val dx = rightPoint.x - leftPoint.x
             val dy = rightPoint.y - leftPoint.y
@@ -423,8 +434,8 @@ internal object RecognitionExperimentRunner {
                 box.right.toFloat() / imageWidth,
                 box.bottom.toFloat() / imageHeight
             ),
-            leftEye = eye(leftEyeOpenProbability),
-            rightEye = eye(rightEyeOpenProbability),
+            leftEye = eye(leftEyeOpenProbability, leftLandmark != null, leftContourCount),
+            rightEye = eye(rightEyeOpenProbability, rightLandmark != null, rightContourCount),
             valid = true,
             yawDegrees = headEulerAngleY.takeIf { it.isFinite() },
             pitchDegrees = headEulerAngleX.takeIf { it.isFinite() },
