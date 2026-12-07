@@ -63,9 +63,9 @@ jobs:
           from pathlib import Path
           path = Path(".github/workflows/build.yml")
           text = path.read_text(encoding="utf-8")
-          marker = "      - experiment/blazeface-ocec-eyes\\n"
-          addition = marker + "      - experiment/eye-cnn-64-tflite\\n"
-          if "      - experiment/eye-cnn-64-tflite\\n" not in text:
+          marker = "      - experiment/blazeface-ocec-eyes\n"
+          addition = marker + "      - experiment/eye-cnn-64-tflite\n"
+          if "      - experiment/eye-cnn-64-tflite\n" not in text:
               if marker not in text:
                   raise SystemExit("Could not locate experiment branch trigger in build.yml")
               text = text.replace(marker, addition, 1)
