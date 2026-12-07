@@ -413,7 +413,8 @@ internal fun RecognitionExperimentScreen(
                                 val yuNetInfo = if (yuNetResult.errorMessage != null) {
                                     "YuNet 人脸：检测异常（${yuNetResult.errorMessage}）；耗时 ${yuNetResult.elapsedNanos / 1_000_000L} ms"
                                 } else {
-                                    "YuNet 人脸：${yuNetResult.faceCount}；达到5%宽度：${yuNetResult.eligibleFaceCount}；耗时 ${yuNetResult.elapsedNanos / 1_000_000L} ms"
+                                    "YuNet 人脸：${yuNetResult.faceCount}；达到5%宽度：${yuNetResult.eligibleFaceCount}；耗时 ${yuNetResult.elapsedNanos / 1_000_000L} ms" +
+                                        if (guidedFaces.size == 1) "；正在用定位区域分析双眼……" else "；无唯一合格人脸，暂不分析双眼"
                                 }
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) liveYuNetDiagnostic = yuNetInfo
@@ -423,6 +424,7 @@ internal fun RecognitionExperimentScreen(
                                     savedSample = store.registerAnalysisFrame(orientedBitmap, 0, requestedLighting.get())
                                 }
                             } catch (error: Exception) {
+                                runCatching { yuNetGuidedCrop?.recycle() }
                                 if (burstFrameForComparison) finishBurstRoute()
                                 bitmapError = error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
                                 if (captureRequested.get()) captureRequested.set(false)
@@ -451,6 +453,7 @@ internal fun RecognitionExperimentScreen(
 
                         val mediaImage = proxy.image
                         if (mediaImage == null) {
+                            runCatching { yuNetGuidedCrop?.recycle() }
                             if (burstFrameForComparison) finishBurstRoute()
                             proxy.close()
                             ContextCompat.getMainExecutor(activity).execute {
@@ -548,7 +551,7 @@ internal fun RecognitionExperimentScreen(
                                             runCatching { guidedCrop.recycle() }
                                             ContextCompat.getMainExecutor(activity).execute {
                                                 if (!disposed.get()) liveYuNetDiagnostic =
-                                                    yuNetLiveBase(yuNetFrameResult) + "\n" + guidedSummary.get()
+                                                    yuNetInfo + "\n" + guidedSummary.get()
                                             }
                                             finishModeComparison()
                                         }
