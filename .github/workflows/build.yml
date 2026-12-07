@@ -104,7 +104,21 @@ jobs:
             --notes "Signed ARM64 APK for same-frame FAST/ACCURATE and pixel-rotated 90/270 degree Bitmap comparison. Experimental diagnostics only; formal monitoring and sleep rules are unchanged." \
             --prerelease --latest=false
 
+      - name: Publish pose and Roll experiment APK to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/pose-roll-yaw-pitch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-pose-roll-exp-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate pose and Roll experiment - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK for isolated Roll correction and head-pose/eye-visibility experiments. Formal monitoring and sleep-decision logic are unchanged." \
+            --prerelease --latest=false
+
       - name: Upload signed APK as a downloadable Actions artifact
+        if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch'
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
