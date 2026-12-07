@@ -209,7 +209,9 @@ internal fun RecognitionExperimentScreen(
                                     face.left.isFinite() && face.top.isFinite() &&
                                         face.right.isFinite() && face.bottom.isFinite() &&
                                         face.right > face.left && face.bottom > face.top &&
-                                        (face.right - face.left) / orientedBitmap.width.toFloat() >= 0.05f
+                                        (face.right - face.left) / orientedBitmap.width.toFloat() >= 0.05f &&
+                                        faceVisibleAreaRatio(face, orientedBitmap.width, orientedBitmap.height) >=
+                                            MIN_VISIBLE_FACE_AREA_RATIO
                                 }
 
                                 var leftEyeText = "无法判断"
@@ -221,7 +223,7 @@ internal fun RecognitionExperimentScreen(
                                     when {
                                         eligibleFaces.isEmpty() -> {
                                             if (faceResult.faceCount > 0) {
-                                                errorText = "检测到人脸，但没有人脸框宽度达到画面宽度的5%。"
+                                                errorText = "检测到人脸，但没有人脸框同时满足宽度≥画面宽度5%、画面内可见面积≥45%。"
                                             }
                                         }
                                         eligibleFaces.size > 1 -> {
@@ -293,7 +295,7 @@ internal fun RecognitionExperimentScreen(
                                         liveFrame = previewBitmap
                                         liveMediaPipeFaceCount =
                                             "检测到人脸：" + faceResult.faceCount +
-                                                " 张；宽度≥5%：" + eligibleFaces.size + " 张"
+                                                " 张；宽度≥5%且可见面积≥45%：" + eligibleFaces.size + " 张"
                                         liveMediaPipeFaceDetails = faceDetails
                                         liveMediaPipeLeftEye = leftEyeText
                                         liveMediaPipeRightEye = rightEyeText
