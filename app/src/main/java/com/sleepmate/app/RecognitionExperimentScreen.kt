@@ -270,6 +270,7 @@ internal fun RecognitionExperimentScreen(
                         var frameBitmap: Bitmap? = null
                         var yuNetGuidedCrop: Bitmap? = null
                         var yuNetFrameResult: NativeFaceDetectionResult? = null
+                        var yuNetDiagnosticSummary = "YuNet 人脸：等待检测结果……"
                         var bitmapRotate90: Bitmap? = null
                         var bitmapRotate270: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
@@ -411,14 +412,35 @@ internal fun RecognitionExperimentScreen(
                                     val bottom = (face.bottom.roundToInt() + padY).coerceIn(top + 1, orientedBitmap.height)
                                     yuNetGuidedCrop = Bitmap.createBitmap(orientedBitmap, left, top, right - left, bottom - top)
                                 }
-                                val yuNetInfo = if (yuNetResult.errorMessage != null) {
-                                    "YuNet 人脸：检测异常（${yuNetResult.errorMessage}）；耗时 ${yuNetResult.elapsedNanos / 1_000_000L} ms"
+                                val yuNetValidationDetails = if (yuNetResult.faces.isEmpty()) {
+                                    "无检测人脸"
                                 } else {
-                                    "YuNet 人脸：${yuNetResult.faceCount}；达到5%宽度：${yuNetResult.eligibleFaceCount}；耗时 ${yuNetResult.elapsedNanos / 1_000_000L} ms" +
-                                        if (guidedFaces.size == 1) "；正在用定位区域分析双眼……" else "；无唯一合格人脸，暂不分析双眼"
+                                    yuNetResult.faces.mapIndexed { index, face ->
+                                        val coordinatesValid = face.left.isFinite() && face.top.isFinite() &&
+                                            face.right.isFinite() && face.bottom.isFinite() &&
+                                            face.right > face.left && face.bottom > face.top
+                                        val widthValid = coordinatesValid &&
+                                            (face.right - face.left) / orientedBitmap.width.toFloat() >= 0.05f
+                                        when {
+                                            !coordinatesValid -> "Face ${index + 1}：未通过（人脸框坐标/尺寸无效）"
+                                            !widthValid -> "Face ${index + 1}：未通过（人脸框宽度不足5%）"
+                                            else -> "Face ${index + 1}：通过"
+                                        }
+                                    }.joinToString("\n")
+                                }
+                                yuNetDiagnosticSummary = if (yuNetResult.errorMessage != null) {
+                                    "YuNet 检测异常：${yuNetResult.errorMessage}；耗时 ${yuNetResult.elapsedNanos / 1_000_000L} ms"
+                                } else {
+                                    "YuNet 人脸：${yuNetResult.faces.size}；通过人脸框校验：${guidedFaces.size}；未通过人脸框校验：${yuNetResult.faces.size - guidedFaces.size}" +
+                                        "\n人脸框校验明细：\n" + yuNetValidationDetails +
+                                        "\nYuNet 检测耗时：" + (yuNetResult.elapsedNanos / 1_000_000L) + " ms"
                                 }
                                 ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveYuNetDiagnostic = yuNetInfo
+                                    if (!disposed.get()) liveYuNetDiagnostic =
+                                        yuNetDiagnosticSummary + "\n" +
+                                            if (yuNetResult.errorMessage != null) "YuNet→ML Kit眼部分析：定位异常，未执行"
+                                            else if (guidedFaces.size == 1) "YuNet→ML Kit眼部分析：正在分析定位区域……"
+                                            else "YuNet→ML Kit眼部分析：无唯一合格人脸，未执行"
                                 }
                                 lastPreviewUpdate.set(now)
                                 if (captureRequested.compareAndSet(true, false)) {
@@ -499,13 +521,11 @@ internal fun RecognitionExperimentScreen(
                                 if (remainingTasks.decrementAndGet() != 0) return
                                 proxy.close()
                                 inFlight.decrementAndGet()
-                                val combinedDiagnostic =
-                                    "实时双路径对照" +
-                                    "\n" + accurateSummary.get() +
-                                    "\n" + guidedSummary.get() +
-                                    "\n说明：本对照仅用于实验页，不参与正式睡眠判断。"
                                 ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = combinedDiagnostic
+                                    if (!disposed.get()) {
+                                        liveDiagnostic = accurateSummary.get()
+                                        liveYuNetDiagnostic = yuNetDiagnosticSummary + "\n" + guidedSummary.get()
+                                    }
                                 }
                                 finishIfDrained()
                             }
@@ -550,7 +570,7 @@ internal fun RecognitionExperimentScreen(
                                             runCatching { guidedCrop.recycle() }
                                             ContextCompat.getMainExecutor(activity).execute {
                                                 if (!disposed.get()) liveYuNetDiagnostic =
-                                                    liveYuNetDiagnostic.substringBefore("\n") + "\n" + guidedSummary.get()
+                                                    yuNetDiagnosticSummary + "\n" + guidedSummary.get()
                                             }
                                             finishModeComparison()
                                         }
@@ -562,7 +582,7 @@ internal fun RecognitionExperimentScreen(
                                     runCatching { guidedCrop.recycle() }
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (!disposed.get()) liveYuNetDiagnostic =
-                                            (liveYuNetDiagnostic.substringBefore("\n")) + "\n" + guidedSummary.get()
+                                            yuNetDiagnosticSummary + "\n" + guidedSummary.get()
                                     }
                                     finishModeComparison()
                                 }
@@ -792,18 +812,43 @@ internal fun RecognitionExperimentScreen(
                                 contentAlignment = Alignment.Center
                             ) { Text("正在获取摄像头分析帧……") }
                         }
-                        Card(Modifier.fillMaxWidth().height(360.dp)) {
-                            Column(
-                                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    liveDiagnostic,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Card(Modifier.weight(1f).height(360.dp)) {
+                                Column(
+                                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text("ML Kit（整帧）", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        liveDiagnostic,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            Card(Modifier.weight(1f).height(360.dp)) {
+                                Column(
+                                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text("YuNet（定位＋裁剪）", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        liveYuNetDiagnostic,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
+                        Text(
+                            "左右两栏分别显示整帧 ML Kit 基准结果与 YuNet 定位后裁剪区的 ML Kit 眼部分析；仅用于实验页，不参与正式睡眠判断。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
                         LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
                         Text(status, style = MaterialTheme.typography.bodySmall)
