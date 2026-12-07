@@ -692,8 +692,23 @@ internal fun RecognitionExperimentScreen(
                                 }
                             }
                         }
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("Google ML Kit + OCEC-S（橙框/粉框）", style = MaterialTheme.typography.titleSmall)
+                                Text(liveMlKitFaceCount, style = MaterialTheme.typography.bodySmall)
+                                Text("人脸框与双眼关键点：\\n" + liveMlKitFaceDetails, style = MaterialTheme.typography.bodySmall)
+                                Text("左眼：" + liveMlKitLeftEye, style = MaterialTheme.typography.bodySmall)
+                                Text("右眼：" + liveMlKitRightEye, style = MaterialTheme.typography.bodySmall)
+                                Text("ML Kit：" + liveMlKitDetectionTime + "；OCEC-S 双眼分类：" + liveMlKitEyeTime,
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (liveMlKitError.isNotBlank()) {
+                                    Text("状态：" + liveMlKitError, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
                         Text(
-                            "本实验页由 BlazeFace 定位人脸，OCEC-S 与 DrowsyGuard 使用完全相同的左右眼关键点裁剪框分别分类。DrowsyGuard 输入为 64×64 灰度图；无效裁剪或推理异常保留“无法判断”。实验结果不参与正式睡眠判断。",
+                            "画面框颜色：BlazeFace 蓝色人脸框/青色双眼框；ML Kit 橙色人脸框/粉色双眼框。两种检测器处理同一帧，使用相同的 5% 人脸宽度、45% 可见面积筛选，并分别把眼连线旋转到水平后交给同一个 OCEC-S 分类器。对比的是检测框、双眼关键点、归一化效果和眼睛分类结果；ML Kit 未提供双眼关键点时明确显示无法判断。该实验不参与正式睡眠判断。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
