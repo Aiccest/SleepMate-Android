@@ -472,6 +472,8 @@ internal object RecognitionExperimentRunner {
             )
             val left = eyes.leftEye.observation
             val right = eyes.rightEye.observation
+            // Saved-image result rows need the predictions, not the live preview bitmap.
+            eyes.contourCropPreview?.recycle()
             val cropErrors = listOfNotNull(
                 eyes.leftEye.errorMessage?.let { "左眼：" + it },
                 eyes.rightEye.errorMessage?.let { "右眼：" + it }
