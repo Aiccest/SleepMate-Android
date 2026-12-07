@@ -57,25 +57,10 @@ jobs:
             --onnx .ci-models/open_closed_eye.onnx \
             --tflite app/src/main/assets/open_closed_eye.tflite
 
-      - name: Enable experiment branch build after model validation
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          path = Path(".github/workflows/build.yml")
-          text = path.read_text(encoding="utf-8")
-          marker = "      - experiment/blazeface-ocec-eyes\n"
-          addition = marker + "      - experiment/eye-cnn-64-tflite\n"
-          if "      - experiment/eye-cnn-64-tflite\n" not in text:
-              if marker not in text:
-                  raise SystemExit("Could not locate experiment branch trigger in build.yml")
-              text = text.replace(marker, addition, 1)
-              path.write_text(text, encoding="utf-8")
-          PY
-
-      - name: Commit verified TFLite model and build trigger
+      - name: Commit verified TFLite model
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/src/main/assets/open_closed_eye.tflite .github/workflows/build.yml
+          git add app/src/main/assets/open_closed_eye.tflite
           git commit -m "Add validated Open Model Zoo eye-state TFLite"
           git push origin "HEAD:${{ github.ref_name }}"
