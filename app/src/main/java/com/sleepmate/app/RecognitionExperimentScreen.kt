@@ -771,7 +771,7 @@ internal fun RecognitionExperimentScreen(
                             if (comparing) return@Button
                             comparing = true
                             comparisonResult = null
-                            status = "正在运行四路同帧识别对照……"
+                            status = "正在运行识别、Roll 校正和头部姿态对照……"
                             scope.launch {
                                 runCatching {
                                     withContext(Dispatchers.Default) {
@@ -790,7 +790,7 @@ internal fun RecognitionExperimentScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (comparing) CircularProgressIndicator(Modifier.size(18.dp))
-                        else Text("运行四路识别对照")
+                        else Text("运行识别与姿态对照")
                     }
                     if (!selectedSample.annotated) {
                         Text(
@@ -805,7 +805,7 @@ internal fun RecognitionExperimentScreen(
                                 Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("四路同帧对照结果（2×2）", style = MaterialTheme.typography.titleMedium)
+                                Text("识别与姿态对照结果", style = MaterialTheme.typography.titleMedium)
                                 Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
                                 Text("四组统一使用同一张原始彩色样本、同一尺寸、同一旋转方向和相同 ML Kit 参数；增强只作用于各路径独立副本。")
                                 result.paths.chunked(2).forEach { rowPaths ->
@@ -835,6 +835,8 @@ internal fun RecognitionExperimentScreen(
                                                 Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
                                                 Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                                 Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                                Text("头部姿态：Yaw ${angleText(path.observation.yawDegrees)}；Pitch ${angleText(path.observation.pitchDegrees)}；Euler Roll ${angleText(path.observation.rollEulerDegrees)}")
+                                                Text("双眼连线 Roll：${angleText(path.observation.eyeLineRollDegrees)}；本轮校正：${angleText(path.observation.rollCorrectionDegrees)}")
                                                 Text("人工标注准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
                                             }
                                             Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
@@ -872,7 +874,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：同一张原始彩色样本生成 A 原始彩色图、B Gamma + CLAHE、C 软件 EV +1、D 软件 EV +1 后 Gamma + CLAHE 四路彩色图像，使用相同 ML Kit 参数独立检测。它只用于实验分析，不会进入正式睡眠判断。",
+            "当前对照仅在本机运行：比较原始图、Gamma + CLAHE、软件 EV +1、EV + Gamma + CLAHE，并在 ML Kit 成功提供双眼关键点且倾斜角处于 2°–45° 时，额外测试一次任意角度 Roll 几何校正。同步记录 ML Kit 的 Yaw/Pitch/Euler Roll。没有可靠双眼关键点时不猜测角度、不校正。实验结果不进入正式睡眠判断。"
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -949,6 +951,8 @@ private fun eyeStateText(value: PairedEyeState?): String = when (value) {
     PairedEyeState.CLOSED -> "闭合"
     PairedEyeState.UNKNOWN, null -> "无法判断"
 }
+
+private fun angleText(value: Float?): String = value?.takeIf { it.isFinite() }?.let { String.format(Locale.US, "%.1f°", it) } ?: "未知/无关键点"
 
 private fun accuracyText(value: Boolean?): String = when (value) {
     true -> "正确"
