@@ -469,7 +469,10 @@ internal fun RecognitionExperimentScreen(
                                                 pose.rightEyeContour.size < 6
                                             ) {
                                                 mlKitErrorText =
-                                                    "ML Kit 检测到人脸，但左右眼完整轮廓不足，不能用中心点冒充完整眼部区域；已执行独立旋转恢复仍未获得双眼轮廓。"
+                                                    "ML Kit 检测到人脸，但左右眼完整轮廓不足，不能用中心点冒充完整眼部区域；" +
+                                                        (if (mlKitResult.recoveryAttempts > 0)
+                                                            "本轮已尝试" + mlKitResult.recoveryAttempts + "次旋转恢复，仍未获得双眼轮廓。"
+                                                        else "实时恢复节流期间本帧未重复执行旋转搜索；请结合下一轮检测结果判断。")
                                             } else {
                                                 val prediction = activeEyeClassifier.classifyContours(
                                                     orientedBitmap,
