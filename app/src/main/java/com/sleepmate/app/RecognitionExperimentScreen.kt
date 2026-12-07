@@ -874,7 +874,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：比较原始图、Gamma + CLAHE、软件 EV +1、EV + Gamma + CLAHE，并在 ML Kit 成功提供双眼关键点且倾斜角处于 2°–45° 时，额外测试一次任意角度 Roll 几何校正。同步记录 ML Kit 的 Yaw/Pitch/Euler Roll。没有可靠双眼关键点时不猜测角度、不校正。实验结果不进入正式睡眠判断。"
+            "当前对照仅在本机运行：比较原始图、Gamma + CLAHE、软件 EV +1、EV + Gamma + CLAHE，并在 ML Kit 成功提供双眼关键点且倾斜角处于 2°–45° 时，额外测试一次任意角度 Roll 几何校正。同步记录 ML Kit 的 Yaw/Pitch/Euler Roll。没有可靠双眼关键点时不猜测角度、不校正。实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
