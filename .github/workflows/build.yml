@@ -120,12 +120,26 @@ jobs:
 
       - name: Upload MediaPipe versus YuNet comparison APK
         if: github.ref == 'refs/heads/experiment/mediapipe-vs-yunet'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: SleepMate-mediapipe-vs-yunet-arm64
           path: SleepMate-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish MediaPipe versus YuNet APK to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/mediapipe-vs-yunet'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-mediapipe-yunet-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \\
+            --repo "$GITHUB_REPOSITORY" \\
+            --target "$GITHUB_SHA" \\
+            --title "SleepMate MediaPipe versus YuNet experiment - Build ${{ github.run_number }}" \\
+            --notes "Signed ARM64 APK for same-frame MediaPipe BlazeFace versus the existing native face detector comparison. Experimental only; no production sleep-detection or protection logic changed." \\
+            --prerelease --latest=false
 
       - name: Upload signed APK as a downloadable Actions artifact
         if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch' && github.ref != 'refs/heads/experiment/mediapipe-vs-yunet'
