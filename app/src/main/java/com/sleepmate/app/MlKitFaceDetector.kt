@@ -16,8 +16,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Per-face ML Kit pose and eye-contour data, in the exact input bitmap coordinates.
- * Contour centroids are used as the eye centers for the shared OCEC-S crop geometry.
+ * Per-face ML Kit pose and complete eye-contour data, in the exact input bitmap
+ * coordinates. Contour centroids are retained for overlays/face alignment;
+ * the ML Kit OCEC-S path crops from all contour points independently.
  */
 internal data class MlKitFacePose(
     val eulerXDegrees: Float,
@@ -43,9 +44,9 @@ internal data class MlKitFaceDetectionResult(
 /**
  * ML Kit adapter for the side-by-side posture experiment.
  *
- * The same already-oriented bitmap is supplied to BlazeFace and ML Kit.
- * Contour mode is enabled to expose eye contours; ML Kit contour mode reports
- * contours for the most prominent face, so tracking is intentionally disabled.
+ * ML Kit receives the source bitmap independently of BlazeFace.
+ * Contour mode exposes full eye contours; contours are only returned for the
+ * most prominent face, so tracking is intentionally disabled.
  */
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
