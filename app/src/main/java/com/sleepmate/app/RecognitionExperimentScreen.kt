@@ -554,7 +554,7 @@ internal fun RecognitionExperimentScreen(
                                             runCatching { guidedCrop.recycle() }
                                             ContextCompat.getMainExecutor(activity).execute {
                                                 if (!disposed.get()) liveYuNetDiagnostic =
-                                                    yuNetInfo + "\n" + guidedSummary.get()
+                                                    liveYuNetDiagnostic.substringBefore("\n") + "\n" + guidedSummary.get()
                                             }
                                             finishModeComparison()
                                         }
