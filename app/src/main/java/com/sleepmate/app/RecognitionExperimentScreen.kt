@@ -500,7 +500,7 @@ internal fun RecognitionExperimentScreen(
                                 proxy.close()
                                 inFlight.decrementAndGet()
                                 val combinedDiagnostic =
-                                    "单检测器隔离测试：仅 ACCURATE media.Image；FAST 与实时旋转 Bitmap 检测已停用" +
+                                    "实时双路径对照：ACCURATE整帧基准 + YuNet定位裁剪后的ML Kit眼部分析；FAST与旋转Bitmap检测停用" +
                                     "\n" + accurateSummary.get() +
                                     "\n" + guidedSummary.get() +
                                     "\n" + fastSummary.get() +
@@ -607,7 +607,7 @@ internal fun RecognitionExperimentScreen(
                                     val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
                                     val rotatedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
                                     val rotatedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
-                                    val diagnostic = "ACCURATE 检测：" +
+                                    val diagnostic = "ACCURATE 整帧基准检测（非YuNet引导）：" +
                                         "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation + "°；传感器换算的 CameraX targetRotation：" + targetRotation +
                                         "\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + rotation + "°；旋转后尺寸：" + rotatedWidth + "×" + rotatedHeight +
                                         "\nML Kit 人脸：" + faces.size +
