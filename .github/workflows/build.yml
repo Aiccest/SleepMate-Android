@@ -144,7 +144,7 @@ jobs:
             --prerelease --latest=false
 
       - name: Publish BlazeFace and OCEC-S experiment APK to GitHub Pre-release
-        if: github.ref == 'refs/heads/experiment/blazeface-ocec-eyes'
+        if: github.ref == 'refs/heads/experiment/blazeface-ocec-eyes' || github.ref == 'refs/heads/experiment/blazeface-ocec-eyes-018'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v1.3.1-blazeface-ocec-build${{ github.run_number }}
