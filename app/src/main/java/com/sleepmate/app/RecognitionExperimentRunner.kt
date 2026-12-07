@@ -12,6 +12,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.sqrt
+import kotlin.math.atan2
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal enum class PairedEyeState { OPEN, CLOSED, UNKNOWN }
@@ -34,7 +36,12 @@ internal data class PairedFaceObservation(
     val faceBox: NormalizedFaceBox?,
     val leftEye: PairedEyeObservation?,
     val rightEye: PairedEyeObservation?,
-    val valid: Boolean
+    val valid: Boolean,
+    val yawDegrees: Float? = null,
+    val pitchDegrees: Float? = null,
+    val rollEulerDegrees: Float? = null,
+    val eyeLineRollDegrees: Float? = null,
+    val rollCorrectionDegrees: Float? = null
 )
 
 internal data class RecognitionPathResult(
@@ -183,6 +190,34 @@ internal object RecognitionExperimentRunner {
                     rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye)
                 )
             }
+            val eyeLineAngle = results.firstOrNull()?.observation?.eyeLineRollDegrees
+            if (eyeLineAngle != null && eyeLineAngle.isFinite() && abs(eyeLineAngle) >= 2f && abs(eyeLineAngle) <= 45f) {
+                val correction = -eyeLineAngle
+                val corrected = rotateBitmap(analysisBitmap, correction)
+                try {
+                    val detection = detect(corrected, frameId)
+                    val stats = statistics(toLumaPixels(corrected))
+                    results += RecognitionPathResult(
+                        pathName = "E 原图 + 动态 Roll 校正（${String.format(java.util.Locale.US, "%.1f", correction)}°）",
+                        bitmap = corrected,
+                        observation = detection.observation.copy(rollCorrectionDegrees = correction),
+                        faceCount = detection.detectedFaceCount,
+                        eligibleFaceCount = detection.eligibleFaceCount,
+                        detectionError = detection.errorMessage,
+                        enhancementNanos = 0L,
+                        inferenceNanos = detection.elapsedNanos,
+                        meanLuma = stats.mean,
+                        standardDeviation = stats.standardDeviation,
+                        highlightClipRatio = stats.highlightClipRatio,
+                        leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye),
+                        rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye)
+                    )
+                    outputBitmaps += corrected
+                } catch (error: Exception) {
+                    corrected.recycle()
+                    throw error
+                }
+            }
             return RecognitionExperimentRun(sample.id, sample.lightingCondition, results)
         } catch (error: Exception) {
             outputBitmaps.forEach { runCatching { it.recycle() } }
@@ -316,10 +351,10 @@ internal object RecognitionExperimentRunner {
         return if (actual == PairedEyeState.UNKNOWN) null else actual == expected
     }
 
-    private fun rotateBitmap(source: Bitmap, degrees: Int): Bitmap {
-        val normalized = ((degrees % 360) + 360) % 360
-        if (normalized == 0) return source
-        val matrix = Matrix().apply { postRotate(normalized.toFloat()) }
+    private fun rotateBitmap(source: Bitmap, degrees: Float): Bitmap {
+        val normalized = ((degrees % 360f) + 360f) % 360f
+        if (normalized == 0f) return source
+        val matrix = Matrix().apply { postRotate(normalized) }
         return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
     }
 
@@ -362,6 +397,18 @@ internal object RecognitionExperimentRunner {
             }
             return PairedEyeObservation(state, probability)
         }
+        val leftPoint = getLandmark(FaceLandmark.LEFT_EYE)?.position
+        val rightPoint = getLandmark(FaceLandmark.RIGHT_EYE)?.position
+        val eyeLineAngle = if (leftPoint != null && rightPoint != null) {
+            val dx = rightPoint.x - leftPoint.x
+            val dy = rightPoint.y - leftPoint.y
+            if (dx.isFinite() && dy.isFinite() && kotlin.math.hypot(dx, dy) >= 4f) {
+                var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                if (angle > 90f) angle -= 180f
+                if (angle < -90f) angle += 180f
+                angle
+            } else null
+        } else null
         return PairedFaceObservation(
             frameId = frameId,
             faceDetected = true,
@@ -373,7 +420,11 @@ internal object RecognitionExperimentRunner {
             ),
             leftEye = eye(leftEyeOpenProbability),
             rightEye = eye(rightEyeOpenProbability),
-            valid = true
+            valid = true,
+            yawDegrees = headEulerAngleY.takeIf { it.isFinite() },
+            pitchDegrees = headEulerAngleX.takeIf { it.isFinite() },
+            rollEulerDegrees = headEulerAngleZ.takeIf { it.isFinite() },
+            eyeLineRollDegrees = eyeLineAngle
         )
     }
 
