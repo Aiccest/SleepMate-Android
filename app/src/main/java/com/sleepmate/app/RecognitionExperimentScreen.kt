@@ -448,8 +448,8 @@ internal fun RecognitionExperimentScreen(
                                             val leftEye = face.keypoints.getOrNull(1)
                                             "Face ${index + 1}：置信度 ${String.format(Locale.US, "%.2f", face.score)}；" +
                                                 "框 [${face.left.toInt()},${face.top.toInt()}–${face.right.toInt()},${face.bottom.toInt()}]；" +
-                                                "右眼点0 ${rightEye?.let { "${it.x.toInt()},${it.y.toInt()}" } ?: "无"}；" +
-                                                "左眼点1 ${leftEye?.let { "${it.x.toInt()},${it.y.toInt()}" } ?: "无"}"
+                                                "眼部关键点0 ${rightEye?.let { "${it.x.toInt()},${it.y.toInt()}" } ?: "无"}；" +
+                                                "眼部关键点1 ${leftEye?.let { "${it.x.toInt()},${it.y.toInt()}" } ?: "无"}"
                                         }.ifEmpty { "当前帧未检测到人脸" }.joinToString("\n")
                                     )
                                     mediaPipeDetectionTime.set(
