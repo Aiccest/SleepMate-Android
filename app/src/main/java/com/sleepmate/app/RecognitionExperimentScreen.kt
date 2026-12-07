@@ -856,6 +856,17 @@ internal fun RecognitionExperimentScreen(
                                                 Text("人工真值：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
                                                 Text("可见眼准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
                                             }
+                                            path.nativeDetection?.let { native ->
+                                                Text("原生 YuNet 独立定位：人脸 ${native.faceCount} 张；宽度≥5%：${native.eligibleFaceCount} 张；耗时 ${native.elapsedNanos / 1_000_000} ms")
+                                                if (native.errorMessage != null) {
+                                                    Text("YuNet 异常：${native.errorMessage}", color = MaterialTheme.colorScheme.error)
+                                                } else {
+                                                    native.faces.firstOrNull()?.let { face ->
+                                                        Text("首张人脸框：${face.left.toInt()},${face.top.toInt()} — ${face.right.toInt()},${face.bottom.toInt()}；置信度 ${String.format(Locale.US, "%.2f", face.score)}")
+                                                    }
+                                                    Text("YuNet 五点仅用于备用定位，不作为眼睛睁闭证据。")
+                                                }
+                                            }
                                             Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
                                             Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
                                                     Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit：${path.inferenceNanos / 1_000_000} ms")
