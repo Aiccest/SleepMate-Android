@@ -1,0 +1,10 @@
+OCEC-S model notice
+
+Model file: ocec_s_float32.tflite
+Project: PINTO0309/OCEC
+Source: https://github.com/PINTO0309/OCEC
+License: MIT; see OCEC_LICENSE.txt.
+Model input: 40 x 24 RGB Float32, normalized to [0, 1].
+Model output: P(open).
+SleepMate experiment setting: OPEN when P(open) >= 0.18; otherwise CLOSED.
+The model is experimental and is not connected to the formal sleep-monitoring path.

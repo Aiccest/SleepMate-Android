@@ -460,7 +460,7 @@ internal fun RecognitionExperimentScreen(
                             scope.launch {
                                 runCatching {
                                     withContext(Dispatchers.Default) {
-                                        RecognitionExperimentRunner.run(selectedSample)
+                                        RecognitionExperimentRunner.run(activity.applicationContext, selectedSample)
                                     }
                                 }.onSuccess { result ->
                                     comparisonResult = result
@@ -506,7 +506,7 @@ internal fun RecognitionExperimentScreen(
                                                 ) {
                                                     Text(path.pathName, style = MaterialTheme.typography.titleSmall)
                                                     Image(
-                                                        bitmap = path.bitmap.asImageBitmap(),
+                                                        bitmap = path.visualizationBitmap.asImageBitmap(),
                                                         contentDescription = path.pathName,
                                                         contentScale = ContentScale.Fit,
                                                         modifier = Modifier.fillMaxWidth().height(125.dp)
@@ -517,12 +517,24 @@ internal fun RecognitionExperimentScreen(
                                                     color = MaterialTheme.colorScheme.error
                                                 )
                                             } else {
-                                                Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
-                                                Text("姿态校正：${path.postureCorrection}")
-                                                Text("ML Kit 完整眼轮廓 ROI：左眼 ${path.observation.leftEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足/无法计算"}；右眼 ${path.observation.rightEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足/无法计算"}")
-                                                Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("人工标注准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
+                                                Text("检测到人脸：${path.faceCount}；已逐张处理：${path.eligibleFaceCount}（不限制人数）")
+                                                Text("恢复与姿态流程：${path.postureCorrection}")
+                                                Text("检测框、眼框与校正图使用同一坐标系；青色=左眼 ROI，黄色=右眼 ROI，绿色=人脸框。")
+                                                path.faceObservations.forEach { face ->
+                                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        Text("人脸 #${face.faceIndex} · Euler X/Y/Z：${String.format(Locale.US, "%.1f/%.1f/%.1f°", face.eulerX, face.eulerY, face.eulerZ)}")
+                                                        Text("左眼 OCEC-S：${eyeStateText(face.leftEye?.state)}（OPEN=${face.leftEye?.openProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；ML Kit=${face.leftEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                                        Text("右眼 OCEC-S：${eyeStateText(face.rightEye?.state)}（OPEN=${face.rightEye?.openProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；ML Kit=${face.rightEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                                        Text("左眼 ROI：${face.leftEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足"}；右眼 ROI：${face.rightEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足"}")
+                                                        Text(face.postureCorrection)
+                                                        if (path.faceObservations.size == 1) {
+                                                            Text("人工标注准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
+                                                        }
+                                                    }
+                                                }
+                                                if (path.faceObservations.isEmpty()) {
+                                                    Text("本方向未检测到可处理人脸。", color = MaterialTheme.colorScheme.error)
+                                                }
                                             }
                                             Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
                                             Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
