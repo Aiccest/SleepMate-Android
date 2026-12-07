@@ -532,9 +532,9 @@ internal object RecognitionExperimentRunner {
     }
 
     /**
-     * The experiment now uses BlazeFace as the sole face locator and OCEC-S
-     * for independent left/right eye-state probabilities. No ML Kit or native
-     * face detector is used by this saved-sample comparison path.
+     * BlazeFace and ML Kit run independently on the same saved pixels.
+     * Both use OCEC-S for eye-state classification so the comparison isolates
+     * face/eye localization and crop geometry rather than classifier differences.
      */
     private fun detect(
         bitmap: Bitmap,
