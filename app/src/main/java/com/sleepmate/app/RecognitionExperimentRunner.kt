@@ -99,11 +99,14 @@ internal object RecognitionExperimentRunner {
         val analysisBitmap = scaleForAnalysis(oriented, MAX_ANALYSIS_DIMENSION)
         val outputBitmaps = mutableListOf<Bitmap>()
         var faceDetector: MediaPipeBlazeFaceDetector? = null
+        var mlKitFaceDetector: MlKitFaceDetector? = null
         var eyeClassifier: OcecEyeClassifier? = null
         try {
             faceDetector = MediaPipeBlazeFaceDetector(context.applicationContext)
+            mlKitFaceDetector = MlKitFaceDetector(context.applicationContext)
             eyeClassifier = OcecEyeClassifier(context.applicationContext)
             val activeFaceDetector = requireNotNull(faceDetector)
+            val activeMlKitFaceDetector = requireNotNull(mlKitFaceDetector)
             val activeEyeClassifier = requireNotNull(eyeClassifier)
             val width = analysisBitmap.width
             val height = analysisBitmap.height
@@ -166,23 +169,45 @@ internal object RecognitionExperimentRunner {
 
             val results = mutableListOf<RecognitionPathResult>()
             for (path in paths) {
-                val detection = detect(path.bitmap, frameId, activeFaceDetector, activeEyeClassifier)
                 val stats = statistics(path.lumaPixels)
+                val blazeDetection = detect(path.bitmap, frameId, activeFaceDetector, activeEyeClassifier)
                 results += RecognitionPathResult(
-                    pathName = path.name,
+                    pathName = path.name + " | BlazeFace + OCEC-S",
                     bitmap = path.bitmap,
-                    observation = detection.observation,
-                    faceCount = detection.detectedFaceCount,
-                    eligibleFaceCount = detection.eligibleFaceCount,
-                    detectionError = detection.errorMessage,
+                    observation = blazeDetection.observation,
+                    faceCount = blazeDetection.detectedFaceCount,
+                    eligibleFaceCount = blazeDetection.eligibleFaceCount,
+                    detectionError = blazeDetection.errorMessage,
                     enhancementNanos = path.enhancementNanos,
-                    inferenceNanos = detection.elapsedNanos,
+                    inferenceNanos = blazeDetection.elapsedNanos,
                     meanLuma = stats.mean,
                     standardDeviation = stats.standardDeviation,
                     highlightClipRatio = stats.highlightClipRatio,
-                    leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
-                    rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility),
-                    faceBoxes = detection.faceBoxes
+                    leftEyeCorrect = correctness(blazeDetection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
+                    rightEyeCorrect = correctness(blazeDetection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility),
+                    faceBoxes = blazeDetection.faceBoxes
+                )
+
+                // Same saved pixels and same OCEC-S classifier, but ML Kit alone
+                // supplies the face box, Euler pose and both complete eye contours.
+                val mlKitDetection = detectMlKit(
+                    path.bitmap, frameId, activeMlKitFaceDetector, activeEyeClassifier
+                )
+                results += RecognitionPathResult(
+                    pathName = path.name + " | ML Kit + OCEC-S",
+                    bitmap = path.bitmap,
+                    observation = mlKitDetection.observation,
+                    faceCount = mlKitDetection.detectedFaceCount,
+                    eligibleFaceCount = mlKitDetection.eligibleFaceCount,
+                    detectionError = mlKitDetection.errorMessage,
+                    enhancementNanos = path.enhancementNanos,
+                    inferenceNanos = mlKitDetection.elapsedNanos,
+                    meanLuma = stats.mean,
+                    standardDeviation = stats.standardDeviation,
+                    highlightClipRatio = stats.highlightClipRatio,
+                    leftEyeCorrect = correctness(mlKitDetection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
+                    rightEyeCorrect = correctness(mlKitDetection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility),
+                    faceBoxes = mlKitDetection.faceBoxes
                 )
             }
             val eyeLineAngle = results.firstOrNull()?.observation?.eyeLineRollDegrees
@@ -220,6 +245,7 @@ internal object RecognitionExperimentRunner {
             throw error
         } finally {
             runCatching { eyeClassifier?.close() }
+            runCatching { mlKitFaceDetector?.close() }
             runCatching { faceDetector?.close() }
             if (analysisBitmap !== oriented) analysisBitmap.recycle()
             oriented.recycle()
@@ -339,6 +365,150 @@ internal object RecognitionExperimentRunner {
         return Bitmap.createScaledBitmap(source, width, height, true)
     }
 
+    /**
+     * Saved-image ML Kit path. Face bounds, eye contours and pose all come from
+     * ML Kit independently; OCEC-S is deliberately shared with BlazeFace so
+     * this experiment compares localization/cropping rather than two classifiers.
+     */
+    private fun detectMlKit(
+        bitmap: Bitmap,
+        frameId: Long,
+        faceDetector: MlKitFaceDetector,
+        eyeClassifier: OcecEyeClassifier
+    ): FaceDetectionRun {
+        val started = System.nanoTime()
+        val detection = faceDetector.detect(bitmap)
+        if (detection.errorMessage != null) {
+            return FaceDetectionRun(
+                PairedFaceObservation(frameId, false, null, null, null, valid = false),
+                System.nanoTime() - started,
+                detection.faceCount,
+                detection.eligibleFaceCount,
+                "ML Kit 检测异常：" + detection.errorMessage
+            )
+        }
+
+        val faceBoxes = detection.faces.map { face ->
+            NormalizedFaceBox(
+                face.left / bitmap.width.toFloat(),
+                face.top / bitmap.height.toFloat(),
+                face.right / bitmap.width.toFloat(),
+                face.bottom / bitmap.height.toFloat()
+            )
+        }
+        val eligible = detection.faces.filter { face ->
+            face.left.isFinite() && face.top.isFinite() &&
+                face.right.isFinite() && face.bottom.isFinite() &&
+                face.right > face.left && face.bottom > face.top &&
+                (face.right - face.left) / bitmap.width.toFloat() >= 0.05f &&
+                faceVisibleAreaRatio(face, bitmap.width, bitmap.height) >= MIN_VISIBLE_FACE_AREA_RATIO
+        }
+        if (eligible.isEmpty()) {
+            return FaceDetectionRun(
+                PairedFaceObservation(frameId, false, null, null, null, valid = true),
+                System.nanoTime() - started,
+                detection.faceCount,
+                0,
+                if (detection.faceCount > 0) "ML Kit 检测到人脸，但没有人脸框满足宽度≥5%、可见面积≥45%。" else null,
+                faceBoxes = faceBoxes
+            )
+        }
+
+        val face = eligible.maxByOrNull { candidate ->
+            val index = detection.faces.indexOf(candidate)
+            val pose = detection.poseData.getOrNull(index)
+            val contourBonus = if (pose != null &&
+                pose.leftEyeContour.size >= 6 && pose.rightEyeContour.size >= 6
+            ) 1_000_000f else 0f
+            contourBonus + (candidate.right - candidate.left) * (candidate.bottom - candidate.top)
+        }!!
+        val pose = detection.poseData.getOrNull(detection.faces.indexOf(face))
+        val faceBox = NormalizedFaceBox(
+            face.left / bitmap.width.toFloat(),
+            face.top / bitmap.height.toFloat(),
+            face.right / bitmap.width.toFloat(),
+            face.bottom / bitmap.height.toFloat()
+        )
+        val rightEye = face.keypoints.getOrNull(0)
+        val leftEye = face.keypoints.getOrNull(1)
+        val eyeLineRoll = if (rightEye != null && leftEye != null &&
+            rightEye.x.isFinite() && rightEye.y.isFinite() &&
+            leftEye.x.isFinite() && leftEye.y.isFinite()
+        ) {
+            var angle = Math.toDegrees(
+                atan2((leftEye.y - rightEye.y).toDouble(), (leftEye.x - rightEye.x).toDouble())
+            ).toFloat()
+            if (angle > 90f) angle -= 180f
+            if (angle < -90f) angle += 180f
+            angle
+        } else null
+
+        if (pose == null || pose.leftEyeContour.size < 6 || pose.rightEyeContour.size < 6) {
+            val unknown = PairedEyeObservation(PairedEyeState.UNKNOWN)
+            return FaceDetectionRun(
+                PairedFaceObservation(
+                    frameId, true, faceBox, unknown, unknown, valid = false,
+                    yawDegrees = pose?.eulerYDegrees,
+                    pitchDegrees = pose?.eulerXDegrees,
+                    rollEulerDegrees = pose?.eulerZDegrees,
+                    eyeLineRollDegrees = eyeLineRoll
+                ),
+                System.nanoTime() - started,
+                detection.faceCount,
+                eligible.size,
+                "ML Kit 已检测到人脸，但左右眼完整轮廓不足；独立旋转恢复后仍无法形成双眼裁剪。",
+                faceBoxes = faceBoxes
+            )
+        }
+
+        return try {
+            val eyes = eyeClassifier.classifyContours(
+                bitmap,
+                pose.leftEyeContour,
+                pose.rightEyeContour,
+                pose.eulerXDegrees,
+                pose.eulerYDegrees,
+                pose.eulerZDegrees
+            )
+            val left = eyes.leftEye.observation
+            val right = eyes.rightEye.observation
+            val cropErrors = listOfNotNull(
+                eyes.leftEye.errorMessage?.let { "左眼：" + it },
+                eyes.rightEye.errorMessage?.let { "右眼：" + it }
+            )
+            FaceDetectionRun(
+                PairedFaceObservation(
+                    frameId = frameId,
+                    faceDetected = true,
+                    faceBox = faceBox,
+                    leftEye = left,
+                    rightEye = right,
+                    valid = left.state != PairedEyeState.UNKNOWN &&
+                        right.state != PairedEyeState.UNKNOWN,
+                    yawDegrees = pose.eulerYDegrees,
+                    pitchDegrees = pose.eulerXDegrees,
+                    rollEulerDegrees = pose.eulerZDegrees,
+                    eyeLineRollDegrees = eyeLineRoll
+                ),
+                System.nanoTime() - started,
+                detection.faceCount,
+                eligible.size,
+                cropErrors.takeIf { it.isNotEmpty() }?.joinToString("；"),
+                faceBoxes = faceBoxes
+            )
+        } catch (error: Exception) {
+            FaceDetectionRun(
+                PairedFaceObservation(frameId, true, faceBox, null, null, valid = false),
+                System.nanoTime() - started,
+                detection.faceCount,
+                eligible.size,
+                "ML Kit 眼轮廓 OCEC-S 分析异常：" + error.javaClass.simpleName +
+                    ": " + (error.message ?: "未知错误"),
+                faceBoxes = faceBoxes
+            )
+        }
+    }
+
     private fun correctness(
         observation: PairedEyeObservation?,
         groundTruth: SampleEyeLabel,
@@ -408,19 +578,12 @@ internal object RecognitionExperimentRunner {
                 faceBoxes = faceBoxes
             )
         }
-        if (eligibleFaces.size > 1) {
-            return FaceDetectionRun(
-                PairedFaceObservation(frameId, false, null, null, null, valid = false),
-                System.nanoTime() - started,
-                detection.faceCount,
-                eligibleFaces.size,
-                "BlazeFace 检测到多张符合尺寸的人脸，本轮不选择眼睛识别目标。",
-                faceBoxes = faceBoxes
-            )
-        }
-
         return try {
-            val face = eligibleFaces.single()
+            // Do not fail a frame just because more than one face passes size checks.
+            // Choose the largest eligible face, consistent with prominent-face selection. 
+            val face = eligibleFaces.maxByOrNull {
+                (it.right - it.left) * (it.bottom - it.top)
+            }!!
             val eyes = eyeClassifier.classify(bitmap, face)
             val rightPoint = face.keypoints.getOrNull(0)
             val leftPoint = face.keypoints.getOrNull(1)
