@@ -91,7 +91,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "SleepMate Build 645 ML Kit side-lying posture experiment - Build ${{ github.run_number }}" \
-            --notes "Experimental ARM64 APK based on Build 645. Processes every ML Kit face independently; uses full left/right eye contours to form pose-aware ROIs; applies Euler X/Y padding compensation and per-eye Roll crop rotation; retries independent 90/180/270-degree image orientations when the initial detector finds no face; classifies each eye crop with the MIT-licensed OCEC-S TFLite model (0.18 OPEN threshold). Production sleep-monitoring path and rules remain unchanged." \
+            --notes "Experimental ARM64 APK based on Build 645. Keeps every ML Kit face box; applies a 5% face-width eligibility threshold only to eye classification; forms per-face eye ROIs from complete left/right contours; compares raw, Roll-only, and bounded Euler X/Y/Z pose-corrected OCEC-S inputs; uses UNKNOWN when the three available classifications disagree; retries 90/180/270-degree orientations when no eligible face has a usable bilateral eye-contour pair and ranks candidates by contour and crop quality. Production sleep-monitoring path and rules remain unchanged." \
             --prerelease --latest=false
 
       - name: Upload signed APK as a downloadable Actions artifact
