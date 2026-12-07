@@ -74,8 +74,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val firstContourPoints = first.poseData.sumOf {
             it.leftEyeContour.size + it.rightEyeContour.size
         }
+        val hasBothEyeContours = first.poseData.any {
+            it.leftEyeContour.size >= 6 && it.rightEyeContour.size >= 6
+        }
         if (first.errorMessage != null ||
-            (first.faces.isNotEmpty() && firstContourPoints >= 12)
+            (first.faces.isNotEmpty() && hasBothEyeContours)
         ) return first.copy(elapsedNanos = System.nanoTime() - started)
 
         val now = System.nanoTime()
