@@ -790,7 +790,7 @@ internal fun RecognitionExperimentScreen(
                             scope.launch {
                                 runCatching {
                                     withContext(Dispatchers.Default) {
-                                        RecognitionExperimentRunner.run(selectedSample)
+                                        RecognitionExperimentRunner.run(activity, selectedSample)
                                     }
                                 }.onSuccess { result ->
                                     comparisonResult = result
@@ -891,7 +891,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：比较原始图、Gamma + CLAHE、软件 EV +1、EV + Gamma + CLAHE，并在 ML Kit 成功提供双眼关键点且倾斜角处于 2°–45° 时，额外测试一次任意角度 Roll 几何校正。同步记录 ML Kit 的 Yaw/Pitch/Euler Roll。没有可靠双眼关键点时不猜测角度、不校正。实验结果不进入正式睡眠判断。",
+            "当前对照仅在本机运行：比较原始图、Gamma + CLAHE、软件 EV +1、EV + Gamma + CLAHE，以及 Roll 校正。原始 ML Kit 未检出人脸时，独立运行 YuNet 备用定位；仅当 YuNet 唯一检出一张脸时，才把扩展人脸区域交给 ML Kit 复检。YuNet 的五点关键点不参与睁闭眼判断，ROI 复检结果也只作实验诊断，不覆盖原始 ML Kit 结果。同步记录 Yaw/Pitch/Euler Roll。实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

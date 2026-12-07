@@ -1,0 +1,12 @@
+YuNet model notice
+
+Model: face_detection_yunet_2026may.onnx
+Source: OpenCV Zoo, pinned commit 47534e27c9851bb1128ccc0102f1145e27f23f98
+Model SHA-256: ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0
+Model size: 229,738 bytes
+License: MIT
+Copyright (c) 2020 Shiqi Yu
+
+The model is downloaded during Gradle preBuild from the pinned OpenCV Zoo revision and its SHA-256 and size are verified before packaging.
+
+This YuNet model is used only as an experimental face locator. Its facial landmarks are not used to infer eye state.
