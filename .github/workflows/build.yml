@@ -9,6 +9,7 @@ on:
       - experiment/side-lying-fast-vs-accurate
       - experiment/pose-roll-yaw-pitch
       - experiment/mediapipe-vs-yunet
+      - experiment/blazeface-ocec-eyes
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
 
@@ -141,8 +142,21 @@ jobs:
             --notes "Signed ARM64 APK for same-frame MediaPipe BlazeFace versus the existing native face detector comparison. Experimental only; no production sleep-detection or protection logic changed." \
             --prerelease --latest=false
 
+      - name: Publish BlazeFace and OCEC-S experiment APK to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/blazeface-ocec-eyes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-blazeface-ocec-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate BlazeFace + OCEC-S experiment - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK for the isolated BlazeFace + OCEC-S TFLite eye-state experiment. Existing TensorFlow Lite runtime is reused; production sleep/protection behavior is unchanged." \
+            --prerelease --latest=false
+
       - name: Upload signed APK as a downloadable Actions artifact
-        if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch' && github.ref != 'refs/heads/experiment/mediapipe-vs-yunet'
+        if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch' && github.ref != 'refs/heads/experiment/mediapipe-vs-yunet' && github.ref != 'refs/heads/experiment/blazeface-ocec-eyes'
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
