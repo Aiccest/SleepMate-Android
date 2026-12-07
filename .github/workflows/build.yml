@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - experiment/side-lying-fast-vs-accurate
+      - experiment/pose-roll-yaw-pitch
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
 
