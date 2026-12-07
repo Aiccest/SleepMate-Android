@@ -492,6 +492,9 @@ internal fun RecognitionExperimentScreen(
                                         "\n人脸框校验明细：\n" + validationDetails +
                                         "\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
                                         "\n目标左眼概率：" + left + "；右眼概率：" + right +
+                                        "\n头部姿态角：Yaw " + (target?.headEulerAngleY?.let { String.format(Locale.US, "%.1f°", it) } ?: "未知") +
+                                        "；Pitch " + (target?.headEulerAngleX?.let { String.format(Locale.US, "%.1f°", it) } ?: "未知") +
+                                        "；Euler Roll " + (target?.headEulerAngleZ?.let { String.format(Locale.US, "%.1f°", it) } ?: "未知") +
                                         "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
                                         "\n检测耗时：" + elapsed + " ms" +
                                         "\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
@@ -642,7 +645,7 @@ internal fun RecognitionExperimentScreen(
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("前置摄像头采集", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "照片仅保存到 SleepMate 应用内部私有目录，不进入系统相册、不上传网络。建议分别采集暗光、强光、逆光和正常光样本，并覆盖睁眼、闭眼、半睁眼及戴眼镜等情况。",
+                    "照片仅保存到 SleepMate 应用内部私有目录，不进入系统相册、不上传网络。建议同一光照下分别采集正脸、左右转头（Yaw）、抬头/低头（Pitch）、头部左右倾斜（Roll）及组合姿势，并记录真实左右眼状态。",
                     style = MaterialTheme.typography.bodySmall
                 )
                 when {
