@@ -377,7 +377,7 @@ internal object RecognitionExperimentRunner {
         eyeClassifier: OcecEyeClassifier
     ): FaceDetectionRun {
         val started = System.nanoTime()
-        val detection = faceDetector.detect(bitmap)
+        val detection = faceDetector.detect(bitmap, forceRecovery = true)
         if (detection.errorMessage != null) {
             return FaceDetectionRun(
                 PairedFaceObservation(frameId, false, null, null, null, valid = false),
