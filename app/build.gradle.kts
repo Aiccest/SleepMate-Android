@@ -9,12 +9,12 @@ plugins {
 
 val targetAbis = providers.gradleProperty("targetAbi").orNull ?: "arm64-v8a"
 
-val yuNetModelDirectory = layout.buildDirectory.dir("generated/yunet-assets")
+val yuNetModelDirectory = layout.buildDirectory.dir("generated/yunet-assets").get().asFile
 val downloadYuNetModel by tasks.registering {
-    val modelFile = yuNetModelDirectory.map { it.file("face_detection_yunet_2026may.onnx") }
+    val modelFile = File(yuNetModelDirectory, "face_detection_yunet_2026may.onnx")
     outputs.file(modelFile)
     doLast {
-        val output = modelFile.get().asFile
+        val output = modelFile
         if (!output.exists() || output.length() != 229738L) {
             output.parentFile.mkdirs()
             val source = URL("https://media.githubusercontent.com/media/opencv/opencv_zoo/47534e27c9851bb1128ccc0102f1145e27f23f98/models/face_detection_yunet/face_detection_yunet_2026may.onnx")
