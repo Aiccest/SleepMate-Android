@@ -24,7 +24,9 @@ internal enum class PairedEyeState { OPEN, CLOSED, UNKNOWN }
 internal data class PairedEyeObservation(
     val state: PairedEyeState,
     val openProbability: Float? = null,
-    val mlKitOpenProbability: Float? = null
+    val mlKitOpenProbability: Float? = null,
+    val rawOpenProbability: Float? = null,
+    val poseCorrectedOpenProbability: Float? = null
 )
 
 internal data class NormalizedFaceBox(
@@ -102,6 +104,7 @@ private data class PixelStatistics(
 internal object RecognitionExperimentRunner {
     private const val MAX_ANALYSIS_DIMENSION = 1280
     private const val SOFTWARE_EV_STOPS = 1.0
+    private const val MIN_FACE_WIDTH_RATIO = 0.05f
 
     private val detectorOptions by lazy {
         FaceDetectorOptions.Builder()
@@ -364,43 +367,43 @@ internal object RecognitionExperimentRunner {
         val started = System.nanoTime()
         var working: Bitmap = bitmap
         var ownedWorking: Bitmap? = null
-        var recoveryRotation = 0
         val recoveryErrors = mutableListOf<String>()
         try {
             var faces = try {
-                detector.process(InputImage.fromBitmap(working, 0)).awaitResult()
+                detector.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
             } catch (error: Exception) {
                 recoveryErrors += "0°: ${error.javaClass.simpleName}"
                 emptyList()
             }
-            if (faces.isEmpty()) {
+            var bestScore = scoreFaceSet(faces, bitmap)
+            val initialHasUsableEyes = faces.any { hasUsableEyePair(it, bitmap) }
+            var recoveryRotation = 0
+            if (!initialHasUsableEyes) {
                 for (rotation in listOf(90, 180, 270)) {
                     val candidate = rotateBitmap(bitmap, rotation)
                     val candidateFaces = try {
                         detector.process(InputImage.fromBitmap(candidate, 0)).awaitResult()
                     } catch (error: Exception) {
-                        recoveryErrors += "$rotation°: ${error.javaClass.simpleName}"
+                        recoveryErrors += "${rotation}°: ${error.javaClass.simpleName}"
                         candidate.recycle()
                         continue
                     }
-                    if (candidateFaces.isNotEmpty()) {
+                    val candidateScore = scoreFaceSet(candidateFaces, candidate)
+                    if (candidateScore > bestScore) {
+                        ownedWorking?.let { if (!it.isRecycled) it.recycle() }
                         working = candidate
                         ownedWorking = candidate
-                        recoveryRotation = rotation
                         faces = candidateFaces
-                        break
-                    }
-                    candidate.recycle()
+                        bestScore = candidateScore
+                        recoveryRotation = rotation
+                    } else candidate.recycle()
                 }
             }
-
             if (faces.isEmpty()) {
                 val elapsed = System.nanoTime() - started
                 val message = if (recoveryErrors.isEmpty()) {
                     "原图及 +90°/+180°/+270° 独立恢复均未检测到人脸"
-                } else {
-                    "所有方向均未检测到人脸；恢复异常：${recoveryErrors.joinToString()}"
-                }
+                } else "所有方向均未检测到人脸；恢复异常：${recoveryErrors.joinToString()}"
                 val visual = working.copy(Bitmap.Config.ARGB_8888, false)
                 val recoveryError = recoveryErrors.takeIf { it.isNotEmpty() }?.joinToString()
                 return FaceDetectionRun(
@@ -409,25 +412,22 @@ internal object RecognitionExperimentRunner {
                     elapsed, 0, 0, recoveryError, message, emptyList(), visual
                 )
             }
-
-            // Do not choose one face and discard the rest. Every ML Kit face gets
-            // its own contour-derived left/right ROIs and independent CNN calls.
             val observations = faces.mapIndexed { index, face ->
                 face.toObservation(frameId, working, classifier, index, recoveryRotation)
             }
-            val posture = "恢复旋转=${recoveryRotation}°；本轮独立处理人脸=${observations.size}；" +
-                "每张脸分别使用 Euler X/Y/Z 调整 ROI 与 Roll 眼部裁剪"
+            val eligibleCount = faces.count {
+                it.boundingBox.width().toFloat() / working.width >= MIN_FACE_WIDTH_RATIO
+            }
+            val usablePairs = observations.count {
+                it.leftEyeRegion != null && it.rightEyeRegion != null
+            }
+            val posture = "恢复旋转=${recoveryRotation}°；检测人脸=${observations.size}；达到5%尺寸=${eligibleCount}；" +
+                "有效双眼轮廓=${usablePairs}；候选质量分=${bestScore}；所有人脸框均保留"
             val visual = drawDetectionOverlay(working, observations)
-            val elapsed = System.nanoTime() - started
             return FaceDetectionRun(
-                observation = observations.first(),
-                elapsedNanos = elapsed,
-                detectedFaceCount = faces.size,
-                eligibleFaceCount = observations.size,
-                errorMessage = null,
-                postureCorrection = posture,
-                faceObservations = observations,
-                visualizationBitmap = visual
+                observations.first(), System.nanoTime() - started, faces.size, eligibleCount,
+                recoveryErrors.takeIf { it.isNotEmpty() }?.joinToString(),
+                posture, observations, visual
             )
         } catch (error: Exception) {
             val visual = bitmap.copy(Bitmap.Config.ARGB_8888, false)
@@ -439,9 +439,35 @@ internal object RecognitionExperimentRunner {
                 "检测异常", emptyList(), visual
             )
         } finally {
-            ownedWorking?.let { if (it !== bitmap && !it.isRecycled) it.recycle() }
+            ownedWorking?.let { if (!it.isRecycled) it.recycle() }
             detector.close()
         }
+    }
+
+    private fun hasUsableEyePair(face: Face, source: Bitmap): Boolean {
+        val box = face.boundingBox
+        if (box.width().toFloat() / source.width < MIN_FACE_WIDTH_RATIO) return false
+        val left = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
+        val right = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
+        return left.size >= 4 && right.size >= 4 &&
+            poseAwareEyeRegion(left, box, face.headEulerAngleX, face.headEulerAngleY,
+                face.headEulerAngleZ, source.width, source.height) != null &&
+            poseAwareEyeRegion(right, box, face.headEulerAngleX, face.headEulerAngleY,
+                face.headEulerAngleZ, source.width, source.height) != null
+    }
+
+    private fun scoreFaceSet(faces: List<Face>, source: Bitmap): Int {
+        var score = 0
+        for (face in faces) {
+            if (face.boundingBox.width().toFloat() / source.width < MIN_FACE_WIDTH_RATIO) continue
+            score += 1000
+            val left = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
+            val right = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
+            if (left.size >= 4) score += 100 + left.size.coerceAtMost(32)
+            if (right.size >= 4) score += 100 + right.size.coerceAtMost(32)
+            if (left.size >= 4 && right.size >= 4) score += 500
+        }
+        return score
     }
 
     private fun Face.toObservation(
@@ -457,10 +483,17 @@ internal object RecognitionExperimentRunner {
             boundingBox.right.coerceIn(0, source.width),
             boundingBox.bottom.coerceIn(0, source.height)
         )
+        val eligibleBySize = box.width().toFloat() / source.width >= MIN_FACE_WIDTH_RATIO
         val leftContour = getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
         val rightContour = getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
-        val leftRegion = poseAwareEyeRegion(leftContour, box, headEulerAngleX, headEulerAngleY, headEulerAngleZ, source.width, source.height)
-        val rightRegion = poseAwareEyeRegion(rightContour, box, headEulerAngleX, headEulerAngleY, headEulerAngleZ, source.width, source.height)
+        val leftRegion = if (eligibleBySize) poseAwareEyeRegion(
+            leftContour, box, headEulerAngleX, headEulerAngleY, headEulerAngleZ,
+            source.width, source.height
+        ) else null
+        val rightRegion = if (eligibleBySize) poseAwareEyeRegion(
+            rightContour, box, headEulerAngleX, headEulerAngleY, headEulerAngleZ,
+            source.width, source.height
+        ) else null
 
         fun classify(region: NormalizedFaceBox?): PairedEyeObservation {
             if (region == null) return PairedEyeObservation(PairedEyeState.UNKNOWN)
@@ -468,20 +501,36 @@ internal object RecognitionExperimentRunner {
             val top = (region.top * source.height).roundToInt()
             val right = (region.right * source.width).roundToInt()
             val bottom = (region.bottom * source.height).roundToInt()
-            val probability = runCatching {
-                classifier.classify(source, left, top, right, bottom, headEulerAngleZ)
+            val raw = runCatching {
+                classifier.classify(source, left, top, right, bottom, 0f)
             }.getOrNull()
-            val state = when {
-                probability == null -> PairedEyeState.UNKNOWN
-                classifier.isOpen(probability) == true -> PairedEyeState.OPEN
-                else -> PairedEyeState.CLOSED
+            val corrected = runCatching {
+                classifier.classify(source, left, top, right, bottom,
+                    headEulerAngleZ, headEulerAngleX, headEulerAngleY)
+            }.getOrNull()
+            val rawState = raw?.let {
+                if (classifier.isOpen(it) == true) PairedEyeState.OPEN else PairedEyeState.CLOSED
             }
-            return PairedEyeObservation(state, probability)
+            val correctedState = corrected?.let {
+                if (classifier.isOpen(it) == true) PairedEyeState.OPEN else PairedEyeState.CLOSED
+            }
+            val state = when {
+                rawState != null && correctedState != null && rawState == correctedState -> rawState
+                rawState != null && correctedState == null -> rawState
+                correctedState != null && rawState == null -> correctedState
+                else -> PairedEyeState.UNKNOWN
+            }
+            return PairedEyeObservation(
+                state = state,
+                openProbability = corrected ?: raw,
+                rawOpenProbability = raw,
+                poseCorrectedOpenProbability = corrected
+            )
         }
 
-        val posture = "恢复旋转=${recoveryRotation}°；Euler X/Y/Z=" +
-            "${fmt(headEulerAngleX)}/${fmt(headEulerAngleY)}/${fmt(headEulerAngleZ)}°；" +
-            "眼轮廓点=${leftContour.size}/${rightContour.size}；ROI裁剪后由OCEC-S分类"
+        val posture = "恢复旋转=${recoveryRotation}°；尺寸=${if (eligibleBySize) "≥5%" else "＜5%跳过眼部识别"}；" +
+            "Euler X/Y/Z=${fmt(headEulerAngleX)}/${fmt(headEulerAngleY)}/${fmt(headEulerAngleZ)}°；" +
+            "眼轮廓点=${leftContour.size}/${rightContour.size}；原始与姿态校正结果一致才输出确定状态"
         return PairedFaceObservation(
             frameId = frameId,
             faceDetected = true,
@@ -493,7 +542,7 @@ internal object RecognitionExperimentRunner {
             ),
             leftEye = classify(leftRegion).copy(mlKitOpenProbability = leftEyeOpenProbability),
             rightEye = classify(rightRegion).copy(mlKitOpenProbability = rightEyeOpenProbability),
-            valid = true,
+            valid = eligibleBySize && leftRegion != null && rightRegion != null,
             leftEyeRegion = leftRegion,
             rightEyeRegion = rightRegion,
             postureCorrection = posture,
@@ -525,10 +574,12 @@ internal object RecognitionExperimentRunner {
         val rollFactor = kotlin.math.abs(kotlin.math.sin(Math.toRadians(eulerZ.toDouble()))).toFloat()
         val padX = faceBox.width() * (0.025f + yawFactor * 0.075f + rollFactor * 0.02f)
         val padY = faceBox.height() * (0.02f + pitchFactor * 0.075f + rollFactor * 0.02f)
-        val left = (points.minOf { it.x } - padX).coerceIn(0f, imageWidth.toFloat())
-        val right = (points.maxOf { it.x } + padX).coerceIn(0f, imageWidth.toFloat())
-        val top = (points.minOf { it.y } - padY).coerceIn(0f, imageHeight.toFloat())
-        val bottom = (points.maxOf { it.y } + padY).coerceIn(0f, imageHeight.toFloat())
+        val shiftX = faceBox.width() * (eulerY.coerceIn(-45f, 45f) / 45f) * 0.015f
+        val shiftY = faceBox.height() * (eulerX.coerceIn(-45f, 45f) / 45f) * 0.012f
+        val left = (points.minOf { it.x } - padX + shiftX).coerceIn(0f, imageWidth.toFloat())
+        val right = (points.maxOf { it.x } + padX + shiftX).coerceIn(0f, imageWidth.toFloat())
+        val top = (points.minOf { it.y } - padY + shiftY).coerceIn(0f, imageHeight.toFloat())
+        val bottom = (points.maxOf { it.y } + padY + shiftY).coerceIn(0f, imageHeight.toFloat())
         if (right - left < 2f || bottom - top < 2f) return null
         return NormalizedFaceBox(left / imageWidth, top / imageHeight, right / imageWidth, bottom / imageHeight)
     }
