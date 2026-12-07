@@ -25,6 +25,21 @@ internal data class MediaPipeFaceBox(
     val keypoints: List<MediaPipeFaceKeypoint>
 )
 
+
+internal const val MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
+
+/** Fraction of the original face box that remains inside the image frame. */
+internal fun faceVisibleAreaRatio(face: MediaPipeFaceBox, frameWidth: Int, frameHeight: Int): Float {
+    val boxWidth = face.right - face.left
+    val boxHeight = face.bottom - face.top
+    if (!boxWidth.isFinite() || !boxHeight.isFinite() || boxWidth <= 0f || boxHeight <= 0f ||
+        frameWidth <= 0 || frameHeight <= 0
+    ) return 0f
+    val visibleWidth = (min(frameWidth.toFloat(), face.right) - max(0f, face.left)).coerceAtLeast(0f)
+    val visibleHeight = (min(frameHeight.toFloat(), face.bottom) - max(0f, face.top)).coerceAtLeast(0f)
+    return ((visibleWidth * visibleHeight) / (boxWidth * boxHeight)).coerceIn(0f, 1f)
+}
+
 internal data class MediaPipeFaceDetectionResult(
     val faceCount: Int,
     val eligibleFaceCount: Int,
@@ -153,10 +168,12 @@ internal class MediaPipeBlazeFaceDetector(context: Context) : Closeable {
                 val centerY = unletterbox(candidate.centerY, prepared.padY, prepared.scale)
                 val width = candidate.width * INPUT_SIZE / prepared.scale
                 val height = candidate.height * INPUT_SIZE / prepared.scale
-                val left = (centerX - width / 2f).coerceIn(0f, bitmap.width.toFloat())
-                val top = (centerY - height / 2f).coerceIn(0f, bitmap.height.toFloat())
-                val right = (centerX + width / 2f).coerceIn(0f, bitmap.width.toFloat())
-                val bottom = (centerY + height / 2f).coerceIn(0f, bitmap.height.toFloat())
+                // Preserve the original detector bounds, including portions outside the frame.
+                // Eligibility is decided downstream using the 45% visible-area rule.
+                val left = centerX - width / 2f
+                val top = centerY - height / 2f
+                val right = centerX + width / 2f
+                val bottom = centerY + height / 2f
                 if (right <= left || bottom <= top) return@mapNotNull null
 
                 val keypoints = (0 until 6).map { point ->
@@ -170,7 +187,10 @@ internal class MediaPipeBlazeFaceDetector(context: Context) : Closeable {
 
             MediaPipeFaceDetectionResult(
                 faceCount = faces.size,
-                eligibleFaceCount = faces.count { (it.right - it.left) / bitmap.width.toFloat() >= 0.05f },
+                eligibleFaceCount = faces.count {
+                    (it.right - it.left) / bitmap.width.toFloat() >= 0.05f &&
+                        faceVisibleAreaRatio(it, bitmap.width, bitmap.height) >= MIN_VISIBLE_FACE_AREA_RATIO
+                },
                 elapsedNanos = System.nanoTime() - started,
                 faces = faces
             )
