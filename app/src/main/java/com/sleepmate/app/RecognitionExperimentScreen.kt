@@ -3,6 +3,7 @@ package com.sleepmate.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.camera.core.CameraSelector
@@ -107,6 +108,7 @@ internal fun RecognitionExperimentScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var liveEyeCropBounds by remember { mutableStateOf<List<Rect>>(emptyList()) }
     var liveMediaPipeFaceCount by remember { mutableStateOf("等待") }
     var liveMediaPipeFaceDetails by remember { mutableStateOf("等待检测结果") }
     var liveMediaPipeDetectionTime by remember { mutableStateOf("—") }
@@ -214,6 +216,7 @@ internal fun RecognitionExperimentScreen(
                                             MIN_VISIBLE_FACE_AREA_RATIO
                                 }
 
+                                var eyeCropBounds = emptyList<Rect>()
                                 var leftEyeText = "无法判断"
                                 var rightEyeText = "无法判断"
                                 var eyeAnalysisTime = "—"
@@ -240,6 +243,10 @@ internal fun RecognitionExperimentScreen(
                                                 } ?: "无概率"
                                                 return eyeStateText(value.state) + "（睁眼概率 " + probability + "）"
                                             }
+                                            eyeCropBounds = listOfNotNull(
+                                                eyeResult.leftEye.cropBounds?.let { Rect(it) },
+                                                eyeResult.rightEye.cropBounds?.let { Rect(it) }
+                                            )
                                             leftEyeText = formatEye(eyeResult.leftEye.observation)
                                             rightEyeText = formatEye(eyeResult.rightEye.observation)
                                             eyeAnalysisTime = String.format(
@@ -293,6 +300,7 @@ internal fun RecognitionExperimentScreen(
                                             return@execute
                                         }
                                         liveFrame = previewBitmap
+                                        liveEyeCropBounds = eyeCropBounds
                                         liveMediaPipeFaceCount =
                                             "检测到人脸：" + faceResult.faceCount +
                                                 " 张；宽度≥5%且可见面积≥45%：" + eligibleFaces.size + " 张"
@@ -378,6 +386,7 @@ internal fun RecognitionExperimentScreen(
             boundAnalysis?.clearAnalyzer()
             runCatching { provider?.unbindAll() }
             liveFrame = null
+            liveEyeCropBounds = emptyList()
             cameraReady = false
 
             val cleanup = {
@@ -423,12 +432,32 @@ internal fun RecognitionExperimentScreen(
                     else -> {
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
-                            Image(
-                                bitmap = currentFrame.asImageBitmap(),
-                                contentDescription = "摄像头实时分析帧预览",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth().height(300.dp)
-                            )
+                            Box(Modifier.fillMaxWidth().height(300.dp)) {
+                                Image(
+                                    bitmap = currentFrame.asImageBitmap(),
+                                    contentDescription = "摄像头实时分析帧预览",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Canvas(Modifier.matchParentSize()) {
+                                    val scale = minOf(size.width / currentFrame.width, size.height / currentFrame.height)
+                                    val imageWidth = currentFrame.width * scale
+                                    val imageHeight = currentFrame.height * scale
+                                    val offsetX = (size.width - imageWidth) / 2f
+                                    val offsetY = (size.height - imageHeight) / 2f
+                                    val strokeWidth = 2.dp.toPx()
+                                    liveEyeCropBounds.forEach { bounds ->
+                                        if (bounds.width() > 0 && bounds.height() > 0) {
+                                            drawRect(
+                                                color = Color(0xFF00E5FF),
+                                                topLeft = Offset(offsetX + bounds.left * scale, offsetY + bounds.top * scale),
+                                                size = DrawSize(bounds.width() * scale, bounds.height() * scale),
+                                                style = Stroke(width = strokeWidth)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             Box(
                                 Modifier.fillMaxWidth().height(300.dp),
