@@ -201,7 +201,8 @@ internal data class PoseNormalizedFaceFrame(
  */
 internal fun normalizeFaceToEyeLine(
     source: Bitmap,
-    face: MediaPipeFaceBox
+    face: MediaPipeFaceBox,
+    rollCorrectionDegrees: Float? = null
 ): PoseNormalizedFaceFrame? {
     if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
     val rightEye = face.keypoints.getOrNull(0) ?: return null
@@ -211,13 +212,18 @@ internal fun normalizeFaceToEyeLine(
     if (!dx.isFinite() || !dy.isFinite() || kotlin.math.hypot(dx.toDouble(), dy.toDouble()) < 4.0) {
         return null
     }
-    val angleDegrees = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
-    if (!angleDegrees.isFinite()) return null
-    if (kotlin.math.abs(angleDegrees) < 0.5f) {
+    val eyeLineAngleDegrees = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
+    if (!eyeLineAngleDegrees.isFinite()) return null
+    // ML Kit Euler Z can be supplied by the caller after checking its sign against
+    // the contour-derived eye-line angle. Existing BlazeFace calls retain the
+    // original eye-line-only correction.
+    val rotationDegrees = rollCorrectionDegrees ?: -eyeLineAngleDegrees
+    if (!rotationDegrees.isFinite()) return null
+    if (kotlin.math.abs(rotationDegrees) < 0.5f) {
         return PoseNormalizedFaceFrame(source, face, ownsBitmap = false)
     }
 
-    val radians = Math.toRadians(-angleDegrees.toDouble())
+    val radians = Math.toRadians(rotationDegrees.toDouble())
     val cosAngle = kotlin.math.cos(radians).toFloat()
     val sinAngle = kotlin.math.sin(radians).toFloat()
     val outputWidth = ceil(
@@ -257,7 +263,7 @@ internal fun normalizeFaceToEyeLine(
         val canvas = Canvas(output)
         canvas.drawColor(android.graphics.Color.BLACK)
         canvas.translate(outputWidth / 2f, outputHeight / 2f)
-        canvas.rotate(-angleDegrees)
+        canvas.rotate(rotationDegrees)
         canvas.drawBitmap(
             source,
             -source.width / 2f,
