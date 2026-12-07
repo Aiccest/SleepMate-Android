@@ -125,6 +125,9 @@ internal fun RecognitionExperimentScreen(
     var liveMediaPipeFaceCount by remember { mutableStateOf("等待") }
     var liveMediaPipeFaceDetails by remember { mutableStateOf("等待检测结果") }
     var liveMediaPipeDetectionTime by remember { mutableStateOf("—") }
+    var liveMediaPipeLeftEye by remember { mutableStateOf("无法判断") }
+    var liveMediaPipeRightEye by remember { mutableStateOf("无法判断") }
+    var liveMediaPipeEyeAnalysisTime by remember { mutableStateOf("—") }
     var liveMediaPipeError by remember { mutableStateOf("") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
@@ -194,6 +197,7 @@ internal fun RecognitionExperimentScreen(
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: FaceDetector? = null
         var mediaPipeDetector: MediaPipeBlazeFaceDetector? = null
+        var ocecClassifier: OcecEyeClassifier? = null
         var yuNetGuidedDetector: FaceDetector? = null
         var fastDetector: FaceDetector? = null
         var bitmapRotateDetector: FaceDetector? = null
@@ -214,6 +218,7 @@ internal fun RecognitionExperimentScreen(
                     fastDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     bitmapRotateDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     mediaPipeDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
+                    ocecClassifier?.let { activeClassifier -> runCatching { activeClassifier.close() } }
                     burstDetectors.forEach { activeDetector -> runCatching { activeDetector.close() } }
                 }
                 analysisExecutor?.shutdown()
@@ -228,6 +233,16 @@ internal fun RecognitionExperimentScreen(
                 }
             } catch (error: Exception) {
                 liveMediaPipeError = "模型初始化失败：" + error.javaClass.simpleName +
+                    "：" + (error.message ?: "未知错误")
+                null
+            }
+            ocecClassifier = try {
+                OcecEyeClassifier(activity.applicationContext).also {
+                    liveMediaPipeLeftEye = "等待识别"
+                    liveMediaPipeRightEye = "等待识别"
+                }
+            } catch (error: Exception) {
+                liveMediaPipeError = "OCEC-S 初始化失败：" + error.javaClass.simpleName +
                     "：" + (error.message ?: "未知错误")
                 null
             }
@@ -439,6 +454,50 @@ internal fun RecognitionExperimentScreen(
                                 // Its result is diagnostic-only and never enters sleep/protection logic.
                                 val mediaPipeResult = mediaPipeDetector?.detect(orientedBitmap)
                                 if (mediaPipeResult != null) {
+                                    val eligibleBlazeFaces = mediaPipeResult.faces.filter { face ->
+                                        face.left.isFinite() && face.top.isFinite() &&
+                                            face.right.isFinite() && face.bottom.isFinite() &&
+                                            face.right > face.left && face.bottom > face.top &&
+                                            (face.right - face.left) / orientedBitmap.width.toFloat() >= 0.05f
+                                    }
+                                    val classifier = ocecClassifier
+                                    if (mediaPipeResult.errorMessage == null &&
+                                        eligibleBlazeFaces.size == 1 && classifier != null
+                                    ) {
+                                        val eyeResult = classifier.classify(orientedBitmap, eligibleBlazeFaces.single())
+                                        fun eyeText(value: PairedEyeObservation): String {
+                                            val probability = value.openProbability?.let {
+                                                String.format(Locale.US, "%.3f", it)
+                                            } ?: "无概率"
+                                            return eyeStateText(value.state) + "（睁眼概率 " + probability + "）"
+                                        }
+                                        mediaPipeLeftEye.set(eyeText(eyeResult.leftEye.observation))
+                                        mediaPipeRightEye.set(eyeText(eyeResult.rightEye.observation))
+                                        mediaPipeEyeAnalysisTime.set(
+                                            String.format(Locale.US, "%.2f ms", eyeResult.elapsedNanos / 1_000_000.0)
+                                        )
+                                        val cropErrors = listOfNotNull(
+                                            eyeResult.leftEye.errorMessage?.let { "左眼：$it" },
+                                            eyeResult.rightEye.errorMessage?.let { "右眼：$it" }
+                                        )
+                                        if (cropErrors.isNotEmpty()) {
+                                            mediaPipeError.set(cropErrors.joinToString("；"))
+                                        } else {
+                                            mediaPipeError.set(mediaPipeResult.errorMessage ?: "")
+                                        }
+                                    } else {
+                                        val reason = when {
+                                            mediaPipeResult.errorMessage != null -> "BlazeFace 检测异常"
+                                            eligibleBlazeFaces.isEmpty() -> "没有符合尺寸的人脸"
+                                            eligibleBlazeFaces.size > 1 -> "检测到多张合格人脸，不选择目标"
+                                            classifier == null -> "OCEC-S 未初始化"
+                                            else -> "无法确定眼部区域"
+                                        }
+                                        mediaPipeLeftEye.set("无法判断")
+                                        mediaPipeRightEye.set("无法判断")
+                                        mediaPipeEyeAnalysisTime.set("—")
+                                        mediaPipeError.set(mediaPipeResult.errorMessage ?: reason)
+                                    }
                                     mediaPipeFaceCount.set(
                                         "检测到人脸：${mediaPipeResult.faceCount} 张；宽度≥5%：${mediaPipeResult.eligibleFaceCount} 张"
                                     )
@@ -455,9 +514,12 @@ internal fun RecognitionExperimentScreen(
                                     mediaPipeDetectionTime.set(
                                         String.format(Locale.US, "%.2f ms", mediaPipeResult.elapsedNanos / 1_000_000.0)
                                     )
-                                    mediaPipeError.set(mediaPipeResult.errorMessage ?: "")
+                                    if (mediaPipeResult.errorMessage != null) mediaPipeError.set(mediaPipeResult.errorMessage)
                                 } else {
                                     mediaPipeFaceCount.set("检测器未初始化")
+                                    mediaPipeLeftEye.set("无法判断")
+                                    mediaPipeRightEye.set("无法判断")
+                                    mediaPipeEyeAnalysisTime.set("—")
                                     mediaPipeFaceDetails.set("无法执行 MediaPipe 检测")
                                 }
 
@@ -629,6 +691,9 @@ internal fun RecognitionExperimentScreen(
                                     val mediaPipeDetailsResult = mediaPipeFaceDetails.get()
                                     val mediaPipeTimeResult = mediaPipeDetectionTime.get()
                                     val mediaPipeErrorResult = mediaPipeError.get()
+                                    val mediaPipeLeftEyeResult = mediaPipeLeftEye.get()
+                                    val mediaPipeRightEyeResult = mediaPipeRightEye.get()
+                                    val mediaPipeEyeTimeResult = mediaPipeEyeAnalysisTime.get()
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (!disposed.get()) {
                                             if (liveDiagnostic != mlKitResult) liveDiagnostic = mlKitResult
@@ -642,6 +707,9 @@ internal fun RecognitionExperimentScreen(
                                             if (liveMediaPipeFaceCount != mediaPipeCountResult) liveMediaPipeFaceCount = mediaPipeCountResult
                                             if (liveMediaPipeFaceDetails != mediaPipeDetailsResult) liveMediaPipeFaceDetails = mediaPipeDetailsResult
                                             if (liveMediaPipeDetectionTime != mediaPipeTimeResult) liveMediaPipeDetectionTime = mediaPipeTimeResult
+                                            if (liveMediaPipeLeftEye != mediaPipeLeftEyeResult) liveMediaPipeLeftEye = mediaPipeLeftEyeResult
+                                            if (liveMediaPipeRightEye != mediaPipeRightEyeResult) liveMediaPipeRightEye = mediaPipeRightEyeResult
+                                            if (liveMediaPipeEyeAnalysisTime != mediaPipeEyeTimeResult) liveMediaPipeEyeAnalysisTime = mediaPipeEyeTimeResult
                                             if (liveMediaPipeError != mediaPipeErrorResult) liveMediaPipeError = mediaPipeErrorResult
                                         }
                                     }
@@ -974,7 +1042,9 @@ internal fun RecognitionExperimentScreen(
                                 Text(liveMediaPipeFaceCount, style = MaterialTheme.typography.bodySmall)
                                 Text("检测框与六点关键点：", style = MaterialTheme.typography.bodySmall)
                                 Text(liveMediaPipeFaceDetails, style = MaterialTheme.typography.bodySmall)
-                                Text("MediaPipe 检测耗时：$liveMediaPipeDetectionTime", style = MaterialTheme.typography.bodySmall)
+                                Text("左眼状态：$liveMediaPipeLeftEye", style = MaterialTheme.typography.bodySmall)
+                                Text("右眼状态：$liveMediaPipeRightEye", style = MaterialTheme.typography.bodySmall)
+                                Text("BlazeFace 检测耗时：$liveMediaPipeDetectionTime；OCEC-S 双眼分析耗时：$liveMediaPipeEyeAnalysisTime", style = MaterialTheme.typography.bodySmall)
                                 if (liveMediaPipeError.isNotBlank()) {
                                     Text("异常：$liveMediaPipeError", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 }
@@ -1098,7 +1168,7 @@ internal fun RecognitionExperimentScreen(
                             scope.launch {
                                 runCatching {
                                     withContext(Dispatchers.Default) {
-                                        RecognitionExperimentRunner.run(selectedSample)
+                                        RecognitionExperimentRunner.run(selectedSample, activity.applicationContext)
                                     }
                                 }.onSuccess { result ->
                                     comparisonResult = result
@@ -1130,7 +1200,7 @@ internal fun RecognitionExperimentScreen(
                             ) {
                                 Text("识别与姿态对照结果", style = MaterialTheme.typography.titleMedium)
                                 Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
-                                Text("各路径统一使用同一张原始彩色样本、同一尺寸、同一方向和相同 ML Kit 参数；增强及 Roll 校正均只作用于独立副本。")
+                                Text("各路径统一使用同一张原始彩色样本、同一尺寸和方向；增强及 Roll 校正均只作用于独立副本，眼睛状态统一由 OCEC-S 分类。")
                                 result.paths.chunked(2).forEach { rowPaths ->
                                     Row(
                                         Modifier.fillMaxWidth(),
@@ -1151,7 +1221,7 @@ internal fun RecognitionExperimentScreen(
                                                             ?.faces.orEmpty()
                                                     )
                                                     Text(
-                                                        "绿框：ML Kit    蓝框：YuNet",
+                                                        "框：BlazeFace 人脸定位",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -1216,7 +1286,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：每条样本路径先由 libfacedetection CNN 定位人脸，再按人脸框扩展 22% 裁剪；有效的前两个人眼关键点用于校正画面内 Roll 倾斜，校正后图像交给 ML Kit 分析双眼概率与姿态。关键点只辅助几何定位，不代表睁眼/闭眼；无效时保留原裁剪，眼睛状态仍由 ML Kit 独立给出。该校正不能消除 Yaw/Pitch 造成的遮挡或透视变化。多人脸、定位异常时不回退到整图结果；实验结果不进入正式睡眠判断。",
+            "当前对照仅在本机运行：每条样本路径由 MediaPipe BlazeFace 定位唯一人脸，再用 OCEC-S 对左右眼分别分类；BlazeFace 的眼部关键点只用于确定裁剪中心，不直接作为睁眼/闭眼证据。关键点只辅助几何定位，不代表睁眼/闭眼；无效时保留原裁剪，眼睛状态仍由 ML Kit 独立给出。该校正不能消除 Yaw/Pitch 造成的遮挡或透视变化。多人脸、定位异常时不回退到整图结果；实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
