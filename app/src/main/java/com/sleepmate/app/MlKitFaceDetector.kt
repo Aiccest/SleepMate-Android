@@ -2,6 +2,8 @@ package com.sleepmate.app
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.RectF
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceContour
@@ -11,6 +13,7 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.face.FaceLandmark
 import java.io.Closeable
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Per-face ML Kit pose and eye-contour data, in the exact input bitmap coordinates.
@@ -32,7 +35,9 @@ internal data class MlKitFaceDetectionResult(
     val elapsedNanos: Long,
     val faces: List<MediaPipeFaceBox>,
     val poseData: List<MlKitFacePose>,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val recoveryRotationDegrees: Int = 0,
+    val recoveryAttempts: Int = 0
 )
 
 /**
@@ -44,6 +49,7 @@ internal data class MlKitFaceDetectionResult(
  */
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
+    private val lastRecoveryNanos = AtomicLong(0L)
 
     init {
         val options = FaceDetectorOptions.Builder()
@@ -55,7 +61,114 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         detector = FaceDetection.getClient(options)
     }
 
+    /**
+     * Independent recovery path: if the first ML Kit pass misses the face, or
+     * detects a face without usable eye contours, retry rotated copies of the
+     * same source frame. All recovered coordinates are mapped back to the
+     * original frame so overlays and crops still reference the exact camera pixels.
+     * Recovery is throttled to avoid multiplying work on every failed video frame.
+     */
     fun detect(bitmap: Bitmap): MlKitFaceDetectionResult {
+        val started = System.nanoTime()
+        val first = detectOnce(bitmap)
+        val firstContourPoints = first.poseData.sumOf {
+            it.leftEyeContour.size + it.rightEyeContour.size
+        }
+        if (first.errorMessage != null ||
+            (first.faces.isNotEmpty() && firstContourPoints >= 12)
+        ) return first.copy(elapsedNanos = System.nanoTime() - started)
+
+        val now = System.nanoTime()
+        val previous = lastRecoveryNanos.get()
+        if (now - previous < 1_200_000_000L ||
+            !lastRecoveryNanos.compareAndSet(previous, now)
+        ) return first.copy(elapsedNanos = System.nanoTime() - started)
+
+        var best = first
+        var bestScore = detectionQuality(first)
+        var attempts = 0
+        for (degrees in intArrayOf(90, 180, 270)) {
+            var rotated: Bitmap? = null
+            try {
+                val matrix = Matrix().apply { setRotate(degrees.toFloat()) }
+                val bounds = RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
+                matrix.mapRect(bounds)
+                matrix.postTranslate(-bounds.left, -bounds.top)
+                rotated = Bitmap.createBitmap(
+                    bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
+                )
+                attempts++
+                val candidate = detectOnce(rotated)
+                val mapped = mapResultToOriginal(candidate, matrix, bitmap.width, bitmap.height)
+                val score = detectionQuality(mapped)
+                if (score > bestScore) {
+                    best = mapped.copy(recoveryRotationDegrees = degrees)
+                    bestScore = score
+                }
+                if (best.poseData.any {
+                    it.leftEyeContour.size >= 6 && it.rightEyeContour.size >= 6
+                }) break
+            } catch (_: Exception) {
+                // A failed rotated candidate must not invalidate the original result.
+            } catch (_: OutOfMemoryError) {
+                break
+            } finally {
+                rotated?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
+            }
+        }
+        return best.copy(
+            elapsedNanos = System.nanoTime() - started,
+            recoveryAttempts = attempts
+        )
+    }
+
+    private fun detectionQuality(result: MlKitFaceDetectionResult): Int {
+        val contourPoints = result.poseData.sumOf {
+            it.leftEyeContour.size + it.rightEyeContour.size
+        }
+        return result.eligibleFaceCount * 1000 + result.faces.size * 10 + contourPoints
+    }
+
+    private fun mapResultToOriginal(
+        result: MlKitFaceDetectionResult,
+        sourceToRotated: Matrix,
+        sourceWidth: Int,
+        sourceHeight: Int
+    ): MlKitFaceDetectionResult {
+        val inverse = Matrix()
+        if (!sourceToRotated.invert(inverse)) return result
+        fun mapPoint(x: Float, y: Float): MediaPipeFaceKeypoint {
+            val pts = floatArrayOf(x, y)
+            inverse.mapPoints(pts)
+            return MediaPipeFaceKeypoint(pts[0], pts[1])
+        }
+        val mappedFaces = result.faces.map { face ->
+            val corners = floatArrayOf(
+                face.left, face.top, face.right, face.top,
+                face.right, face.bottom, face.left, face.bottom
+            )
+            inverse.mapPoints(corners)
+            val xs = listOf(corners[0], corners[2], corners[4], corners[6])
+            val ys = listOf(corners[1], corners[3], corners[5], corners[7])
+            MediaPipeFaceBox(
+                score = face.score,
+                left = xs.minOrNull()!!.coerceIn(-sourceWidth.toFloat(), sourceWidth * 2f),
+                top = ys.minOrNull()!!.coerceIn(-sourceHeight.toFloat(), sourceHeight * 2f),
+                right = xs.maxOrNull()!!.coerceIn(-sourceWidth.toFloat(), sourceWidth * 2f),
+                bottom = ys.maxOrNull()!!.coerceIn(-sourceHeight.toFloat(), sourceHeight * 2f),
+                keypoints = face.keypoints.map { mapPoint(it.x, it.y) }
+            )
+        }
+        val mappedPoses = result.poseData.map { pose ->
+            pose.copy(
+                leftEyeContour = pose.leftEyeContour.map { mapPoint(it.x, it.y) },
+                rightEyeContour = pose.rightEyeContour.map { mapPoint(it.x, it.y) }
+            )
+        }
+        return result.copy(faces = mappedFaces, poseData = mappedPoses)
+    }
+
+    private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
         val started = System.nanoTime()
         return try {
             val detected = Tasks.await(
