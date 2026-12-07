@@ -122,6 +122,10 @@ internal fun RecognitionExperimentScreen(
     var liveYuNetDetectionTime by remember { mutableStateOf("—") }
     var liveYuNetEyeAnalysisTime by remember { mutableStateOf("—") }
     var liveYuNetError by remember { mutableStateOf("") }
+    var liveEyeModelRightEye by remember { mutableStateOf("无法判断") }
+    var liveEyeModelLeftEye by remember { mutableStateOf("无法判断") }
+    var liveEyeModelTime by remember { mutableStateOf("—") }
+    var liveEyeModelStatus by remember { mutableStateOf("等待模型初始化") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -189,6 +193,7 @@ internal fun RecognitionExperimentScreen(
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: FaceDetector? = null
+        var eyeStateModel: OpenClosedEyeClassifier? = null
         var yuNetGuidedDetector: FaceDetector? = null
         var fastDetector: FaceDetector? = null
         var bitmapRotateDetector: FaceDetector? = null
@@ -209,12 +214,22 @@ internal fun RecognitionExperimentScreen(
                     fastDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     bitmapRotateDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     burstDetectors.forEach { activeDetector -> runCatching { activeDetector.close() } }
+                    eyeStateModel?.let { model -> runCatching { model.close() } }
                 }
                 analysisExecutor?.shutdown()
             }
         }
 
         if (cameraGranted && !protectionRunning) {
+            eyeStateModel = try {
+                OpenClosedEyeClassifier(activity).also {
+                    liveEyeModelStatus = "Open-Closed Eye TFLite 已初始化"
+                }
+            } catch (error: Exception) {
+                liveEyeModelStatus = "眼睛模型初始化失败：" + error.javaClass.simpleName + "：" +
+                    (error.message ?: "未知错误")
+                null
+            }
             // Only initialize ML Kit when camera use is actually permitted.
             // A detector initialization failure must be shown in the page, not crash navigation.
             detector = try {
@@ -288,6 +303,10 @@ internal fun RecognitionExperimentScreen(
                         val yuNetRightEye = AtomicReference("无法判断")
                         val yuNetEyeAnalysisTime = AtomicReference("—")
                         val yuNetError = AtomicReference("")
+                        val eyeModelRightEye = AtomicReference("无法判断")
+                        val eyeModelLeftEye = AtomicReference("无法判断")
+                        val eyeModelTime = AtomicReference("—")
+                        val eyeModelStatus = AtomicReference("未执行")
                         var bitmapRotate90: Bitmap? = null
                         var bitmapRotate270: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
@@ -418,6 +437,28 @@ internal fun RecognitionExperimentScreen(
                                     face.left.isFinite() && face.top.isFinite() && face.right.isFinite() && face.bottom.isFinite() &&
                                         face.right > face.left && face.bottom > face.top &&
                                         (face.right - face.left) / orientedBitmap.width.toFloat() >= 0.05f
+                                }
+                                if (yuNetResult.errorMessage != null) {
+                                    eyeModelStatus.set("YuNet 检测异常，未执行眼睛模型")
+                                } else if (guidedFaces.size != 1) {
+                                    eyeModelStatus.set(if (guidedFaces.isEmpty()) "没有唯一合格人脸，未执行眼睛模型" else "检测到多张合格人脸，未执行眼睛模型")
+                                } else {
+                                    val model = eyeStateModel
+                                    if (model == null) {
+                                        eyeModelStatus.set("眼睛模型未初始化")
+                                    } else {
+                                        val modelStartedAt = android.os.SystemClock.elapsedRealtime()
+                                        try {
+                                            val modelResult = model.classify(orientedBitmap, guidedFaces.single())
+                                            eyeModelRightEye.set(eyeModelProbabilityText(modelResult.rightEye))
+                                            eyeModelLeftEye.set(eyeModelProbabilityText(modelResult.leftEye))
+                                            eyeModelTime.set(modelResult.elapsedMs.toString() + " ms")
+                                            eyeModelStatus.set("独立眼睛模型已完成；仅供实验，不参与正式判断")
+                                        } catch (error: Exception) {
+                                            eyeModelStatus.set("模型推理失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误"))
+                                            eyeModelTime.set((android.os.SystemClock.elapsedRealtime() - modelStartedAt).toString() + " ms")
+                                        }
+                                    }
                                 }
                                 if (yuNetResult.errorMessage == null && guidedFaces.size == 1) {
                                     val face = guidedFaces.single()
@@ -578,6 +619,10 @@ internal fun RecognitionExperimentScreen(
                                     val detectionTimeResult = yuNetDetectionTime.get()
                                     val eyeTimeResult = yuNetEyeAnalysisTime.get()
                                     val errorResult = yuNetError.get()
+                                    val modelRightResult = eyeModelRightEye.get()
+                                    val modelLeftResult = eyeModelLeftEye.get()
+                                    val modelTimeResult = eyeModelTime.get()
+                                    val modelStatusResult = eyeModelStatus.get()
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (!disposed.get()) {
                                             if (liveDiagnostic != mlKitResult) liveDiagnostic = mlKitResult
@@ -588,6 +633,10 @@ internal fun RecognitionExperimentScreen(
                                             if (liveYuNetDetectionTime != detectionTimeResult) liveYuNetDetectionTime = detectionTimeResult
                                             if (liveYuNetEyeAnalysisTime != eyeTimeResult) liveYuNetEyeAnalysisTime = eyeTimeResult
                                             if (liveYuNetError != errorResult) liveYuNetError = errorResult
+                                            if (liveEyeModelRightEye != modelRightResult) liveEyeModelRightEye = modelRightResult
+                                            if (liveEyeModelLeftEye != modelLeftResult) liveEyeModelLeftEye = modelLeftResult
+                                            if (liveEyeModelTime != modelTimeResult) liveEyeModelTime = modelTimeResult
+                                            if (liveEyeModelStatus != modelStatusResult) liveEyeModelStatus = modelStatusResult
                                         }
                                     }
                                 }
@@ -898,8 +947,13 @@ internal fun RecognitionExperimentScreen(
                                     Text(liveYuNetFaceDetails, style = MaterialTheme.typography.bodySmall)
                                     Text("左眼睁眼率：", style = MaterialTheme.typography.bodySmall)
                                     Text(liveYuNetLeftEye, style = MaterialTheme.typography.bodySmall)
-                                    Text("右眼睁眼率：", style = MaterialTheme.typography.bodySmall)
+                                    Text("右眼睁眼率（YuNet→ML Kit）：", style = MaterialTheme.typography.bodySmall)
                                     Text(liveYuNetRightEye, style = MaterialTheme.typography.bodySmall)
+                                    Text("独立眼睛模型（Open-Closed Eye）：", style = MaterialTheme.typography.titleSmall)
+                                    Text("被拍摄者右眼：$liveEyeModelRightEye", style = MaterialTheme.typography.bodySmall)
+                                    Text("被拍摄者左眼：$liveEyeModelLeftEye", style = MaterialTheme.typography.bodySmall)
+                                    Text("模型耗时：$liveEyeModelTime", style = MaterialTheme.typography.bodySmall)
+                                    Text("模型状态：$liveEyeModelStatus", style = MaterialTheme.typography.bodySmall)
                                     Text("YuNet 检测耗时：", style = MaterialTheme.typography.bodySmall)
                                     Text(liveYuNetDetectionTime, style = MaterialTheme.typography.bodySmall)
                                     Text("双眼分析耗时：", style = MaterialTheme.typography.bodySmall)
@@ -911,7 +965,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         Text(
-                            "左右两栏均显示检测到的人脸数量、逐张人脸校验结果、双眼睁眼率和耗时；仅用于实验页，不参与正式睡眠判断。",
+                            "YuNet 人脸定位后，独立 Open-Closed Eye 模型直接分析两个眼部裁剪；同时保留 ML Kit 结果作对照。模型分类结果仅用于实验页，不参与正式睡眠判断。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
