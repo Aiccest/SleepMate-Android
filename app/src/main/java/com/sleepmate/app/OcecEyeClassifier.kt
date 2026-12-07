@@ -40,9 +40,9 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
         private const val RIGHT_EYE_KEYPOINT_INDEX = 0
         private const val LEFT_EYE_KEYPOINT_INDEX = 1
 
-        // Single experiment threshold: >= 0.25 is OPEN; < 0.25 is CLOSED.
+        // Single experiment threshold:  >= 0.18 is OPEN; < 0.18 is CLOSED.
         // Technical failures and invalid crops/outputs remain UNKNOWN.
-        private const val OPEN_THRESHOLD = 0.25f
+        private const val OPEN_THRESHOLD = 0.18f
 
         // OCEC training crops are commonly about 21x11 pixels before resize.
         private const val EYE_CROP_WIDTH_FACE_RATIO = 0.105f
