@@ -156,8 +156,21 @@ jobs:
             --notes "Signed ARM64 APK for the isolated BlazeFace + OCEC-S TFLite eye-state experiment. Existing TensorFlow Lite runtime is reused; production sleep/protection behavior is unchanged." \
             --prerelease --latest=false
 
+      - name: Publish lightweight eye CNN experiment APK to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/eye-cnn-64-tflite'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-eye-cnn-exp-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate lightweight eye CNN experiment - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK for the isolated Open Model Zoo open-closed-eye-0001 TFLite eye-state experiment. BlazeFace face detection and stable target tracking remain in place. Experimental branch only; main is unchanged." \
+            --prerelease --latest=false
+
       - name: Upload signed APK as a downloadable Actions artifact
-        if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch' && github.ref != 'refs/heads/experiment/mediapipe-vs-yunet' && github.ref != 'refs/heads/experiment/blazeface-ocec-eyes'
+        if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch' && github.ref != 'refs/heads/experiment/mediapipe-vs-yunet' && github.ref != 'refs/heads/experiment/blazeface-ocec-eyes' && github.ref != 'refs/heads/experiment/eye-cnn-64-tflite'
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
