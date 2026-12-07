@@ -305,7 +305,7 @@ internal fun RecognitionExperimentScreen(
                         val eyeModelRightEye = AtomicReference("无法判断")
                         val eyeModelLeftEye = AtomicReference("无法判断")
                         val eyeModelTime = AtomicReference("—")
-                        val eyeModelStatus = AtomicReference("未执行")
+                        val eyeModelStatus = AtomicReference(if (eyeStateModel == null) liveEyeModelStatus else "Open-Closed Eye TFLite 已就绪，等待本帧推理")
                         var bitmapRotate90: Bitmap? = null
                         var bitmapRotate270: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
