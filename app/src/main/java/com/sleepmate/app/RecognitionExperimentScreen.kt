@@ -503,7 +503,7 @@ internal fun RecognitionExperimentScreen(
                                                 }
                                             }
                                             selectedId = savedSample.id
-                                            status = "已保存这张 BlazeFace + OCEC-S 分析帧：" + savedSample.id
+                                            status = "已保存这张 BlazeFace / ML Kit 同帧对照样本：" + savedSample.id
                                             capturing = false
                                         }
                                     }
@@ -558,7 +558,7 @@ internal fun RecognitionExperimentScreen(
                         )
                         boundAnalysis = analysis
                         cameraReady = true
-                        status = "实验摄像头已就绪：BlazeFace 定位人脸，OCEC-S 分别识别左右眼。"
+                        status = "实验摄像头已就绪：BlazeFace 与 ML Kit 同帧定位人脸，分别校正双眼区域并由 OCEC-S 对照分类。"
                     } catch (error: Exception) {
                         status = "摄像头启动失败：" + error.javaClass.simpleName +
                             "：" + (error.message ?: "未知错误")
