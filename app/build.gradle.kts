@@ -1,4 +1,7 @@
 
+import java.net.URL
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -14,12 +17,12 @@ val downloadYuNetModel by tasks.registering {
         val output = modelFile.get().asFile
         if (!output.exists() || output.length() != 229738L) {
             output.parentFile.mkdirs()
-            val source = java.net.URL("https://media.githubusercontent.com/media/opencv/opencv_zoo/47534e27c9851bb1128ccc0102f1145e27f23f98/models/face_detection_yunet/face_detection_yunet_2026may.onnx")
-            source.openConnection().apply { connectTimeout = 30000; readTimeout = 60000 }.getInputStream().use { input ->
+            val source = URL("https://media.githubusercontent.com/media/opencv/opencv_zoo/47534e27c9851bb1128ccc0102f1145e27f23f98/models/face_detection_yunet/face_detection_yunet_2026may.onnx")
+            source.openConnection().apply { setConnectTimeout(30000); setReadTimeout(60000) }.getInputStream().use { input ->
                 output.outputStream().use { fileOutput -> input.copyTo(fileOutput) }
             }
         }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val digest = MessageDigest.getInstance("SHA-256")
             .digest(output.readBytes()).joinToString("") { "%02x".format(it) }
         check(output.length() == 229738L && digest == "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0") {
             "YuNet model checksum/size verification failed"
