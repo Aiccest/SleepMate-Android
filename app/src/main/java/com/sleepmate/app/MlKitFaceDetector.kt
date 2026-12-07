@@ -125,6 +125,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     }
 
     private fun detectionQuality(result: MlKitFaceDetectionResult): Int {
+        if (result.errorMessage != null) return -10_000
         val contourPoints = result.poseData.sumOf {
             it.leftEyeContour.size + it.rightEyeContour.size
         }
