@@ -850,6 +850,7 @@ internal fun RecognitionExperimentScreen(
                                                 Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
                                                 Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                                 Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                                Text("眼部结构线索：左眼关键点 ${if (path.observation.leftEye?.landmarkDetected == true) "有" else "无"}、轮廓点 ${path.observation.leftEye?.contourPointCount ?: 0}；右眼关键点 ${if (path.observation.rightEye?.landmarkDetected == true) "有" else "无"}、轮廓点 ${path.observation.rightEye?.contourPointCount ?: 0}")
                                                 Text("头部姿态：Yaw ${angleText(path.observation.yawDegrees)}；Pitch ${angleText(path.observation.pitchDegrees)}；Euler Roll ${angleText(path.observation.rollEulerDegrees)}")
                                                 Text("双眼连线 Roll：${angleText(path.observation.eyeLineRollDegrees)}；本轮校正：${angleText(path.observation.rollCorrectionDegrees)}")
                                                 Text("人工真值：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
@@ -867,7 +868,7 @@ internal fun RecognitionExperimentScreen(
                                     }
                                 }
                                 Text(
-                                    "C/D 的 +1 EV 是软件亮度模拟，不是真实摄像头曝光补偿。识别异常和无法判断不计作闭眼或错误；UNKNOWN 不计为正确或错误。",
+                                    "眼部结构线索只用于发现关键点/轮廓缺失，不单独认定遮挡或闭眼；被遮挡/不确定的人工标注不参与准确率统计。C/D 的 +1 EV 是软件亮度模拟。UNKNOWN 不计为正确或错误。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
