@@ -125,8 +125,8 @@ def main() -> None:
         max_abs_error = max(max_abs_error, case_max)
         total_abs_error += float(delta.sum())
         total_values += int(delta.size)
-        output_min = min(output_min, float(actual_flat.min(initial=0.0)))
-        output_max = max(output_max, float(actual_flat.max(initial=0.0)))
+        output_min = min(output_min, float(actual_flat.min()))
+        output_max = max(output_max, float(actual_flat.max()))
         if not np.allclose(expected_flat, actual_flat, atol=1e-4, rtol=1e-3):
             raise RuntimeError(
                 f"ONNX/TFLite mismatch on test {index}: max_abs_error={case_max:.8g}"
