@@ -276,21 +276,42 @@ internal fun RecognitionExperimentScreen(
                                             eyeRegionBounds = bilateralEyeRegion(
                                                 selectedFace, orientedBitmap.width, orientedBitmap.height
                                             )
-                                            // Extract the exact rotated region shown by the cyan polygon.
-                                            // The current DrowsyGuard model was trained on single-eye crops,
-                                            // so do not feed this combined crop to that incompatible model.
+                                            // Extract the exact combined region represented by the cyan polygon.
+                                            // Keep it separate from the single-eye classifier input.
                                             eyeRegionBounds?.let { region ->
                                                 cropOrientedRegion(orientedBitmap, region)?.recycle()
                                             }
-                                            val eyeResult = activeEyeClassifier.classify(
-                                                orientedBitmap,
-                                                selectedFace
-                                            )
-                                            val drowsyResult = activeDrowsyGuardClassifier?.classify(
-                                                orientedBitmap,
-                                                eyeResult.leftEye.cropBounds,
-                                                eyeResult.rightEye.cropBounds
-                                            )
+                                            // Normalize the source frame and all six face keypoints using the
+                                            // measured eye-line angle. OCEC-S and DrowsyGuard then receive
+                                            // eye crops in a consistent horizontal orientation.
+                                            val normalizedFrame = normalizeFaceToEyeLine(orientedBitmap, selectedFace)
+                                            val eyeResult: OcecFaceEyePrediction
+                                            var drowsyResult: DrowsyGuardEyePairPrediction? = null
+                                            if (normalizedFrame == null) {
+                                                errorText = "双眼关键点无效，无法进行姿态归一化；本帧眼睛结果记为无法判断。"
+                                                val unknown = OcecEyePrediction(
+                                                    PairedEyeObservation(PairedEyeState.UNKNOWN),
+                                                    null,
+                                                    "双眼关键点无效"
+                                                )
+                                                eyeResult = OcecFaceEyePrediction(unknown, unknown, 0L)
+                                            } else {
+                                                try {
+                                                    eyeResult = activeEyeClassifier.classify(
+                                                        normalizedFrame.bitmap,
+                                                        normalizedFrame.face
+                                                    )
+                                                    drowsyResult = activeDrowsyGuardClassifier?.classify(
+                                                        normalizedFrame.bitmap,
+                                                        eyeResult.leftEye.cropBounds,
+                                                        eyeResult.rightEye.cropBounds
+                                                    )
+                                                } finally {
+                                                    if (normalizedFrame.ownsBitmap) {
+                                                        normalizedFrame.bitmap.recycle()
+                                                    }
+                                                }
+                                            }
                                             if (drowsyResult != null) {
                                                 liveDrowsyGuardLeftEye = eyeStateText(drowsyResult.leftEye.state) + "（睁眼概率 " +
                                                     (drowsyResult.leftEye.openProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无概率") + "）"
