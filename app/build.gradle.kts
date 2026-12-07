@@ -78,7 +78,7 @@ android {
         }
     }
     buildFeatures { compose = true }
-    sourceSets.getByName("main").assets.srcDir(generatedMediaPipeAssets)
+    sourceSets.getByName("main").assets.srcDir(generatedMediaPipeAssets.get().asFile)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
