@@ -69,7 +69,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
      * original frame so overlays and crops still reference the exact camera pixels.
      * Recovery is throttled to avoid multiplying work on every failed video frame.
      */
-    fun detect(bitmap: Bitmap): MlKitFaceDetectionResult {
+    fun detect(bitmap: Bitmap, forceRecovery: Boolean = false): MlKitFaceDetectionResult {
         val started = System.nanoTime()
         val first = detectOnce(bitmap)
         val hasBothEyeContours = first.poseData.any {
@@ -81,9 +81,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         val now = System.nanoTime()
         val previous = lastRecoveryNanos.get()
-        if (now - previous < 1_200_000_000L ||
-            !lastRecoveryNanos.compareAndSet(previous, now)
+        if (!forceRecovery && (now - previous < 1_200_000_000L ||
+            !lastRecoveryNanos.compareAndSet(previous, now))
         ) return first.copy(elapsedNanos = System.nanoTime() - started)
+        if (forceRecovery) lastRecoveryNanos.set(now)
 
         var best = first
         var bestScore = detectionQuality(first)
