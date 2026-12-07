@@ -180,6 +180,7 @@ internal fun RecognitionExperimentScreen(
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: FaceDetector? = null
+        var yuNetGuidedDetector: FaceDetector? = null
         var fastDetector: FaceDetector? = null
         var bitmapRotateDetector: FaceDetector? = null
         val burstDetectors = mutableListOf<FaceDetector>()
@@ -194,6 +195,7 @@ internal fun RecognitionExperimentScreen(
             if (disposed.get() && inFlight.get() == 0) {
                 if (detectorClosed.compareAndSet(false, true)) {
                     detector?.let { activeDetector -> runCatching { activeDetector.close() } }
+                    yuNetGuidedDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     fastDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     bitmapRotateDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     burstDetectors.forEach { activeDetector -> runCatching { activeDetector.close() } }
@@ -217,6 +219,20 @@ internal fun RecognitionExperimentScreen(
                 status = "人脸识别器初始化失败：" + error.javaClass.simpleName + "：" +
                     (error.message ?: "未知错误")
                 liveDiagnostic = status
+                null
+            }
+            yuNetGuidedDetector = try {
+                FaceDetection.getClient(
+                    FaceDetectorOptions.Builder()
+                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                        .build()
+                )
+            } catch (error: Exception) {
+                status = "YuNet 引导眼部分析器初始化失败：" + error.javaClass.simpleName +
+                    "：" + (error.message ?: "未知错误")
+                liveYuNetDiagnostic = status
                 null
             }
             // Isolation build: keep only the formal ACCURATE media.Image detector active.
@@ -251,6 +267,8 @@ internal fun RecognitionExperimentScreen(
                         if (burstSubmission >= 30) burstActive.set(false)
                         val shouldCreateBitmap = captureRequested.get() || burstFrameForComparison || now - lastPreviewUpdate.get() >= 200L
                         var frameBitmap: Bitmap? = null
+                        var yuNetGuidedCrop: Bitmap? = null
+                        var yuNetFrameResult: NativeFaceDetectionResult? = null
                         var bitmapRotate90: Bitmap? = null
                         var bitmapRotate270: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
@@ -376,6 +394,22 @@ internal fun RecognitionExperimentScreen(
                                 // Run native YuNet on the same oriented camera frame shown in the preview.
                                 // This is diagnostic-only; it never feeds formal protection or sleep decisions.
                                 val yuNetResult = YuNetNative.detect(orientedBitmap)
+                                yuNetFrameResult = yuNetResult
+                                val guidedFaces = yuNetResult.faces.filter { face ->
+                                    face.left.isFinite() && face.top.isFinite() && face.right.isFinite() && face.bottom.isFinite() &&
+                                        face.right > face.left && face.bottom > face.top &&
+                                        (face.right - face.left) / orientedBitmap.width.toFloat() >= 0.05f
+                                }
+                                if (yuNetResult.errorMessage == null && guidedFaces.size == 1) {
+                                    val face = guidedFaces.single()
+                                    val padX = ((face.right - face.left) * 0.22f).roundToInt()
+                                    val padY = ((face.bottom - face.top) * 0.22f).roundToInt()
+                                    val left = (face.left.roundToInt() - padX).coerceIn(0, orientedBitmap.width - 1)
+                                    val top = (face.top.roundToInt() - padY).coerceIn(0, orientedBitmap.height - 1)
+                                    val right = (face.right.roundToInt() + padX).coerceIn(left + 1, orientedBitmap.width)
+                                    val bottom = (face.bottom.roundToInt() + padY).coerceIn(top + 1, orientedBitmap.height)
+                                    yuNetGuidedCrop = Bitmap.createBitmap(orientedBitmap, left, top, right - left, bottom - top)
+                                }
                                 val yuNetInfo = if (yuNetResult.errorMessage != null) {
                                     "YuNet 人脸：检测异常（${yuNetResult.errorMessage}）；耗时 ${yuNetResult.elapsedNanos / 1_000_000L} ms"
                                 } else {
@@ -436,6 +470,14 @@ internal fun RecognitionExperimentScreen(
                             val fastSummary = AtomicReference<String>("FAST：本次隔离测试已停用")
                             val rotate90Bitmap = bitmapRotate90
                             val rotate270Bitmap = bitmapRotate270
+                            val guidedCrop = yuNetGuidedCrop
+                            val guidedDetector = yuNetGuidedDetector
+                            val guidedSummary = AtomicReference<String>(when {
+                                yuNetFrameResult?.errorMessage != null -> "YuNet→ML Kit眼部分析：YuNet定位异常，未执行"
+                                guidedCrop == null -> "YuNet→ML Kit眼部分析：没有唯一合格人脸，未执行"
+                                guidedDetector == null -> "YuNet→ML Kit眼部分析：分析器初始化失败"
+                                else -> "YuNet→ML Kit眼部分析：等待结果"
+                            })
                             val rotate90Summary = AtomicReference<String>(
                                 if (rotate90Bitmap != null) "BITMAP +90°：等待检测结果" else "BITMAP +90°：未生成测试图像"
                             )
@@ -445,7 +487,8 @@ internal fun RecognitionExperimentScreen(
                             val rotateTaskCount = (if (rotate90Bitmap != null) 1 else 0) +
                                 (if (rotate270Bitmap != null) 1 else 0)
                             val includeFastComparison = false
-                            val remainingTasks = AtomicInteger(1 + (if (includeFastComparison) 1 else 0) + rotateTaskCount)
+                            val guidedTaskCount = if (guidedCrop != null && guidedDetector != null) 1 else 0
+                            val remainingTasks = AtomicInteger(1 + guidedTaskCount + (if (includeFastComparison) 1 else 0) + rotateTaskCount)
 
                             fun finishModeComparison() {
                                 if (remainingTasks.decrementAndGet() != 0) return
@@ -454,7 +497,7 @@ internal fun RecognitionExperimentScreen(
                                 val combinedDiagnostic =
                                     "单检测器隔离测试：仅 ACCURATE media.Image；FAST 与实时旋转 Bitmap 检测已停用" +
                                     "\n" + accurateSummary.get() +
-                                    "\n" + fastSummary.get() +
+                                    "\n" + guidedSummary.get() +\n" + fastSummary.get() +
                                     "\n" + rotate90Summary.get() +
                                     "\n" + rotate270Summary.get() +
                                     "\nBITMAP 使用同一 ImageProxy 帧的像素副本，先旋转像素，再以 rotation=0° 输入 ML Kit。" +
@@ -468,6 +511,60 @@ internal fun RecognitionExperimentScreen(
                             if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame detector-process-start fast=$includeFastComparison bitmap90=${rotate90Bitmap != null} bitmap270=${rotate270Bitmap != null}")
                             val accurateTask = activeDetector.process(inputImage)
                             val fastTask = if (includeFastComparison) activeFastDetector.process(inputImage) else null
+                            if (guidedCrop != null && guidedDetector != null) {
+                                val guidedStartedAt = android.os.SystemClock.elapsedRealtime()
+                                try {
+                                    guidedDetector.process(InputImage.fromBitmap(guidedCrop, 0))
+                                        .addOnCompleteListener(analysisExecutor!!) { guidedCompleted ->
+                                            val elapsed = android.os.SystemClock.elapsedRealtime() - guidedStartedAt
+                                            if (guidedCompleted.isSuccessful) {
+                                                val guidedFaces = guidedCompleted.result
+                                                val eligibleGuided = guidedFaces.filter {
+                                                    it.boundingBox.width() > 0 && it.boundingBox.height() > 0 &&
+                                                        it.boundingBox.width().toFloat() / guidedCrop.width >= 0.05f
+                                                }
+                                                val selected = eligibleGuided.singleOrNull()
+                                                val leftEye = selected?.leftEyeOpenProbability?.let {
+                                                    String.format(Locale.US, "%.2f", it)
+                                                } ?: "无法判断"
+                                                val rightEye = selected?.rightEyeOpenProbability?.let {
+                                                    String.format(Locale.US, "%.2f", it)
+                                                } ?: "无法判断"
+                                                guidedSummary.set(
+                                                    "YuNet→ML Kit眼部分析：YuNet定位1张；裁剪区ML Kit人脸 " +
+                                                        guidedFaces.size + "；合格 " + eligibleGuided.size +
+                                                        "；左眼 " + leftEye + "；右眼 " + rightEye +
+                                                        "；耗时 " + elapsed + " ms" +
+                                                        if (selected == null) "；未能唯一确认眼部目标" else ""
+                                                )
+                                            } else {
+                                                val error = guidedCompleted.exception
+                                                guidedSummary.set(
+                                                    "YuNet→ML Kit眼部分析失败：" +
+                                                        (error?.javaClass?.simpleName ?: "未知异常") + "：" +
+                                                        (error?.message ?: "未知错误") + "；耗时 " + elapsed + " ms"
+                                                )
+                                            }
+                                            runCatching { guidedCrop.recycle() }
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (!disposed.get()) liveYuNetDiagnostic =
+                                                    yuNetLiveBase(yuNetFrameResult) + "\n" + guidedSummary.get()
+                                            }
+                                            finishModeComparison()
+                                        }
+                                } catch (error: Exception) {
+                                    guidedSummary.set(
+                                        "YuNet→ML Kit眼部分析失败：" + error.javaClass.simpleName +
+                                            "：" + (error.message ?: "未知错误")
+                                    )
+                                    runCatching { guidedCrop.recycle() }
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) liveYuNetDiagnostic =
+                                            (liveYuNetDiagnostic.substringBefore("\n")) + "\n" + guidedSummary.get()
+                                    }
+                                    finishModeComparison()
+                                }
+                            }
 
                             accurateTask.addOnCompleteListener(analysisExecutor!!) { completed ->
                                 if (diagnosticFrame <= 5) android.util.Log.i("SleepMateCameraExp", "frame#$diagnosticFrame accurate-complete success=${completed.isSuccessful}")
