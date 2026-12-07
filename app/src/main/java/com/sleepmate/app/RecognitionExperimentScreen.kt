@@ -112,6 +112,7 @@ internal fun RecognitionExperimentScreen(
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveDiagnostic by remember { mutableStateOf("等待实验页摄像头分析帧与 ML Kit 结果……") }
+    var liveYuNetDiagnostic by remember { mutableStateOf("YuNet 人脸：等待摄像头帧……") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -372,6 +373,17 @@ internal fun RecognitionExperimentScreen(
                                 val orientedBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
                                 frameBitmap = orientedBitmap
                                 if (orientedBitmap !== rawBitmap) rawBitmap.recycle()
+                                // Run native YuNet on the same oriented camera frame shown in the preview.
+                                // This is diagnostic-only; it never feeds formal protection or sleep decisions.
+                                val yuNetResult = YuNetNative.detect(orientedBitmap)
+                                val yuNetInfo = if (yuNetResult.errorMessage != null) {
+                                    "YuNet 人脸：检测异常（${yuNetResult.errorMessage}）；耗时 ${yuNetResult.elapsedNanos / 1_000_000L} ms"
+                                } else {
+                                    "YuNet 人脸：${yuNetResult.faceCount}；达到5%宽度：${yuNetResult.eligibleFaceCount}；耗时 ${yuNetResult.elapsedNanos / 1_000_000L} ms"
+                                }
+                                ContextCompat.getMainExecutor(activity).execute {
+                                    if (!disposed.get()) liveYuNetDiagnostic = yuNetInfo
+                                }
                                 lastPreviewUpdate.set(now)
                                 if (captureRequested.compareAndSet(true, false)) {
                                     savedSample = store.registerAnalysisFrame(orientedBitmap, 0, requestedLighting.get())
@@ -682,6 +694,11 @@ internal fun RecognitionExperimentScreen(
                             ) { Text("正在获取摄像头分析帧……") }
                         }
                         Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            liveYuNetDiagnostic,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                         Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
                         LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
                         Text(status, style = MaterialTheme.typography.bodySmall)
