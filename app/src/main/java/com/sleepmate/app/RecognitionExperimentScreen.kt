@@ -1339,9 +1339,9 @@ private fun alignFaceCropByEyeLandmarks(
     if (!eye1X.isFinite() || !eye1Y.isFinite() || !eye2X.isFinite() || !eye2Y.isFinite()) return null
     val dx = eye2X - eye1X
     val dy = eye2Y - eye1Y
-    val eyeDistance = hypot(dx, dy)
-    if (!eyeDistance.isFinite() || eyeDistance < source.width * 0.08f) return null
-    if (eyeDistance > source.width * 0.95f) return null
+    val eyeDistance = hypot(dx.toDouble(), dy.toDouble())
+    if (!eyeDistance.isFinite() || eyeDistance < source.width * 0.08) return null
+    if (eyeDistance > source.width * 0.95) return null
 
     val rollDegrees = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
     if (!rollDegrees.isFinite() || kotlin.math.abs(rollDegrees) > 60f) return null
