@@ -191,7 +191,7 @@ internal object RecognitionExperimentRunner {
                 )
             }
             val eyeLineAngle = results.firstOrNull()?.observation?.eyeLineRollDegrees
-            if (eyeLineAngle != null && eyeLineAngle.isFinite() && abs(eyeLineAngle) >= 2f && abs(eyeLineAngle) <= 45f) {
+            if (eyeLineAngle != null && eyeLineAngle.isFinite() && abs(eyeLineAngle) >= 2f && abs(eyeLineAngle) <= 85f) {
                 val correction = -eyeLineAngle
                 val corrected = rotateBitmap(analysisBitmap, correction)
                 try {
