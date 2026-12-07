@@ -282,6 +282,7 @@ internal fun RecognitionExperimentScreen(
                         var yuNetDiagnosticSummary = "YuNet 人脸：等待检测结果……"
                         val yuNetFaceCount = AtomicReference("—")
                         val yuNetFaceDetails = AtomicReference("等待检测结果")
+                        var yuNetRollCorrectionSummary = "未执行"
                         val yuNetDetectionTime = AtomicReference("—")
                         val yuNetLeftEye = AtomicReference("无法判断")
                         val yuNetRightEye = AtomicReference("无法判断")
@@ -444,15 +445,13 @@ internal fun RecognitionExperimentScreen(
                                     if (aligned != null) {
                                         yuNetGuidedCrop = aligned.first
                                         if (aligned.first !== faceCrop) faceCrop.recycle()
-                                        yuNetFaceDetails.set(
-                                            "Face 1：通过；眼线 Roll 校正 " +
-                                                String.format(Locale.US, "%.1f", aligned.second) + "°"
-                                        )
+                                        yuNetRollCorrectionSummary = "眼线 Roll 校正 " +
+                                            String.format(Locale.US, "%.1f", aligned.second) + "°"
                                     } else {
                                         // Preserve the unmodified crop when landmarks cannot define a
                                         // reliable eye line; ML Kit remains the only eye-state judge.
                                         yuNetGuidedCrop = faceCrop
-                                        yuNetFaceDetails.set("Face 1：通过；眼部关键点无效，未执行 Roll 校正")
+                                        yuNetRollCorrectionSummary = "眼部关键点无效，未执行 Roll 校正"
                                     }
                                 }
                                 val yuNetValidationDetails = if (yuNetResult.faces.isEmpty()) {
@@ -472,7 +471,11 @@ internal fun RecognitionExperimentScreen(
                                     }.joinToString("\n")
                                 }
                                 yuNetFaceCount.set(if (yuNetResult.errorMessage == null) yuNetResult.faces.size.toString() else "检测异常")
-                                yuNetFaceDetails.set(yuNetValidationDetails)
+                                yuNetFaceDetails.set(
+                                    if (guidedFaces.size == 1 && yuNetResult.errorMessage == null) {
+                                        yuNetValidationDetails + "；" + yuNetRollCorrectionSummary
+                                    } else yuNetValidationDetails
+                                )
                                 yuNetDetectionTime.set((yuNetResult.elapsedNanos / 1_000_000L).toString() + " ms")
                                 if (yuNetResult.errorMessage != null) {
                                     yuNetError.set(yuNetResult.errorMessage)
