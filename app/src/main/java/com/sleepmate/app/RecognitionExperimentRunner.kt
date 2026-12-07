@@ -26,6 +26,7 @@ internal data class PairedEyeObservation(
     val openProbability: Float? = null,
     val mlKitOpenProbability: Float? = null,
     val rawOpenProbability: Float? = null,
+    val rollCorrectedOpenProbability: Float? = null,
     val poseCorrectedOpenProbability: Float? = null
 )
 
@@ -543,27 +544,31 @@ internal object RecognitionExperimentRunner {
             val raw = runCatching {
                 classifier.classify(source, left, top, right, bottom, 0f)
             }.getOrNull()
-            val corrected = runCatching {
+            val rollCorrected = runCatching {
+                classifier.classify(source, left, top, right, bottom, headEulerAngleZ)
+            }.getOrNull()
+            val poseCorrected = runCatching {
                 classifier.classify(source, left, top, right, bottom,
                     headEulerAngleZ, headEulerAngleX, headEulerAngleY)
             }.getOrNull()
-            val rawState = raw?.let {
+            fun toState(probability: Float?): PairedEyeState? = probability?.let {
                 if (classifier.isOpen(it) == true) PairedEyeState.OPEN else PairedEyeState.CLOSED
             }
-            val correctedState = corrected?.let {
-                if (classifier.isOpen(it) == true) PairedEyeState.OPEN else PairedEyeState.CLOSED
-            }
+            val rawState = toState(raw)
+            val rollState = toState(rollCorrected)
+            val poseState = toState(poseCorrected)
+            val knownStates = listOfNotNull(rawState, rollState, poseState)
             val state = when {
-                rawState != null && correctedState != null && rawState == correctedState -> rawState
-                rawState != null && correctedState == null -> rawState
-                correctedState != null && rawState == null -> correctedState
+                knownStates.isEmpty() -> PairedEyeState.UNKNOWN
+                knownStates.distinct().size == 1 -> knownStates.first()
                 else -> PairedEyeState.UNKNOWN
             }
             return PairedEyeObservation(
                 state = state,
-                openProbability = corrected ?: raw,
+                openProbability = poseCorrected ?: rollCorrected ?: raw,
                 rawOpenProbability = raw,
-                poseCorrectedOpenProbability = corrected
+                rollCorrectedOpenProbability = rollCorrected,
+                poseCorrectedOpenProbability = poseCorrected
             )
         }
 
