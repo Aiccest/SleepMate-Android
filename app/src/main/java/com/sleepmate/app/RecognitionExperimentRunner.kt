@@ -99,10 +99,10 @@ internal object RecognitionExperimentRunner {
         val analysisBitmap = scaleForAnalysis(oriented, MAX_ANALYSIS_DIMENSION)
         val outputBitmaps = mutableListOf<Bitmap>()
         var faceDetector: MediaPipeBlazeFaceDetector? = null
-        var eyeClassifier: OcecEyeClassifier? = null
+        var eyeClassifier: LightweightEyeClassifier? = null
         try {
             faceDetector = MediaPipeBlazeFaceDetector(context.applicationContext)
-            eyeClassifier = OcecEyeClassifier(context.applicationContext)
+            eyeClassifier = LightweightEyeClassifier(context.applicationContext)
             val activeFaceDetector = requireNotNull(faceDetector)
             val activeEyeClassifier = requireNotNull(eyeClassifier)
             val width = analysisBitmap.width
@@ -362,7 +362,7 @@ internal object RecognitionExperimentRunner {
     }
 
     /**
-     * The experiment now uses BlazeFace as the sole face locator and OCEC-S
+     * The experiment now uses BlazeFace as the sole face locator and 轻量 CNN
      * for independent left/right eye-state probabilities. No ML Kit or native
      * face detector is used by this saved-sample comparison path.
      */
@@ -370,7 +370,7 @@ internal object RecognitionExperimentRunner {
         bitmap: Bitmap,
         frameId: Long,
         faceDetector: MediaPipeBlazeFaceDetector,
-        eyeClassifier: OcecEyeClassifier
+        eyeClassifier: LightweightEyeClassifier
     ): FaceDetectionRun {
         val started = System.nanoTime()
         val detection = faceDetector.detect(bitmap)
@@ -454,7 +454,7 @@ internal object RecognitionExperimentRunner {
                 System.nanoTime() - started,
                 detection.faceCount,
                 eligibleFaces.size,
-                "OCEC-S 双眼分析异常：" + error.javaClass.simpleName +
+                "轻量 CNN 双眼分析异常：" + error.javaClass.simpleName +
                     ": " + (error.message ?: "未知错误"),
                 faceBoxes = faceBoxes
             )
