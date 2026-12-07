@@ -108,10 +108,10 @@ internal fun RecognitionExperimentScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var liveFaceBounds by remember { mutableStateOf<Rect?>(null) }
-    var liveEyeRegionBounds by remember { mutableStateOf<Rect?>(null) }
-    var samplePreviewFaceBounds by remember { mutableStateOf<Rect?>(null) }
-    var samplePreviewEyeBounds by remember { mutableStateOf<Rect?>(null) }
+    var liveFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
+    var liveEyeRegionBounds by remember { mutableStateOf<OrientedRegion?>(null) }
+    var samplePreviewFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
+    var samplePreviewEyeBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMediaPipeFaceCount by remember { mutableStateOf("等待") }
     var liveMediaPipeFaceDetails by remember { mutableStateOf("等待检测结果") }
     var liveMediaPipeDetectionTime by remember { mutableStateOf("—") }
@@ -157,11 +157,9 @@ internal fun RecognitionExperimentScreen(
                             faceVisibleAreaRatio(face, bitmap.width, bitmap.height) >= MIN_VISIBLE_FACE_AREA_RATIO
                     }
                     val face = eligible.singleOrNull()
-                    val faceRect = face?.let {
-                        Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
-                    }
-                    val eyeRect = face?.let { bilateralEyeRegionBounds(it, bitmap.width, bitmap.height) }
-                    Triple(bitmap, faceRect, eyeRect)
+                    val faceRegion = face?.let { orientedFaceRegion(it) }
+                    val eyeRegion = face?.let { bilateralEyeRegion(it, bitmap.width, bitmap.height) }
+                    Triple(bitmap, faceRegion, eyeRegion)
                 } finally {
                     runCatching { detector?.close() }
                 }
@@ -274,23 +272,15 @@ internal fun RecognitionExperimentScreen(
                                         }
                                         else -> {
                                             val selectedFace = eligibleFaces.single()
-                                            faceBounds = Rect(
-                                                selectedFace.left.toInt().coerceIn(0, orientedBitmap.width),
-                                                selectedFace.top.toInt().coerceIn(0, orientedBitmap.height),
-                                                selectedFace.right.toInt().coerceIn(0, orientedBitmap.width),
-                                                selectedFace.bottom.toInt().coerceIn(0, orientedBitmap.height)
-                                            ).takeIf { it.width() > 0 && it.height() > 0 }
-                                            eyeRegionBounds = bilateralEyeRegionBounds(
+                                            faceBounds = orientedFaceRegion(selectedFace)
+                                            eyeRegionBounds = bilateralEyeRegion(
                                                 selectedFace, orientedBitmap.width, orientedBitmap.height
                                             )
-                                            // Extract exactly the rectangle drawn in cyan. The current
-                                            // DrowsyGuard model is single-eye trained, so this combined
-                                            // crop is previewed/saved as geometry only, not misfed to it.
+                                            // Extract the exact rotated region shown by the cyan polygon.
+                                            // The current DrowsyGuard model was trained on single-eye crops,
+                                            // so do not feed this combined crop to that incompatible model.
                                             eyeRegionBounds?.let { region ->
-                                                Bitmap.createBitmap(
-                                                    orientedBitmap, region.left, region.top,
-                                                    region.width(), region.height()
-                                                ).recycle()
+                                                cropOrientedRegion(orientedBitmap, region)?.recycle()
                                             }
                                             val eyeResult = activeEyeClassifier.classify(
                                                 orientedBitmap,
