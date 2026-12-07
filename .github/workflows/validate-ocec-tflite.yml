@@ -81,14 +81,3 @@ jobs:
           git add app/src/main/assets/ocec_s_float32.tflite
           git commit -m "Add numerically validated OCEC-S TFLite model"
           git push origin "HEAD:${{ github.ref_name }}"
-
-      - name: Upload converted model and parity report
-        uses: actions/upload-artifact@v4
-        with:
-          name: ocec-s-tflite-conversion
-          path: |
-            .ci-models/ocec_s_float32.tflite
-            .ci-models/ocec_s_conversion_report.json
-            app/src/main/assets/ocec_s_float32.tflite
-          if-no-files-found: warn
-          retention-days: 14
