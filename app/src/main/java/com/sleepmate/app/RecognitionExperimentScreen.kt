@@ -108,7 +108,10 @@ internal fun RecognitionExperimentScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var liveEyeCropBounds by remember { mutableStateOf<List<Rect>>(emptyList()) }
+    var liveFaceBounds by remember { mutableStateOf<Rect?>(null) }
+    var liveEyeRegionBounds by remember { mutableStateOf<Rect?>(null) }
+    var samplePreviewFaceBounds by remember { mutableStateOf<Rect?>(null) }
+    var samplePreviewEyeBounds by remember { mutableStateOf<Rect?>(null) }
     var liveMediaPipeFaceCount by remember { mutableStateOf("等待") }
     var liveMediaPipeFaceDetails by remember { mutableStateOf("等待检测结果") }
     var liveMediaPipeDetectionTime by remember { mutableStateOf("—") }
@@ -137,11 +140,35 @@ internal fun RecognitionExperimentScreen(
     LaunchedEffect(selectedSample?.id) {
         val imagePath = selectedSample?.imageFile?.absolutePath
         samplePreview = null
+        samplePreviewFaceBounds = null
+        samplePreviewEyeBounds = null
         if (imagePath != null) {
             kotlinx.coroutines.yield()
-            samplePreview = withContext(Dispatchers.IO) {
-                decodeExperimentPreview(imagePath)
+            val previewData = withContext(Dispatchers.IO) {
+                val bitmap = decodeExperimentPreview(imagePath)
+                if (bitmap == null) return@withContext Triple(null, null, null)
+                val detector = runCatching { MediaPipeBlazeFaceDetector(activity.applicationContext) }.getOrNull()
+                try {
+                    val detection = detector?.detect(bitmap)
+                    val eligible = detection?.faces.orEmpty().filter { face ->
+                        face.left.isFinite() && face.top.isFinite() && face.right.isFinite() && face.bottom.isFinite() &&
+                            face.right > face.left && face.bottom > face.top &&
+                            (face.right - face.left) / bitmap.width.toFloat() >= 0.05f &&
+                            faceVisibleAreaRatio(face, bitmap.width, bitmap.height) >= MIN_VISIBLE_FACE_AREA_RATIO
+                    }
+                    val face = eligible.singleOrNull()
+                    val faceRect = face?.let {
+                        Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
+                    }
+                    val eyeRect = face?.let { bilateralEyeRegionBounds(it, bitmap.width, bitmap.height) }
+                    Triple(bitmap, faceRect, eyeRect)
+                } finally {
+                    runCatching { detector?.close() }
+                }
             }
+            samplePreview = previewData.first
+            samplePreviewFaceBounds = previewData.second
+            samplePreviewEyeBounds = previewData.third
         }
     }
 
@@ -228,7 +255,8 @@ internal fun RecognitionExperimentScreen(
                                             MIN_VISIBLE_FACE_AREA_RATIO
                                 }
 
-                                var eyeCropBounds = emptyList<Rect>()
+                                var eyeRegionBounds: Rect? = null
+                                var faceBounds: Rect? = null
                                 var leftEyeText = "无法判断"
                                 var rightEyeText = "无法判断"
                                 var eyeAnalysisTime = "—"
@@ -245,9 +273,28 @@ internal fun RecognitionExperimentScreen(
                                             errorText = "检测到多张合格人脸，本帧不选择识别目标。"
                                         }
                                         else -> {
+                                            val selectedFace = eligibleFaces.single()
+                                            faceBounds = Rect(
+                                                selectedFace.left.toInt().coerceIn(0, orientedBitmap.width),
+                                                selectedFace.top.toInt().coerceIn(0, orientedBitmap.height),
+                                                selectedFace.right.toInt().coerceIn(0, orientedBitmap.width),
+                                                selectedFace.bottom.toInt().coerceIn(0, orientedBitmap.height)
+                                            ).takeIf { it.width() > 0 && it.height() > 0 }
+                                            eyeRegionBounds = bilateralEyeRegionBounds(
+                                                selectedFace, orientedBitmap.width, orientedBitmap.height
+                                            )
+                                            // Extract exactly the rectangle drawn in cyan. The current
+                                            // DrowsyGuard model is single-eye trained, so this combined
+                                            // crop is previewed/saved as geometry only, not misfed to it.
+                                            eyeRegionBounds?.let { region ->
+                                                Bitmap.createBitmap(
+                                                    orientedBitmap, region.left, region.top,
+                                                    region.width(), region.height()
+                                                ).recycle()
+                                            }
                                             val eyeResult = activeEyeClassifier.classify(
                                                 orientedBitmap,
-                                                eligibleFaces.single()
+                                                selectedFace
                                             )
                                             val drowsyResult = activeDrowsyGuardClassifier?.classify(
                                                 orientedBitmap,
@@ -271,10 +318,6 @@ internal fun RecognitionExperimentScreen(
                                                 } ?: "无概率"
                                                 return eyeStateText(value.state) + "（睁眼概率 " + probability + "）"
                                             }
-                                            eyeCropBounds = listOfNotNull(
-                                                eyeResult.leftEye.cropBounds?.let { Rect(it) },
-                                                eyeResult.rightEye.cropBounds?.let { Rect(it) }
-                                            )
                                             leftEyeText = formatEye(eyeResult.leftEye.observation)
                                             rightEyeText = formatEye(eyeResult.rightEye.observation)
                                             eyeAnalysisTime = String.format(
@@ -328,7 +371,8 @@ internal fun RecognitionExperimentScreen(
                                             return@execute
                                         }
                                         liveFrame = previewBitmap
-                                        liveEyeCropBounds = eyeCropBounds
+                                        liveFaceBounds = faceBounds
+                                        liveEyeRegionBounds = eyeRegionBounds
                                         liveMediaPipeFaceCount =
                                             "检测到人脸：" + faceResult.faceCount +
                                                 " 张；宽度≥5%且可见面积≥45%：" + eligibleFaces.size + " 张"
@@ -420,7 +464,8 @@ internal fun RecognitionExperimentScreen(
             boundAnalysis?.clearAnalyzer()
             runCatching { provider?.unbindAll() }
             liveFrame = null
-            liveEyeCropBounds = emptyList()
+            liveFaceBounds = null
+            liveEyeRegionBounds = null
             cameraReady = false
 
             val cleanup = {
@@ -481,7 +526,17 @@ internal fun RecognitionExperimentScreen(
                                     val offsetX = (size.width - imageWidth) / 2f
                                     val offsetY = (size.height - imageHeight) / 2f
                                     val strokeWidth = 2.dp.toPx()
-                                    liveEyeCropBounds.forEach { bounds ->
+                                    liveFaceBounds?.let { bounds ->
+                                        if (bounds.width() > 0 && bounds.height() > 0) {
+                                            drawRect(
+                                                color = Color(0xFF2979FF),
+                                                topLeft = Offset(offsetX + bounds.left * scale, offsetY + bounds.top * scale),
+                                                size = DrawSize(bounds.width() * scale, bounds.height() * scale),
+                                                style = Stroke(width = strokeWidth)
+                                            )
+                                        }
+                                    }
+                                    liveEyeRegionBounds?.let { bounds ->
                                         if (bounds.width() > 0 && bounds.height() > 0) {
                                             drawRect(
                                                 color = Color(0xFF00E5FF),
@@ -571,11 +626,33 @@ internal fun RecognitionExperimentScreen(
                 } else {
                     val bitmap = samplePreview
                     if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "实验样本照片",
-                            modifier = Modifier.fillMaxWidth().height(220.dp)
-                        )
+                        Box(Modifier.fillMaxWidth().height(220.dp)) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "实验样本照片",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Canvas(Modifier.matchParentSize()) {
+                                val scale = minOf(size.width / bitmap.width, size.height / bitmap.height)
+                                val imageWidth = bitmap.width * scale
+                                val imageHeight = bitmap.height * scale
+                                val offsetX = (size.width - imageWidth) / 2f
+                                val offsetY = (size.height - imageHeight) / 2f
+                                val strokeWidth = 2.dp.toPx()
+                                fun drawBounds(bounds: Rect?, color: Color) {
+                                    if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0) return
+                                    drawRect(
+                                        color = color,
+                                        topLeft = Offset(offsetX + bounds.left * scale, offsetY + bounds.top * scale),
+                                        size = DrawSize(bounds.width() * scale, bounds.height() * scale),
+                                        style = Stroke(width = strokeWidth)
+                                    )
+                                }
+                                drawBounds(samplePreviewFaceBounds, Color(0xFF2979FF))
+                                drawBounds(samplePreviewEyeBounds, Color(0xFF00E5FF))
+                            }
+                        }
                     } else {
                         Text("正在加载样本缩略预览……", style = MaterialTheme.typography.bodySmall)
                     }
