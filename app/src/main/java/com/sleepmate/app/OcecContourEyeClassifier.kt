@@ -66,7 +66,9 @@ internal class OcecContourEyeClassifier(context: Context) : Closeable {
         top: Int,
         right: Int,
         bottom: Int,
-        rollDegrees: Float
+        rollDegrees: Float,
+        pitchDegrees: Float = 0f,
+        yawDegrees: Float = 0f
     ): Float? = synchronized(lock) {
         if (source.isRecycled || source.width <= 0 || source.height <= 0) return@synchronized null
         val x0 = left.coerceIn(0, source.width)
@@ -80,15 +82,30 @@ internal class OcecContourEyeClassifier(context: Context) : Closeable {
         try {
             val crop = Bitmap.createBitmap(source, x0, y0, x1 - x0, y1 - y0)
             sourceCrop = crop
-            val inputBitmap = if (kotlin.math.abs(rollDegrees) >= 1f) {
+            val rolled = if (kotlin.math.abs(rollDegrees) >= 1f) {
                 val matrix = Matrix().apply { postRotate(-rollDegrees) }
-                Bitmap.createBitmap(
-                    crop, 0, 0, crop.width, crop.height, matrix, true
-                ).also { rotated = it }
+                Bitmap.createBitmap(crop, 0, 0, crop.width, crop.height, matrix, true)
+                    .also { rotated = it }
             } else crop
-
+            val yawStrength = kotlin.math.sin(Math.toRadians(yawDegrees.toDouble()))
+                .toFloat().coerceIn(-0.75f, 0.75f)
+            val pitchStrength = kotlin.math.sin(Math.toRadians(pitchDegrees.toDouble()))
+                .toFloat().coerceIn(-0.75f, 0.75f)
+            // Bounded affine shear: X/Y affect the actual model input without
+            // pretending that 2-D pixels can reconstruct hidden 3-D anatomy.
+            val poseMatrix = Matrix().apply {
+                setSkew(-yawStrength * 0.06f, pitchStrength * 0.05f,
+                    rolled.width / 2f, rolled.height / 2f)
+            }
+            val poseCorrected = Bitmap.createBitmap(
+                rolled, 0, 0, rolled.width, rolled.height, poseMatrix, true
+            )
+            if (poseCorrected !== rolled) {
+                rotated?.let { if (!it.isRecycled) it.recycle() }
+                rotated = poseCorrected
+            }
             canvas.drawColor(Color.BLACK)
-            canvas.drawBitmap(inputBitmap, null, Rect(0, 0, INPUT_WIDTH, INPUT_HEIGHT), paint)
+            canvas.drawBitmap(poseCorrected, null, Rect(0, 0, INPUT_WIDTH, INPUT_HEIGHT), paint)
             val pixels = IntArray(INPUT_WIDTH * INPUT_HEIGHT)
             resizedEye.getPixels(pixels, 0, INPUT_WIDTH, 0, 0, INPUT_WIDTH, INPUT_HEIGHT)
             inputBuffer.clear()
