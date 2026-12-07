@@ -42,10 +42,6 @@ val prepareMediaPipeFaceModel by tasks.registering {
 android {
     namespace = "com.sleepmate.app"
     compileSdk = 37
-    ndkVersion = "27.2.12479018"
-    externalNativeBuild {
-        cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
-    }
     defaultConfig {
         applicationId = "com.sleepmate.app"
         minSdk = 28
@@ -56,9 +52,6 @@ android {
         }
         versionCode = 5
         versionName = "1.3.1"
-        externalNativeBuild {
-            cmake { cppFlags += listOf("-std=c++11") }
-        }
     }
     signingConfigs {
         create("release") {
