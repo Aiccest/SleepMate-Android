@@ -158,7 +158,7 @@ internal class OpenClosedEyeClassifier(context: Context) : Closeable {
             EyeModelProbability(reason = error.javaClass.simpleName + ": " + (error.message ?: "推理失败"))
         } finally {
             if (resized != null && resized !== crop && resized !== rotated) runCatching { resized?.recycle() }
-            if (rotated != null && rotated !== crop && rotated !== resized) runCatching { rotated?.recycle() }
+            if (rotated != null && rotated !== crop) runCatching { rotated?.recycle() }
             if (crop != null) runCatching { crop?.recycle() }
         }
     }
