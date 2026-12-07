@@ -186,12 +186,12 @@ internal object RecognitionExperimentRunner {
                     meanLuma = stats.mean,
                     standardDeviation = stats.standardDeviation,
                     highlightClipRatio = stats.highlightClipRatio,
-                    leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye),
-                    rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye)
+                    leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
+                    rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility)
                 )
             }
             val eyeLineAngle = results.firstOrNull()?.observation?.eyeLineRollDegrees
-            if (eyeLineAngle != null && eyeLineAngle.isFinite() && abs(eyeLineAngle) >= 2f && abs(eyeLineAngle) <= 85f) {
+            if (eyeLineAngle != null && eyeLineAngle.isFinite() && abs(eyeLineAngle) >= 2f && abs(eyeLineAngle) <= 45f) {
                 val correction = -eyeLineAngle
                 val corrected = rotateBitmap(analysisBitmap, correction)
                 try {
@@ -341,7 +341,12 @@ internal object RecognitionExperimentRunner {
         return Bitmap.createScaledBitmap(source, width, height, true)
     }
 
-    private fun correctness(observation: PairedEyeObservation?, groundTruth: SampleEyeLabel): Boolean? {
+    private fun correctness(
+        observation: PairedEyeObservation?,
+        groundTruth: SampleEyeLabel,
+        visibility: SampleEyeVisibility
+    ): Boolean? {
+        if (visibility != SampleEyeVisibility.VISIBLE) return null
         val expected = when (groundTruth) {
             SampleEyeLabel.OPEN -> PairedEyeState.OPEN
             SampleEyeLabel.CLOSED -> PairedEyeState.CLOSED
