@@ -457,17 +457,56 @@ internal object RecognitionExperimentRunner {
     }
 
     private fun scoreFaceSet(faces: List<Face>, source: Bitmap): Int {
-        var score = 0
+        // Keep a small baseline for any detected face so a sub-5% face can still
+        // win over an orientation with no face and remain visible as "too small".
+        var score = faces.size * 10
         for (face in faces) {
             if (face.boundingBox.width().toFloat() / source.width < MIN_FACE_WIDTH_RATIO) continue
-            score += 1000
-            val left = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
-            val right = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
-            if (left.size >= 4) score += 100 + left.size.coerceAtMost(32)
-            if (right.size >= 4) score += 100 + right.size.coerceAtMost(32)
-            if (left.size >= 4 && right.size >= 4) score += 500
+            score += 100
+            val leftPoints = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
+            val rightPoints = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
+            val leftRegion = poseAwareEyeRegion(leftPoints, face.boundingBox,
+                face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ,
+                source.width, source.height)
+            val rightRegion = poseAwareEyeRegion(rightPoints, face.boundingBox,
+                face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ,
+                source.width, source.height)
+            if (leftRegion != null) score += 400 + leftPoints.size.coerceAtMost(32)
+            if (rightRegion != null) score += 400 + rightPoints.size.coerceAtMost(32)
+            if (leftRegion != null && rightRegion != null) score += 2500
+            score += eyeCropQuality(source, leftRegion)
+            score += eyeCropQuality(source, rightRegion)
         }
         return score
+    }
+
+    private fun eyeCropQuality(source: Bitmap, region: NormalizedFaceBox?): Int {
+        if (region == null) return 0
+        val left = (region.left * source.width).roundToInt().coerceIn(0, source.width)
+        val top = (region.top * source.height).roundToInt().coerceIn(0, source.height)
+        val right = (region.right * source.width).roundToInt().coerceIn(0, source.width)
+        val bottom = (region.bottom * source.height).roundToInt().coerceIn(0, source.height)
+        val width = right - left
+        val height = bottom - top
+        if (width < 10 || height < 5) return 0
+        val pixels = IntArray(width * height)
+        source.getPixels(pixels, 0, width, left, top, width, height)
+        var sum = 0.0
+        for (pixel in pixels) {
+            val y = (((pixel shr 16) and 0xff) * 0.299 +
+                ((pixel shr 8) and 0xff) * 0.587 + (pixel and 0xff) * 0.114)
+            sum += y
+        }
+        val mean = sum / pixels.size
+        var variance = 0.0
+        for (pixel in pixels) {
+            val y = (((pixel shr 16) and 0xff) * 0.299 +
+                ((pixel shr 8) and 0xff) * 0.587 + (pixel and 0xff) * 0.114)
+            val delta = y - mean
+            variance += delta * delta
+        }
+        val contrast = sqrt(variance / pixels.size).toInt().coerceIn(0, 80)
+        return 20 + minOf(width, 100) + minOf(height, 50) + contrast
     }
 
     private fun Face.toObservation(
