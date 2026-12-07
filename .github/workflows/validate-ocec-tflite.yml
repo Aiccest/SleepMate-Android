@@ -1,0 +1,95 @@
+name: Validate OCEC-S TFLite conversion
+
+on:
+  push:
+    branches:
+      - experiment/blazeface-ocec-eyes
+    paths:
+      - ".github/workflows/validate-ocec-tflite.yml"
+      - "tools/validate_ocec_tflite.py"
+      - "app/src/main/assets/ocec_s_float32.tflite"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  convert-and-verify:
+    name: Convert OCEC-S and compare ONNX/TFLite outputs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout experiment branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          persist-credentials: true
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install conversion and validation tools (CI only)
+        run: python -m pip install --upgrade "onnx2tf==2.6.9"
+
+      - name: Download official OCEC-S ONNX model
+        run: |
+          mkdir -p .ci-models
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://github.com/PINTO0309/OCEC/releases/download/onnx/ocec_s.onnx" \
+            --output .ci-models/ocec_s.onnx
+          test -s .ci-models/ocec_s.onnx
+
+      - name: Convert ONNX to Float32 TFLite when not already committed
+        id: conversion
+        shell: bash
+        run: |
+          if [ -s app/src/main/assets/ocec_s_float32.tflite ]; then
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            echo "Using previously validated TFLite model in the experiment branch."
+          else
+            onnx2tf \
+              --input_onnx_file_path .ci-models/ocec_s.onnx \
+              --output_folder_path .ci-models/converted \
+              --tflite_backend flatbuffer_direct \
+              --copy_onnx_input_output_names_to_tflite
+            MODEL="$(find .ci-models/converted -type f -name '*float32.tflite' -print -quit)"
+            test -n "$MODEL"
+            mkdir -p app/src/main/assets
+            cp "$MODEL" .ci-models/ocec_s_float32.tflite
+            echo "created=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify ONNX and TFLite numerical parity
+        run: |
+          if [ "${{ steps.conversion.outputs.created }}" = "true" ]; then
+            MODEL=.ci-models/ocec_s_float32.tflite
+          else
+            MODEL=app/src/main/assets/ocec_s_float32.tflite
+          fi
+          python tools/validate_ocec_tflite.py \
+            --onnx .ci-models/ocec_s.onnx \
+            --tflite "$MODEL" \
+            --report .ci-models/ocec_s_conversion_report.json
+
+      - name: Commit validated TFLite model to the experiment branch
+        if: steps.conversion.outputs.created == 'true'
+        run: |
+          cp .ci-models/ocec_s_float32.tflite app/src/main/assets/ocec_s_float32.tflite
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/assets/ocec_s_float32.tflite
+          git commit -m "Add numerically validated OCEC-S TFLite model"
+          git push origin "HEAD:${{ github.ref_name }}"
+
+      - name: Upload converted model and parity report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ocec-s-tflite-conversion
+          path: |
+            .ci-models/ocec_s_float32.tflite
+            .ci-models/ocec_s_conversion_report.json
+            app/src/main/assets/ocec_s_float32.tflite
+          if-no-files-found: warn
+          retention-days: 14
