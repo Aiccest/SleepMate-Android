@@ -374,48 +374,102 @@ internal object RecognitionExperimentRunner {
         return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
     }
 
+    /**
+     * YuNet is the face locator for this experiment path. ML Kit receives only a
+     * padded crop derived from YuNet's selected face box; it does not search the
+     * full frame independently. Eye probabilities still come from ML Kit.
+     */
     private suspend fun detect(bitmap: Bitmap, frameId: Long): FaceDetectionRun {
-        val detector = FaceDetection.getClient(detectorOptions)
         val started = System.nanoTime()
+        val nativeDetection = YuNetNative.detect(bitmap)
+        if (nativeDetection.errorMessage != null) {
+            return FaceDetectionRun(
+                PairedFaceObservation(frameId, false, null, null, null, valid = false),
+                System.nanoTime() - started, null, null,
+                "YuNet 定位异常：" + nativeDetection.errorMessage,
+                nativeDetection
+            )
+        }
+        val eligibleYuNetFaces = nativeDetection.faces.filter {
+            it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() &&
+                it.right > it.left && it.bottom > it.top &&
+                (it.right - it.left) / bitmap.width.toFloat() >= 0.05f
+        }
+        if (eligibleYuNetFaces.isEmpty()) {
+            return FaceDetectionRun(
+                PairedFaceObservation(frameId, false, null, null, null, valid = true),
+                System.nanoTime() - started, nativeDetection.faceCount, 0,
+                nativeDetection = nativeDetection
+            )
+        }
+        if (eligibleYuNetFaces.size > 1) {
+            return FaceDetectionRun(
+                PairedFaceObservation(frameId, false, null, null, null, valid = false),
+                System.nanoTime() - started, nativeDetection.faceCount, eligibleYuNetFaces.size,
+                "YuNet 定位到多张符合尺寸的人脸，本轮不选择眼睛识别目标。",
+                nativeDetection
+            )
+        }
+
+        val locatedFace = eligibleYuNetFaces.single()
+        val faceWidth = locatedFace.right - locatedFace.left
+        val faceHeight = locatedFace.bottom - locatedFace.top
+        val padX = (faceWidth * 0.22f).roundToInt()
+        val padY = (faceHeight * 0.22f).roundToInt()
+        val cropLeft = (locatedFace.left.roundToInt() - padX).coerceIn(0, bitmap.width - 1)
+        val cropTop = (locatedFace.top.roundToInt() - padY).coerceIn(0, bitmap.height - 1)
+        val cropRight = (locatedFace.right.roundToInt() + padX).coerceIn(cropLeft + 1, bitmap.width)
+        val cropBottom = (locatedFace.bottom.roundToInt() + padY).coerceIn(cropTop + 1, bitmap.height)
+        val crop = Bitmap.createBitmap(
+            bitmap, cropLeft, cropTop, cropRight - cropLeft, cropBottom - cropTop
+        )
+        val detector = FaceDetection.getClient(detectorOptions)
         return try {
-            val faces = detector.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
-            val elapsed = System.nanoTime() - started
+            val faces = detector.process(InputImage.fromBitmap(crop, 0)).awaitResult()
             val eligible = faces.filter {
-                it.boundingBox.width().toFloat() / bitmap.width >= 0.05f &&
+                it.boundingBox.width().toFloat() / crop.width >= 0.05f &&
                     it.boundingBox.width() > 0 && it.boundingBox.height() > 0
             }
             val observation = when {
-                eligible.isEmpty() -> PairedFaceObservation(frameId, false, null, null, null, valid = true)
-                eligible.size > 1 -> PairedFaceObservation(frameId, false, null, null, null, valid = false)
-                else -> eligible.single().toObservation(frameId, bitmap.width, bitmap.height)
+                eligible.isEmpty() -> PairedFaceObservation(frameId, true, null, null, null, valid = false)
+                eligible.size > 1 -> PairedFaceObservation(frameId, true, null, null, null, valid = false)
+                else -> {
+                    val local = eligible.single().toObservation(frameId, crop.width, crop.height)
+                    val localBox = local.faceBox
+                    local.copy(faceBox = localBox?.let {
+                        NormalizedFaceBox(
+                            (cropLeft + it.left * crop.width) / bitmap.width.toFloat(),
+                            (cropTop + it.top * crop.height) / bitmap.height.toFloat(),
+                            (cropLeft + it.right * crop.width) / bitmap.width.toFloat(),
+                            (cropTop + it.bottom * crop.height) / bitmap.height.toFloat()
+                        )
+                    })
+                }
             }
             val boxes = faces.map { face ->
                 val box = face.boundingBox
                 NormalizedFaceBox(
-                    box.left.toFloat() / bitmap.width,
-                    box.top.toFloat() / bitmap.height,
-                    box.right.toFloat() / bitmap.width,
-                    box.bottom.toFloat() / bitmap.height
+                    (cropLeft + box.left).toFloat() / bitmap.width,
+                    (cropTop + box.top).toFloat() / bitmap.height,
+                    (cropLeft + box.right).toFloat() / bitmap.width,
+                    (cropTop + box.bottom).toFloat() / bitmap.height
                 )
             }
-            val nativeDetection = YuNetNative.detect(bitmap)
             FaceDetectionRun(
-                observation, elapsed, faces.size, eligible.size,
-                nativeDetection = nativeDetection,
-                faceBoxes = boxes
+                observation, System.nanoTime() - started, nativeDetection.faceCount,
+                eligible.size, nativeDetection = nativeDetection, faceBoxes = boxes
             )
         } catch (error: Exception) {
-            val nativeDetection = YuNetNative.detect(bitmap)
             FaceDetectionRun(
-                PairedFaceObservation(frameId, false, null, null, null, valid = false),
-                System.nanoTime() - started,
-                null,
-                null,
-                error.javaClass.simpleName + ": " + (error.message ?: "未知错误"),
+                PairedFaceObservation(frameId, true, null, null, null, valid = false),
+                System.nanoTime() - started, nativeDetection.faceCount, null,
+                "YuNet 已定位人脸，但 ML Kit 眼部分析失败：" +
+                    error.javaClass.simpleName + ": " + (error.message ?: "未知错误"),
                 nativeDetection
             )
         } finally {
             detector.close()
+            crop.recycle()
         }
     }
 
