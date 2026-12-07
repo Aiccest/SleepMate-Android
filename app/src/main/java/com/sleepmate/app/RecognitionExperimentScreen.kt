@@ -122,6 +122,10 @@ internal fun RecognitionExperimentScreen(
     var liveYuNetDetectionTime by remember { mutableStateOf("—") }
     var liveYuNetEyeAnalysisTime by remember { mutableStateOf("—") }
     var liveYuNetError by remember { mutableStateOf("") }
+    var liveMediaPipeFaceCount by remember { mutableStateOf("等待") }
+    var liveMediaPipeFaceDetails by remember { mutableStateOf("等待检测结果") }
+    var liveMediaPipeDetectionTime by remember { mutableStateOf("—") }
+    var liveMediaPipeError by remember { mutableStateOf("") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -189,6 +193,7 @@ internal fun RecognitionExperimentScreen(
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: FaceDetector? = null
+        var mediaPipeDetector: MediaPipeBlazeFaceDetector? = null
         var yuNetGuidedDetector: FaceDetector? = null
         var fastDetector: FaceDetector? = null
         var bitmapRotateDetector: FaceDetector? = null
@@ -208,6 +213,7 @@ internal fun RecognitionExperimentScreen(
                     yuNetGuidedDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     fastDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     bitmapRotateDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
+                    mediaPipeDetector?.let { activeDetector -> runCatching { activeDetector.close() } }
                     burstDetectors.forEach { activeDetector -> runCatching { activeDetector.close() } }
                 }
                 analysisExecutor?.shutdown()
@@ -215,6 +221,16 @@ internal fun RecognitionExperimentScreen(
         }
 
         if (cameraGranted && !protectionRunning) {
+            mediaPipeDetector = try {
+                MediaPipeBlazeFaceDetector(activity).also {
+                    liveMediaPipeError = ""
+                    liveMediaPipeFaceCount = "MediaPipe BlazeFace 已初始化"
+                }
+            } catch (error: Exception) {
+                liveMediaPipeError = "模型初始化失败：" + error.javaClass.simpleName +
+                    "：" + (error.message ?: "未知错误")
+                null
+            }
             // Only initialize ML Kit when camera use is actually permitted.
             // A detector initialization failure must be shown in the page, not crash navigation.
             detector = try {
@@ -288,6 +304,10 @@ internal fun RecognitionExperimentScreen(
                         val yuNetRightEye = AtomicReference("无法判断")
                         val yuNetEyeAnalysisTime = AtomicReference("—")
                         val yuNetError = AtomicReference("")
+                        val mediaPipeFaceCount = AtomicReference("—")
+                        val mediaPipeFaceDetails = AtomicReference("等待检测结果")
+                        val mediaPipeDetectionTime = AtomicReference("—")
+                        val mediaPipeError = AtomicReference(liveMediaPipeError)
                         var bitmapRotate90: Bitmap? = null
                         var bitmapRotate270: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
@@ -414,6 +434,33 @@ internal fun RecognitionExperimentScreen(
                                 // This is diagnostic-only; it never feeds formal protection or sleep decisions.
                                 val yuNetResult = YuNetNative.detect(orientedBitmap)
                                 yuNetFrameResult = yuNetResult
+
+                                // MediaPipe and native YuNet consume this exact same oriented Bitmap.
+                                // Its result is diagnostic-only and never enters sleep/protection logic.
+                                val mediaPipeResult = mediaPipeDetector?.detect(orientedBitmap)
+                                if (mediaPipeResult != null) {
+                                    mediaPipeFaceCount.set(
+                                        "检测到人脸：${mediaPipeResult.faceCount} 张；宽度≥5%：${mediaPipeResult.eligibleFaceCount} 张"
+                                    )
+                                    mediaPipeFaceDetails.set(
+                                        mediaPipeResult.faces.mapIndexed { index, face ->
+                                            val rightEye = face.keypoints.getOrNull(0)
+                                            val leftEye = face.keypoints.getOrNull(1)
+                                            "Face ${index + 1}：置信度 ${String.format(Locale.US, "%.2f", face.score)}；" +
+                                                "框 [${face.left.toInt()},${face.top.toInt()}–${face.right.toInt()},${face.bottom.toInt()}]；" +
+                                                "右眼点0 ${rightEye?.let { "${it.x.toInt()},${it.y.toInt()}" } ?: "无"}；" +
+                                                "左眼点1 ${leftEye?.let { "${it.x.toInt()},${it.y.toInt()}" } ?: "无"}"
+                                        }.ifEmpty { "当前帧未检测到人脸" }.joinToString("\n")
+                                    )
+                                    mediaPipeDetectionTime.set(
+                                        String.format(Locale.US, "%.2f ms", mediaPipeResult.elapsedNanos / 1_000_000.0)
+                                    )
+                                    mediaPipeError.set(mediaPipeResult.errorMessage ?: "")
+                                } else {
+                                    mediaPipeFaceCount.set("检测器未初始化")
+                                    mediaPipeFaceDetails.set("无法执行 MediaPipe 检测")
+                                }
+
                                 val guidedFaces = yuNetResult.faces.filter { face ->
                                     face.left.isFinite() && face.top.isFinite() && face.right.isFinite() && face.bottom.isFinite() &&
                                         face.right > face.left && face.bottom > face.top &&
@@ -578,6 +625,10 @@ internal fun RecognitionExperimentScreen(
                                     val detectionTimeResult = yuNetDetectionTime.get()
                                     val eyeTimeResult = yuNetEyeAnalysisTime.get()
                                     val errorResult = yuNetError.get()
+                                    val mediaPipeCountResult = mediaPipeFaceCount.get()
+                                    val mediaPipeDetailsResult = mediaPipeFaceDetails.get()
+                                    val mediaPipeTimeResult = mediaPipeDetectionTime.get()
+                                    val mediaPipeErrorResult = mediaPipeError.get()
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (!disposed.get()) {
                                             if (liveDiagnostic != mlKitResult) liveDiagnostic = mlKitResult
@@ -588,6 +639,10 @@ internal fun RecognitionExperimentScreen(
                                             if (liveYuNetDetectionTime != detectionTimeResult) liveYuNetDetectionTime = detectionTimeResult
                                             if (liveYuNetEyeAnalysisTime != eyeTimeResult) liveYuNetEyeAnalysisTime = eyeTimeResult
                                             if (liveYuNetError != errorResult) liveYuNetError = errorResult
+                                            if (liveMediaPipeFaceCount != mediaPipeCountResult) liveMediaPipeFaceCount = mediaPipeCountResult
+                                            if (liveMediaPipeFaceDetails != mediaPipeDetailsResult) liveMediaPipeFaceDetails = mediaPipeDetailsResult
+                                            if (liveMediaPipeDetectionTime != mediaPipeTimeResult) liveMediaPipeDetectionTime = mediaPipeTimeResult
+                                            if (liveMediaPipeError != mediaPipeErrorResult) liveMediaPipeError = mediaPipeErrorResult
                                         }
                                     }
                                 }
@@ -910,8 +965,23 @@ internal fun RecognitionExperimentScreen(
                                 }
                             }
                         }
+                        Card(Modifier.fillMaxWidth().height(250.dp)) {
+                            Column(
+                                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("MediaPipe BlazeFace（同一整帧）", style = MaterialTheme.typography.titleSmall)
+                                Text(liveMediaPipeFaceCount, style = MaterialTheme.typography.bodySmall)
+                                Text("检测框与六点关键点：", style = MaterialTheme.typography.bodySmall)
+                                Text(liveMediaPipeFaceDetails, style = MaterialTheme.typography.bodySmall)
+                                Text("MediaPipe 检测耗时：$liveMediaPipeDetectionTime", style = MaterialTheme.typography.bodySmall)
+                                if (liveMediaPipeError.isNotBlank()) {
+                                    Text("异常：$liveMediaPipeError", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
                         Text(
-                            "左右两栏均显示检测到的人脸数量、逐张人脸校验结果、双眼睁眼率和耗时；仅用于实验页，不参与正式睡眠判断。",
+                            "ML Kit、原生 YuNet 与 MediaPipe BlazeFace 在同一张转正摄像头帧上分别运行。MediaPipe 六点只表示粗略面部位置，不是眼睛睁闭判断；全部结果仅用于实验页，不参与正式睡眠判断。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
