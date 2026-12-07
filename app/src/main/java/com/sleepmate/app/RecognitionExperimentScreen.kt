@@ -99,6 +99,8 @@ internal fun RecognitionExperimentScreen(
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var leftLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
     var rightLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
+    var leftVisibility by rememberSaveable { mutableStateOf(SampleEyeVisibility.UNCERTAIN) }
+    var rightVisibility by rememberSaveable { mutableStateOf(SampleEyeVisibility.UNCERTAIN) }
     var lightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
     var captureLightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
     val captureRequested = remember { AtomicBoolean(false) }
@@ -157,6 +159,8 @@ internal fun RecognitionExperimentScreen(
             selectedId = sample.id
             leftLabel = sample.leftEye
             rightLabel = sample.rightEye
+            leftVisibility = sample.leftEyeVisibility
+            rightVisibility = sample.rightEyeVisibility
             lightingCondition = sample.lightingCondition
             comparisonResult = null
         }
@@ -752,14 +756,16 @@ internal fun RecognitionExperimentScreen(
                             .format(Date(selectedSample.capturedAtMillis)),
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Text("核对光照环境，并按照片中的真实状态填写双眼；左右眼按被拍摄者自身左右区分，不按屏幕左右判断。不要按算法结果填写。")
+                    Text("核对光照环境，并按照片中的真实状态填写双眼睁闭与可见性；左右眼按被拍摄者自身左右区分。被遮挡或无法确认的眼睛不得标成闭眼。不要按算法结果填写。")
                     LightingConditionPicker(lightingCondition) { lightingCondition = it }
-                    EyeLabelPicker("左眼", leftLabel) { leftLabel = it }
-                    EyeLabelPicker("右眼", rightLabel) { rightLabel = it }
+                    EyeLabelPicker("左眼状态", leftLabel) { leftLabel = it }
+                    EyeLabelPicker("右眼状态", rightLabel) { rightLabel = it }
+                    EyeVisibilityPicker("左眼可见性", leftVisibility) { leftVisibility = it }
+                    EyeVisibilityPicker("右眼可见性", rightVisibility) { rightVisibility = it }
                     Button(
                         onClick = {
                             runCatching {
-                                store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition)
+                                store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition, leftVisibility, rightVisibility)
                                 scope.launch {
                                     samples = withContext(Dispatchers.IO) { store.listSamples() }
                                 }
@@ -840,7 +846,8 @@ internal fun RecognitionExperimentScreen(
                                                 Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                                 Text("头部姿态：Yaw ${angleText(path.observation.yawDegrees)}；Pitch ${angleText(path.observation.pitchDegrees)}；Euler Roll ${angleText(path.observation.rollEulerDegrees)}")
                                                 Text("双眼连线 Roll：${angleText(path.observation.eyeLineRollDegrees)}；本轮校正：${angleText(path.observation.rollCorrectionDegrees)}")
-                                                Text("人工标注准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
+                                                Text("人工真值：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
+                                                Text("可见眼准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
                                             }
                                             Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
                                             Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
@@ -943,6 +950,25 @@ private fun EyeLabelPicker(
                         onClick = { onSelect(label) }
                     )
                     Text(label.displayName, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EyeVisibilityPicker(
+    title: String,
+    selected: SampleEyeVisibility,
+    onSelect: (SampleEyeVisibility) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            SampleEyeVisibility.entries.forEach { value ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = selected == value, onClick = { onSelect(value) })
+                    Text(value.displayName, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
