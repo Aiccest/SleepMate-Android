@@ -105,7 +105,7 @@ internal object RecognitionExperimentRunner {
         require(sample.annotated) { "请先保存左右眼人工标注，再运行识别对照。" }
         val decoded = BitmapFactory.decodeFile(sample.imageFile.absolutePath)
             ?: throw IllegalStateException("无法解码样本照片")
-        val oriented = rotateBitmap(decoded, sample.rotationDegrees)
+        val oriented = rotateBitmap(decoded, sample.rotationDegrees.toFloat())
         if (oriented !== decoded) decoded.recycle()
 
         val analysisBitmap = scaleForAnalysis(oriented, MAX_ANALYSIS_DIMENSION)
@@ -402,7 +402,7 @@ internal object RecognitionExperimentRunner {
         val eyeLineAngle = if (leftPoint != null && rightPoint != null) {
             val dx = rightPoint.x - leftPoint.x
             val dy = rightPoint.y - leftPoint.y
-            if (dx.isFinite() && dy.isFinite() && kotlin.math.hypot(dx, dy) >= 4f) {
+            if (dx.isFinite() && dy.isFinite() && kotlin.math.hypot(dx.toDouble(), dy.toDouble()) >= 4f) {
                 var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
                 if (angle > 90f) angle -= 180f
                 if (angle < -90f) angle += 180f
