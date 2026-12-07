@@ -162,7 +162,7 @@ internal fun RecognitionExperimentScreen(
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
         var faceDetector: MediaPipeBlazeFaceDetector? = null
-        var eyeClassifier: OcecEyeClassifier? = null
+        var eyeClassifier: LightweightEyeClassifier? = null
         val analysisExecutor = if (cameraGranted && !protectionRunning) {
             Executors.newSingleThreadExecutor()
         } else null
@@ -174,7 +174,7 @@ internal fun RecognitionExperimentScreen(
         if (cameraGranted && !protectionRunning && analysisExecutor != null) {
             try {
                 faceDetector = MediaPipeBlazeFaceDetector(activity.applicationContext)
-                eyeClassifier = OcecEyeClassifier(activity.applicationContext)
+                eyeClassifier = LightweightEyeClassifier(activity.applicationContext)
                 liveMediaPipeError = ""
             } catch (error: Exception) {
                 liveMediaPipeError = "识别模型初始化失败：" + error.javaClass.simpleName +
@@ -313,7 +313,7 @@ internal fun RecognitionExperimentScreen(
                                                 }
                                             }
                                             selectedId = savedSample.id
-                                            status = "已保存这张 BlazeFace + OCEC-S 分析帧：" + savedSample.id
+                                            status = "已保存这张 BlazeFace + 轻量 CNN 分析帧：" + savedSample.id
                                             capturing = false
                                         }
                                     }
@@ -362,7 +362,7 @@ internal fun RecognitionExperimentScreen(
                         )
                         boundAnalysis = analysis
                         cameraReady = true
-                        status = "实验摄像头已就绪：BlazeFace 定位人脸，OCEC-S 分别识别左右眼。"
+                        status = "实验摄像头已就绪：BlazeFace 定位人脸，轻量 CNN-S 分别识别左右眼。"
                     } catch (error: Exception) {
                         status = "摄像头启动失败：" + error.javaClass.simpleName +
                             "：" + (error.message ?: "未知错误")
@@ -440,7 +440,7 @@ internal fun RecognitionExperimentScreen(
                                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text("MediaPipe BlazeFace + OCEC-S", style = MaterialTheme.typography.titleSmall)
+                                Text("MediaPipe BlazeFace + 轻量 CNN-S", style = MaterialTheme.typography.titleSmall)
                                 Text(liveMediaPipeFaceCount, style = MaterialTheme.typography.bodySmall)
                                 Text("人脸框校验明细：", style = MaterialTheme.typography.bodySmall)
                                 Text(liveMediaPipeFaceDetails, style = MaterialTheme.typography.bodySmall)
@@ -449,7 +449,7 @@ internal fun RecognitionExperimentScreen(
                                 Text("目标右眼概率：" + liveMediaPipeRightEye, style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "BlazeFace：" + liveMediaPipeDetectionTime +
-                                        "；OCEC-S 双眼分类：" + liveMediaPipeEyeAnalysisTime,
+                                        "；轻量 CNN-S 双眼分类：" + liveMediaPipeEyeAnalysisTime,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 if (liveMediaPipeError.isNotBlank()) {
@@ -462,7 +462,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         Text(
-                            "本实验页只使用 BlazeFace 定位人脸、OCEC-S 分别识别左右眼。人脸过小、稳定目标未锁定、眼部裁剪无效或推理异常时保留“无法判断”，不把技术性无效当作闭眼；实验结果不参与正式睡眠判断。",
+                            "本实验页只使用 BlazeFace 定位人脸、轻量 CNN-S 分别识别左右眼。人脸过小、稳定目标未锁定、眼部裁剪无效或推理异常时保留“无法判断”，不把技术性无效当作闭眼；实验结果不参与正式睡眠判断。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -583,7 +583,7 @@ internal fun RecognitionExperimentScreen(
                             ) {
                                 Text("识别与姿态对照结果", style = MaterialTheme.typography.titleMedium)
                                 Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
-                                Text("各路径统一使用同一张原始彩色样本、同一尺寸和方向；增强及 Roll 校正均只作用于独立副本，左右眼状态统一由 OCEC-S 分类。")
+                                Text("各路径统一使用同一张原始彩色样本、同一尺寸和方向；增强及 Roll 校正均只作用于独立副本，左右眼状态统一由 轻量 CNN-S 分类。")
                                 result.paths.chunked(2).forEach { rowPaths ->
                                     Row(
                                         Modifier.fillMaxWidth(),
@@ -622,7 +622,7 @@ internal fun RecognitionExperimentScreen(
                                             }
                                             Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
                                             Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
-                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；BlazeFace定位 + OCEC-S双眼分类：${path.inferenceNanos / 1_000_000} ms")
+                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；BlazeFace定位 + 轻量 CNN-S双眼分类：${path.inferenceNanos / 1_000_000} ms")
                                                 }
                                             }
                                         }
@@ -655,7 +655,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：每条样本路径由 MediaPipe BlazeFace 定位唯一人脸，再用 OCEC-S 对左右眼分别分类；BlazeFace 的眼部关键点只用于确定裁剪中心，不直接作为睁眼/闭眼证据。BlazeFace 关键点只用于确定眼部裁剪中心，眼睛状态由 OCEC-S 输出。该校正不能消除 Yaw/Pitch 造成的遮挡或透视变化。多人脸时通过连续帧跟踪稳定目标；目标存在歧义时不进行眼睛分类，实验结果不进入正式睡眠判断。",
+            "当前对照仅在本机运行：每条样本路径由 MediaPipe BlazeFace 定位唯一人脸，再用 轻量 CNN-S 对左右眼分别分类；BlazeFace 的眼部关键点只用于确定裁剪中心，不直接作为睁眼/闭眼证据。BlazeFace 关键点只用于确定眼部裁剪中心，眼睛状态由 轻量 CNN-S 输出。该校正不能消除 Yaw/Pitch 造成的遮挡或透视变化。多人脸时通过连续帧跟踪稳定目标；目标存在歧义时不进行眼睛分类，实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

@@ -1,0 +1,13 @@
+# Eye-state model attribution
+
+- Model: Open Model Zoo `open-closed-eye-0001`
+- Source: https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/public/open-closed-eye-0001
+- Original ONNX: https://storage.openvinotoolkit.org/repositories/open_model_zoo/public/2022.1/open-closed-eye-0001/open_closed_eye.onnx
+- Source model size: 46,164 bytes
+- Source model SHA-384: 2615bce53b55620c629db21b043057600ccc53466f053c0a8277c43577c2db21e48f330cf9b15213016d17cddb8cba27
+- License: Apache-2.0; full text is in `licenses/OPENVINO_APACHE_2.0.txt`
+- Model card reports 95.84% accuracy on the MRL Eye Dataset; this is not a SleepMate device accuracy claim.
+- Input: 32x32 BGR; per-channel normalization `(pixel - 127) / 255`.
+- Output classes: `[open, closed]`.
+
+The model is converted to TFLite in GitHub Actions. The conversion workflow verifies ONNX/TFLite numerical parity before committing the generated model.
