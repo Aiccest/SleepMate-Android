@@ -1,0 +1,81 @@
+name: Prepare and validate lightweight eye CNN TFLite
+
+on:
+  push:
+    branches:
+      - experiment/eye-cnn-64-tflite
+    paths:
+      - ".github/workflows/prepare-eye-cnn-tflite.yml"
+      - "tools/validate_eye_cnn_tflite.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  convert-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout experiment branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install conversion and validation tools
+        run: python -m pip install --upgrade "onnx2tf==2.6.9" "ai-edge-litert" "onnxruntime"
+
+      - name: Download Apache-2.0 eye-state model and verify source checksum
+        run: |
+          mkdir -p .ci-models
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://storage.openvinotoolkit.org/repositories/open_model_zoo/public/2022.1/open-closed-eye-0001/open_closed_eye.onnx" \
+            --output .ci-models/open_closed_eye.onnx
+          echo "2615bce53b55620c629db21b043057600ccc53466f053c0a8277c43577c2db21e48f330cf9b15213016d17cddb8cba27  .ci-models/open_closed_eye.onnx" | sha384sum --check
+          test "$(stat -c%s .ci-models/open_closed_eye.onnx)" -eq 46164
+
+      - name: Convert ONNX to Float32 TFLite
+        run: |
+          onnx2tf \
+            --input_onnx_file_path .ci-models/open_closed_eye.onnx \
+            --output_folder_path .ci-models/converted \
+            --tflite_backend flatbuffer_direct \
+            --copy_onnx_input_output_names_to_tflite
+          MODEL="$(find .ci-models/converted -type f -name '*float32.tflite' -print -quit)"
+          test -n "$MODEL"
+          mkdir -p app/src/main/assets
+          cp "$MODEL" app/src/main/assets/open_closed_eye.tflite
+
+      - name: Verify TFLite input, output and ONNX numerical parity
+        run: |
+          python tools/validate_eye_cnn_tflite.py \
+            --onnx .ci-models/open_closed_eye.onnx \
+            --tflite app/src/main/assets/open_closed_eye.tflite
+
+      - name: Enable experiment branch build after model validation
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          path = Path(".github/workflows/build.yml")
+          text = path.read_text(encoding="utf-8")
+          marker = "      - experiment/blazeface-ocec-eyes\\n"
+          addition = marker + "      - experiment/eye-cnn-64-tflite\\n"
+          if "      - experiment/eye-cnn-64-tflite\\n" not in text:
+              if marker not in text:
+                  raise SystemExit("Could not locate experiment branch trigger in build.yml")
+              text = text.replace(marker, addition, 1)
+              path.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Commit verified TFLite model and build trigger
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/assets/open_closed_eye.tflite .github/workflows/build.yml
+          git commit -m "Add validated Open Model Zoo eye-state TFLite"
+          git push origin "HEAD:${{ github.ref_name }}"
