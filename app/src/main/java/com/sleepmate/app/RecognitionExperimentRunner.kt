@@ -437,7 +437,7 @@ internal object RecognitionExperimentRunner {
         return try {
             val roiDetection = detect(roi, frameId)
             val eyeSummary = if (roiDetection.observation.faceDetected) {
-                "左眼 ${eyeStateText(roiDetection.observation.leftEye?.state)}；右眼 ${eyeStateText(roiDetection.observation.rightEye?.state)}"
+                "左眼 ${when (roiDetection.observation.leftEye?.state) { PairedEyeState.OPEN -> "睁开"; PairedEyeState.CLOSED -> "闭合"; else -> "无法判断" }}；右眼 ${when (roiDetection.observation.rightEye?.state) { PairedEyeState.OPEN -> "睁开"; PairedEyeState.CLOSED -> "闭合"; else -> "无法判断" }}"
             } else {
                 "未能形成眼部分析结果"
             }

@@ -149,7 +149,9 @@ internal object YuNetFaceDetector {
                 "YuNet 输出张量尺寸不符合 stride=$stride"
             }
             for (index in 0 until count) {
-                val confidence = cls.get(index) * obj.get(index)
+                val classScore = cls.get(index).coerceIn(0f, 1f)
+                val objectScore = obj.get(index).coerceIn(0f, 1f)
+                val confidence = kotlin.math.sqrt(classScore * objectScore)
                 if (!confidence.isFinite() || confidence < SCORE_THRESHOLD) continue
                 val gridX = index % gridWidth
                 val gridY = index / gridWidth
