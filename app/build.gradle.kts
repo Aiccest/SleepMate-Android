@@ -1,10 +1,10 @@
 
+import java.net.URL
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-
-import java.net.URL
 
 val targetAbis = providers.gradleProperty("targetAbi").orNull ?: "arm64-v8a"
 val generatedEyeAssets = layout.buildDirectory.dir("generated/openClosedEyeAssets")
