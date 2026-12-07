@@ -165,7 +165,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 rightEyeContour = pose.rightEyeContour.map { mapPoint(it.x, it.y) }
             )
         }
-        return result.copy(faces = mappedFaces, poseData = mappedPoses)
+        return result.copy(
+            faces = mappedFaces,
+            poseData = mappedPoses,
+            eligibleFaceCount = mappedFaces.count {
+                (it.right - it.left) / sourceWidth.toFloat() >= 0.05f &&
+                    faceVisibleAreaRatio(it, sourceWidth, sourceHeight) >= MIN_VISIBLE_FACE_AREA_RATIO
+            }
+        )
     }
 
     private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
