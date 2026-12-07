@@ -3,7 +3,6 @@ package com.sleepmate.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.graphics.Rect
 import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.camera.core.CameraSelector
@@ -254,8 +253,8 @@ internal fun RecognitionExperimentScreen(
                                             MIN_VISIBLE_FACE_AREA_RATIO
                                 }
 
-                                var eyeRegionBounds: Rect? = null
-                                var faceBounds: Rect? = null
+                                var eyeRegionBounds: OrientedRegion? = null
+                                var faceBounds: OrientedRegion? = null
                                 var leftEyeText = "无法判断"
                                 var rightEyeText = "无法判断"
                                 var eyeAnalysisTime = "—"
