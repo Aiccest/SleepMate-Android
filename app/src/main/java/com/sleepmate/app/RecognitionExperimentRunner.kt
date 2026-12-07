@@ -396,7 +396,8 @@ internal object RecognitionExperimentRunner {
             face.left.isFinite() && face.top.isFinite() &&
                 face.right.isFinite() && face.bottom.isFinite() &&
                 face.right > face.left && face.bottom > face.top &&
-                (face.right - face.left) / bitmap.width.toFloat() >= 0.05f
+                (face.right - face.left) / bitmap.width.toFloat() >= 0.05f &&
+                faceVisibleAreaRatio(face, bitmap.width, bitmap.height) >= MIN_VISIBLE_FACE_AREA_RATIO
         }
         if (eligibleFaces.isEmpty()) {
             return FaceDetectionRun(
