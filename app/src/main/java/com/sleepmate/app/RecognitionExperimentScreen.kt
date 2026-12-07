@@ -12,6 +12,7 @@ import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -45,6 +47,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as DrawSize
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -835,11 +841,17 @@ internal fun RecognitionExperimentScreen(
                                                     verticalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
                                                     Text(path.pathName, style = MaterialTheme.typography.titleSmall)
-                                                    Image(
-                                                        bitmap = path.bitmap.asImageBitmap(),
-                                                        contentDescription = path.pathName,
-                                                        contentScale = ContentScale.Fit,
-                                                        modifier = Modifier.fillMaxWidth().height(125.dp)
+                                                    FaceDetectionOverlay(
+                                                        bitmap = path.bitmap,
+                                                        mlKitBoxes = path.faceBoxes,
+                                                        yuNetFaces = path.nativeDetection
+                                                            ?.takeIf { it.errorMessage == null }
+                                                            ?.faces.orEmpty()
+                                                    )
+                                                    Text(
+                                                        "绿框：ML Kit    蓝框：YuNet",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                             if (path.detectionError != null) {
                                                 Text(
@@ -926,6 +938,59 @@ internal fun RecognitionExperimentScreen(
                 TextButton(onClick = { confirmClear = false }) { Text("取消") }
             }
         )
+    }
+}
+
+@Composable
+private fun FaceDetectionOverlay(
+    bitmap: Bitmap,
+    mlKitBoxes: List<NormalizedFaceBox>,
+    yuNetFaces: List<NativeFaceBox>
+) {
+    Box(Modifier.fillMaxWidth().height(125.dp)) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = "ML Kit 与 YuNet 人脸检测框叠加图",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
+        )
+        Canvas(Modifier.matchParentSize()) {
+            val scale = minOf(size.width / bitmap.width, size.height / bitmap.height)
+            val imageWidth = bitmap.width * scale
+            val imageHeight = bitmap.height * scale
+            val offsetX = (size.width - imageWidth) / 2f
+            val offsetY = (size.height - imageHeight) / 2f
+            val strokeWidth = 2.dp.toPx()
+
+            fun drawNormalizedBox(box: NormalizedFaceBox, color: Color) {
+                val values = listOf(box.left, box.top, box.right, box.bottom)
+                if (values.any { !it.isFinite() }) return
+                val left = offsetX + box.left * imageWidth
+                val top = offsetY + box.top * imageHeight
+                val right = offsetX + box.right * imageWidth
+                val bottom = offsetY + box.bottom * imageHeight
+                if (right <= left || bottom <= top) return
+                drawRect(
+                    color = color,
+                    topLeft = Offset(left, top),
+                    size = DrawSize(right - left, bottom - top),
+                    style = Stroke(width = strokeWidth)
+                )
+            }
+
+            mlKitBoxes.forEach { drawNormalizedBox(it, Color(0xFF22C55E)) }
+            yuNetFaces.forEach { face ->
+                drawNormalizedBox(
+                    NormalizedFaceBox(
+                        face.left / bitmap.width.toFloat(),
+                        face.top / bitmap.height.toFloat(),
+                        face.right / bitmap.width.toFloat(),
+                        face.bottom / bitmap.height.toFloat()
+                    ),
+                    Color(0xFF3B82F6)
+                )
+            }
+        }
     }
 }
 

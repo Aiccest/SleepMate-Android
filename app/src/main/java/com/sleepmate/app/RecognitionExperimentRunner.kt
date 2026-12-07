@@ -61,7 +61,8 @@ internal data class RecognitionPathResult(
     val highlightClipRatio: Float,
     val leftEyeCorrect: Boolean?,
     val rightEyeCorrect: Boolean?,
-    val nativeDetection: NativeFaceDetectionResult? = null
+    val nativeDetection: NativeFaceDetectionResult? = null,
+    val faceBoxes: List<NormalizedFaceBox> = emptyList()
 )
 
 internal data class RecognitionExperimentRun(
@@ -76,7 +77,8 @@ private data class FaceDetectionRun(
     val detectedFaceCount: Int?,
     val eligibleFaceCount: Int?,
     val errorMessage: String? = null,
-    val nativeDetection: NativeFaceDetectionResult? = null
+    val nativeDetection: NativeFaceDetectionResult? = null,
+    val faceBoxes: List<NormalizedFaceBox> = emptyList()
 )
 
 private data class PreparedPath(
@@ -193,7 +195,8 @@ internal object RecognitionExperimentRunner {
                     highlightClipRatio = stats.highlightClipRatio,
                     leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
                     rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility),
-                    nativeDetection = detection.nativeDetection
+                    nativeDetection = detection.nativeDetection,
+                    faceBoxes = detection.faceBoxes
                 )
             }
             val eyeLineAngle = results.firstOrNull()?.observation?.eyeLineRollDegrees
@@ -217,7 +220,8 @@ internal object RecognitionExperimentRunner {
                         highlightClipRatio = stats.highlightClipRatio,
                         leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
                         rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility),
-                        nativeDetection = detection.nativeDetection
+                        nativeDetection = detection.nativeDetection,
+                        faceBoxes = detection.faceBoxes
                     )
                     outputBitmaps += corrected
                 } catch (error: Exception) {
@@ -385,8 +389,21 @@ internal object RecognitionExperimentRunner {
                 eligible.size > 1 -> PairedFaceObservation(frameId, false, null, null, null, valid = false)
                 else -> eligible.single().toObservation(frameId, bitmap.width, bitmap.height)
             }
+            val boxes = faces.map { face ->
+                val box = face.boundingBox
+                NormalizedFaceBox(
+                    box.left.toFloat() / bitmap.width,
+                    box.top.toFloat() / bitmap.height,
+                    box.right.toFloat() / bitmap.width,
+                    box.bottom.toFloat() / bitmap.height
+                )
+            }
             val nativeDetection = YuNetNative.detect(bitmap)
-            FaceDetectionRun(observation, elapsed, faces.size, eligible.size, nativeDetection = nativeDetection)
+            FaceDetectionRun(
+                observation, elapsed, faces.size, eligible.size,
+                nativeDetection = nativeDetection,
+                faceBoxes = boxes
+            )
         } catch (error: Exception) {
             val nativeDetection = YuNetNative.detect(bitmap)
             FaceDetectionRun(
