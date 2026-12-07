@@ -60,8 +60,7 @@ internal data class RecognitionPathResult(
     val standardDeviation: Float,
     val highlightClipRatio: Float,
     val leftEyeCorrect: Boolean?,
-    val rightEyeCorrect: Boolean?,
-    val fallbackSummary: String? = null
+    val rightEyeCorrect: Boolean?
 )
 
 internal data class RecognitionExperimentRun(
@@ -105,7 +104,7 @@ internal object RecognitionExperimentRunner {
             .build()
     }
 
-    suspend fun run(context: android.content.Context, sample: RecognitionExperimentSample): RecognitionExperimentRun {
+    suspend fun run(sample: RecognitionExperimentSample): RecognitionExperimentRun {
         require(sample.annotated) { "请先保存左右眼人工标注，再运行识别对照。" }
         val decoded = BitmapFactory.decodeFile(sample.imageFile.absolutePath)
             ?: throw IllegalStateException("无法解码样本照片")
@@ -177,7 +176,6 @@ internal object RecognitionExperimentRunner {
             val results = mutableListOf<RecognitionPathResult>()
             for (path in paths) {
                 val detection = detect(path.bitmap, frameId)
-                val fallbackSummary = runYuNetFallback(context, path.bitmap, frameId, detection)
                 val stats = statistics(path.lumaPixels)
                 results += RecognitionPathResult(
                     pathName = path.name,
@@ -192,8 +190,7 @@ internal object RecognitionExperimentRunner {
                     standardDeviation = stats.standardDeviation,
                     highlightClipRatio = stats.highlightClipRatio,
                     leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
-                    rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility),
-                    fallbackSummary = fallbackSummary
+                    rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility)
                 )
             }
             val eyeLineAngle = results.firstOrNull()?.observation?.eyeLineRollDegrees
@@ -202,7 +199,6 @@ internal object RecognitionExperimentRunner {
                 val corrected = rotateBitmap(analysisBitmap, correction)
                 try {
                     val detection = detect(corrected, frameId)
-                    val fallbackSummary = runYuNetFallback(context, corrected, frameId, detection)
                     val stats = statistics(toLumaPixels(corrected))
                     results += RecognitionPathResult(
                         pathName = "E 原图 + 动态 Roll 校正（${String.format(java.util.Locale.US, "%.1f", correction)}°）",
@@ -217,8 +213,7 @@ internal object RecognitionExperimentRunner {
                         standardDeviation = stats.standardDeviation,
                         highlightClipRatio = stats.highlightClipRatio,
                         leftEyeCorrect = correctness(detection.observation.leftEye, sample.leftEye, sample.leftEyeVisibility),
-                        rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility),
-                        fallbackSummary = fallbackSummary
+                        rightEyeCorrect = correctness(detection.observation.rightEye, sample.rightEye, sample.rightEyeVisibility)
                     )
                     outputBitmaps += corrected
                 } catch (error: Exception) {
@@ -397,53 +392,6 @@ internal object RecognitionExperimentRunner {
             )
         } finally {
             detector.close()
-        }
-    }
-
-
-    /**
-     * Experimental fallback only: YuNet locates a candidate face independently.
-     * Its five landmarks are deliberately not used as eye-open/closed evidence.
-     * ML Kit is re-run on an expanded ROI solely to inspect whether eye analysis
-     * becomes possible. The original ML Kit result remains the path's primary result.
-     */
-    private suspend fun runYuNetFallback(
-        context: android.content.Context,
-        bitmap: Bitmap,
-        frameId: Long,
-        original: FaceDetectionRun
-    ): String? {
-        if (original.errorMessage != null || original.detectedFaceCount != 0) return null
-        val started = System.nanoTime()
-        val result = YuNetFaceDetector.detect(context, bitmap)
-        if (result.errorMessage != null) {
-            return "YuNet备用检测异常：${result.errorMessage}"
-        }
-        if (result.faces.isEmpty()) {
-            return "YuNet备用检测：未检出人脸（${result.elapsedNanos / 1_000_000} ms）"
-        }
-        if (result.faces.size != 1) {
-            return "YuNet备用检测：检出 ${result.faces.size} 张人脸，目标不唯一；不执行 ROI 复检（${result.elapsedNanos / 1_000_000} ms）"
-        }
-        val face = result.faces.single()
-        val box = face.bounds
-        val marginX = (box.width() * 0.25f).roundToInt()
-        val marginY = (box.height() * 0.25f).roundToInt()
-        val left = (box.left - marginX).coerceIn(0, bitmap.width - 1)
-        val top = (box.top - marginY).coerceIn(0, bitmap.height - 1)
-        val right = (box.right + marginX).coerceIn(left + 1, bitmap.width)
-        val bottom = (box.bottom + marginY).coerceIn(top + 1, bitmap.height)
-        val roi = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
-        return try {
-            val roiDetection = detect(roi, frameId)
-            val eyeSummary = if (roiDetection.observation.faceDetected) {
-                "左眼 ${when (roiDetection.observation.leftEye?.state) { PairedEyeState.OPEN -> "睁开"; PairedEyeState.CLOSED -> "闭合"; else -> "无法判断" }}；右眼 ${when (roiDetection.observation.rightEye?.state) { PairedEyeState.OPEN -> "睁开"; PairedEyeState.CLOSED -> "闭合"; else -> "无法判断" }}"
-            } else {
-                "未能形成眼部分析结果"
-            }
-            "YuNet备用定位：1张，置信度 ${String.format(java.util.Locale.US, "%.3f", face.confidence)}，框 ${box.left},${box.top}–${box.right},${box.bottom}；ML Kit扩展ROI复检：${if (roiDetection.observation.faceDetected) "检测到人脸" else "未检测到人脸"}，${eyeSummary}；总耗时 ${(System.nanoTime() - started) / 1_000_000} ms"
-        } finally {
-            roi.recycle()
         }
     }
 
