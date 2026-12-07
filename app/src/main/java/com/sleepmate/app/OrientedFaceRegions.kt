@@ -138,6 +138,65 @@ internal fun bilateralEyeRegion(
     )
 }
 
+/**
+ * Combined bilateral eye region derived from every point in both ML Kit eye
+ * contours. The principal axis follows the eyes in roll/side-lying poses.
+ */
+internal fun bilateralContourEyeRegion(
+    leftContour: List<MediaPipeFaceKeypoint>,
+    rightContour: List<MediaPipeFaceKeypoint>,
+    frameWidth: Int,
+    frameHeight: Int,
+    eulerZDegrees: Float
+): OrientedRegion? {
+    val points = leftContour + rightContour
+    if (frameWidth <= 0 || frameHeight <= 0 || leftContour.size < 6 ||
+        rightContour.size < 6 || points.any { !it.x.isFinite() || !it.y.isFinite() }
+    ) return null
+    val centerX = points.map { it.x }.average().toFloat()
+    val centerY = points.map { it.y }.average().toFloat()
+    var xx = 0.0
+    var yy = 0.0
+    var xy = 0.0
+    points.forEach {
+        val dx = (it.x - centerX).toDouble()
+        val dy = (it.y - centerY).toDouble()
+        xx += dx * dx
+        yy += dy * dy
+        xy += dx * dy
+    }
+    val contourAngle = (0.5 * atan2(2.0 * xy, xx - yy)).toFloat()
+    val contourDegrees = Math.toDegrees(contourAngle.toDouble()).toFloat()
+    val poseAngle = -eulerZDegrees
+    val delta = if (poseAngle.isFinite()) {
+        kotlin.math.abs((contourDegrees - poseAngle + 540f) % 360f - 180f)
+    } else Float.POSITIVE_INFINITY
+    val angle = if (delta <= 30f) Math.toRadians(poseAngle.toDouble()).toFloat() else contourAngle
+    val ux = cos(angle)
+    val uy = sin(angle)
+    val vx = -uy
+    val vy = ux
+    val projected = points.map {
+        val dx = it.x - centerX
+        val dy = it.y - centerY
+        (dx * ux + dy * uy) to (dx * vx + dy * vy)
+    }
+    val minU = projected.minOf { it.first }
+    val maxU = projected.maxOf { it.first }
+    val minV = projected.minOf { it.second }
+    val maxV = projected.maxOf { it.second }
+    val width = (maxU - minU).coerceAtLeast(1f) * 1.25f
+    val height = (maxV - minV).coerceAtLeast(1f) * 1.65f
+    val corners = orientedCorners(centerX, centerY, width, height, ux, uy, vx, vy)
+    if (corners.any {
+        it.x < 0f || it.y < 0f || it.x > frameWidth || it.y > frameHeight
+    }) return null
+    return OrientedRegion(
+        centerX, centerY, width, height,
+        Math.toDegrees(angle.toDouble()).toFloat(), corners
+    )
+}
+
 private fun orientedCorners(
     centerX: Float,
     centerY: Float,
