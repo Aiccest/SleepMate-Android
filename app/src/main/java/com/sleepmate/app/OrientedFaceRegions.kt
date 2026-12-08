@@ -26,58 +26,6 @@ internal data class OrientedRegion(
 )
 
 /**
- * Dampens frame-to-frame detector jitter without changing the detector output
- * or eye-classifier inputs. A brief miss is held for at most 450 ms; sustained
- * misses clear the overlay instead of leaving a stale face on screen.
- *
- * This instance is used only on the single CameraX analysis executor.
- */
-internal class LiveRegionStabilizer(
-    private val smoothing: Float = 0.38f,
-    private val holdMissingMillis: Long = 450L,
-    private val resetAfterMillis: Long = 900L
-) {
-    private var previous: OrientedRegion? = null
-    private var lastSeenMillis: Long = 0L
-
-    fun update(current: OrientedRegion?, nowMillis: Long): OrientedRegion? {
-        val old = previous
-        if (current == null) {
-            if (old != null && nowMillis - lastSeenMillis <= holdMissingMillis) return old
-            previous = null
-            return null
-        }
-
-        val result = if (old == null || nowMillis - lastSeenMillis > resetAfterMillis ||
-            old.corners.size != current.corners.size
-        ) {
-            current
-        } else {
-            fun blend(a: Float, b: Float) = a + (b - a) * smoothing
-            val angleDelta = (current.angleDegrees - old.angleDegrees + 540f) % 360f - 180f
-            OrientedRegion(
-                centerX = blend(old.centerX, current.centerX),
-                centerY = blend(old.centerY, current.centerY),
-                width = blend(old.width, current.width),
-                height = blend(old.height, current.height),
-                angleDegrees = old.angleDegrees + angleDelta * smoothing,
-                corners = old.corners.zip(current.corners).map { (a, b) ->
-                    PointF(blend(a.x, b.x), blend(a.y, b.y))
-                }
-            )
-        }
-        previous = result
-        lastSeenMillis = nowMillis
-        return result
-    }
-
-    fun reset() {
-        previous = null
-        lastSeenMillis = 0L
-    }
-}
-
-/**
  * Estimate the face orientation from the two BlazeFace eye-center points,
  * then project the detector's face box onto that orientation.
  *
