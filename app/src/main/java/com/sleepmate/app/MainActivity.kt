@@ -239,7 +239,7 @@ private fun SleepMateApp(activity: MainActivity) {
 
     // Hardware Back in the experiment performs two page-back steps:
     // experiment -> settings (software Back), then settings -> home (system Back).
-    BackHandler(enabled = screen == Screen.RECOGNITION_EXPERIMENT) {
+    BackHandler(enabled = screen == Screen.RECOGNITION_EXPERIMENT.name) {
         screen = Screen.SETTINGS.name
         screen = Screen.HOME.name
     }
