@@ -1,10 +1,16 @@
 package com.sleepmate.app
 
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
+import android.util.Log
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.view.OrientationEventListener
 import android.view.Surface
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -197,8 +203,9 @@ internal fun RecognitionExperimentScreen(
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
         var mlKitFaceDetector: MlKitFaceDetector? = null
-        var eyeClassifier: OcecEyeClassifier? = null
         var openVinoClassifier: OpenVinoEyeClassifier? = null
+        var exposureController: CameraExposureController? = null
+        val exposureControllerRef = AtomicReference<CameraExposureController?>(null)
         val analysisExecutor = if (cameraGranted && !protectionRunning) {
             Executors.newSingleThreadExecutor()
         } else null
@@ -209,12 +216,9 @@ internal fun RecognitionExperimentScreen(
         if (cameraGranted && !protectionRunning && analysisExecutor != null) {
             try { mlKitFaceDetector = MlKitFaceDetector(activity.applicationContext, includeEyeClassification = true) }
             catch (error: Exception) { liveMlKitError = "ML Kit 初始化失败：" + (error.message ?: error.javaClass.simpleName) }
-            try { eyeClassifier = OcecEyeClassifier(activity.applicationContext) }
-            catch (error: Exception) { liveMlKitError = listOf(liveMlKitError, "OCEC-S 初始化失败：" + (error.message ?: error.javaClass.simpleName)).filter { it.isNotBlank() }.joinToString("；") }
             try { openVinoClassifier = OpenVinoEyeClassifier(activity.applicationContext) }
             catch (error: Exception) { liveOpenVinoError = "初始化失败：" + (error.message ?: error.javaClass.simpleName) }
             val activeMlKitFaceDetector = mlKitFaceDetector
-            val activeEyeClassifier = eyeClassifier
             val activeOpenVinoClassifier = openVinoClassifier
             if (activeMlKitFaceDetector != null) {
                 val future = ProcessCameraProvider.getInstance(activity)
@@ -222,14 +226,28 @@ internal fun RecognitionExperimentScreen(
                     if (disposed.get()) return@addListener
                     try {
                         provider = future.get()
-                        val analysis = ImageAnalysis.Builder()
+                        val analysisBuilder = ImageAnalysis.Builder()
                             .setTargetRotation(displayRotation)
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
+                        Camera2Interop.Extender(analysisBuilder).setSessionCaptureCallback(
+                            object : CameraCaptureSession.CaptureCallback() {
+                                override fun onCaptureCompleted(
+                                    session: CameraCaptureSession,
+                                    request: CaptureRequest,
+                                    result: TotalCaptureResult
+                                ) {
+                                    exposureControllerRef.get()?.onCaptureResult(result)
+                                }
+                            }
+                        )
+                        val analysis = analysisBuilder.build()
 
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
                             var workingBitmap: Bitmap? = null
                             try {
+                                // Camera exposure compensation adjusts subsequent captured frames.
+                                // ML Kit processes the camera-produced, compensated frame.
+                                runCatching { exposureControllerRef.get()?.onImageFrame(proxy) }
                                 val rawBitmap = proxy.toBitmap()
                                 val orientedBitmap = rotateAnalysisFrame(
                                     rawBitmap,
@@ -352,37 +370,27 @@ internal fun RecognitionExperimentScreen(
                                                         openVinoLeftText = reason; openVinoRightText = reason
                                                         mlKitLeftEyeText = reason; mlKitRightEyeText = reason
                                                     } else {
-                                                        // The same two Bitmap instances are passed to OpenVINO and OCEC-S.
-                                                        val ovStart = System.nanoTime()
-                                                        val ovL = activeOpenVinoClassifier?.classifyCrop(leftCrop.first, pose.leftEyeContour.size)
-                                                        openVinoLeftDiagnosticsText = activeOpenVinoClassifier?.lastError.orEmpty()
-                                                        val ovR = activeOpenVinoClassifier?.classifyCrop(rightCrop.first, pose.rightEyeContour.size)
-                                                        openVinoRightDiagnosticsText = activeOpenVinoClassifier?.lastError.orEmpty()
-                                                        openVinoTimeText = String.format(Locale.US, "%.2f ms", (System.nanoTime()-ovStart)/1_000_000.0)
-                                                        openVinoLeftText = resultText(ovL)
-                                                        openVinoRightText = resultText(ovR)
-
-
-                                                        val ocStart = System.nanoTime()
-                                                        val ocL = activeEyeClassifier?.classifyCrop(leftCrop.first, leftCrop.second, pose.leftEyeContour.size)
-                                                        val ocR = activeEyeClassifier?.classifyCrop(rightCrop.first, rightCrop.second, pose.rightEyeContour.size)
-                                                        mlKitEyeAnalysisTime = String.format(Locale.US, "%.2f ms", (System.nanoTime()-ocStart)/1_000_000.0)
-                                                        if (ocL != null && ocR != null) {
-                                                            mlKitLeftEyeText = resultText(ocL.observation)
-                                                            mlKitRightEyeText = resultText(ocR.observation)
-                                                            val errors = listOfNotNull(ocL.errorMessage, ocR.errorMessage)
-                                                            if (errors.isNotEmpty()) mlKitErrorText = errors.joinToString("；")
-                                                        } else {
-                                                            mlKitLeftEyeText = if (activeEyeClassifier == null) "OCEC-S 模型未初始化" else "无法判断"
-                                                            mlKitRightEyeText = mlKitLeftEyeText
-                                                        }
-                                                        val previewWidth = maxOf(leftCrop.first.width, rightCrop.first.width)
-                                                        val previewHeight = maxOf(leftCrop.first.height, rightCrop.first.height)
-                                                        mlKitCropPreview = Bitmap.createBitmap(previewWidth * 2, previewHeight, Bitmap.Config.ARGB_8888).also { preview ->
-                                                            val canvas = android.graphics.Canvas(preview)
-                                                            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-                                                            canvas.drawBitmap(leftCrop.first, null, android.graphics.Rect(0, 0, previewWidth, previewHeight), paint)
-                                                            canvas.drawBitmap(rightCrop.first, null, android.graphics.Rect(previewWidth, 0, previewWidth * 2, previewHeight), paint)
+                                                        val enhancedLeftCrop = EyeBitmapEnhancer.enhanceGammaClahe(leftCrop.first, System.nanoTime())
+                                                        val enhancedRightCrop = EyeBitmapEnhancer.enhanceGammaClahe(rightCrop.first, System.nanoTime())
+                                                        try {
+                                                            // OpenVINO receives the exact enhanced crops shown in the preview.
+                                                            val ovStart = System.nanoTime()
+                                                            val ovL = activeOpenVinoClassifier?.classifyCrop(enhancedLeftCrop, pose.leftEyeContour.size)
+                                                            val ovR = activeOpenVinoClassifier?.classifyCrop(enhancedRightCrop, pose.rightEyeContour.size)
+                                                            openVinoTimeText = String.format(Locale.US, "%.2f ms", (System.nanoTime()-ovStart)/1_000_000.0)
+                                                            openVinoLeftText = resultText(ovL)
+                                                            openVinoRightText = resultText(ovR)
+                                                            val previewWidth = maxOf(enhancedLeftCrop.width, enhancedRightCrop.width)
+                                                            val previewHeight = maxOf(enhancedLeftCrop.height, enhancedRightCrop.height)
+                                                            mlKitCropPreview = Bitmap.createBitmap(previewWidth * 2, previewHeight, Bitmap.Config.ARGB_8888).also { preview ->
+                                                                val canvas = android.graphics.Canvas(preview)
+                                                                val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+                                                                canvas.drawBitmap(enhancedLeftCrop, null, android.graphics.Rect(0, 0, previewWidth, previewHeight), paint)
+                                                                canvas.drawBitmap(enhancedRightCrop, null, android.graphics.Rect(previewWidth, 0, previewWidth * 2, previewHeight), paint)
+                                                            }
+                                                        } finally {
+                                                            enhancedLeftCrop.recycle()
+                                                            enhancedRightCrop.recycle()
                                                         }
                                                     }
                                                 } finally {
@@ -486,14 +494,23 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
 
-                        provider!!.bindToLifecycle(
+                        val boundCamera = provider!!.bindToLifecycle(
                             activity,
                             CameraSelector.DEFAULT_FRONT_CAMERA,
                             analysis
                         )
+                        exposureController = runCatching {
+                            CameraExposureController(
+                                boundCamera,
+                                ContextCompat.getMainExecutor(activity)
+                            ) { message -> Log.d("SleepMateExposure", message) }
+                        }.onFailure {
+                            Log.w("SleepMateExposure", "实验页自动曝光补偿初始化失败", it)
+                        }.getOrNull()
+                        exposureControllerRef.set(exposureController)
                         boundAnalysis = analysis
                         cameraReady = true
-                        status = "实验摄像头已就绪：ML Kit 独立检测人脸、提取完整双眼轮廓，并由 OCEC-S 分类。"
+                        status = "实验摄像头已就绪：摄像头自动曝光补偿 → ML Kit 人脸/完整双眼轮廓与眼睑概率 → Gamma + CLAHE → OpenVINO。"
                     } catch (error: Exception) {
                         status = "摄像头启动失败：" + error.javaClass.simpleName +
                             "：" + (error.message ?: "未知错误")
@@ -516,7 +533,7 @@ internal fun RecognitionExperimentScreen(
             cameraReady = false
 
             val cleanup = {
-                runCatching { eyeClassifier?.close() }
+                runCatching { exposureController?.close() }
                 runCatching { openVinoClassifier?.close() }
                 runCatching { mlKitFaceDetector?.close() }
                 analysisExecutor?.shutdown()
