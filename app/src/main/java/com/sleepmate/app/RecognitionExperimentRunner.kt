@@ -99,12 +99,9 @@ internal object RecognitionExperimentRunner {
         val analysisBitmap = scaleForAnalysis(oriented, MAX_ANALYSIS_DIMENSION)
         val outputBitmaps = mutableListOf<Bitmap>()
         var mlKitFaceDetector: MlKitFaceDetector? = null
-        var eyeClassifier: OcecEyeClassifier? = null
         try {
-            mlKitFaceDetector = MlKitFaceDetector(context.applicationContext)
-            eyeClassifier = OcecEyeClassifier(context.applicationContext)
+            mlKitFaceDetector = MlKitFaceDetector(context.applicationContext, includeEyeClassification = true)
             val activeMlKitFaceDetector = requireNotNull(mlKitFaceDetector)
-            val activeEyeClassifier = requireNotNull(eyeClassifier)
             val width = analysisBitmap.width
             val height = analysisBitmap.height
             val frameId = sample.capturedAtMillis
@@ -168,7 +165,7 @@ internal object RecognitionExperimentRunner {
             for (path in paths) {
                 val stats = statistics(path.lumaPixels)
                 val mlKitDetection = detectMlKit(
-                    path.bitmap, frameId, activeMlKitFaceDetector, activeEyeClassifier
+                    path.bitmap, frameId, activeMlKitFaceDetector
                 )
                 results += RecognitionPathResult(
                     pathName = path.name,
@@ -192,7 +189,7 @@ internal object RecognitionExperimentRunner {
                 val correction = -eyeLineAngle
                 val corrected = rotateBitmap(analysisBitmap, correction)
                 try {
-                    val detection = detectMlKit(corrected, frameId, activeMlKitFaceDetector, activeEyeClassifier)
+                    val detection = detectMlKit(corrected, frameId, activeMlKitFaceDetector)
                     val stats = statistics(toLumaPixels(corrected))
                     results += RecognitionPathResult(
                         pathName = "E 原图 + 动态 Roll 校正（${String.format(java.util.Locale.US, "%.1f", correction)}°）",
@@ -221,7 +218,6 @@ internal object RecognitionExperimentRunner {
             outputBitmaps.forEach { runCatching { it.recycle() } }
             throw error
         } finally {
-            runCatching { eyeClassifier?.close() }
             runCatching { mlKitFaceDetector?.close() }
             if (analysisBitmap !== oriented) analysisBitmap.recycle()
             oriented.recycle()
@@ -341,12 +337,11 @@ internal object RecognitionExperimentRunner {
         return Bitmap.createScaledBitmap(source, width, height, true)
     }
 
-    /** Saved-image path: ML Kit supplies the face and full eye contours; OCEC-S classifies both eyes. */
+    /** Saved-image path: ML Kit supplies the face, full eye contours and its own eye-open probabilities. */
     private fun detectMlKit(
         bitmap: Bitmap,
         frameId: Long,
-        faceDetector: MlKitFaceDetector,
-        eyeClassifier: OcecEyeClassifier
+        faceDetector: MlKitFaceDetector
     ): FaceDetectionRun {
         val started = System.nanoTime()
         val detection = faceDetector.detect(bitmap, forceRecovery = true)
@@ -433,54 +428,47 @@ internal object RecognitionExperimentRunner {
             )
         }
 
-        return try {
-            val eyes = eyeClassifier.classifyContours(
-                bitmap,
-                pose.leftEyeContour,
-                pose.rightEyeContour,
-                pose.eulerXDegrees,
-                pose.eulerYDegrees,
-                pose.eulerZDegrees
-            )
-            val left = eyes.leftEye.observation
-            val right = eyes.rightEye.observation
-            // Saved-image result rows need the predictions, not the live preview bitmap.
-            eyes.contourCropPreview?.recycle()
-            val cropErrors = listOfNotNull(
-                eyes.leftEye.errorMessage?.let { "左眼：" + it },
-                eyes.rightEye.errorMessage?.let { "右眼：" + it }
-            )
-            FaceDetectionRun(
-                PairedFaceObservation(
-                    frameId = frameId,
-                    faceDetected = true,
-                    faceBox = faceBox,
-                    leftEye = left,
-                    rightEye = right,
-                    valid = left.state != PairedEyeState.UNKNOWN &&
-                        right.state != PairedEyeState.UNKNOWN,
-                    yawDegrees = pose.eulerYDegrees,
-                    pitchDegrees = pose.eulerXDegrees,
-                    rollEulerDegrees = pose.eulerZDegrees,
-                    eyeLineRollDegrees = eyeLineRoll
-                ),
-                System.nanoTime() - started,
-                detection.faceCount,
-                eligible.size,
-                cropErrors.takeIf { it.isNotEmpty() }?.joinToString("；"),
-                faceBoxes = faceBoxes
-            )
-        } catch (error: Exception) {
-            FaceDetectionRun(
-                PairedFaceObservation(frameId, true, faceBox, null, null, valid = false),
-                System.nanoTime() - started,
-                detection.faceCount,
-                eligible.size,
-                "ML Kit 眼轮廓 OCEC-S 分析异常：" + error.javaClass.simpleName +
-                    ": " + (error.message ?: "未知错误"),
-                faceBoxes = faceBoxes
-            )
-        }
+        val leftProbability = pose.leftEyeOpenProbability
+        val rightProbability = pose.rightEyeOpenProbability
+        fun mlKitEye(probability: Float?, contourCount: Int): PairedEyeObservation =
+            if (probability != null && probability.isFinite() && probability in 0f..1f) {
+                PairedEyeObservation(
+                    state = if (probability >= 0.5f) PairedEyeState.OPEN else PairedEyeState.CLOSED,
+                    openProbability = probability,
+                    landmarkDetected = true,
+                    contourPointCount = contourCount
+                )
+            } else {
+                PairedEyeObservation(
+                    state = PairedEyeState.UNKNOWN,
+                    openProbability = null,
+                    landmarkDetected = false,
+                    contourPointCount = contourCount
+                )
+            }
+        val left = mlKitEye(leftProbability, pose.leftEyeContour.size)
+        val right = mlKitEye(rightProbability, pose.rightEyeContour.size)
+        FaceDetectionRun(
+            PairedFaceObservation(
+                frameId = frameId,
+                faceDetected = true,
+                faceBox = faceBox,
+                leftEye = left,
+                rightEye = right,
+                valid = left.state != PairedEyeState.UNKNOWN &&
+                    right.state != PairedEyeState.UNKNOWN,
+                yawDegrees = pose.eulerYDegrees,
+                pitchDegrees = pose.eulerXDegrees,
+                rollEulerDegrees = pose.eulerZDegrees,
+                eyeLineRollDegrees = eyeLineRoll
+            ),
+            System.nanoTime() - started,
+            detection.faceCount,
+            eligible.size,
+            if (left.state == PairedEyeState.UNKNOWN || right.state == PairedEyeState.UNKNOWN)
+                "ML Kit 未提供有效的左右眼睁开概率。" else null,
+            faceBoxes = faceBoxes
+        )
     }
 
     private fun correctness(
