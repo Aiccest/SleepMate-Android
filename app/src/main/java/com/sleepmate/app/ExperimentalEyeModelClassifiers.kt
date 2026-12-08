@@ -19,6 +19,8 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
     private val resized = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(resized)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    @Volatile var lastError: String = "模型已加载，等待推理"
+        private set
 
     init {
         val bytes = context.applicationContext.assets.open("open_closed_eye.tflite").use { it.readBytes() }
@@ -31,6 +33,7 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
         inputIsNhwc = inputShape[1] == 32
         require(interpreter.getOutputTensor(0).numElements() == 2) { "OpenVINO 输出元素数量不匹配" }
         outputBuffer = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
+        lastError = "模型已加载；输入=" + inputShape.contentToString() + "；输出=" + interpreter.getOutputTensor(0).shape().contentToString()
     }
 
     fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation { return try {
@@ -63,6 +66,44 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
         } finally { crop.recycle() }
     } catch (_: Exception) { unknown(contour.size) } }
 
+    /** Uses the shared ML Kit contour crop without generating a second crop. */
+    fun classifyCrop(crop: Bitmap, contourPointCount: Int): PairedEyeObservation {
+        if (crop.isRecycled || crop.width < 4 || crop.height < 3) {
+            lastError = "共享眼部裁剪图无效"
+            return unknown(contourPointCount)
+        }
+        return try {
+            canvas.drawColor(android.graphics.Color.BLACK)
+            canvas.drawBitmap(crop, null, Rect(0, 0, 32, 32), paint)
+            val pixels = IntArray(1024)
+            resized.getPixels(pixels, 0, 32, 0, 0, 32, 32)
+            input.clear()
+            val values = FloatArray(1024 * 3)
+            pixels.forEachIndexed { i, px ->
+                val r=(px shr 16) and 255; val g=(px shr 8) and 255; val b=px and 255
+                values[i*3]=(b-127f)/255f; values[i*3+1]=(g-127f)/255f; values[i*3+2]=(r-127f)/255f
+            }
+            if (inputIsNhwc) values.forEach { input.putFloat(it) }
+            else for (channel in 0..2) for (pixel in 0 until 1024) input.putFloat(values[pixel*3+channel])
+            input.rewind(); outputBuffer.clear()
+            interpreter.run(input, outputBuffer)
+            outputBuffer.rewind()
+            val raw = FloatArray(2) { outputBuffer.float }
+            val sum = raw[0] + raw[1]
+            if (!sum.isFinite() || sum <= 0f) {
+                lastError = "模型输出无效：" + raw.contentToString()
+                unknown(contourPointCount)
+            } else {
+                val open = (raw[0] / sum).coerceIn(0f, 1f)
+                lastError = "推理成功；原始输出=" + raw.contentToString() + "；输入裁剪=" + crop.width + "x" + crop.height
+                PairedEyeObservation(if (open >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED, open, true, contourPointCount)
+            }
+        } catch (error: Exception) {
+            lastError = "推理异常 " + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
+            unknown(contourPointCount)
+        }
+    }
+
     /** Own bbox/margin crop; deliberately does not call OCEC-S crop helpers. */
     private fun cropOpenVino(source: Bitmap, points: List<FaceKeypoint>): Bitmap? {
         if (points.size < 6 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
@@ -89,6 +130,8 @@ internal class DrowsyGuardEyeClassifier(context: Context) : Closeable {
     private val resized = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(resized)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    @Volatile var lastError: String = "模型已加载，等待推理"
+        private set
 
     init {
         val bytes = context.applicationContext.assets.open("drowsyguard_eye_state.tflite").use { it.readBytes() }
@@ -100,6 +143,7 @@ internal class DrowsyGuardEyeClassifier(context: Context) : Closeable {
         require(interpreter.getOutputTensor(0).shape().contentEquals(intArrayOf(1, 1))) {
             "DrowsyGuard 输出形状不匹配：" + interpreter.getOutputTensor(0).shape().contentToString()
         }
+        lastError = "模型已加载；输入=" + interpreter.getInputTensor(0).shape().contentToString() + "；输出=" + interpreter.getOutputTensor(0).shape().contentToString()
     }
 
     fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation { return try {
@@ -122,6 +166,38 @@ internal class DrowsyGuardEyeClassifier(context: Context) : Closeable {
                 PairedEyeObservation(if (p >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED, p, true, contour.size)
         } finally { crop.recycle() }
     } catch (_: Exception) { unknown(contour.size) } }
+
+    /** Uses the shared ML Kit contour crop without generating a second crop. */
+    fun classifyCrop(crop: Bitmap, contourPointCount: Int): PairedEyeObservation {
+        if (crop.isRecycled || crop.width < 4 || crop.height < 3) {
+            lastError = "共享眼部裁剪图无效"
+            return unknown(contourPointCount)
+        }
+        return try {
+            canvas.drawColor(android.graphics.Color.BLACK)
+            canvas.drawBitmap(crop, null, Rect(0, 0, 64, 64), paint)
+            val pixels = IntArray(4096)
+            resized.getPixels(pixels, 0, 64, 0, 0, 64, 64)
+            input.clear()
+            pixels.forEach { px ->
+                val r=(px shr 16) and 255; val g=(px shr 8) and 255; val b=px and 255
+                input.putFloat((r*.299f + g*.587f + b*.114f)/255f)
+            }
+            input.rewind(); output[0][0] = Float.NaN
+            interpreter.run(input, output)
+            val p=output[0][0]
+            if (!p.isFinite() || p !in 0f..1f) {
+                lastError = "模型输出概率无效：" + p
+                unknown(contourPointCount)
+            } else {
+                lastError = "推理成功；原始输出=" + p + "；输入裁剪=" + crop.width + "x" + crop.height
+                PairedEyeObservation(if (p >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED, p, true, contourPointCount)
+            }
+        } catch (error: Exception) {
+            lastError = "推理异常 " + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
+            unknown(contourPointCount)
+        }
+    }
 
     /** Separate, wider crop geometry for this model; no OCEC-S shared crop. */
     private fun cropDrowsyGuard(source: Bitmap, points: List<FaceKeypoint>): Bitmap? {
