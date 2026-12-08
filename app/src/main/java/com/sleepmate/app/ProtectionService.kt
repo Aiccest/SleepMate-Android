@@ -65,6 +65,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     @Volatile private var detector: FaceDetector? = null
     @Volatile private var eyeRecoveryDetector: MlKitFaceDetector? = null
+    @Volatile private var eyeRecoveryInitializationFailed = false
     @Volatile private var openVinoEyeClassifier: OpenVinoEyeClassifier? = null
     @Volatile private var openVinoInitializationFailed = false
     private val detectorLock = Any()
@@ -1025,10 +1026,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 .build()
             FaceDetection.getClient(options).also { detector = it }
         }
-        if (eyeRecoveryDetector == null) {
+        if (eyeRecoveryDetector == null && !eyeRecoveryInitializationFailed) {
             try {
                 eyeRecoveryDetector = MlKitFaceDetector(applicationContext)
             } catch (error: Exception) {
+                eyeRecoveryInitializationFailed = true
                 SleepMateLog.record(this, "ML Kit rotation-recovery detector initialization failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}")
             }
         }
@@ -1063,6 +1065,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             detector = null
             eyeRecoveryDetector?.close()
             eyeRecoveryDetector = null
+            eyeRecoveryInitializationFailed = false
             openVinoEyeClassifier?.close()
             openVinoEyeClassifier = null
             openVinoInitializationFailed = false
@@ -1411,21 +1414,25 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 val rightRegion = EyeContourCropFactory.create(
                                     frameBitmap, rightContour, eyeEulerX, eyeEulerY, eyeEulerZ
                                 )
-                                leftCrop = leftRegion?.first
-                                rightCrop = rightRegion?.first
-                                if (leftCrop == null || rightCrop == null) {
-                                    eyePipelineError = "contour_crop_invalid left=${leftCrop != null} right=${rightCrop != null}"
+                                val leftCropBitmap = leftRegion?.first
+                                val rightCropBitmap = rightRegion?.first
+                                leftCrop = leftCropBitmap
+                                rightCrop = rightCropBitmap
+                                if (leftCropBitmap == null || rightCropBitmap == null) {
+                                    eyePipelineError = "contour_crop_invalid left=${leftCropBitmap != null} right=${rightCropBitmap != null}"
                                 } else {
                                     val frameId = System.nanoTime()
-                                    enhancedLeftCrop = EyeBitmapEnhancer.enhanceGammaClahe(leftCrop, frameId)
-                                    enhancedRightCrop = EyeBitmapEnhancer.enhanceGammaClahe(rightCrop, frameId)
+                                    val enhancedLeft = EyeBitmapEnhancer.enhanceGammaClahe(leftCropBitmap, frameId)
+                                    val enhancedRight = EyeBitmapEnhancer.enhanceGammaClahe(rightCropBitmap, frameId)
+                                    enhancedLeftCrop = enhancedLeft
+                                    enhancedRightCrop = enhancedRight
                                     val classifier = openVinoEyeClassifier
                                     if (classifier == null) {
                                         eyePipelineError = "openvino_classifier_unavailable"
                                     } else {
-                                        leftObservation = classifier.classifyCrop(enhancedLeftCrop, leftContour.size)
+                                        leftObservation = classifier.classifyCrop(enhancedLeft, leftContour.size)
                                         leftModelDiagnostic = classifier.lastError
-                                        rightObservation = classifier.classifyCrop(enhancedRightCrop, rightContour.size)
+                                        rightObservation = classifier.classifyCrop(enhancedRight, rightContour.size)
                                         rightModelDiagnostic = classifier.lastError
                                     }
                                 }
