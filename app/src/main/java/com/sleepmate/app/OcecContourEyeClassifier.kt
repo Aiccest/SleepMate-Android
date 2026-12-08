@@ -68,7 +68,8 @@ internal class OcecContourEyeClassifier(context: Context) : Closeable {
         bottom: Int,
         rollDegrees: Float,
         pitchDegrees: Float = 0f,
-        yawDegrees: Float = 0f
+        yawDegrees: Float = 0f,
+        onModelInputReady: ((Bitmap) -> Unit)? = null
     ): Float? = synchronized(lock) {
         if (source.isRecycled || source.width <= 0 || source.height <= 0) return@synchronized null
         val x0 = left.coerceIn(0, source.width)
@@ -106,6 +107,7 @@ internal class OcecContourEyeClassifier(context: Context) : Closeable {
             }
             canvas.drawColor(Color.BLACK)
             canvas.drawBitmap(poseCorrected, null, Rect(0, 0, INPUT_WIDTH, INPUT_HEIGHT), paint)
+            onModelInputReady?.invoke(resizedEye.copy(Bitmap.Config.ARGB_8888, false))
             val pixels = IntArray(INPUT_WIDTH * INPUT_HEIGHT)
             resizedEye.getPixels(pixels, 0, INPUT_WIDTH, 0, 0, INPUT_WIDTH, INPUT_HEIGHT)
             inputBuffer.clear()
