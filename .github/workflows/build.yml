@@ -130,7 +130,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "SleepMate ML Kit full eye contours + OCEC-S formal monitoring - Build ${{ github.run_number }}" \
-            --notes "Signed ARM64 APK based on Build 776. Formal monitoring uses ML Kit face detection, complete left/right eye contours, and OCEC-S eye-state classification. Existing monitoring timing, awake-confirmation rules, and protection sequence are retained." \
+            --notes "Signed ARM64 APK based on Build 776. Formal monitoring uses ML Kit face detection, complete left/right eye contours, and OCEC-S eye-state classification. Existing face validation and multi-frame target tracking, monitoring timing, awake-confirmation rules, and protection sequence are retained." \
             --prerelease --latest=false
 
       - name: Publish formal OpenVINO eye-pipeline APK
