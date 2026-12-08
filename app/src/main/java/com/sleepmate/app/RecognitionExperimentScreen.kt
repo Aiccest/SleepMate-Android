@@ -552,6 +552,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                     }
+                }
                 if (samples.size > 1) {
                     samples.forEach { sample ->
                         TextButton(
