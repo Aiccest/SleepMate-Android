@@ -32,7 +32,7 @@ internal data class OcecFaceEyePrediction(
  * The model is a 24x40 RGB classifier exported to Float32 TFLite. It uses the
  * application's existing TensorFlow Lite runtime; ONNX Runtime is not used
  * on Android. BlazeFace keypoints provide eye centers only, so conservative
- * face-relative crops are used and undersized/out-of-frame crops stay UNKNOWN.
+ * complete ML Kit eye contours define both model crops; invalid crops stay UNKNOWN.
  */
 internal class OcecEyeClassifier(context: Context) : Closeable {
     companion object {
@@ -84,7 +84,8 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
         }
     }
 
-    fun classify(bitmap: Bitmap, face: MediaPipeFaceBox): OcecFaceEyePrediction = synchronized(lock) {
+    @Deprecated("Only ML Kit full-contour classification is supported")
+    fun classify(bitmap: Bitmap, face: FaceBox): OcecFaceEyePrediction = synchronized(lock) {
         val started = System.nanoTime()
         val right = classifyEye(
             bitmap = bitmap,
@@ -111,8 +112,8 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
      */
     fun classifyContours(
         bitmap: Bitmap,
-        leftContour: List<MediaPipeFaceKeypoint>,
-        rightContour: List<MediaPipeFaceKeypoint>,
+        leftContour: List<FaceKeypoint>,
+        rightContour: List<FaceKeypoint>,
         eulerXDegrees: Float,
         eulerYDegrees: Float,
         eulerZDegrees: Float
@@ -143,7 +144,7 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
 
     private fun createContourEyeCrop(
         source: Bitmap,
-        contour: List<MediaPipeFaceKeypoint>,
+        contour: List<FaceKeypoint>,
         eulerXDegrees: Float,
         eulerYDegrees: Float,
         eulerZDegrees: Float
@@ -263,7 +264,7 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
 
     private fun classifyEye(
         bitmap: Bitmap,
-        face: MediaPipeFaceBox,
+        face: FaceBox,
         keypointIndex: Int
     ): OcecEyePrediction {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
