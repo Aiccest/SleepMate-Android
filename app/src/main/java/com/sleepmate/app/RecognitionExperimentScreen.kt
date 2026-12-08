@@ -128,6 +128,8 @@ internal fun RecognitionExperimentScreen(
     var status by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
     var comparing by remember { mutableStateOf(false) }
+    var showEnhancementComparison by rememberSaveable { mutableStateOf(false) }
+    var showSampleTechnicalDetails by rememberSaveable { mutableStateOf(false) }
     var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
     val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
@@ -661,8 +663,8 @@ internal fun RecognitionExperimentScreen(
                                     }
                                     drawPath(path, color, style = Stroke(width = strokeWidth))
                                 }
-                                drawOrientedRegion(samplePreviewFaceBounds, Color(0xFF2979FF))
-                                drawOrientedRegion(samplePreviewEyeBounds, Color(0xFF00E5FF))
+                                drawOrientedRegion(samplePreviewFaceBounds, Color(0xFFFF9800))
+                                drawOrientedRegion(samplePreviewEyeBounds, Color(0xFFFF4081))
                             }
                         }
                     } else {
@@ -740,53 +742,56 @@ internal fun RecognitionExperimentScreen(
                                 Text("识别与姿态对照结果", style = MaterialTheme.typography.titleMedium)
                                 Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
                                 Text("各路径统一使用同一张原始彩色样本、同一尺寸和方向；增强及 Roll 校正均只作用于独立副本，左右眼状态统一由 OCEC-S 分类。")
-                                result.paths.chunked(2).forEach { rowPaths ->
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        rowPaths.forEach { path ->
-                                            Card(Modifier.weight(1f)) {
-                                                Column(
-                                                    Modifier.padding(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
+                                val primary = result.paths.firstOrNull()
+                                if (primary == null) {
+                                    Text("没有可显示的识别结果。", color = MaterialTheme.colorScheme.error)
+                                } else {
+                                    Text("原始样本", style = MaterialTheme.typography.titleSmall)
+                                    FaceDetectionOverlay(
+                                        bitmap = primary.bitmap,
+                                        faceBoxes = primary.faceBoxes,
+                                        detectorLabel = "ML Kit"
+                                    )
+                                    if (primary.detectionError != null) {
+                                        Text("检测失败：${primary.detectionError}", color = MaterialTheme.colorScheme.error)
+                                    } else {
+                                        Text("检测人脸：${primary.faceCount}；符合尺寸与可见面积条件：${primary.eligibleFaceCount}")
+                                        Text("左眼：${eyeStateText(primary.observation.leftEye?.state)}（${primary.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                        Text("右眼：${eyeStateText(primary.observation.rightEye?.state)}（${primary.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                        Text("眼部定位：ML Kit 完整左右眼轮廓裁剪；左眼 ${if (primary.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (primary.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；睁闭眼由 OCEC-S 分类。")
+                                        Text("人工标注：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
+                                        Text("人工标注对照：左眼 ${accuracyText(primary.leftEyeCorrect)}；右眼 ${accuracyText(primary.rightEyeCorrect)}")
+                                    }
+                                    TextButton(onClick = { showSampleTechnicalDetails = !showSampleTechnicalDetails }) {
+                                        Text(if (showSampleTechnicalDetails) "收起技术详情" else "查看技术详情")
+                                    }
+                                    if (showSampleTechnicalDetails) {
+                                        Text("ML Kit 定位与 OCEC-S 推理：${primary.inferenceNanos / 1_000_000} ms")
+                                        Text("平均亮度：${String.format(Locale.US, "%.1f", primary.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", primary.standardDeviation)}")
+                                        Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", primary.highlightClipRatio * 100f)}")
+                                        Text("头部姿态：Yaw ${angleText(primary.observation.yawDegrees)}；Pitch ${angleText(primary.observation.pitchDegrees)}；Euler Roll ${angleText(primary.observation.rollEulerDegrees)}")
+                                        Text("双眼连线 Roll：${angleText(primary.observation.eyeLineRollDegrees)}")
+                                    }
+                                }
+                                if (result.paths.size > 1) {
+                                    TextButton(onClick = { showEnhancementComparison = !showEnhancementComparison }) {
+                                        Text(if (showEnhancementComparison) "收起图像增强对照" else "展开图像增强对照（Gamma/CLAHE、软件 EV）")
+                                    }
+                                    if (showEnhancementComparison) {
+                                        result.paths.drop(1).forEach { path ->
+                                            Card(Modifier.fillMaxWidth()) {
+                                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                                     Text(path.pathName, style = MaterialTheme.typography.titleSmall)
-                                                    val isMlKitPath = path.pathName.contains("ML Kit")
-                                                    val detectorLabel = "ML Kit"
-                                                    FaceDetectionOverlay(
-                                                        bitmap = path.bitmap,
-                                                        faceBoxes = path.faceBoxes,
-                                                        detectorLabel = detectorLabel
-                                                    )
-                                                    Text(
-                                                        "框：${detectorLabel} 独立人脸定位",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                            if (path.detectionError != null) {
-                                                Text(
-                                                    "检测异常：${path.detectionError}",
-                                                    color = MaterialTheme.colorScheme.error
-                                                )
-                                            } else {
-                                                Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
-                                                Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("眼部定位：${"ML Kit完整左右眼轮廓裁剪"}；左眼 ${if (path.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (path.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；睁闭眼统一由OCEC-S分类。")
-                                                Text("头部姿态：Yaw ${angleText(path.observation.yawDegrees)}；Pitch ${angleText(path.observation.pitchDegrees)}；Euler Roll ${angleText(path.observation.rollEulerDegrees)}")
-                                                Text("双眼连线 Roll：${angleText(path.observation.eyeLineRollDegrees)}；本轮校正：${angleText(path.observation.rollCorrectionDegrees)}")
-                                                Text("人工真值：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
-                                                Text("可见眼准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
-                                            }
-                                            Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
-                                            Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
-                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；${detectorLabel}定位 + OCEC-S双眼分类：${path.inferenceNanos / 1_000_000} ms")
+                                                    FaceDetectionOverlay(bitmap = path.bitmap, faceBoxes = path.faceBoxes, detectorLabel = "ML Kit")
+                                                    if (path.detectionError != null) {
+                                                        Text("检测失败：${path.detectionError}", color = MaterialTheme.colorScheme.error)
+                                                    } else {
+                                                        Text("左眼：${eyeStateText(path.observation.leftEye?.state)}；右眼：${eyeStateText(path.observation.rightEye?.state)}")
+                                                        Text("人工标注对照：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
+                                                    }
+                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit + OCEC-S：${path.inferenceNanos / 1_000_000} ms")
                                                 }
                                             }
-                                        }
-                                        if (rowPaths.size == 1) {
-                                            Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
