@@ -54,6 +54,7 @@ import androidx.activity.ComponentActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,6 +110,7 @@ internal fun RecognitionExperimentScreen(
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmDeleteSample by remember { mutableStateOf(false) }
     var comparing by remember { mutableStateOf(false) }
     var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
     val scope = rememberCoroutineScope()
@@ -203,7 +205,7 @@ internal fun RecognitionExperimentScreen(
                     val analysis = builder.build()
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
                         val now = android.os.SystemClock.elapsedRealtime()
-                        val shouldCreateBitmap = captureRequested.get() || now - lastPreviewUpdate.get() >= 200L
+                        val shouldCreateBitmap = captureRequested.get() || now - lastPreviewUpdate.get() >= 500L
                         var frameBitmap: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
                         var bitmapError: String? = null
@@ -212,12 +214,13 @@ internal fun RecognitionExperimentScreen(
                             try {
                                 val rawBitmap = proxy.toBitmap()
                                 val orientedBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
-                                frameBitmap = orientedBitmap
                                 if (orientedBitmap !== rawBitmap) rawBitmap.recycle()
                                 lastPreviewUpdate.set(now)
                                 if (captureRequested.compareAndSet(true, false)) {
                                     savedSample = store.registerAnalysisFrame(orientedBitmap, 0, requestedLighting.get())
                                 }
+                                frameBitmap = scaleExperimentPreview(orientedBitmap, 960)
+                                if (frameBitmap !== orientedBitmap) orientedBitmap.recycle()
                             } catch (error: Exception) {
                                 bitmapError = error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
                                 if (captureRequested.get()) captureRequested.set(false)
@@ -455,6 +458,10 @@ internal fun RecognitionExperimentScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("保存人工标注") }
                     Text("样本：${selectedSample.id}", style = MaterialTheme.typography.labelSmall)
+                    OutlinedButton(
+                        onClick = { confirmDeleteSample = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("删除当前样本") }
                     Button(
                         onClick = {
                             if (comparing) return@Button
@@ -462,17 +469,19 @@ internal fun RecognitionExperimentScreen(
                             comparisonResult = null
                             status = "正在对当前样本运行识别对比……"
                             scope.launch {
-                                runCatching {
-                                    withContext(Dispatchers.Default) {
+                                try {
+                                    val result = withContext(Dispatchers.Default) {
                                         RecognitionExperimentRunner.run(activity.applicationContext, selectedSample)
                                     }
-                                }.onSuccess { result ->
                                     comparisonResult = result
                                     status = "识别对照完成。结果仅供实验分析，不作为睡眠判断。"
-                                }.onFailure { error ->
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
                                     status = "识别对照失败：${error.message ?: error.javaClass.simpleName}"
+                                } finally {
+                                    comparing = false
                                 }
-                                comparing = false
                             }
                         },
                         enabled = selectedSample.annotated && !comparing,
@@ -500,7 +509,8 @@ internal fun RecognitionExperimentScreen(
                                     Text("原始样本", style = MaterialTheme.typography.titleSmall)
                                     Image(bitmap = primary.visualizationBitmap.asImageBitmap(), contentDescription = "原始样本人脸与双眼区域", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(210.dp))
                                     if (primary.detectionError != null) Text("检测失败：${primary.detectionError}", color = MaterialTheme.colorScheme.error)
-                                    else if (primary.faceObservations.isEmpty()) Text("没有检测到可处理的人脸。")
+                                    primary.detectionWarning?.let { Text("恢复过程提示：$it", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                                    if (primary.detectionError == null && primary.faceObservations.isEmpty()) Text("没有检测到可处理的人脸。")
                                     else primary.faceObservations.forEach { face ->
                                         Text("人脸 #${face.faceIndex}：左眼 ${eyeStateText(face.leftEye?.state)} · 右眼 ${eyeStateText(face.rightEye?.state)}")
                                         EyeModelInputComparison("左眼模型输入", face.leftEye)
@@ -530,7 +540,8 @@ internal fun RecognitionExperimentScreen(
                                             Text(path.pathName, style = MaterialTheme.typography.titleSmall)
                                             Image(bitmap = path.visualizationBitmap.asImageBitmap(), contentDescription = path.pathName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(170.dp))
                                             if (path.detectionError != null) Text("检测失败：${path.detectionError}", color = MaterialTheme.colorScheme.error)
-                                            else {
+                                            path.detectionWarning?.let { Text("恢复过程提示：$it", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                                            if (path.detectionError == null) {
                                                 path.faceObservations.forEach { face -> Text("人脸 #${face.faceIndex}：左眼 ${eyeStateText(face.leftEye?.state)} · 右眼 ${eyeStateText(face.rightEye?.state)}") }
                                                 if (path.faceObservations.size == 1) Text("人工标注对照：左眼 ${accuracyText(path.leftEyeCorrect)} · 右眼 ${accuracyText(path.rightEyeCorrect)}")
                                             }
@@ -559,6 +570,32 @@ internal fun RecognitionExperimentScreen(
             "实验仅在本机运行。主结果展示 OCEC-S 三种实际模型输入图及对应判断；ML Kit 仅作辅助对照，图像增强实验另行折叠，不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    if (confirmDeleteSample && selectedSample != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteSample = false },
+            title = { Text("删除当前实验样本？") },
+            text = { Text("只删除这张照片及其人工标注，不影响其他样本。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val deleted = store.deleteSample(selectedSample.id)
+                    if (deleted) {
+                        comparisonResult = null
+                        samplePreview = null
+                        selectedId = null
+                        samples = store.listSamples()
+                        status = "已删除样本：${selectedSample.id}"
+                    } else {
+                        status = "删除失败：样本文件无法删除。"
+                    }
+                    confirmDeleteSample = false
+                }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteSample = false }) { Text("取消") }
+            }
         )
     }
 
@@ -683,6 +720,15 @@ private fun accuracyText(value: Boolean?): String = when (value) {
 }
 
 
+
+private fun scaleExperimentPreview(source: Bitmap, maxDimension: Int): Bitmap {
+    val largest = maxOf(source.width, source.height)
+    if (largest <= maxDimension) return source
+    val scale = maxDimension.toFloat() / largest
+    val width = (source.width * scale).toInt().coerceAtLeast(1)
+    val height = (source.height * scale).toInt().coerceAtLeast(1)
+    return Bitmap.createScaledBitmap(source, width, height, true)
+}
 
 private fun decodeExperimentPreview(path: String?): Bitmap? {
     if (path.isNullOrBlank()) return null
