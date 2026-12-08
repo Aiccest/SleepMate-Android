@@ -112,8 +112,8 @@ internal fun RecognitionExperimentScreen(
     var liveEyeRegionBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMlKitFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMlKitEyeRegionBounds by remember { mutableStateOf<OrientedRegion?>(null) }
-    var liveMlKitLeftEyeContour by remember { mutableStateOf(emptyList<MediaPipeFaceKeypoint>()) }
-    var liveMlKitRightEyeContour by remember { mutableStateOf(emptyList<MediaPipeFaceKeypoint>()) }
+    var liveMlKitLeftEyeContour by remember { mutableStateOf(emptyList<FaceKeypoint>()) }
+    var liveMlKitRightEyeContour by remember { mutableStateOf(emptyList<FaceKeypoint>()) }
     var liveMlKitPoseDetails by remember { mutableStateOf("等待姿态与轮廓数据") }
     var liveMlKitEyeCropPreview by remember { mutableStateOf<Bitmap?>(null) }
     var liveMlKitFaceCount by remember { mutableStateOf("等待") }
@@ -366,8 +366,8 @@ internal fun RecognitionExperimentScreen(
                                 var mlKitRightEyeText = "无法判断"
                                 var mlKitEyeAnalysisTime = "—"
                                 var mlKitErrorText = mlKitResult.errorMessage.orEmpty()
-                                var mlKitLeftContour = emptyList<MediaPipeFaceKeypoint>()
-                                var mlKitRightContour = emptyList<MediaPipeFaceKeypoint>()
+                                var mlKitLeftContour = emptyList<FaceKeypoint>()
+                                var mlKitRightContour = emptyList<FaceKeypoint>()
                                 var mlKitPoseSummary = "未取得姿态数据"
                                 var mlKitCropPreview: Bitmap? = null
                                 var mlKitFaceDetailsText = mlKitResult.faces.mapIndexed { index, face ->
@@ -683,7 +683,7 @@ internal fun RecognitionExperimentScreen(
                                     drawOrientedRegion(liveEyeRegionBounds, Color(0xFF00E5FF))
                                     drawOrientedRegion(liveMlKitFaceBounds, Color(0xFFFF9800))
                                     drawOrientedRegion(liveMlKitEyeRegionBounds, Color(0xFFFF4081))
-                                    fun drawContour(points: List<MediaPipeFaceKeypoint>, color: Color) {
+                                    fun drawContour(points: List<FaceKeypoint>, color: Color) {
                                         if (points.size < 3) return
                                         val path = Path().apply {
                                             moveTo(offsetX + points[0].x * scale, offsetY + points[0].y * scale)
