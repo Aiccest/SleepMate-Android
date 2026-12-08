@@ -45,6 +45,7 @@ import androidx.lifecycle.Observer
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.*
@@ -63,6 +64,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     @Volatile private var detector: FaceDetector? = null
+    @Volatile private var ocecEyeClassifier: OcecEyeClassifier? = null
     private val detectorLock = Any()
     private val detectorClosing = AtomicBoolean(false)
     private val inFlightDetectorTasks = AtomicInteger(0)
@@ -1015,11 +1017,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val options = FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                 .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
                 .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
                 .build()
             FaceDetection.getClient(options).also { detector = it }
         }
+        if (ocecEyeClassifier == null) ocecEyeClassifier = OcecEyeClassifier(applicationContext)
         inFlightDetectorTasks.incrementAndGet()
         activeDetector
     }
@@ -1041,6 +1044,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (!detectorClosing.get() || inFlightDetectorTasks.get() != 0) return
             detector?.close()
             detector = null
+            ocecEyeClassifier?.close()
+            ocecEyeClassifier = null
             // shutdown() drains already queued analyzer/completion callbacks; it does
             // not interrupt an ML Kit operation that is still running.
             cameraExecutor.shutdown()
@@ -1192,6 +1197,21 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
             activeExposureController?.onImageFrame(proxy)
+            val orientedBitmap = try {
+                val rawBitmap = proxy.toBitmap()
+                val rotation = ((proxy.imageInfo.rotationDegrees % 360) + 360) % 360
+                if (rotation == 0) rawBitmap else {
+                    val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                    Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+                        .also { if (it !== rawBitmap) rawBitmap.recycle() }
+                }
+            } catch (bitmapError: Exception) {
+                SleepMateLog.addCameraVerbose(
+                    this@ProtectionService,
+                    "OCEC frame bitmap conversion failed: ${bitmapError.javaClass.simpleName}: ${bitmapError.message ?: "no message"}"
+                )
+                null
+            }
             val image = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
             val mlKitTask = activeDetector.process(image)
             mlKitSubmittedCountInWindow++
@@ -1272,21 +1292,38 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val trackingEngine = getFaceValidationEngine()
                         val targetIndex = trackingEngine.targetIndexForFrame(faces, acceptedIndexes)
                         val targetFace = targetIndex?.let { faces.getOrNull(it) }
-                        val left = targetFace?.leftEyeOpenProbability
-                        val right = targetFace?.rightEyeOpenProbability
-                        val probabilitiesValid = left != null && right != null &&
-                            left.isFinite() && right.isFinite() &&
-                            left in 0f..1f && right in 0f..1f
-                        val bothOpen = probabilitiesValid &&
-                            left!! >= LEFT_EYE_OPEN_THRESHOLD &&
-                            right!! >= RIGHT_EYE_OPEN_THRESHOLD
-                        val frameState = if (!probabilitiesValid) "UNKNOWN" else if (bothOpen) "OPEN" else "NOT_BOTH_OPEN"
-                        val unknownCause = if (probabilitiesValid) null else when {
+                        val leftContour = targetFace?.getContour(FaceContour.LEFT_EYE)?.points
+                            ?.map { MediaPipeFaceKeypoint(it.x, it.y) }.orEmpty()
+                        val rightContour = targetFace?.getContour(FaceContour.RIGHT_EYE)?.points
+                            ?.map { MediaPipeFaceKeypoint(it.x, it.y) }.orEmpty()
+                        val eyePrediction = if (targetFace != null && orientedBitmap != null &&
+                            leftContour.size >= 6 && rightContour.size >= 6
+                        ) {
+                            runCatching {
+                                ocecEyeClassifier?.classifyContours(
+                                    orientedBitmap, leftContour, rightContour,
+                                    targetFace.headEulerAngleX, targetFace.headEulerAngleY,
+                                    targetFace.headEulerAngleZ
+                                )
+                            }.getOrNull()
+                        } else null
+                        val left = eyePrediction?.leftEye?.observation?.openProbability
+                        val right = eyePrediction?.rightEye?.observation?.openProbability
+                        val leftState = eyePrediction?.leftEye?.observation?.state
+                        val rightState = eyePrediction?.rightEye?.observation?.state
+                        val eyeStatesValid = (leftState == PairedEyeState.OPEN || leftState == PairedEyeState.CLOSED) &&
+                            (rightState == PairedEyeState.OPEN || rightState == PairedEyeState.CLOSED)
+                        val bothOpen = eyeStatesValid && leftState == PairedEyeState.OPEN &&
+                            rightState == PairedEyeState.OPEN
+                        val frameState = if (!eyeStatesValid) "UNKNOWN" else if (bothOpen) "OPEN" else "NOT_BOTH_OPEN"
+                        val unknownCause = if (eyeStatesValid) null else when {
                             validationFailed -> "VALIDATION_ERROR"
                             faces.isEmpty() -> "NO_FACE"
                             acceptedFaces.isEmpty() -> "FACE_REJECTED"
                             targetFace == null -> "TRACKING_NO_TARGET"
-                            else -> "EYE_PROBABILITY_INVALID"
+                            orientedBitmap == null -> "FRAME_BITMAP_INVALID"
+                            leftContour.size < 6 || rightContour.size < 6 -> "EYE_CONTOUR_INVALID"
+                            else -> "OCEC_CLASSIFICATION_INVALID"
                         }
                         val faceEvidence = if (targetFace != null) {
                             listOf(Triple(targetIndex!!, targetFace, frameState))
@@ -1305,7 +1342,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     "NO_FACE" -> unknownNoFaceFramesInWindow++
                                     "FACE_REJECTED" -> unknownFaceRejectedFramesInWindow++
                                     "TRACKING_NO_TARGET" -> unknownTrackingNoTargetFramesInWindow++
-                                    "EYE_PROBABILITY_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
+                                    "FRAME_BITMAP_INVALID", "EYE_CONTOUR_INVALID", "OCEC_CLASSIFICATION_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
                                     else -> unknownValidationErrorFramesInWindow++
                                 }
                                 if (verboseCameraDiagnosticsInWindow && unknownDiagnosticSamplesInWindow < 8) {
@@ -1313,7 +1350,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     val targetBox = targetFace?.boundingBox?.toShortString() ?: "none"
                                     SleepMateLog.addCameraVerbose(
                                         this@ProtectionService,
-                                        "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${acceptedFaces.size} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox leftProb=$left rightProb=$right validationFailed=$validationFailed"
+                                        "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${acceptedFaces.size} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox contours=${leftContour.size}/${rightContour.size} leftProb=$left rightProb=$right leftState=$leftState rightState=$rightState validationFailed=$validationFailed"
                                     )
                                 }
                             }
@@ -1332,11 +1369,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val eyeStateDuration = if (firstEyeStateFrameAtElapsedMs > 0L) now - firstEyeStateFrameAtElapsedMs else 0L
                         if (verboseCameraDiagnosticsInWindow) {
                             val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
-                                "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=${face.boundingBox.toShortString()}"
+                                "i$index:$state,box=${face.boundingBox.toShortString()}"
                             }.take(1000)
                             SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
-                                "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${acceptedFaces.size} class=$frameState open=${bothEyesOpenFramesInWindow} validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
+                                "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${acceptedFaces.size} contours=${leftContour.size}/${rightContour.size} class=$frameState open=$bothEyesOpenFramesInWindow validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
                             )
                         }
                         val hasMinimumAwakeEvidence =
@@ -1377,6 +1414,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 .addOnCompleteListener(cameraExecutor) {
                     mlKitCompleteCountInWindow++
                     try {
+                        orientedBitmap?.takeIf { !it.isRecycled }?.recycle()
                         closeProxyOnce()
                     } finally {
                         finishDetectorTaskOnce()
@@ -1393,6 +1431,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this@ProtectionService, "ML Kit task submission failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
             // Submission can fail before a Task is returned; release both resources.
             try {
+                orientedBitmap?.takeIf { !it.isRecycled }?.recycle()
                 closeProxyOnce()
             } finally {
                 finishDetectorTaskOnce()
