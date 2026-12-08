@@ -65,6 +65,7 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
+// Live OpenVINO diagnostics are experimental-only and do not feed formal protection.
 @Composable
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
