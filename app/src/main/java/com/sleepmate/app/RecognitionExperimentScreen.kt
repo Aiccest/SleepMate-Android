@@ -121,6 +121,9 @@ internal fun RecognitionExperimentScreen(
     var liveMlKitDetectionTime by remember { mutableStateOf("—") }
     var liveMlKitEyeTime by remember { mutableStateOf("—") }
     var liveMlKitError by remember { mutableStateOf("") }
+    var liveDirectLeft by remember { mutableStateOf("未提供") }; var liveDirectRight by remember { mutableStateOf("未提供") }
+    var liveOpenVinoLeft by remember { mutableStateOf("等待") }; var liveOpenVinoRight by remember { mutableStateOf("等待") }; var liveOpenVinoTime by remember { mutableStateOf("—") }; var liveOpenVinoError by remember { mutableStateOf("") }
+    var liveDrowsyLeft by remember { mutableStateOf("等待") }; var liveDrowsyRight by remember { mutableStateOf("等待") }; var liveDrowsyTime by remember { mutableStateOf("—") }; var liveDrowsyError by remember { mutableStateOf("") }
     var samplePreviewFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var samplePreviewEyeBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
@@ -195,6 +198,8 @@ internal fun RecognitionExperimentScreen(
         var boundAnalysis: ImageAnalysis? = null
         var mlKitFaceDetector: MlKitFaceDetector? = null
         var eyeClassifier: OcecEyeClassifier? = null
+        var openVinoClassifier: OpenVinoEyeClassifier? = null
+        var drowsyGuardClassifier: DrowsyGuardEyeClassifier? = null
         val analysisExecutor = if (cameraGranted && !protectionRunning) {
             Executors.newSingleThreadExecutor()
         } else null
@@ -203,18 +208,19 @@ internal fun RecognitionExperimentScreen(
         cameraReady = false
 
         if (cameraGranted && !protectionRunning && analysisExecutor != null) {
-            try {
-                mlKitFaceDetector = MlKitFaceDetector(activity.applicationContext, includeEyeClassification = true)
-                eyeClassifier = OcecEyeClassifier(activity.applicationContext)
-            } catch (error: Exception) {
-                liveMlKitError = "识别模型初始化失败：" + error.javaClass.simpleName +
-                    "：" + (error.message ?: "未知错误")
-                status = liveMlKitError
-            }
-
+            try { mlKitFaceDetector = MlKitFaceDetector(activity.applicationContext, includeEyeClassification = true) }
+            catch (error: Exception) { liveMlKitError = "ML Kit 初始化失败：" + (error.message ?: error.javaClass.simpleName) }
+            try { eyeClassifier = OcecEyeClassifier(activity.applicationContext) }
+            catch (error: Exception) { liveMlKitError = listOf(liveMlKitError, "OCEC-S 初始化失败：" + (error.message ?: error.javaClass.simpleName)).filter { it.isNotBlank() }.joinToString("；") }
+            try { openVinoClassifier = OpenVinoEyeClassifier(activity.applicationContext) }
+            catch (error: Exception) { liveOpenVinoError = "初始化失败：" + (error.message ?: error.javaClass.simpleName) }
+            try { drowsyGuardClassifier = DrowsyGuardEyeClassifier(activity.applicationContext) }
+            catch (error: Exception) { liveDrowsyError = "初始化失败：" + (error.message ?: error.javaClass.simpleName) }
             val activeMlKitFaceDetector = mlKitFaceDetector
             val activeEyeClassifier = eyeClassifier
-            if (activeMlKitFaceDetector != null && activeEyeClassifier != null) {
+            val activeOpenVinoClassifier = openVinoClassifier
+            val activeDrowsyGuardClassifier = drowsyGuardClassifier
+            if (activeMlKitFaceDetector != null) {
                 val future = ProcessCameraProvider.getInstance(activity)
                 future.addListener({
                     if (disposed.get()) return@addListener
@@ -250,6 +256,9 @@ internal fun RecognitionExperimentScreen(
                                 var mlKitLeftEyeText = "无法判断"
                                 var mlKitRightEyeText = "无法判断"
                                 var mlKitEyeAnalysisTime = "—"
+                                var directLeftText = "未提供"; var directRightText = "未提供"
+                                var openVinoLeftText = "无法判断"; var openVinoRightText = "无法判断"; var openVinoTimeText = "—"
+                                var drowsyLeftText = "无法判断"; var drowsyRightText = "无法判断"; var drowsyTimeText = "—"
                                 var mlKitErrorText = mlKitResult.errorMessage.orEmpty()
                                 var mlKitLeftContour = emptyList<FaceKeypoint>()
                                 var mlKitRightContour = emptyList<FaceKeypoint>()
@@ -320,6 +329,10 @@ internal fun RecognitionExperimentScreen(
                                                             mlKitResult.recoveryRotationDegrees + "°" else "未触发")
                                             } else "未取得姿态数据"
 
+                                            if (pose != null) {
+                                                directLeftText = pose.leftEyeOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "未提供"
+                                                directRightText = pose.rightEyeOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "未提供"
+                                            }
                                             if (pose == null || pose.leftEyeContour.size < 6 ||
                                                 pose.rightEyeContour.size < 6
                                             ) {
@@ -329,34 +342,35 @@ internal fun RecognitionExperimentScreen(
                                                             "本轮已尝试" + mlKitResult.recoveryAttempts + "次旋转恢复，仍未获得双眼轮廓。"
                                                         else "实时恢复节流期间本帧未重复执行旋转搜索；请结合下一轮检测结果判断。")
                                             } else {
-                                                val prediction = activeEyeClassifier.classifyContours(
-                                                    orientedBitmap,
-                                                    pose.leftEyeContour,
-                                                    pose.rightEyeContour,
-                                                    pose.eulerXDegrees,
-                                                    pose.eulerYDegrees,
-                                                    pose.eulerZDegrees
-                                                )
-                                                mlKitCropPreview = prediction.contourCropPreview
+                                                val ovStart = System.nanoTime()
+                                                val ovL = activeOpenVinoClassifier?.classify(orientedBitmap, pose.leftEyeContour)
+                                                val ovR = activeOpenVinoClassifier?.classify(orientedBitmap, pose.rightEyeContour)
+                                                openVinoTimeText = String.format(Locale.US, "%.2f ms", (System.nanoTime()-ovStart)/1_000_000.0)
+                                                fun resultText(v: PairedEyeObservation?) = v?.let { eyeStateText(it.state) + "（" + (it.openProbability?.let { q -> String.format(Locale.US, "%.3f", q) } ?: "无概率") + "）" } ?: "模型不可用"
+                                                openVinoLeftText = resultText(ovL); openVinoRightText = resultText(ovR)
+                                                val dgStart = System.nanoTime()
+                                                val dgL = activeDrowsyGuardClassifier?.classify(orientedBitmap, pose.leftEyeContour)
+                                                val dgR = activeDrowsyGuardClassifier?.classify(orientedBitmap, pose.rightEyeContour)
+                                                drowsyTimeText = String.format(Locale.US, "%.2f ms", (System.nanoTime()-dgStart)/1_000_000.0)
+                                                drowsyLeftText = resultText(dgL); drowsyRightText = resultText(dgR)
+                                                val prediction = activeEyeClassifier?.let { runCatching {
+                                                    it.classifyContours(orientedBitmap, pose.leftEyeContour, pose.rightEyeContour,
+                                                        pose.eulerXDegrees, pose.eulerYDegrees, pose.eulerZDegrees)
+                                                }.getOrNull() }
+                                                mlKitCropPreview = prediction?.contourCropPreview
                                                 fun formatMlKitEye(value: PairedEyeObservation): String {
                                                     val probability = value.openProbability?.let {
                                                         String.format(Locale.US, "%.3f", it)
                                                     } ?: "无概率"
                                                     return eyeStateText(value.state) + "（睁眼概率 " + probability + "）"
                                                 }
-                                                mlKitLeftEyeText = formatMlKitEye(prediction.leftEye.observation)
-                                                mlKitRightEyeText = formatMlKitEye(prediction.rightEye.observation)
-                                                mlKitEyeAnalysisTime = String.format(
-                                                    Locale.US, "%.2f ms",
-                                                    prediction.elapsedNanos / 1_000_000.0
-                                                )
-                                                val cropErrors = listOfNotNull(
-                                                    prediction.leftEye.errorMessage,
-                                                    prediction.rightEye.errorMessage
-                                                )
-                                                if (cropErrors.isNotEmpty()) {
-                                                    mlKitErrorText = cropErrors.joinToString("；")
-                                                }
+                                                if (prediction != null) {
+                                                    mlKitLeftEyeText = formatMlKitEye(prediction.leftEye.observation)
+                                                    mlKitRightEyeText = formatMlKitEye(prediction.rightEye.observation)
+                                                    mlKitEyeAnalysisTime = String.format(Locale.US, "%.2f ms", prediction.elapsedNanos / 1_000_000.0)
+                                                    val cropErrors = listOfNotNull(prediction.leftEye.errorMessage, prediction.rightEye.errorMessage)
+                                                    if (cropErrors.isNotEmpty()) mlKitErrorText = cropErrors.joinToString("；")
+                                                } else { mlKitLeftEyeText = "OCEC-S 不可用"; mlKitRightEyeText = "OCEC-S 不可用" }
                                             }
                                         }
                                     }
@@ -395,6 +409,9 @@ internal fun RecognitionExperimentScreen(
                                         liveMlKitRightEye = mlKitRightEyeText
                                         liveMlKitDetectionTime = String.format(Locale.US, "%.2f ms", mlKitResult.elapsedNanos / 1_000_000.0)
                                         liveMlKitEyeTime = mlKitEyeAnalysisTime
+                                        liveDirectLeft = directLeftText; liveDirectRight = directRightText
+                                        liveOpenVinoLeft = openVinoLeftText; liveOpenVinoRight = openVinoRight; liveOpenVinoTime = openVinoTimeText
+                                        liveDrowsyLeft = drowsyLeftText; liveDrowsyRight = drowsyRightText; liveDrowsyTime = drowsyTimeText
                                         liveMlKitError = mlKitErrorText
                                         if (savedSample != null) {
                                             scope.launch {
@@ -478,6 +495,8 @@ internal fun RecognitionExperimentScreen(
 
             val cleanup = {
                 runCatching { eyeClassifier?.close() }
+                runCatching { openVinoClassifier?.close() }
+                runCatching { drowsyGuardClassifier?.close() }
                 runCatching { mlKitFaceDetector?.close() }
                 analysisExecutor?.shutdown()
             }
@@ -586,8 +605,13 @@ internal fun RecognitionExperimentScreen(
                                 }
                                 Text("左眼：" + liveMlKitLeftEye, style = MaterialTheme.typography.bodySmall)
                                 Text("右眼：" + liveMlKitRightEye, style = MaterialTheme.typography.bodySmall)
-                                Text("ML Kit：" + liveMlKitDetectionTime + "；OCEC-S 双眼分类：" + liveMlKitEyeTime,
-                                    style = MaterialTheme.typography.bodySmall)
+                                Text("① ML Kit 自身眼睑概率：左 " + liveDirectLeft + "；右 " + liveDirectRight, style = MaterialTheme.typography.bodySmall)
+                                Text("② OCEC-S：左 " + liveMlKitLeftEye + "；右 " + liveMlKitRightEye + "；耗时 " + liveMlKitEyeTime, style = MaterialTheme.typography.bodySmall)
+                                Text("③ OpenVINO open-closed-eye-0001：左 " + liveOpenVinoLeft + "；右 " + liveOpenVinoRight + "；耗时 " + liveOpenVinoTime, style = MaterialTheme.typography.bodySmall)
+                                Text("④ DrowsyGuard eye_state_cnn：左 " + liveDrowsyLeft + "；右 " + liveDrowsyRight + "；耗时 " + liveDrowsyTime, style = MaterialTheme.typography.bodySmall)
+                                if (liveOpenVinoError.isNotBlank()) Text("OpenVINO：" + liveOpenVinoError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                if (liveDrowsyError.isNotBlank()) Text("DrowsyGuard：" + liveDrowsyError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                Text("ML Kit 人脸检测耗时：" + liveMlKitDetectionTime, style = MaterialTheme.typography.bodySmall)
                                 if (liveMlKitError.isNotBlank()) {
                                     Text("状态：" + liveMlKitError, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error)
