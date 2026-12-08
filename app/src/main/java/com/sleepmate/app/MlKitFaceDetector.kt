@@ -51,6 +51,9 @@ internal data class MlKitFaceDetectionResult(
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
     private val lastRecoveryNanos = AtomicLong(0L)
+    // Keep the successful recovery orientation fixed for this camera session.
+    // Alternating raw/recovered orientations can make face and eye regions jump.
+    private val preferredRecoveryRotation = java.util.concurrent.atomic.AtomicInteger(0)
 
     init {
         val options = FaceDetectorOptions.Builder()
@@ -71,6 +74,43 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
      */
     fun detect(bitmap: Bitmap, forceRecovery: Boolean = false): MlKitFaceDetectionResult {
         val started = System.nanoTime()
+        val preferredRotation = preferredRecoveryRotation.get()
+        if (preferredRotation != 0) {
+            var rotated: Bitmap? = null
+            return try {
+                val matrix = Matrix().apply { setRotate(preferredRotation.toFloat()) }
+                val bounds = RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
+                matrix.mapRect(bounds)
+                matrix.postTranslate(-bounds.left, -bounds.top)
+                rotated = Bitmap.createBitmap(
+                    bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
+                )
+                val candidate = detectOnce(rotated)
+                mapResultToOriginal(candidate, matrix, bitmap.width, bitmap.height).copy(
+                    elapsedNanos = System.nanoTime() - started,
+                    recoveryRotationDegrees = preferredRotation,
+                    recoveryAttempts = 1
+                )
+            } catch (error: Exception) {
+                MlKitFaceDetectionResult(
+                    0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                    "固定旋转恢复失败（" + preferredRotation + "°）：" +
+                        (error.message ?: error.javaClass.simpleName),
+                    recoveryRotationDegrees = preferredRotation,
+                    recoveryAttempts = 1
+                )
+            } catch (error: OutOfMemoryError) {
+                MlKitFaceDetectionResult(
+                    0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                    "固定旋转恢复内存不足（" + preferredRotation + "°）",
+                    recoveryRotationDegrees = preferredRotation,
+                    recoveryAttempts = 1
+                )
+            } finally {
+                rotated?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
+            }
+        }
+
         val first = detectOnce(bitmap)
         val hasBothEyeContours = first.poseData.any {
             it.leftEyeContour.size >= 6 && it.rightEyeContour.size >= 6
@@ -107,9 +147,12 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     best = mapped.copy(recoveryRotationDegrees = degrees)
                     bestScore = score
                 }
-                if (best.poseData.any {
+                if (best.recoveryRotationDegrees == degrees && best.poseData.any {
                     it.leftEyeContour.size >= 6 && it.rightEyeContour.size >= 6
-                }) break
+                }) {
+                    preferredRecoveryRotation.compareAndSet(0, degrees)
+                    break
+                }
             } catch (_: Exception) {
                 // A failed rotated candidate must not invalidate the original result.
             } catch (_: OutOfMemoryError) {
