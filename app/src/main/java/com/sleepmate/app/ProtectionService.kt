@@ -1173,6 +1173,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val finishDetectorTaskOnce: () -> Unit = {
             if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
         }
+        var orientedBitmap: Bitmap? = null
         try {
             val mediaImage = proxy.image
             if (mediaImage == null) {
@@ -1206,7 +1207,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
             activeExposureController?.onImageFrame(proxy)
-            val orientedBitmap = try {
+            orientedBitmap = try {
                 val rawBitmap = proxy.toBitmap()
                 val rotation = ((proxy.imageInfo.rotationDegrees % 360) + 360) % 360
                 if (rotation == 0) rawBitmap else {
@@ -1313,7 +1314,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     orientedBitmap, leftContour, rightContour,
                                     targetFace.headEulerAngleX, targetFace.headEulerAngleY,
                                     targetFace.headEulerAngleZ
-                                )
+                                )?.also { it.contourCropPreview?.recycle() }
                             }.getOrNull()
                         } else null
                         val left = eyePrediction?.leftEye?.observation?.openProbability
