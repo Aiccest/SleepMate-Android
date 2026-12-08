@@ -448,7 +448,7 @@ internal object RecognitionExperimentRunner {
             }
         val left = mlKitEye(leftProbability, pose.leftEyeContour.size)
         val right = mlKitEye(rightProbability, pose.rightEyeContour.size)
-        FaceDetectionRun(
+        return FaceDetectionRun(
             PairedFaceObservation(
                 frameId = frameId,
                 faceDetected = true,
