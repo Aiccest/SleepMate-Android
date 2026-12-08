@@ -135,6 +135,7 @@ jobs:
 
       - name: Publish formal OpenVINO eye-pipeline APK
         if: github.ref == 'refs/heads/fix/build915-formal-openvino-eye-pipeline'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v1.3.1-formal-openvino-build${{ github.run_number }}
