@@ -147,6 +147,15 @@ internal class RecognitionExperimentStore(context: Context) {
         writeProperties(id, properties)
     }
 
+    fun deleteSample(id: String): Boolean {
+        require(id.matches(Regex("sample_[A-Za-z0-9_]+"))) { "无效样本编号" }
+        val image = File(directory, "$id.jpg")
+        val metadata = File(directory, "$id.properties")
+        if (image.exists() && !image.delete()) return false
+        if (metadata.exists()) metadata.delete()
+        return true
+    }
+
     fun deleteAll(): Int {
         if (!directory.exists()) return 0
         val files = directory.listFiles() ?: return 0
