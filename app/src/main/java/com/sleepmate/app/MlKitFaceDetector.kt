@@ -27,7 +27,9 @@ internal data class MlKitFacePose(
     val leftEyeContour: List<FaceKeypoint>,
     val rightEyeContour: List<FaceKeypoint>,
     val leftEyeCenterFromContour: Boolean,
-    val rightEyeCenterFromContour: Boolean
+    val rightEyeCenterFromContour: Boolean,
+    val leftEyeOpenProbability: Float? = null,
+    val rightEyeOpenProbability: Float? = null
 )
 
 internal data class MlKitFaceDetectionResult(
@@ -45,7 +47,7 @@ internal data class MlKitFaceDetectionResult(
  * Independent ML Kit face detection with complete eye contours and pose data.
  * Contours are only returned for the most prominent face, so tracking is intentionally disabled.
  */
-internal class MlKitFaceDetector(context: Context) : Closeable {
+internal class MlKitFaceDetector(context: Context, includeEyeClassification: Boolean = false) : Closeable {
     private val detector: FaceDetector
     private val lastRecoveryNanos = AtomicLong(0L)
     // Keep the successful recovery orientation fixed for this camera session.
@@ -57,7 +59,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+            .setClassificationMode(if (includeEyeClassification) FaceDetectorOptions.CLASSIFICATION_MODE_ALL else FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
             .build()
         detector = FaceDetection.getClient(options)
     }
@@ -270,7 +272,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     leftEyeContour = leftContour,
                     rightEyeContour = rightContour,
                     leftEyeCenterFromContour = leftContourCenter != null,
-                    rightEyeCenterFromContour = rightContourCenter != null
+                    rightEyeCenterFromContour = rightContourCenter != null,
+                    leftEyeOpenProbability = face.leftEyeOpenProbability.takeIf { includeEyeClassification && it.isFinite() && it in 0f..1f },
+                    rightEyeOpenProbability = face.rightEyeOpenProbability.takeIf { includeEyeClassification && it.isFinite() && it in 0f..1f }
                 )
                 box to pose
             }
