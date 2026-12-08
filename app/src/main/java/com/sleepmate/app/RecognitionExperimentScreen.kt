@@ -204,7 +204,7 @@ internal fun RecognitionExperimentScreen(
 
         if (cameraGranted && !protectionRunning && analysisExecutor != null) {
             try {
-                mlKitFaceDetector = MlKitFaceDetector(activity.applicationContext)
+                mlKitFaceDetector = MlKitFaceDetector(activity.applicationContext, includeEyeClassification = true)
                 eyeClassifier = OcecEyeClassifier(activity.applicationContext)
             } catch (error: Exception) {
                 liveMlKitError = "识别模型初始化失败：" + error.javaClass.simpleName +
