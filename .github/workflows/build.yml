@@ -9,6 +9,7 @@ on:
       - experiment/side-lying-fast-vs-accurate
       - experiment/pose-roll-yaw-pitch
       - fix/build776-drowsyguard-live-stability
+      - fix/build776-eye-model-preprocess-ab
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
 
