@@ -950,12 +950,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val maximumWindowGapMs = maxOf(maxSuccessfulFrameGapMs, leadingGapMs, trailingGapMs)
             val windowValid = validFrameAnalyzedInWindow &&
                 analyzedFrameCount >= MIN_VALID_ANALYZED_FRAMES &&
+                reliableEyeFramesInWindow > 0 &&
                 coverageMs >= MIN_VALID_ANALYSIS_COVERAGE_MS &&
                 maximumWindowGapMs <= MAX_VALID_ANALYSIS_FRAME_GAP_MS &&
                 !cameraTaskDrainTimedOutInWindow
             SleepMateLog.record(
                 this,
-                "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=$verboseCameraDiagnosticsInWindow frames=$analyzedFrameCount " +
+                "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=$verboseCameraDiagnosticsInWindow frames=$analyzedFrameCount validOcecEyeFrames=$reliableEyeFramesInWindow " +
                     "analyzerCallbacks=$analyzerCallbackCountInWindow analyzeEntries=$analyzeFrameEntryCountInWindow " +
                     "drops(stale=$staleWindowDropCountInWindow,triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                     "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
