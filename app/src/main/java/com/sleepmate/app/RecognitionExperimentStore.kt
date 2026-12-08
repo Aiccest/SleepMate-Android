@@ -51,6 +51,9 @@ internal class RecognitionExperimentStore(context: Context) {
     private val directory = File(context.filesDir, DIRECTORY_NAME)
 
     fun createCaptureFile(): File {
+        if (listSamples().size >= MAX_SAMPLE_COUNT) {
+            throw IllegalStateException("实验样本已达到上限（${MAX_SAMPLE_COUNT} 张），请先删除部分样本再采集。")
+        }
         if (!directory.exists() && !directory.mkdirs()) {
             throw IllegalStateException("无法创建实验样本目录")
         }
@@ -192,7 +195,8 @@ internal class RecognitionExperimentStore(context: Context) {
         annotated = properties.getProperty("annotated") == "true"
     )
 
-    private companion object {
-        const val DIRECTORY_NAME = "recognition_experiment_samples"
+    internal companion object {
+        const val MAX_SAMPLE_COUNT = 200
+        private const val DIRECTORY_NAME = "recognition_experiment_samples"
     }
 }
