@@ -1305,9 +1305,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val targetFace = targetIndex?.let { faces.getOrNull(it) }
                         val frameBitmap = orientedBitmap
                         val leftContour = targetFace?.getContour(FaceContour.LEFT_EYE)?.points
-                            ?.map { MediaPipeFaceKeypoint(it.x, it.y) }.orEmpty()
+                            ?.map { FaceKeypoint(it.x, it.y) }.orEmpty()
                         val rightContour = targetFace?.getContour(FaceContour.RIGHT_EYE)?.points
-                            ?.map { MediaPipeFaceKeypoint(it.x, it.y) }.orEmpty()
+                            ?.map { FaceKeypoint(it.x, it.y) }.orEmpty()
                         val eyePrediction = if (targetFace != null && frameBitmap != null &&
                             leftContour.size >= 6 && rightContour.size >= 6
                         ) {
