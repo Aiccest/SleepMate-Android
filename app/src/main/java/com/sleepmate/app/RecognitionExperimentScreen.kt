@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.RectF
+import android.graphics.Paint
 import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.camera.core.CameraSelector
