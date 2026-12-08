@@ -107,7 +107,7 @@ internal class OcecContourEyeClassifier(context: Context) : Closeable {
             }
             canvas.drawColor(Color.BLACK)
             canvas.drawBitmap(poseCorrected, null, Rect(0, 0, INPUT_WIDTH, INPUT_HEIGHT), paint)
-            onModelInputReady?.invoke(resizedEye.copy(Bitmap.Config.ARGB_8888, false))
+            runCatching { onModelInputReady?.invoke(resizedEye.copy(Bitmap.Config.ARGB_8888, false)) }
             val pixels = IntArray(INPUT_WIDTH * INPUT_HEIGHT)
             resizedEye.getPixels(pixels, 0, INPUT_WIDTH, 0, 0, INPUT_WIDTH, INPUT_HEIGHT)
             inputBuffer.clear()
