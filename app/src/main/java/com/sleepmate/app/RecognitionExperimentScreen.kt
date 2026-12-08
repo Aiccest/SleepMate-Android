@@ -717,7 +717,7 @@ internal fun RecognitionExperimentScreen(
                                 Text("右眼：" + liveMediaPipeRightEye, style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "BlazeFace：" + liveMediaPipeDetectionTime +
-                                        "；OCEC-S 双眼分类：" + liveMediaPipeEyeAnalysisTime +
+                                        "；OCEC-S 双眼分类：" + liveMediaPipeEyeAnalysisTime,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 if (liveMediaPipeError.isNotBlank()) {
