@@ -260,7 +260,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     top = bounds.top.toFloat(),
                     right = bounds.right.toFloat(),
                     bottom = bounds.bottom.toFloat(),
-                    // Keep the same right-eye / left-eye ordering as the BlazeFace adapter.
+                    // Keep the same right-eye / left-eye ordering as the ML Kit face adapter.
                     keypoints = listOf(rightCenter, leftCenter)
                 )
                 val pose = MlKitFacePose(
