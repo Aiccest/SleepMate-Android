@@ -15,8 +15,7 @@ permissions:
 jobs:
   build:
     name: Build arm64-v8a APK
-    # Isolate the Build 645 experiment on the Ubuntu 22.04 hosted runner pool while diagnosing missing runner allocation on 24.04.
-    runs-on: ${{ github.ref == 'refs/heads/experiment/build645-mlkit-side-lying-posture' && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
