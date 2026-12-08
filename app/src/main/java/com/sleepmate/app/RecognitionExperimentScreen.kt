@@ -108,8 +108,6 @@ internal fun RecognitionExperimentScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var liveFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
-    var liveEyeRegionBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMlKitFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMlKitEyeRegionBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMlKitLeftEyeContour by remember { mutableStateOf(emptyList<FaceKeypoint>()) }
@@ -125,13 +123,6 @@ internal fun RecognitionExperimentScreen(
     var liveMlKitError by remember { mutableStateOf("") }
     var samplePreviewFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var samplePreviewEyeBounds by remember { mutableStateOf<OrientedRegion?>(null) }
-    var liveMediaPipeFaceCount by remember { mutableStateOf("等待") }
-    var liveMediaPipeFaceDetails by remember { mutableStateOf("等待检测结果") }
-    var liveMediaPipeDetectionTime by remember { mutableStateOf("—") }
-    var liveMediaPipeLeftEye by remember { mutableStateOf("无法判断") }
-    var liveMediaPipeRightEye by remember { mutableStateOf("无法判断") }
-    var liveMediaPipeEyeAnalysisTime by remember { mutableStateOf("—") }
-    var liveMediaPipeError by remember { mutableStateOf("") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -156,22 +147,22 @@ internal fun RecognitionExperimentScreen(
             val previewData = withContext(Dispatchers.IO) {
                 val bitmap = decodeExperimentPreview(imagePath)
                 if (bitmap == null) return@withContext Triple(null, null, null)
-                val detector = runCatching { MediaPipeBlazeFaceDetector(activity.applicationContext) }.getOrNull()
+                val detector = MlKitFaceDetector(activity.applicationContext)
                 try {
-                    val detection = detector?.detect(bitmap)
-                    val eligible = detection?.faces.orEmpty().filter { face ->
+                    val detection = detector.detect(bitmap, forceRecovery = true)
+                    val eligible = detection.faces.filter { face ->
                         face.left.isFinite() && face.top.isFinite() && face.right.isFinite() && face.bottom.isFinite() &&
                             face.right > face.left && face.bottom > face.top &&
                             (face.right - face.left) / bitmap.width.toFloat() >= 0.05f &&
                             faceVisibleAreaRatio(face, bitmap.width, bitmap.height) >= MIN_VISIBLE_FACE_AREA_RATIO
                     }
-                    val face = eligible.singleOrNull()
+                    val face = eligible.maxByOrNull { (it.right - it.left) * (it.bottom - it.top) }
+                    val index = face?.let { detection.faces.indexOf(it) } ?: -1
+                    val pose = detection.poseData.getOrNull(index)
                     val faceRegion = face?.let { orientedFaceRegion(it) }
-                    val eyeRegion = face?.let { bilateralEyeRegion(it, bitmap.width, bitmap.height) }
+                    val eyeRegion = pose?.let { bilateralContourEyeRegion(it.leftEyeContour, it.rightEyeContour, bitmap.width, bitmap.height, it.eulerZDegrees) }
                     Triple(bitmap, faceRegion, eyeRegion)
-                } finally {
-                    runCatching { detector?.close() }
-                }
+                } finally { detector.close() }
             }
             samplePreview = previewData.first
             samplePreviewFaceBounds = previewData.second
@@ -200,7 +191,6 @@ internal fun RecognitionExperimentScreen(
         val disposed = AtomicBoolean(false)
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
-        var faceDetector: MediaPipeBlazeFaceDetector? = null
         var mlKitFaceDetector: MlKitFaceDetector? = null
         var eyeClassifier: OcecEyeClassifier? = null
         val analysisExecutor = if (cameraGranted && !protectionRunning) {
@@ -212,20 +202,17 @@ internal fun RecognitionExperimentScreen(
 
         if (cameraGranted && !protectionRunning && analysisExecutor != null) {
             try {
-                faceDetector = MediaPipeBlazeFaceDetector(activity.applicationContext)
                 mlKitFaceDetector = MlKitFaceDetector(activity.applicationContext)
                 eyeClassifier = OcecEyeClassifier(activity.applicationContext)
-                liveMediaPipeError = ""
             } catch (error: Exception) {
-                liveMediaPipeError = "识别模型初始化失败：" + error.javaClass.simpleName +
+                liveMlKitError = "识别模型初始化失败：" + error.javaClass.simpleName +
                     "：" + (error.message ?: "未知错误")
-                status = liveMediaPipeError
+                status = liveMlKitError
             }
 
-            val activeFaceDetector = faceDetector
             val activeMlKitFaceDetector = mlKitFaceDetector
             val activeEyeClassifier = eyeClassifier
-            if (activeFaceDetector != null && activeMlKitFaceDetector != null && activeEyeClassifier != null) {
+            if (activeMlKitFaceDetector != null && activeEyeClassifier != null) {
                 val future = ProcessCameraProvider.getInstance(activity)
                 future.addListener({
                     if (disposed.get()) return@addListener
@@ -247,117 +234,13 @@ internal fun RecognitionExperimentScreen(
                                 if (orientedBitmap !== rawBitmap) rawBitmap.recycle()
                                 workingBitmap = orientedBitmap
 
-                                val faceResult = activeFaceDetector.detect(orientedBitmap)
-                                // Both detectors receive the same oriented camera frame in this analyzer pass.
                                 val mlKitResult = activeMlKitFaceDetector.detect(orientedBitmap)
                                 val mlKitEligibleFaces = mlKitResult.faces.filter { face ->
                                     face.left.isFinite() && face.top.isFinite() &&
                                         face.right.isFinite() && face.bottom.isFinite() &&
                                         face.right > face.left && face.bottom > face.top &&
                                         (face.right - face.left) / orientedBitmap.width.toFloat() >= 0.05f &&
-                                        faceVisibleAreaRatio(face, orientedBitmap.width, orientedBitmap.height) >=
-                                            MIN_VISIBLE_FACE_AREA_RATIO
-                                }
-                                val eligibleFaces = faceResult.faces.filter { face ->
-                                    face.left.isFinite() && face.top.isFinite() &&
-                                        face.right.isFinite() && face.bottom.isFinite() &&
-                                        face.right > face.left && face.bottom > face.top &&
-                                        (face.right - face.left) / orientedBitmap.width.toFloat() >= 0.05f &&
-                                        faceVisibleAreaRatio(face, orientedBitmap.width, orientedBitmap.height) >=
-                                            MIN_VISIBLE_FACE_AREA_RATIO
-                                }
-
-                                var eyeRegionBounds: OrientedRegion? = null
-                                var faceBounds: OrientedRegion? = null
-                                var leftEyeText = "无法判断"
-                                var rightEyeText = "无法判断"
-                                var eyeAnalysisTime = "—"
-                                var errorText = faceResult.errorMessage.orEmpty()
-
-                                if (errorText.isBlank()) {
-                                    when {
-                                        eligibleFaces.isEmpty() -> {
-                                            if (faceResult.faceCount > 0) {
-                                                errorText = "检测到人脸，但没有人脸框同时满足宽度≥画面宽度5%、画面内可见面积≥45%。"
-                                            }
-                                        }
-                                        else -> {
-                                            // Multiple eligible faces are not a technical failure. Select the
-                                            // largest eligible face, matching the prominent-face policy used
-                                            // by ML Kit contour mode.
-                                            val selectedFace = eligibleFaces.maxByOrNull {
-                                                (it.right - it.left) * (it.bottom - it.top)
-                                            }!!
-                                            faceBounds = orientedFaceRegion(selectedFace)
-                                            eyeRegionBounds = bilateralEyeRegion(
-                                                selectedFace, orientedBitmap.width, orientedBitmap.height
-                                            )
-                                            // Extract the exact combined region represented by the cyan polygon.
-                                            // Keep it separate from the single-eye classifier input.
-                                            eyeRegionBounds?.let { region ->
-                                                cropOrientedRegion(orientedBitmap, region)?.recycle()
-                                            }
-                                            // Normalize the source frame and all six face keypoints using the
-                                            // measured eye-line angle before OCEC-S classification.
-                                            val normalizedFrame = normalizeFaceToEyeLine(orientedBitmap, selectedFace)
-                                            val eyeResult: OcecFaceEyePrediction
-                                            if (normalizedFrame == null) {
-                                                errorText = "双眼关键点无效，无法进行姿态归一化；本帧眼睛结果记为无法判断。"
-                                                val unknown = OcecEyePrediction(
-                                                    PairedEyeObservation(PairedEyeState.UNKNOWN),
-                                                    null,
-                                                    "双眼关键点无效"
-                                                )
-                                                eyeResult = OcecFaceEyePrediction(unknown, unknown, 0L)
-                                            } else {
-                                                try {
-                                                    eyeResult = activeEyeClassifier.classify(
-                                                        normalizedFrame.bitmap,
-                                                        normalizedFrame.face
-                                                    )
-                                                } finally {
-                                                    if (normalizedFrame.ownsBitmap) {
-                                                        normalizedFrame.bitmap.recycle()
-                                                    }
-                                                }
-                                            }
-                                            fun formatEye(value: PairedEyeObservation): String {
-                                                val probability = value.openProbability?.let {
-                                                    String.format(Locale.US, "%.3f", it)
-                                                } ?: "无概率"
-                                                return eyeStateText(value.state) + "（睁眼概率 " + probability + "）"
-                                            }
-                                            leftEyeText = formatEye(eyeResult.leftEye.observation)
-                                            rightEyeText = formatEye(eyeResult.rightEye.observation)
-                                            eyeAnalysisTime = String.format(
-                                                Locale.US,
-                                                "%.2f ms",
-                                                eyeResult.elapsedNanos / 1_000_000.0
-                                            )
-                                            val cropErrors = listOfNotNull(
-                                                eyeResult.leftEye.errorMessage?.let { "左眼：" + it },
-                                                eyeResult.rightEye.errorMessage?.let { "右眼：" + it }
-                                            )
-                                            if (cropErrors.isNotEmpty()) {
-                                                errorText = cropErrors.joinToString("；")
-                                            }
-                                        }
-                                    }
-                                }
-
-                                val faceDetails = faceResult.faces.mapIndexed { index, face ->
-                                    val rightEye = face.keypoints.getOrNull(0)
-                                    val leftEye = face.keypoints.getOrNull(1)
-                                    "Face " + (index + 1) + "：置信度 " +
-                                        String.format(Locale.US, "%.2f", face.score) +
-                                        "；框 [" + face.left.toInt() + "," + face.top.toInt() + "–" +
-                                        face.right.toInt() + "," + face.bottom.toInt() + "]；" +
-                                        "关键点0 " +
-                                        (rightEye?.let { it.x.toInt().toString() + "," + it.y.toInt() } ?: "无") +
-                                        "；关键点1 " +
-                                        (leftEye?.let { it.x.toInt().toString() + "," + it.y.toInt() } ?: "无")
-                                }.let { lines ->
-                                    if (lines.isEmpty()) "当前帧未检测到人脸" else lines.joinToString("\n")
+                                        faceVisibleAreaRatio(face, orientedBitmap.width, orientedBitmap.height) >= MIN_VISIBLE_FACE_AREA_RATIO
                                 }
 
                                 var mlKitFaceBounds: OrientedRegion? = null
@@ -498,8 +381,6 @@ internal fun RecognitionExperimentScreen(
                                             return@execute
                                         }
                                         liveFrame = previewBitmap
-                                        liveFaceBounds = faceBounds
-                                        liveEyeRegionBounds = eyeRegionBounds
                                         liveMlKitFaceBounds = mlKitFaceBounds
                                         liveMlKitEyeRegionBounds = mlKitEyeRegionBounds
                                         liveMlKitLeftEyeContour = mlKitLeftContour
@@ -513,19 +394,6 @@ internal fun RecognitionExperimentScreen(
                                         liveMlKitDetectionTime = String.format(Locale.US, "%.2f ms", mlKitResult.elapsedNanos / 1_000_000.0)
                                         liveMlKitEyeTime = mlKitEyeAnalysisTime
                                         liveMlKitError = mlKitErrorText
-                                        liveMediaPipeFaceCount =
-                                            "检测到人脸：" + faceResult.faceCount +
-                                                " 张；宽度≥5%且可见面积≥45%：" + eligibleFaces.size + " 张"
-                                        liveMediaPipeFaceDetails = faceDetails
-                                        liveMediaPipeLeftEye = leftEyeText
-                                        liveMediaPipeRightEye = rightEyeText
-                                        liveMediaPipeDetectionTime = String.format(
-                                            Locale.US,
-                                            "%.2f ms",
-                                            faceResult.elapsedNanos / 1_000_000.0
-                                        )
-                                        liveMediaPipeEyeAnalysisTime = eyeAnalysisTime
-                                        liveMediaPipeError = errorText
                                         if (savedSample != null) {
                                             scope.launch {
                                                 samples = withContext(Dispatchers.IO) {
@@ -533,7 +401,7 @@ internal fun RecognitionExperimentScreen(
                                                 }
                                             }
                                             selectedId = savedSample.id
-                                            status = "已保存这张 BlazeFace / ML Kit 同帧对照样本：" + savedSample.id
+                                            status = "已保存 ML Kit + OCEC-S 样本：" + savedSample.id
                                             capturing = false
                                         }
                                     }
@@ -546,10 +414,10 @@ internal fun RecognitionExperimentScreen(
                                     "：" + (error.message ?: "未知错误")
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
-                                        liveMediaPipeError = message
-                                        liveMediaPipeLeftEye = "无法判断"
-                                        liveMediaPipeRightEye = "无法判断"
-                                        liveMediaPipeEyeAnalysisTime = "—"
+                                        liveMlKitError = message
+                                        liveMlKitLeftEye = "无法判断"
+                                        liveMlKitRightEye = "无法判断"
+                                        liveMlKitEyeTime = "—"
                                         if (capturing) {
                                             capturing = false
                                             status = message
@@ -561,10 +429,10 @@ internal fun RecognitionExperimentScreen(
                                 val message = "摄像头帧处理内存不足：" + (error.message ?: "OutOfMemoryError")
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
-                                        liveMediaPipeError = message
-                                        liveMediaPipeLeftEye = "无法判断"
-                                        liveMediaPipeRightEye = "无法判断"
-                                        liveMediaPipeEyeAnalysisTime = "—"
+                                        liveMlKitError = message
+                                        liveMlKitLeftEye = "无法判断"
+                                        liveMlKitRightEye = "无法判断"
+                                        liveMlKitEyeTime = "—"
                                         if (capturing) {
                                             capturing = false
                                             status = message
@@ -584,11 +452,10 @@ internal fun RecognitionExperimentScreen(
                         )
                         boundAnalysis = analysis
                         cameraReady = true
-                        status = "实验摄像头已就绪：BlazeFace 与 ML Kit 同帧定位人脸，分别校正双眼区域并由 OCEC-S 对照分类。"
+                        status = "实验摄像头已就绪：ML Kit 独立检测人脸、提取完整双眼轮廓，并由 OCEC-S 分类。"
                     } catch (error: Exception) {
                         status = "摄像头启动失败：" + error.javaClass.simpleName +
                             "：" + (error.message ?: "未知错误")
-                        liveMediaPipeError = status
                     }
                 }, ContextCompat.getMainExecutor(activity))
             }
@@ -600,8 +467,6 @@ internal fun RecognitionExperimentScreen(
             boundAnalysis?.clearAnalyzer()
             runCatching { provider?.unbindAll() }
             liveFrame = null
-            liveFaceBounds = null
-            liveEyeRegionBounds = null
             liveMlKitFaceBounds = null
             liveMlKitEyeRegionBounds = null
             liveMlKitLeftEyeContour = emptyList()
@@ -611,7 +476,6 @@ internal fun RecognitionExperimentScreen(
 
             val cleanup = {
                 runCatching { eyeClassifier?.close() }
-                runCatching { faceDetector?.close() }
                 runCatching { mlKitFaceDetector?.close() }
                 analysisExecutor?.shutdown()
             }
@@ -679,8 +543,6 @@ internal fun RecognitionExperimentScreen(
                                         }
                                         drawPath(path, color, style = Stroke(width = strokeWidth))
                                     }
-                                    drawOrientedRegion(liveFaceBounds, Color(0xFF2979FF))
-                                    drawOrientedRegion(liveEyeRegionBounds, Color(0xFF00E5FF))
                                     drawOrientedRegion(liveMlKitFaceBounds, Color(0xFFFF9800))
                                     drawOrientedRegion(liveMlKitEyeRegionBounds, Color(0xFFFF4081))
                                     fun drawContour(points: List<FaceKeypoint>, color: Color) {
@@ -704,31 +566,6 @@ internal fun RecognitionExperimentScreen(
                                 contentAlignment = Alignment.Center
                             ) { Text("正在获取摄像头分析帧……") }
                         }
-                        Card(Modifier.fillMaxWidth().height(260.dp)) {
-                            Column(
-                                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text("MediaPipe BlazeFace + OCEC-S（蓝框/青框）", style = MaterialTheme.typography.titleSmall)
-                                Text(liveMediaPipeFaceCount, style = MaterialTheme.typography.bodySmall)
-                                Text("人脸框与六点关键点：", style = MaterialTheme.typography.bodySmall)
-                                Text(liveMediaPipeFaceDetails, style = MaterialTheme.typography.bodySmall)
-                                Text("左眼：" + liveMediaPipeLeftEye, style = MaterialTheme.typography.bodySmall)
-                                Text("右眼：" + liveMediaPipeRightEye, style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    "BlazeFace：" + liveMediaPipeDetectionTime +
-                                        "；OCEC-S 双眼分类：" + liveMediaPipeEyeAnalysisTime,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                if (liveMediaPipeError.isNotBlank()) {
-                                    Text(
-                                        "状态：" + liveMediaPipeError,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                        }
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text("ML Kit 独立人脸 + 完整眼轮廓定位 + OCEC-S（橙框/粉框）", style = MaterialTheme.typography.titleSmall)
@@ -736,7 +573,7 @@ internal fun RecognitionExperimentScreen(
                                 Text("人脸框、姿态角与眼轮廓：\\n" + liveMlKitFaceDetails, style = MaterialTheme.typography.bodySmall)
                                 Text(liveMlKitPoseDetails, style = MaterialTheme.typography.bodySmall)
                                 liveMlKitEyeCropPreview?.let { crop ->
-                                    Text("左右眼完整轮廓生成的实际模型输入裁剪（左/右并排；与BlazeFace组使用同一OCEC-S模型）",
+                                    Text("左右眼完整轮廓生成的实际 OCEC-S 模型输入裁剪（左/右并排）",
                                         style = MaterialTheme.typography.bodySmall)
                                     Image(
                                         bitmap = crop.asImageBitmap(),
@@ -756,7 +593,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         Text(
-                            "画面框颜色：BlazeFace 蓝色人脸框/青色双眼框；ML Kit 橙色人脸框/粉色双眼框，黄/粉线为 ML Kit 左右眼完整轮廓。两组使用同一原始帧、同一OCEC-S分类模型；BlazeFace使用六点关键点定位，ML Kit独立检测人脸并以完整眼轮廓生成左右眼模型输入裁剪。ML Kit的Euler X/Y用于姿态相关裁剪边界扩展，Euler Z与轮廓主轴核对Roll方向；初次检测失败或双眼轮廓不完整时，独立尝试旋转原图并把检测坐标映射回原图。旋转恢复次数、采用角度和实际模型输入裁剪均显示在ML Kit面板。注意ML Kit轮廓模式只为最显著人脸提供轮廓，极端侧转仍可能缺失眼部轮廓；本实验不参与正式睡眠判断。",
+                            "画面框颜色：ML Kit 橙色人脸框/粉色双眼区域框，黄/粉线为 ML Kit 左右眼完整轮廓。ML Kit独立检测人脸并以完整眼轮廓生成左右眼模型输入裁剪。ML Kit的Euler X/Y用于姿态相关裁剪边界扩展，Euler Z与轮廓主轴核对Roll方向；初次检测失败或双眼轮廓不完整时，独立尝试旋转原图并把检测坐标映射回原图。旋转恢复次数、采用角度和实际模型输入裁剪均显示在ML Kit面板。注意ML Kit轮廓模式只为最显著人脸提供轮廓，极端侧转仍可能缺失眼部轮廓；本实验不参与正式睡眠判断。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -916,7 +753,7 @@ internal fun RecognitionExperimentScreen(
                                                 ) {
                                                     Text(path.pathName, style = MaterialTheme.typography.titleSmall)
                                                     val isMlKitPath = path.pathName.contains("ML Kit")
-                                                    val detectorLabel = if (isMlKitPath) "ML Kit" else "BlazeFace"
+                                                    val detectorLabel = "ML Kit"
                                                     FaceDetectionOverlay(
                                                         bitmap = path.bitmap,
                                                         faceBoxes = path.faceBoxes,
@@ -936,7 +773,7 @@ internal fun RecognitionExperimentScreen(
                                                 Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
                                                 Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                                 Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("眼部定位：${if (isMlKitPath) "ML Kit完整左右眼轮廓裁剪" else "BlazeFace六点关键点中心裁剪"}；左眼 ${if (path.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (path.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；睁闭眼统一由OCEC-S分类。")
+                                                Text("眼部定位：${"ML Kit完整左右眼轮廓裁剪"}；左眼 ${if (path.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (path.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；睁闭眼统一由OCEC-S分类。")
                                                 Text("头部姿态：Yaw ${angleText(path.observation.yawDegrees)}；Pitch ${angleText(path.observation.pitchDegrees)}；Euler Roll ${angleText(path.observation.rollEulerDegrees)}")
                                                 Text("双眼连线 Roll：${angleText(path.observation.eyeLineRollDegrees)}；本轮校正：${angleText(path.observation.rollCorrectionDegrees)}")
                                                 Text("人工真值：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
@@ -977,7 +814,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：每张样本的原始图及增强图分别交给 BlazeFace 和 ML Kit 独立检测；BlazeFace 使用六点关键点确定左右眼裁剪中心，ML Kit 使用 Euler X/Y/Z 和完整左右眼轮廓生成姿态感知裁剪。两组统一使用 OCEC-S 分类睁闭眼，便于比较检测框、眼部裁剪和分类准确性；多张合格人脸时选择最显著/有完整轮廓的人脸。ML Kit旋转恢复只在初次检测或轮廓缺失时触发，仍不能保证极端侧转/遮挡时恢复。实验结果不进入正式睡眠判断。",
+            "当前对照仅在本机运行：每张样本的原始图及增强图只交给 ML Kit 独立检测；ML Kit 使用 Euler X/Y/Z 和完整左右眼轮廓生成姿态感知裁剪。两组统一使用 OCEC-S 分类睁闭眼，便于比较检测框、眼部裁剪和分类准确性；多张合格人脸时选择最显著/有完整轮廓的人脸。ML Kit旋转恢复只在初次检测或轮廓缺失时触发，仍不能保证极端侧转/遮挡时恢复。实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
