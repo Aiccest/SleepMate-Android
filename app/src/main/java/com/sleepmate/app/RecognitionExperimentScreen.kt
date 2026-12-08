@@ -116,6 +116,7 @@ internal fun RecognitionExperimentScreen(
     var samplePreview by remember { mutableStateOf<Bitmap?>(null) }
     var showComparisonDetails by rememberSaveable { mutableStateOf(false) }
     var showEnhancementComparison by rememberSaveable { mutableStateOf(false) }
+    var showLiveDiagnostics by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(store) {
         samples = withContext(Dispatchers.IO) { store.listSamples() }
@@ -385,7 +386,8 @@ internal fun RecognitionExperimentScreen(
                                 contentAlignment = Alignment.Center
                             ) { Text("正在获取摄像头分析帧……") }
                         }
-                        Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { showLiveDiagnostics = !showLiveDiagnostics }) { Text(if (showLiveDiagnostics) "收起实时诊断" else "查看实时诊断") }
+                        if (showLiveDiagnostics) Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
                         LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
                         Text(status, style = MaterialTheme.typography.bodySmall)
@@ -501,6 +503,8 @@ internal fun RecognitionExperimentScreen(
                                     else if (primary.faceObservations.isEmpty()) Text("没有检测到可处理的人脸。")
                                     else primary.faceObservations.forEach { face ->
                                         Text("人脸 #${face.faceIndex}：左眼 ${eyeStateText(face.leftEye?.state)} · 右眼 ${eyeStateText(face.rightEye?.state)}")
+                                        EyeModelInputComparison("左眼模型输入", face.leftEye)
+                                        EyeModelInputComparison("右眼模型输入", face.rightEye)
                                         if (primary.faceObservations.size == 1) Text("与人工标注对照：左眼 ${accuracyText(primary.leftEyeCorrect)} · 右眼 ${accuracyText(primary.rightEyeCorrect)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     TextButton(onClick = { showComparisonDetails = !showComparisonDetails }) { Text(if (showComparisonDetails) "收起技术详情" else "查看技术详情") }
@@ -618,6 +622,28 @@ private fun EyeLabelPicker(
                         onClick = { onSelect(label) }
                     )
                     Text(label.displayName, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EyeModelInputComparison(title: String, eye: PairedEyeObservation?) {
+    if (eye == null) return
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title + "（实际送入模型的 40×24 图像）", style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("原始" to eye.rawModelInput, "仅 Z" to eye.rollModelInput, "XYZ" to eye.poseModelInput).forEach { (label, bitmap) ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (bitmap != null) {
+                        Image(bitmap = bitmap.asImageBitmap(), contentDescription = "$title $label", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxWidth().height(42.dp))
+                    } else {
+                        Box(Modifier.fillMaxWidth().height(42.dp), contentAlignment = Alignment.Center) {
+                            Text("无图", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Text(label, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
