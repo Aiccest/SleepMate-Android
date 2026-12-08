@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import kotlin.math.*
 
-/** One ML Kit contour-derived crop per eye, shared unchanged by all three classifiers. */
+/** One pose-compensated ML Kit contour-derived crop per eye for the OpenVINO pipeline. */
 internal object EyeContourCropFactory {
     fun create(
         source: Bitmap,
