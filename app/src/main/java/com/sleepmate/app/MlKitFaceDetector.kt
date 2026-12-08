@@ -24,8 +24,8 @@ internal data class MlKitFacePose(
     val eulerXDegrees: Float,
     val eulerYDegrees: Float,
     val eulerZDegrees: Float,
-    val leftEyeContour: List<MediaPipeFaceKeypoint>,
-    val rightEyeContour: List<MediaPipeFaceKeypoint>,
+    val leftEyeContour: List<FaceKeypoint>,
+    val rightEyeContour: List<FaceKeypoint>,
     val leftEyeCenterFromContour: Boolean,
     val rightEyeCenterFromContour: Boolean
 )
@@ -34,7 +34,7 @@ internal data class MlKitFaceDetectionResult(
     val faceCount: Int,
     val eligibleFaceCount: Int,
     val elapsedNanos: Long,
-    val faces: List<MediaPipeFaceBox>,
+    val faces: List<FaceBox>,
     val poseData: List<MlKitFacePose>,
     val errorMessage: String? = null,
     val recoveryRotationDegrees: Int = 0,
@@ -42,11 +42,8 @@ internal data class MlKitFaceDetectionResult(
 )
 
 /**
- * ML Kit adapter for the side-by-side posture experiment.
- *
- * ML Kit receives the source bitmap independently of BlazeFace.
- * Contour mode exposes full eye contours; contours are only returned for the
- * most prominent face, so tracking is intentionally disabled.
+ * Independent ML Kit face detection with complete eye contours and pose data.
+ * Contours are only returned for the most prominent face, so tracking is intentionally disabled.
  */
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
@@ -183,10 +180,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     ): MlKitFaceDetectionResult {
         val inverse = Matrix()
         if (!sourceToRotated.invert(inverse)) return result
-        fun mapPoint(x: Float, y: Float): MediaPipeFaceKeypoint {
+        fun mapPoint(x: Float, y: Float): FaceKeypoint {
             val pts = floatArrayOf(x, y)
             inverse.mapPoints(pts)
-            return MediaPipeFaceKeypoint(pts[0], pts[1])
+            return FaceKeypoint(pts[0], pts[1])
         }
         val mappedFaces = result.faces.map { face ->
             val corners = floatArrayOf(
@@ -196,7 +193,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             inverse.mapPoints(corners)
             val xs = listOf(corners[0], corners[2], corners[4], corners[6])
             val ys = listOf(corners[1], corners[3], corners[5], corners[7])
-            MediaPipeFaceBox(
+            FaceBox(
                 score = face.score,
                 left = xs.minOrNull()!!.coerceIn(-sourceWidth.toFloat(), sourceWidth * 2f),
                 top = ys.minOrNull()!!.coerceIn(-sourceHeight.toFloat(), sourceHeight * 2f),
@@ -234,13 +231,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 if (bounds.width() <= 0 || bounds.height() <= 0) return@mapNotNull null
 
                 val leftContour = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
-                    .map { MediaPipeFaceKeypoint(it.x, it.y) }
+                    .map { FaceKeypoint(it.x, it.y) }
                 val rightContour = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
-                    .map { MediaPipeFaceKeypoint(it.x, it.y) }
+                    .map { FaceKeypoint(it.x, it.y) }
 
-                fun center(points: List<MediaPipeFaceKeypoint>): MediaPipeFaceKeypoint? {
+                fun center(points: List<FaceKeypoint>): FaceKeypoint? {
                     if (points.size < 4 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
-                    return MediaPipeFaceKeypoint(
+                    return FaceKeypoint(
                         points.sumOf { it.x.toDouble() }.toFloat() / points.size,
                         points.sumOf { it.y.toDouble() }.toFloat() / points.size
                     )
@@ -251,13 +248,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val leftLandmark = face.getLandmark(FaceLandmark.LEFT_EYE)?.position
                 val rightLandmark = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
                 val leftCenter = leftContourCenter ?: leftLandmark?.let {
-                    MediaPipeFaceKeypoint(it.x, it.y)
-                } ?: MediaPipeFaceKeypoint(Float.NaN, Float.NaN)
+                    FaceKeypoint(it.x, it.y)
+                } ?: FaceKeypoint(Float.NaN, Float.NaN)
                 val rightCenter = rightContourCenter ?: rightLandmark?.let {
-                    MediaPipeFaceKeypoint(it.x, it.y)
-                } ?: MediaPipeFaceKeypoint(Float.NaN, Float.NaN)
+                    FaceKeypoint(it.x, it.y)
+                } ?: FaceKeypoint(Float.NaN, Float.NaN)
 
-                val box = MediaPipeFaceBox(
+                val box = FaceBox(
                     score = 1f,
                     left = bounds.left.toFloat(),
                     top = bounds.top.toFloat(),
