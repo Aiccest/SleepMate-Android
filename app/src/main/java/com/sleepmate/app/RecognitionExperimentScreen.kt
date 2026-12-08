@@ -523,8 +523,10 @@ internal fun RecognitionExperimentScreen(
                                                 path.faceObservations.forEach { face ->
                                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                                         Text("人脸 #${face.faceIndex} · Euler X/Y/Z：${String.format(Locale.US, "%.1f/%.1f/%.1f°", face.eulerX, face.eulerY, face.eulerZ)}")
-                                                        Text("左眼 OCEC-S：${eyeStateText(face.leftEye?.state)}（原始=${face.leftEye?.rawOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；仅Z=${face.leftEye?.rollCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；XYZ=${face.leftEye?.poseCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；ML Kit=${face.leftEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                        Text("右眼 OCEC-S：${eyeStateText(face.rightEye?.state)}（原始=${face.rightEye?.rawOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；仅Z=${face.rightEye?.rollCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；XYZ=${face.rightEye?.poseCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；ML Kit=${face.rightEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
+                                                        Text("左眼 OCEC-S：${eyeStateText(face.leftEye?.state)}（原始=${face.leftEye?.rawOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；仅Z=${face.leftEye?.rollCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；XYZ=${face.leftEye?.poseCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}）")
+                                                        Text("右眼 OCEC-S：${eyeStateText(face.rightEye?.state)}（原始=${face.rightEye?.rawOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；仅Z=${face.rightEye?.rollCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；XYZ=${face.rightEye?.poseCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}）")
+                                                        Text("左眼 ML Kit 原生：${nativeMlKitEyeState(face.leftEye?.mlKitOpenProbability)}（概率=${face.leftEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无概率"}）")
+                                                        Text("右眼 ML Kit 原生：${nativeMlKitEyeState(face.rightEye?.mlKitOpenProbability)}（概率=${face.rightEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无概率"}）")
                                                         Text("左眼 ROI：${face.leftEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足"}；右眼 ROI：${face.rightEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足"}")
                                                         Text(face.postureCorrection)
                                                         if (path.faceObservations.size == 1) {
@@ -571,7 +573,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：同一张原始彩色样本生成 A 原始彩色图、B Gamma + CLAHE、C 软件 EV +1、D 软件 EV +1 后 Gamma + CLAHE 四路彩色图像，使用相同 ML Kit 参数独立检测。它只用于实验分析，不会进入正式睡眠判断。",
+            "当前对照仅在本机运行：四路图像均分别显示 ML Kit 原生左右眼睁开概率（≥0.65=OPEN，≤0.35=CLOSED，中间或无概率=UNKNOWN），并独立显示 OCEC-S 原始、Roll 与 XYZ 姿态校正分类结果。两种模型结果不混合、不互相覆盖；仅用于实验分析，不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -641,6 +643,13 @@ private fun EyeLabelPicker(
             }
         }
     }
+}
+
+private fun nativeMlKitEyeState(probability: Float?): String = when {
+    probability == null || !probability.isFinite() || probability !in 0f..1f -> "UNKNOWN（未提供概率）"
+    probability >= 0.65f -> "OPEN（睁开）"
+    probability <= 0.35f -> "CLOSED（闭合）"
+    else -> "UNKNOWN（中间区间）"
 }
 
 private fun eyeStateText(value: PairedEyeState?): String = when (value) {
