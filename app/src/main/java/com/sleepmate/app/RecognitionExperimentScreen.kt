@@ -114,6 +114,8 @@ internal fun RecognitionExperimentScreen(
     val scope = rememberCoroutineScope()
     val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
     var samplePreview by remember { mutableStateOf<Bitmap?>(null) }
+    var showComparisonDetails by rememberSaveable { mutableStateOf(false) }
+    var showEnhancementComparison by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(store) {
         samples = withContext(Dispatchers.IO) { store.listSamples() }
@@ -484,80 +486,57 @@ internal fun RecognitionExperimentScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
+
                     comparisonResult?.let { result ->
+                        val primary = result.paths.firstOrNull()
                         Card(Modifier.fillMaxWidth()) {
-                            Column(
-                                Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text("四路同帧对照结果（2×2）", style = MaterialTheme.typography.titleMedium)
-                                Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
-                                Text("四组统一使用同一张原始彩色样本、同一尺寸、同一旋转方向和相同 ML Kit 参数；增强只作用于各路径独立副本。")
-                                result.paths.chunked(2).forEach { rowPaths ->
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        rowPaths.forEach { path ->
-                                            Card(Modifier.weight(1f)) {
-                                                Column(
-                                                    Modifier.padding(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Text(path.pathName, style = MaterialTheme.typography.titleSmall)
-                                                    Image(
-                                                        bitmap = path.visualizationBitmap.asImageBitmap(),
-                                                        contentDescription = path.pathName,
-                                                        contentScale = ContentScale.Fit,
-                                                        modifier = Modifier.fillMaxWidth().height(125.dp)
-                                                    )
-                                            if (path.detectionError != null) {
-                                                Text(
-                                                    "检测异常：${path.detectionError}",
-                                                    color = MaterialTheme.colorScheme.error
-                                                )
-                                            } else {
-                                                Text("检测到人脸：${path.faceCount}；达到5%尺寸：${path.eligibleFaceCount}；所有人脸框均保留")
-                                                Text("恢复与姿态流程：${path.postureCorrection}")
-                                                Text("检测框、眼框与校正图使用同一坐标系；青色=左眼 ROI，黄色=右眼 ROI，绿色=人脸框。")
-                                                path.faceObservations.forEach { face ->
-                                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                        Text("人脸 #${face.faceIndex} · Euler X/Y/Z：${String.format(Locale.US, "%.1f/%.1f/%.1f°", face.eulerX, face.eulerY, face.eulerZ)}")
-                                                        Text("左眼 OCEC-S：${eyeStateText(face.leftEye?.state)}（原始=${face.leftEye?.rawOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；仅Z=${face.leftEye?.rollCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；XYZ=${face.leftEye?.poseCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}）")
-                                                        Text("右眼 OCEC-S：${eyeStateText(face.rightEye?.state)}（原始=${face.rightEye?.rawOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；仅Z=${face.rightEye?.rollCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}；XYZ=${face.rightEye?.poseCorrectedOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"}）")
-                                                        Text("左眼 ML Kit 原生：${nativeMlKitEyeState(face.leftEye?.mlKitOpenProbability)}（概率=${face.leftEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无概率"}）")
-                                                        Text("右眼 ML Kit 原生：${nativeMlKitEyeState(face.rightEye?.mlKitOpenProbability)}（概率=${face.rightEye?.mlKitOpenProbability?.let { String.format(Locale.US, "%.3f", it) } ?: "无概率"}）")
-                                                        Text("左眼 ROI：${face.leftEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足"}；右眼 ROI：${face.rightEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "轮廓不足"}")
-                                                        Text(face.postureCorrection)
-                                                        if (path.faceObservations.size == 1) {
-                                                            Text("人工标注准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
-                                                        }
-                                                    }
-                                                }
-                                                if (path.faceObservations.isEmpty()) {
-                                                    Text("本方向未检测到可处理人脸。", color = MaterialTheme.colorScheme.error)
-                                                }
-                                            }
-                                            Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
-                                            Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
-                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit：${path.inferenceNanos / 1_000_000} ms")
-                                                }
-                                            }
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("识别对比", style = MaterialTheme.typography.titleMedium)
+                                Text("样本 ${result.sampleId} · ${result.lightingCondition.displayName}")
+                                if (primary == null) Text("没有可显示的识别结果。", color = MaterialTheme.colorScheme.error)
+                                else {
+                                    Text("原始样本", style = MaterialTheme.typography.titleSmall)
+                                    Image(bitmap = primary.visualizationBitmap.asImageBitmap(), contentDescription = "原始样本人脸与双眼区域", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(210.dp))
+                                    if (primary.detectionError != null) Text("检测失败：${primary.detectionError}", color = MaterialTheme.colorScheme.error)
+                                    else if (primary.faceObservations.isEmpty()) Text("没有检测到可处理的人脸。")
+                                    else primary.faceObservations.forEach { face ->
+                                        Text("人脸 #${face.faceIndex}：左眼 ${eyeStateText(face.leftEye?.state)} · 右眼 ${eyeStateText(face.rightEye?.state)}")
+                                        if (primary.faceObservations.size == 1) Text("与人工标注对照：左眼 ${accuracyText(primary.leftEyeCorrect)} · 右眼 ${accuracyText(primary.rightEyeCorrect)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    TextButton(onClick = { showComparisonDetails = !showComparisonDetails }) { Text(if (showComparisonDetails) "收起技术详情" else "查看技术详情") }
+                                    if (showComparisonDetails) primary.faceObservations.forEach { face ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text("人脸 #${face.faceIndex} · Euler X/Y/Z：${String.format(Locale.US, "%.1f/%.1f/%.1f°", face.eulerX, face.eulerY, face.eulerZ)}")
+                                            Text("左眼 OCEC-S：原始 ${probabilityText(face.leftEye?.rawOpenProbability)} · Z ${probabilityText(face.leftEye?.rollCorrectedOpenProbability)} · XYZ ${probabilityText(face.leftEye?.poseCorrectedOpenProbability)}")
+                                            Text("右眼 OCEC-S：原始 ${probabilityText(face.rightEye?.rawOpenProbability)} · Z ${probabilityText(face.rightEye?.rollCorrectedOpenProbability)} · XYZ ${probabilityText(face.rightEye?.poseCorrectedOpenProbability)}")
+                                            Text("ML Kit：左眼 ${nativeMlKitEyeState(face.leftEye?.mlKitOpenProbability)} · 右眼 ${nativeMlKitEyeState(face.rightEye?.mlKitOpenProbability)}")
+                                            Text("左眼 ROI：${face.leftEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "不可用"}；右眼 ROI：${face.rightEyeRegion?.let { String.format(Locale.US, "%.3f,%.3f–%.3f,%.3f", it.left, it.top, it.right, it.bottom) } ?: "不可用"}")
+                                            Text(face.postureCorrection)
                                         }
-                                        if (rowPaths.size == 1) {
-                                            Spacer(Modifier.weight(1f))
+                                    }
+                                    if (showComparisonDetails) {
+                                        Text("检测人脸：${primary.faceCount ?: 0} · 达到5%尺寸：${primary.eligibleFaceCount ?: 0}")
+                                        Text("处理耗时：${primary.inferenceNanos / 1_000_000} ms")
+                                    }
+                                }
+                                if (result.paths.size > 1) {
+                                    TextButton(onClick = { showEnhancementComparison = !showEnhancementComparison }) { Text(if (showEnhancementComparison) "收起图像增强对照" else "展开图像增强对照（Gamma/CLAHE、软件 EV）") }
+                                    if (showEnhancementComparison) result.paths.drop(1).forEach { path ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Text(path.pathName, style = MaterialTheme.typography.titleSmall)
+                                            Image(bitmap = path.visualizationBitmap.asImageBitmap(), contentDescription = path.pathName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(170.dp))
+                                            if (path.detectionError != null) Text("检测失败：${path.detectionError}", color = MaterialTheme.colorScheme.error)
+                                            else {
+                                                path.faceObservations.forEach { face -> Text("人脸 #${face.faceIndex}：左眼 ${eyeStateText(face.leftEye?.state)} · 右眼 ${eyeStateText(face.rightEye?.state)}") }
+                                                if (path.faceObservations.size == 1) Text("人工标注对照：左眼 ${accuracyText(path.leftEyeCorrect)} · 右眼 ${accuracyText(path.rightEyeCorrect)}")
+                                            }
                                         }
                                     }
                                 }
-                                Text(
-                                    "C/D 的 +1 EV 是软件亮度模拟，不是真实摄像头曝光补偿。识别异常和无法判断不计作闭眼或错误；UNKNOWN 不计为正确或错误。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Text("说明：主区域只看原始样本的眼部判断；图像增强路径单独折叠。UNKNOWN 不计为正确或错误，ML Kit 概率仅作辅助对照，不替代 OCEC-S。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
-                }
                 if (samples.size > 1) {
                     samples.forEach { sample ->
                         TextButton(
@@ -658,7 +637,7 @@ private fun eyeStateText(value: PairedEyeState?): String = when (value) {
     PairedEyeState.UNKNOWN, null -> "无法判断"
 }
 
-private fun accuracyText(value: Boolean?): String = when (value) {
+private fun probabilityText(value: Float?): String = value?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"\n\nprivate fun accuracyText(value: Boolean?): String = when (value) {
     true -> "正确"
     false -> "错误"
     null -> "未判定"
