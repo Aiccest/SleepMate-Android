@@ -118,22 +118,24 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
                     (32 - drawWidth) / 2, (32 - drawHeight) / 2,
                     (32 - drawWidth) / 2 + drawWidth, (32 - drawHeight) / 2 + drawHeight
                 ), paint)
-                val letterboxPixels = IntArray(1024)
-                resized.getPixels(letterboxPixels, 0, 32, 0, 0, 32, 32)
-                input.clear()
-                val letterboxValues = FloatArray(1024 * 3)
-                letterboxPixels.forEachIndexed { i, px ->
-                    val r=(px shr 16) and 255; val g=(px shr 8) and 255; val b=px and 255
-                    letterboxValues[i*3]=(b-127f)/255f
-                    letterboxValues[i*3+1]=(g-127f)/255f
-                    letterboxValues[i*3+2]=(r-127f)/255f
-                }
-                if (inputIsNhwc) letterboxValues.forEach { input.putFloat(it) }
-                else for (channel in 0..2) for (pixel in 0 until 1024) input.putFloat(letterboxValues[pixel*3+channel])
-                input.rewind(); outputBuffer.clear()
-                interpreter.run(input, outputBuffer)
-                outputBuffer.rewind()
-                val letterboxRaw = FloatArray(2) { outputBuffer.float }
+                val letterboxRaw = runCatching {
+                    val letterboxPixels = IntArray(1024)
+                    resized.getPixels(letterboxPixels, 0, 32, 0, 0, 32, 32)
+                    input.clear()
+                    val letterboxValues = FloatArray(1024 * 3)
+                    letterboxPixels.forEachIndexed { i, px ->
+                        val r=(px shr 16) and 255; val g=(px shr 8) and 255; val b=px and 255
+                        letterboxValues[i*3]=(b-127f)/255f
+                        letterboxValues[i*3+1]=(g-127f)/255f
+                        letterboxValues[i*3+2]=(r-127f)/255f
+                    }
+                    if (inputIsNhwc) letterboxValues.forEach { input.putFloat(it) }
+                    else for (channel in 0..2) for (pixel in 0 until 1024) input.putFloat(letterboxValues[pixel*3+channel])
+                    input.rewind(); outputBuffer.clear()
+                    interpreter.run(input, outputBuffer)
+                    outputBuffer.rewind()
+                    FloatArray(2) { outputBuffer.float }
+                }.getOrElse { floatArrayOf(Float.NaN, Float.NaN) }
                 val letterboxSum = letterboxRaw[0] + letterboxRaw[1]
                 val letterboxOpen = if (letterboxSum.isFinite() && letterboxSum > 0f)
                     letterboxRaw[0] / letterboxSum else Float.NaN
@@ -249,16 +251,18 @@ internal class DrowsyGuardEyeClassifier(context: Context) : Closeable {
                     (64 - drawWidth) / 2, (64 - drawHeight) / 2,
                     (64 - drawWidth) / 2 + drawWidth, (64 - drawHeight) / 2 + drawHeight
                 ), paint)
-                val letterboxPixels = IntArray(4096)
-                resized.getPixels(letterboxPixels, 0, 64, 0, 0, 64, 64)
-                input.clear()
-                letterboxPixels.forEach { px ->
-                    val r=(px shr 16) and 255; val g=(px shr 8) and 255; val b=px and 255
-                    input.putFloat((r*.299f + g*.587f + b*.114f)/255f)
-                }
-                input.rewind(); output[0][0] = Float.NaN
-                interpreter.run(input, output)
-                val letterboxOutput = output[0][0]
+                val letterboxOutput = runCatching {
+                    val letterboxPixels = IntArray(4096)
+                    resized.getPixels(letterboxPixels, 0, 64, 0, 0, 64, 64)
+                    input.clear()
+                    letterboxPixels.forEach { px ->
+                        val r=(px shr 16) and 255; val g=(px shr 8) and 255; val b=px and 255
+                        input.putFloat((r*.299f + g*.587f + b*.114f)/255f)
+                    }
+                    input.rewind(); output[0][0] = Float.NaN
+                    interpreter.run(input, output)
+                    output[0][0]
+                }.getOrElse { Float.NaN }
                 lastError = "推理成功；原始拉伸输出=" + p +
                     "；等比例补边原始输出=" + letterboxOutput +
                     "（尚未确认输出标签语义）" +
