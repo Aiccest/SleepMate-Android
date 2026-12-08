@@ -1302,16 +1302,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val trackingEngine = getFaceValidationEngine()
                         val targetIndex = trackingEngine.targetIndexForFrame(faces, acceptedIndexes)
                         val targetFace = targetIndex?.let { faces.getOrNull(it) }
+                        val frameBitmap = frameBitmap
                         val leftContour = targetFace?.getContour(FaceContour.LEFT_EYE)?.points
                             ?.map { MediaPipeFaceKeypoint(it.x, it.y) }.orEmpty()
                         val rightContour = targetFace?.getContour(FaceContour.RIGHT_EYE)?.points
                             ?.map { MediaPipeFaceKeypoint(it.x, it.y) }.orEmpty()
-                        val eyePrediction = if (targetFace != null && orientedBitmap != null &&
+                        val eyePrediction = if (targetFace != null && frameBitmap != null &&
                             leftContour.size >= 6 && rightContour.size >= 6
                         ) {
                             runCatching {
                                 ocecEyeClassifier?.classifyContours(
-                                    orientedBitmap, leftContour, rightContour,
+                                    frameBitmap, leftContour, rightContour,
                                     targetFace.headEulerAngleX, targetFace.headEulerAngleY,
                                     targetFace.headEulerAngleZ
                                 )?.also { it.contourCropPreview?.recycle() }
@@ -1331,7 +1332,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             faces.isEmpty() -> "NO_FACE"
                             acceptedFaces.isEmpty() -> "FACE_REJECTED"
                             targetFace == null -> "TRACKING_NO_TARGET"
-                            orientedBitmap == null -> "FRAME_BITMAP_INVALID"
+                            frameBitmap == null -> "FRAME_BITMAP_INVALID"
                             leftContour.size < 6 || rightContour.size < 6 -> "EYE_CONTOUR_INVALID"
                             else -> "OCEC_CLASSIFICATION_INVALID"
                         }
