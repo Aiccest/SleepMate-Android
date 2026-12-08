@@ -642,7 +642,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         Text(
-                            "画面框颜色：ML Kit 橙色人脸框/粉色双眼区域框，黄/粉线为 ML Kit 左右眼完整轮廓。ML Kit独立检测人脸并以完整眼轮廓生成左右眼模型输入裁剪。ML Kit的Euler X/Y用于姿态相关裁剪边界扩展，Euler Z与轮廓主轴核对Roll方向；初次检测失败或双眼轮廓不完整时，独立尝试旋转原图并把检测坐标映射回原图。旋转恢复次数、采用角度和实际模型输入裁剪均显示在ML Kit面板。注意ML Kit轮廓模式只为最显著人脸提供轮廓，极端侧转仍可能缺失眼部轮廓；本实验不参与正式睡眠判断。",
+                            "画面框颜色：ML Kit 橙色人脸框/粉色双眼区域框，黄/粉线为 ML Kit 左右眼完整轮廓。ML Kit独立检测人脸并以完整眼轮廓生成左右眼裁剪；裁剪图经 adaptive Gamma + CLAHE 增强后，同时作为 OpenVINO 实际输入和预览图。ML Kit的Euler X/Y用于姿态相关裁剪边界扩展，Euler Z与轮廓主轴核对Roll方向；初次检测失败或双眼轮廓不完整时，独立尝试旋转原图并把检测坐标映射回原图。旋转恢复次数、采用角度和实际模型输入裁剪均显示在ML Kit面板。注意ML Kit轮廓模式只为最显著人脸提供轮廓，极端侧转仍可能缺失眼部轮廓；本实验不参与正式睡眠判断。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
