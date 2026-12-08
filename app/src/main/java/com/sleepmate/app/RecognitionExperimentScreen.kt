@@ -342,35 +342,66 @@ internal fun RecognitionExperimentScreen(
                                                             "本轮已尝试" + mlKitResult.recoveryAttempts + "次旋转恢复，仍未获得双眼轮廓。"
                                                         else "实时恢复节流期间本帧未重复执行旋转搜索；请结合下一轮检测结果判断。")
                                             } else {
-                                                val ovStart = System.nanoTime()
-                                                val ovL = activeOpenVinoClassifier?.classify(orientedBitmap, pose.leftEyeContour)
-                                                val ovR = activeOpenVinoClassifier?.classify(orientedBitmap, pose.rightEyeContour)
-                                                openVinoTimeText = String.format(Locale.US, "%.2f ms", (System.nanoTime()-ovStart)/1_000_000.0)
-                                                fun resultText(v: PairedEyeObservation?) = v?.let { eyeStateText(it.state) + "（" + (it.openProbability?.let { q -> String.format(Locale.US, "%.3f", q) } ?: "无概率") + "）" } ?: "模型不可用"
-                                                openVinoLeftText = resultText(ovL); openVinoRightText = resultText(ovR)
-                                                val dgStart = System.nanoTime()
-                                                val dgL = activeDrowsyGuardClassifier?.classify(orientedBitmap, pose.leftEyeContour)
-                                                val dgR = activeDrowsyGuardClassifier?.classify(orientedBitmap, pose.rightEyeContour)
-                                                drowsyTimeText = String.format(Locale.US, "%.2f ms", (System.nanoTime()-dgStart)/1_000_000.0)
-                                                drowsyLeftText = resultText(dgL); drowsyRightText = resultText(dgR)
-                                                val prediction = activeEyeClassifier?.let { runCatching {
-                                                    it.classifyContours(orientedBitmap, pose.leftEyeContour, pose.rightEyeContour,
-                                                        pose.eulerXDegrees, pose.eulerYDegrees, pose.eulerZDegrees)
-                                                }.getOrNull() }
-                                                mlKitCropPreview = prediction?.contourCropPreview
-                                                fun formatMlKitEye(value: PairedEyeObservation): String {
-                                                    val probability = value.openProbability?.let {
-                                                        String.format(Locale.US, "%.3f", it)
-                                                    } ?: "无概率"
-                                                    return eyeStateText(value.state) + "（睁眼概率 " + probability + "）"
+                                                val cropStarted = System.nanoTime()
+                                                val leftCrop = EyeContourCropFactory.create(orientedBitmap, pose.leftEyeContour,
+                                                    pose.eulerXDegrees, pose.eulerYDegrees, pose.eulerZDegrees)
+                                                val rightCrop = EyeContourCropFactory.create(orientedBitmap, pose.rightEyeContour,
+                                                    pose.eulerXDegrees, pose.eulerYDegrees, pose.eulerZDegrees)
+                                                fun resultText(v: PairedEyeObservation?) = v?.let {
+                                                    eyeStateText(it.state) + "（" + (it.openProbability?.let { q -> String.format(Locale.US, "%.3f", q) } ?: "无概率") + "）"
+                                                } ?: "模型不可用"
+                                                try {
+                                                    if (leftCrop == null || rightCrop == null) {
+                                                        val reason = "ML Kit 轮廓裁剪失败：左眼=" + (leftCrop != null) + "；右眼=" + (rightCrop != null)
+                                                        mlKitErrorText = reason
+                                                        openVinoLeftText = reason; openVinoRightText = reason
+                                                        drowsyLeftText = reason; drowsyRightText = reason
+                                                        mlKitLeftEyeText = reason; mlKitRightEyeText = reason
+                                                    } else {
+                                                        // The exact same two Bitmap instances are passed to all three classifiers.
+                                                        val ovStart = System.nanoTime()
+                                                        val ovL = activeOpenVinoClassifier?.classifyCrop(leftCrop.first, pose.leftEyeContour.size)
+                                                        val ovR = activeOpenVinoClassifier?.classifyCrop(rightCrop.first, pose.rightEyeContour.size)
+                                                        openVinoTimeText = String.format(Locale.US, "%.2f ms", (System.nanoTime()-ovStart)/1_000_000.0)
+                                                        openVinoLeftText = resultText(ovL); openVinoRightText = resultText(ovR)
+
+                                                        val dgStart = System.nanoTime()
+                                                        val dgL = activeDrowsyGuardClassifier?.classifyCrop(leftCrop.first, pose.leftEyeContour.size)
+                                                        val dgR = activeDrowsyGuardClassifier?.classifyCrop(rightCrop.first, pose.rightEyeContour.size)
+                                                        drowsyTimeText = String.format(Locale.US, "%.2f ms", (System.nanoTime()-dgStart)/1_000_000.0)
+                                                        drowsyLeftText = resultText(dgL); drowsyRightText = resultText(dgR)
+
+                                                        val ocStart = System.nanoTime()
+                                                        val ocL = activeEyeClassifier?.classifyCrop(leftCrop.first, leftCrop.second, pose.leftEyeContour.size)
+                                                        val ocR = activeEyeClassifier?.classifyCrop(rightCrop.first, rightCrop.second, pose.rightEyeContour.size)
+                                                        mlKitEyeAnalysisTime = String.format(Locale.US, "%.2f ms", (System.nanoTime()-ocStart)/1_000_000.0)
+                                                        if (ocL != null && ocR != null) {
+                                                            mlKitLeftEyeText = resultText(ocL.observation)
+                                                            mlKitRightEyeText = resultText(ocR.observation)
+                                                            val errors = listOfNotNull(ocL.errorMessage, ocR.errorMessage)
+                                                            if (errors.isNotEmpty()) mlKitErrorText = errors.joinToString("；")
+                                                        } else {
+                                                            mlKitLeftEyeText = if (activeEyeClassifier == null) "OCEC-S 模型未初始化" else "无法判断"
+                                                            mlKitRightEyeText = mlKitLeftEyeText
+                                                        }
+                                                        val previewWidth = maxOf(leftCrop.first.width, rightCrop.first.width)
+                                                        val previewHeight = maxOf(leftCrop.first.height, rightCrop.first.height)
+                                                        mlKitCropPreview = Bitmap.createBitmap(previewWidth * 2, previewHeight, Bitmap.Config.ARGB_8888).also { preview ->
+                                                            val canvas = android.graphics.Canvas(preview)
+                                                            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+                                                            canvas.drawBitmap(leftCrop.first, null, android.graphics.Rect(0, 0, previewWidth, previewHeight), paint)
+                                                            canvas.drawBitmap(rightCrop.first, null, android.graphics.Rect(previewWidth, 0, previewWidth * 2, previewHeight), paint)
+                                                        }
+                                                    }
+                                                } finally {
+                                                    leftCrop?.first?.recycle()
+                                                    rightCrop?.first?.recycle()
                                                 }
-                                                if (prediction != null) {
-                                                    mlKitLeftEyeText = formatMlKitEye(prediction.leftEye.observation)
-                                                    mlKitRightEyeText = formatMlKitEye(prediction.rightEye.observation)
-                                                    mlKitEyeAnalysisTime = String.format(Locale.US, "%.2f ms", prediction.elapsedNanos / 1_000_000.0)
-                                                    val cropErrors = listOfNotNull(prediction.leftEye.errorMessage, prediction.rightEye.errorMessage)
-                                                    if (cropErrors.isNotEmpty()) mlKitErrorText = cropErrors.joinToString("；")
-                                                } else { mlKitLeftEyeText = "OCEC-S 不可用"; mlKitRightEyeText = "OCEC-S 不可用" }
+                                                if (activeOpenVinoClassifier == null) openVinoLeftText = "模型未初始化"
+                                                if (activeDrowsyGuardClassifier == null) drowsyLeftText = "模型未初始化"
+                                                mlKitEyeAnalysisTime = if (mlKitEyeAnalysisTime == "—")
+                                                    String.format(Locale.US, "%.2f ms", (System.nanoTime()-cropStarted)/1_000_000.0)
+                                                else mlKitEyeAnalysisTime
                                             }
                                         }
                                     }
