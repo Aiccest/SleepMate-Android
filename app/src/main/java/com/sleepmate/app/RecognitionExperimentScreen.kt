@@ -124,6 +124,7 @@ internal fun RecognitionExperimentScreen(
     var liveDirectLeft by remember { mutableStateOf("未提供") }; var liveDirectRight by remember { mutableStateOf("未提供") }
     var liveOpenVinoLeft by remember { mutableStateOf("等待") }; var liveOpenVinoRight by remember { mutableStateOf("等待") }; var liveOpenVinoTime by remember { mutableStateOf("—") }; var liveOpenVinoError by remember { mutableStateOf("") }
     var liveDrowsyLeft by remember { mutableStateOf("等待") }; var liveDrowsyRight by remember { mutableStateOf("等待") }; var liveDrowsyTime by remember { mutableStateOf("—") }; var liveDrowsyError by remember { mutableStateOf("") }
+    var liveOpenVinoDiagnostics by remember { mutableStateOf("") }; var liveDrowsyDiagnostics by remember { mutableStateOf("") }
     var samplePreviewFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var samplePreviewEyeBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
