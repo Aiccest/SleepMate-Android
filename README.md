@@ -142,3 +142,8 @@ gradle --no-daemon assembleDebug
 ---
 
 **项目方向：代码公开接受审查与贡献；正式版本由项目维护者把关和发布。**
+
+
+## 最近修复
+
+- 修复 OpenVINO 实时诊断面板缺失状态变量导致的 Kotlin 编译失败（Build #890 后续修复）。
