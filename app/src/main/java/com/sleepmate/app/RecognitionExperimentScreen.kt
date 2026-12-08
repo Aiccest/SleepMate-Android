@@ -3,6 +3,7 @@ package com.sleepmate.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.camera.core.CameraSelector
@@ -13,6 +14,7 @@ import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -63,6 +66,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
+
+private data class LiveEyeOverlay(val left: Float, val top: Float, val right: Float, val bottom: Float)
+private data class LiveFaceOverlay(
+    val left: Float, val top: Float, val right: Float, val bottom: Float,
+    val rotationDegrees: Float, val accepted: Boolean,
+    val leftEye: LiveEyeOverlay?, val rightEye: LiveEyeOverlay?
+)
 
 @Composable
 internal fun RecognitionExperimentScreen(
@@ -105,6 +115,7 @@ internal fun RecognitionExperimentScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var liveFaceOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
     var liveDiagnostic by remember { mutableStateOf("等待实验页摄像头分析帧与 ML Kit 结果……") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
@@ -206,6 +217,7 @@ internal fun RecognitionExperimentScreen(
                     analysis.setAnalyzer(analysisExecutor ?: return@addListener) { proxy ->
                         val now = android.os.SystemClock.elapsedRealtime()
                         val shouldCreateBitmap = captureRequested.get() || now - lastPreviewUpdate.get() >= 500L
+                        val shouldUpdateOverlay = shouldCreateBitmap
                         var frameBitmap: Bitmap? = null
                         var savedSample: RecognitionExperimentSample? = null
                         var bitmapError: String? = null
@@ -264,6 +276,26 @@ internal fun RecognitionExperimentScreen(
                                 val width = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
                                 val height = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
                                 val validation = faceValidationEngine.validateFrameDetailed(faces, width, height)
+                                val overlayFaces = faces.mapIndexed { index, face ->
+                                    fun eyeBounds(type: Int): LiveEyeOverlay? {
+                                        val points = face.getContour(type)?.points.orEmpty()
+                                        if (points.size < 4) return null
+                                        val minX = points.minOf { it.x }.coerceIn(0f, width.toFloat())
+                                        val maxX = points.maxOf { it.x }.coerceIn(0f, width.toFloat())
+                                        val minY = points.minOf { it.y }.coerceIn(0f, height.toFloat())
+                                        val maxY = points.maxOf { it.y }.coerceIn(0f, height.toFloat())
+                                        if (maxX - minX < 2f || maxY - minY < 2f) return null
+                                        return LiveEyeOverlay(minX / width, minY / height, maxX / width, maxY / height)
+                                    }
+                                    val box = face.boundingBox
+                                    LiveFaceOverlay(
+                                        box.left.toFloat() / width, box.top.toFloat() / height,
+                                        box.right.toFloat() / width, box.bottom.toFloat() / height,
+                                        face.headEulerAngleZ, index in validation.acceptedIndexes,
+                                        eyeBounds(com.google.mlkit.vision.face.FaceContour.LEFT_EYE),
+                                        eyeBounds(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
+                                    )
+                                }
                                 val targetIndex = faceValidationEngine.targetIndexForFrame(faces, validation.acceptedIndexes)
                                 val target = targetIndex?.let { faces.getOrNull(it) }
                                 val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
@@ -302,7 +334,10 @@ internal fun RecognitionExperimentScreen(
                                     "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
                                     "\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
                                 ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = diagnostic
+                                    if (!disposed.get()) {
+                                        liveDiagnostic = diagnostic
+                                        if (shouldUpdateOverlay) liveFaceOverlays = overlayFaces
+                                    }
                                 }
                             }.addOnFailureListener(analysisExecutor!!) { error ->
                                 val message = "ML Kit 检测失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
@@ -344,6 +379,7 @@ internal fun RecognitionExperimentScreen(
                 runCatching { provider?.unbind(analysis) }
             }
             liveFrame = null
+            liveFaceOverlays = emptyList()
             cameraReady = false
             finishIfDrained()
         }
@@ -377,12 +413,15 @@ internal fun RecognitionExperimentScreen(
                     else -> {
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
-                            Image(
-                                bitmap = currentFrame.asImageBitmap(),
-                                contentDescription = "摄像头实时分析帧预览",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth().height(300.dp)
-                            )
+                            Box(Modifier.fillMaxWidth().height(300.dp)) {
+                                Image(
+                                    bitmap = currentFrame.asImageBitmap(),
+                                    contentDescription = "摄像头实时分析帧预览",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                LiveFaceOverlayCanvas(liveFaceOverlays, Modifier.fillMaxSize())
+                            }
                         } else {
                             Box(
                                 Modifier.fillMaxWidth().height(300.dp),
@@ -721,6 +760,35 @@ private fun accuracyText(value: Boolean?): String = when (value) {
 }
 
 
+
+@Composable
+private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        if (faces.isEmpty() || size.width <= 0f || size.height <= 0f) return@Canvas
+        val canvas = drawContext.canvas.nativeCanvas
+        val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f }
+        val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f }
+        faces.forEach { face ->
+            val rect = RectF(face.left * size.width, face.top * size.height, face.right * size.width, face.bottom * size.height)
+            facePaint.color = if (face.accepted) android.graphics.Color.GREEN else android.graphics.Color.RED
+            canvas.save()
+            canvas.rotate(face.rotationDegrees, rect.centerX(), rect.centerY())
+            canvas.drawRect(rect, facePaint)
+            canvas.restore()
+            fun eye(roi: LiveEyeOverlay?, color: Int) {
+                if (roi == null) return
+                eyePaint.color = color
+                val eyeRect = RectF(roi.left * size.width, roi.top * size.height, roi.right * size.width, roi.bottom * size.height)
+                canvas.save()
+                canvas.rotate(face.rotationDegrees, eyeRect.centerX(), eyeRect.centerY())
+                canvas.drawRect(eyeRect, eyePaint)
+                canvas.restore()
+            }
+            eye(face.leftEye, android.graphics.Color.CYAN)
+            eye(face.rightEye, android.graphics.Color.YELLOW)
+        }
+    }
+}
 
 private fun scaleExperimentPreview(source: Bitmap, maxDimension: Int): Bitmap {
     val largest = maxOf(source.width, source.height)
