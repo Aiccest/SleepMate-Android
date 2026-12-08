@@ -123,7 +123,7 @@ internal fun RecognitionExperimentScreen(
     var liveMlKitEyeTime by remember { mutableStateOf("—") }
     var liveMlKitError by remember { mutableStateOf("") }
     var liveDirectLeft by remember { mutableStateOf("未提供") }; var liveDirectRight by remember { mutableStateOf("未提供") }
-    var liveOpenVinoLeft by remember { mutableStateOf("等待") }; var liveOpenVinoRight by remember { mutableStateOf("等待") }; var liveOpenVinoTime by remember { mutableStateOf("—") }; var liveOpenVinoError by remember { mutableStateOf("") }
+    var liveOpenVinoLeft by remember { mutableStateOf("等待") }; var liveOpenVinoRight by remember { mutableStateOf("等待") }; var liveOpenVinoTime by remember { mutableStateOf("—") }; var liveOpenVinoError by remember { mutableStateOf("") }; var liveOpenVinoLeftDiagnostics by remember { mutableStateOf("") }; var liveOpenVinoRightDiagnostics by remember { mutableStateOf("") }
     var samplePreviewFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var samplePreviewEyeBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
@@ -253,7 +253,7 @@ internal fun RecognitionExperimentScreen(
                                 var mlKitRightEyeText = "无法判断"
                                 var mlKitEyeAnalysisTime = "—"
                                 var directLeftText = "未提供"; var directRightText = "未提供"
-                                var openVinoLeftText = "无法判断"; var openVinoRightText = "无法判断"; var openVinoTimeText = "—"
+                                var openVinoLeftText = "无法判断"; var openVinoRightText = "无法判断"; var openVinoTimeText = "—"; var openVinoLeftDiagnosticsText = ""; var openVinoRightDiagnosticsText = ""
                                 var mlKitErrorText = mlKitResult.errorMessage.orEmpty()
                                 var mlKitLeftContour = emptyList<FaceKeypoint>()
                                 var mlKitRightContour = emptyList<FaceKeypoint>()
