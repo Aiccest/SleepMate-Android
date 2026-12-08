@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -213,6 +214,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SleepMateApp(activity: MainActivity) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME.name) }
+
+    // Hardware Back on the experiment page performs the same two page-back
+    // actions as software Back followed by system Back: experiment -> settings -> home.
+    BackHandler(enabled = screen == Screen.RECOGNITION_EXPERIMENT.name) {
+        screen = Screen.SETTINGS.name
+        screen = Screen.HOME.name
+    }
     var themeMode by remember { mutableStateOf(ThemePreferences.getMode(activity)) }
     val systemDark = isSystemInDarkTheme()
     val useDarkTheme = when (themeMode) {
