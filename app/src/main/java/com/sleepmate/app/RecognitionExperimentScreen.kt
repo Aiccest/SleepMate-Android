@@ -674,7 +674,9 @@ private fun eyeStateText(value: PairedEyeState?): String = when (value) {
     PairedEyeState.UNKNOWN, null -> "无法判断"
 }
 
-private fun probabilityText(value: Float?): String = value?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"\n\nprivate fun accuracyText(value: Boolean?): String = when (value) {
+private fun probabilityText(value: Float?): String = value?.let { String.format(Locale.US, "%.3f", it) } ?: "无结果"
+
+private fun accuracyText(value: Boolean?): String = when (value) {
     true -> "正确"
     false -> "错误"
     null -> "未判定"
