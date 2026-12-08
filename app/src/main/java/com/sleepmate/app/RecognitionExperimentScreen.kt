@@ -71,7 +71,8 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
-// Live OpenVINO diagnostics are experimental-only and do not feed formal protection.
+// Experimental camera compensation and eye-model diagnostics never feed formal protection.
+@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
@@ -363,8 +364,9 @@ internal fun RecognitionExperimentScreen(
                                                         mlKitErrorText = reason
                                                         openVinoLeftText = reason; openVinoRightText = reason
                                                     } else {
-                                                        val enhancedLeftCrop = EyeBitmapEnhancer.enhanceGammaClahe(leftCrop.first, System.nanoTime())
-                                                        val enhancedRightCrop = EyeBitmapEnhancer.enhanceGammaClahe(rightCrop.first, System.nanoTime())
+                                                        val enhancementFrameId = System.nanoTime()
+                                                        val enhancedLeftCrop = EyeBitmapEnhancer.enhanceGammaClahe(leftCrop.first, enhancementFrameId)
+                                                        val enhancedRightCrop = EyeBitmapEnhancer.enhanceGammaClahe(rightCrop.first, enhancementFrameId)
                                                         try {
                                                             // OpenVINO receives the exact enhanced crops shown in the preview.
                                                             val ovStart = System.nanoTime()
