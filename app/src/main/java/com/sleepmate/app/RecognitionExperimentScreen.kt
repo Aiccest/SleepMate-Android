@@ -126,6 +126,7 @@ internal fun RecognitionExperimentScreen(
     var liveMlKitFaceDetails by remember { mutableStateOf("等待检测结果") }
     var liveMlKitDetectionTime by remember { mutableStateOf("—") }
     var liveMlKitError by remember { mutableStateOf("") }
+    var liveExposureStatus by remember { mutableStateOf("等待摄像头启动") }
     var liveDirectLeft by remember { mutableStateOf("未提供") }; var liveDirectRight by remember { mutableStateOf("未提供") }
     var liveOpenVinoLeft by remember { mutableStateOf("等待") }; var liveOpenVinoRight by remember { mutableStateOf("等待") }; var liveOpenVinoTime by remember { mutableStateOf("—") }; var liveOpenVinoError by remember { mutableStateOf("") }
     var samplePreviewFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
@@ -489,9 +490,14 @@ internal fun RecognitionExperimentScreen(
                             Log.w("SleepMateExposure", "实验页自动曝光补偿初始化失败", it)
                         }.getOrNull()
                         exposureControllerRef.set(exposureController)
+                        liveExposureStatus = if (exposureController != null) {
+                            "已连接摄像头自动曝光控制；正在采样亮度并按设备能力调整后续帧"
+                        } else {
+                            "自动曝光补偿未启用：控制器初始化失败，ML Kit 将继续处理摄像头当前曝光帧"
+                        }
                         boundAnalysis = analysis
                         cameraReady = true
-                        status = "实验摄像头已就绪：摄像头自动曝光补偿 → ML Kit 人脸/完整双眼轮廓与眼睑概率 → Gamma + CLAHE → OpenVINO。"
+                        status = "实验摄像头已就绪：ML Kit 人脸/完整双眼轮廓与眼睑概率 → Gamma + CLAHE → OpenVINO。"
                     } catch (error: Exception) {
                         status = "摄像头启动失败：" + error.javaClass.simpleName +
                             "：" + (error.message ?: "未知错误")
@@ -511,6 +517,7 @@ internal fun RecognitionExperimentScreen(
             liveMlKitLeftEyeContour = emptyList()
             liveMlKitRightEyeContour = emptyList()
             liveMlKitEyeCropPreview = null
+            liveExposureStatus = "摄像头已停止"
             cameraReady = false
 
             val cleanup = {
@@ -622,7 +629,9 @@ internal fun RecognitionExperimentScreen(
                                         modifier = Modifier.fillMaxWidth().height(100.dp)
                                     )
                                 }
-                                Text("ML Kit 眼睑原始概率（摄像头自动曝光补偿后的整帧）：左 " + liveDirectLeft + "；右 " + liveDirectRight, style = MaterialTheme.typography.bodySmall)
+                                Text("摄像头整图曝光补偿：" + liveExposureStatus, style = MaterialTheme.typography.bodySmall,
+                                    color = if (liveExposureStatus.startsWith("自动曝光补偿未启用")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("ML Kit 眼睑原始概率（相机当前曝光帧）：左 " + liveDirectLeft + "；右 " + liveDirectRight, style = MaterialTheme.typography.bodySmall)
                                 Text("OpenVINO（Gamma + CLAHE 增强裁剪图）：左 " + liveOpenVinoLeft + "；右 " + liveOpenVinoRight + "；耗时 " + liveOpenVinoTime, style = MaterialTheme.typography.bodySmall)
                                 if (liveOpenVinoError.isNotBlank()) Text("OpenVINO：" + liveOpenVinoError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                 Text("ML Kit 人脸检测耗时：" + liveMlKitDetectionTime, style = MaterialTheme.typography.bodySmall)
