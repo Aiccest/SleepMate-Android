@@ -194,7 +194,11 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
         return crop to bounds
     }
 
-    private fun classifyPreparedCrop(crop: Bitmap, bounds: Rect): OcecEyePrediction {
+    /** Classify the exact shared contour crop; caller owns and recycles the bitmap. */
+    internal fun classifyCrop(crop: Bitmap, bounds: Rect, contourPointCount: Int): OcecEyePrediction =
+        synchronized(lock) { classifyPreparedCrop(crop, bounds, contourPointCount) }
+
+    private fun classifyPreparedCrop(crop: Bitmap, bounds: Rect, contourPointCount: Int = 0): OcecEyePrediction {
         if (crop.isRecycled || crop.width < 4 || crop.height < 3) return unknown("轮廓裁剪图无效", bounds)
         return try {
             canvas.drawColor(android.graphics.Color.BLACK)
@@ -221,7 +225,7 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
                         if (probability >= OPEN_THRESHOLD) PairedEyeState.OPEN else PairedEyeState.CLOSED,
                         openProbability = probability,
                         landmarkDetected = true,
-                        contourPointCount = 0
+                        contourPointCount = contourPointCount
                     ),
                     bounds
                 )
