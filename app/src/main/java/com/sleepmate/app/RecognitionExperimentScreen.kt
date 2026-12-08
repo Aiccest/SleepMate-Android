@@ -460,7 +460,7 @@ internal fun RecognitionExperimentScreen(
                             if (comparing) return@Button
                             comparing = true
                             comparisonResult = null
-                            status = "正在运行四路同帧识别对照……"
+                            status = "正在对当前样本运行识别对比……"
                             scope.launch {
                                 runCatching {
                                     withContext(Dispatchers.Default) {
@@ -479,7 +479,7 @@ internal fun RecognitionExperimentScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (comparing) CircularProgressIndicator(Modifier.size(18.dp))
-                        else Text("运行四路识别对照")
+                        else Text("开始识别对比")
                     }
                     if (!selectedSample.annotated) {
                         Text(
@@ -556,7 +556,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：四路图像均分别显示 ML Kit 原生左右眼睁开概率（≥0.65=OPEN，≤0.35=CLOSED，中间或无概率=UNKNOWN），并独立显示 OCEC-S 原始、Roll 与 XYZ 姿态校正分类结果。两种模型结果不混合、不互相覆盖；仅用于实验分析，不进入正式睡眠判断。",
+            "实验仅在本机运行。主结果展示 OCEC-S 三种实际模型输入图及对应判断；ML Kit 仅作辅助对照，图像增强实验另行折叠，不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -628,13 +628,23 @@ private fun EyeLabelPicker(
     }
 }
 
+private fun modelInputResultText(probability: Float?): String = when {
+    probability == null || !probability.isFinite() -> "无结果"
+    probability >= 0.18f -> "睁眼 · ${String.format(Locale.US, "%.2f", probability)}"
+    else -> "闭眼 · ${String.format(Locale.US, "%.2f", probability)}"
+}
+
 @Composable
 private fun EyeModelInputComparison(title: String, eye: PairedEyeObservation?) {
     if (eye == null) return
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(title + "（实际送入模型的 40×24 图像）", style = MaterialTheme.typography.labelSmall)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("原始" to eye.rawModelInput, "仅 Z" to eye.rollModelInput, "XYZ" to eye.poseModelInput).forEach { (label, bitmap) ->
+            listOf(
+                Triple("原始", eye.rawModelInput, eye.rawOpenProbability),
+                Triple("仅 Z", eye.rollModelInput, eye.rollCorrectedOpenProbability),
+                Triple("XYZ", eye.poseModelInput, eye.poseCorrectedOpenProbability)
+            ).forEach { (label, bitmap, probability) ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (bitmap != null) {
                         Image(bitmap = bitmap.asImageBitmap(), contentDescription = "$title $label", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxWidth().height(42.dp))
@@ -644,6 +654,7 @@ private fun EyeModelInputComparison(title: String, eye: PairedEyeObservation?) {
                         }
                     }
                     Text(label, style = MaterialTheme.typography.labelSmall)
+                    Text(modelInputResultText(probability), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
