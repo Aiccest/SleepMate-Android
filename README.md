@@ -142,3 +142,6 @@ gradle --no-daemon assembleDebug
 ---
 
 **项目方向：代码公开接受审查与贡献；正式版本由项目维护者把关和发布。**
+
+
+- Build #890 后续：补齐 OpenVINO 实时诊断状态变量，修复 Kotlin 编译引用错误。
