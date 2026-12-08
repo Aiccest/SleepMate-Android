@@ -1411,20 +1411,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 val leftRegion = EyeContourCropFactory.create(
                                     frameBitmap, leftContour, eyeEulerX, eyeEulerY, eyeEulerZ
                                 )
+                                val leftCropBitmap = leftRegion?.first
+                                leftCrop = leftCropBitmap
                                 val rightRegion = EyeContourCropFactory.create(
                                     frameBitmap, rightContour, eyeEulerX, eyeEulerY, eyeEulerZ
                                 )
-                                val leftCropBitmap = leftRegion?.first
                                 val rightCropBitmap = rightRegion?.first
-                                leftCrop = leftCropBitmap
                                 rightCrop = rightCropBitmap
                                 if (leftCropBitmap == null || rightCropBitmap == null) {
                                     eyePipelineError = "contour_crop_invalid left=${leftCropBitmap != null} right=${rightCropBitmap != null}"
                                 } else {
                                     val frameId = System.nanoTime()
                                     val enhancedLeft = EyeBitmapEnhancer.enhanceGammaClahe(leftCropBitmap, frameId)
-                                    val enhancedRight = EyeBitmapEnhancer.enhanceGammaClahe(rightCropBitmap, frameId)
                                     enhancedLeftCrop = enhancedLeft
+                                    val enhancedRight = EyeBitmapEnhancer.enhanceGammaClahe(rightCropBitmap, frameId)
                                     enhancedRightCrop = enhancedRight
                                     val classifier = openVinoEyeClassifier
                                     if (classifier == null) {
