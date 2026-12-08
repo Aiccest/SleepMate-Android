@@ -12,6 +12,7 @@ on:
       - experiment/blazeface-ocec-eyes
       - experiment/blazeface-ocec-eyes-018
       - experiment/drowsyguard-eye-cnn
+      - fix/build776-drowsyguard-live-stability
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
 
@@ -164,8 +165,21 @@ jobs:
           TAG: v1.3.1-drowsyguard-eye-build${{ github.run_number }}
         run: gh release create "$TAG" SleepMate-arm64-v8a.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SleepMate DrowsyGuard + OCEC-S same-crop experiment - Build ${{ github.run_number }}" --notes "Signed ARM64 APK comparing DrowsyGuard eye CNN and OCEC-S on identical BlazeFace keypoint-derived eye crops. Experimental diagnostics only; formal sleep/protection behavior is unchanged." --prerelease --latest=false
 
+      - name: Publish Build 776 stability-fix experiment APK
+        if: github.ref == 'refs/heads/fix/build776-drowsyguard-live-stability'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-build776-drowsyguard-stability-${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate Build 776 DrowsyGuard and live detection stability fix - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK based on Build 776. Fixes TFLite FULLY_CONNECTED v12 compatibility, stabilizes live face/eye overlays, and applies two-step hardware Back navigation. Experimental diagnostics only; formal sleep/protection logic is unchanged." \
+            --prerelease --latest=false
+
       - name: Upload signed APK as a downloadable Actions artifact
-        if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch' && github.ref != 'refs/heads/experiment/mediapipe-vs-yunet' && github.ref != 'refs/heads/experiment/blazeface-ocec-eyes' && github.ref != 'refs/heads/experiment/drowsyguard-eye-cnn'
+        if: github.ref != 'refs/heads/experiment/pose-roll-yaw-pitch' && github.ref != 'refs/heads/experiment/mediapipe-vs-yunet' && github.ref != 'refs/heads/experiment/blazeface-ocec-eyes' && github.ref != 'refs/heads/experiment/drowsyguard-eye-cnn' && github.ref != 'refs/heads/fix/build776-drowsyguard-live-stability'
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
