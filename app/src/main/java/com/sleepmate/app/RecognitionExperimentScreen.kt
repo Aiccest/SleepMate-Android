@@ -410,7 +410,7 @@ internal fun RecognitionExperimentScreen(
                                         liveMlKitDetectionTime = String.format(Locale.US, "%.2f ms", mlKitResult.elapsedNanos / 1_000_000.0)
                                         liveMlKitEyeTime = mlKitEyeAnalysisTime
                                         liveDirectLeft = directLeftText; liveDirectRight = directRightText
-                                        liveOpenVinoLeft = openVinoLeftText; liveOpenVinoRight = openVinoRight; liveOpenVinoTime = openVinoTimeText
+                                        liveOpenVinoLeft = openVinoLeftText; liveOpenVinoRight = openVinoRightText; liveOpenVinoTime = openVinoTimeText
                                         liveDrowsyLeft = drowsyLeftText; liveDrowsyRight = drowsyRightText; liveDrowsyTime = drowsyTimeText
                                         liveMlKitError = mlKitErrorText
                                         if (savedSample != null) {
