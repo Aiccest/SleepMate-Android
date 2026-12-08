@@ -212,6 +212,10 @@ internal fun RecognitionExperimentScreen(
             Executors.newSingleThreadExecutor()
         } else null
         val lastUiUpdate = AtomicLong(0L)
+        val blazeFaceOverlayStabilizer = LiveRegionStabilizer()
+        val blazeEyeOverlayStabilizer = LiveRegionStabilizer()
+        val mlKitFaceOverlayStabilizer = LiveRegionStabilizer()
+        val mlKitEyeOverlayStabilizer = LiveRegionStabilizer()
         captureRequested.set(false)
         cameraReady = false
 
@@ -507,6 +511,12 @@ internal fun RecognitionExperimentScreen(
                                     }
                                 }
 
+                                val overlayNow = android.os.SystemClock.elapsedRealtime()
+                                val stableFaceBounds = blazeFaceOverlayStabilizer.update(faceBounds, overlayNow)
+                                val stableEyeRegionBounds = blazeEyeOverlayStabilizer.update(eyeRegionBounds, overlayNow)
+                                val stableMlKitFaceBounds = mlKitFaceOverlayStabilizer.update(mlKitFaceBounds, overlayNow)
+                                val stableMlKitEyeRegionBounds = mlKitEyeOverlayStabilizer.update(mlKitEyeRegionBounds, overlayNow)
+
                                 val savedSample = if (captureRequested.compareAndSet(true, false)) {
                                     store.registerAnalysisFrame(
                                         orientedBitmap,
@@ -528,10 +538,10 @@ internal fun RecognitionExperimentScreen(
                                             return@execute
                                         }
                                         liveFrame = previewBitmap
-                                        liveFaceBounds = faceBounds
-                                        liveEyeRegionBounds = eyeRegionBounds
-                                        liveMlKitFaceBounds = mlKitFaceBounds
-                                        liveMlKitEyeRegionBounds = mlKitEyeRegionBounds
+                                        liveFaceBounds = stableFaceBounds
+                                        liveEyeRegionBounds = stableEyeRegionBounds
+                                        liveMlKitFaceBounds = stableMlKitFaceBounds
+                                        liveMlKitEyeRegionBounds = stableMlKitEyeRegionBounds
                                         liveMlKitLeftEyeContour = mlKitLeftContour
                                         liveMlKitRightEyeContour = mlKitRightContour
                                         liveMlKitPoseDetails = mlKitPoseSummary
