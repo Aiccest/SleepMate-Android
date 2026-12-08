@@ -31,7 +31,7 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
         }
     }
 
-    fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation = try {
+    fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation { return try {
         val crop = cropOpenVino(bitmap, contour) ?: return unknown(contour.size)
         try {
             canvas.drawColor(android.graphics.Color.BLACK)
@@ -62,7 +62,7 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
                     open, true, contour.size)
             }
         } finally { crop.recycle() }
-    } catch (_: Exception) { unknown(contour.size) }
+    } catch (_: Exception) { unknown(contour.size) } }
 
     /** Own bbox/margin crop; deliberately does not call OCEC-S crop helpers. */
     private fun cropOpenVino(source: Bitmap, points: List<FaceKeypoint>): Bitmap? {
@@ -122,7 +122,7 @@ internal class DrowsyGuardEyeClassifier(context: Context) : Closeable {
             if (!p.isFinite() || p !in 0f..1f) unknown(contour.size) else
                 PairedEyeObservation(if (p >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED, p, true, contour.size)
         } finally { crop.recycle() }
-    } catch (_: Exception) { unknown(contour.size) }
+    } catch (_: Exception) { unknown(contour.size) } }
 
     /** Separate, wider crop geometry for this model; no OCEC-S shared crop. */
     private fun cropDrowsyGuard(source: Bitmap, points: List<FaceKeypoint>): Bitmap? {
