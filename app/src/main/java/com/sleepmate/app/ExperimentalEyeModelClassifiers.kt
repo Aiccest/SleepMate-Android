@@ -30,10 +30,20 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
         require(inputShape.contentEquals(intArrayOf(1, 32, 32, 3)) || inputShape.contentEquals(intArrayOf(1, 3, 32, 32))) {
             "OpenVINO 输入形状不匹配：" + inputShape.contentToString()
         }
+        val inputTensor = interpreter.getInputTensor(0)
+        val outputTensor = interpreter.getOutputTensor(0)
+        require(inputTensor.dataType().toString() == "FLOAT32") {
+            "OpenVINO 输入类型不是 FLOAT32：" + inputTensor.dataType()
+        }
         inputIsNhwc = inputShape[1] == 32
-        require(interpreter.getOutputTensor(0).numElements() == 2) { "OpenVINO 输出元素数量不匹配" }
-        outputBuffer = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
-        lastError = "模型已加载；输入=" + inputShape.contentToString() + "；输出=" + interpreter.getOutputTensor(0).shape().contentToString()
+        require(outputTensor.numElements() == 2) { "OpenVINO 输出元素数量不匹配" }
+        require(outputTensor.dataType().toString() == "FLOAT32" && outputTensor.numBytes() == 8) {
+            "OpenVINO 输出类型/字节数异常：" + outputTensor.dataType() + "/" + outputTensor.numBytes()
+        }
+        outputBuffer = ByteBuffer.allocateDirect(outputTensor.numBytes()).order(ByteOrder.nativeOrder())
+        lastError = "模型已加载；输入=" + inputShape.contentToString() + "/" + inputTensor.dataType() +
+            "；输出=" + outputTensor.shape().contentToString() + "/" + outputTensor.dataType() +
+            "；输出字节=" + outputTensor.numBytes()
     }
 
     fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation { return try {
@@ -91,11 +101,16 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
             val raw = FloatArray(2) { outputBuffer.float }
             val sum = raw[0] + raw[1]
             if (!sum.isFinite() || sum <= 0f) {
-                lastError = "模型输出无效：" + raw.contentToString()
+                lastError = "模型输出无效；raw[0]=" + raw[0] + "；raw[1]=" + raw[1] +
+                    "；输出张量=" + interpreter.getOutputTensor(0).shape().contentToString()
                 unknown(contourPointCount)
             } else {
                 val open = (raw[0] / sum).coerceIn(0f, 1f)
-                lastError = "推理成功；原始输出=" + raw.contentToString() + "；输入裁剪=" + crop.width + "x" + crop.height
+                val closed = (raw[1] / sum).coerceIn(0f, 1f)
+                lastError = "推理成功；raw[0]=" + raw[0] + "（OPEN候选）; raw[1]=" + raw[1] +
+                    "（CLOSED候选）；归一化 OPEN=" + String.format(java.util.Locale.US, "%.4f", open) +
+                    "；CLOSED=" + String.format(java.util.Locale.US, "%.4f", closed) +
+                    "；输入裁剪=" + crop.width + "x" + crop.height
                 PairedEyeObservation(if (open >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED, open, true, contourPointCount)
             }
         } catch (error: Exception) {
