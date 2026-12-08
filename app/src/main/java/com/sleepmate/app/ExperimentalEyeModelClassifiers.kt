@@ -1,0 +1,143 @@
+package com.sleepmate.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import org.tensorflow.lite.Interpreter
+import java.io.Closeable
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** Independent contour crop and OpenVINO open-closed-eye-0001 inference. */
+internal class OpenVinoEyeClassifier(context: Context) : Closeable {
+    private val interpreter: Interpreter
+    private val input = ByteBuffer.allocateDirect(32 * 32 * 3 * 4).order(ByteOrder.nativeOrder())
+    private val resized = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+    private val canvas = Canvas(resized)
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+
+    init {
+        val bytes = context.applicationContext.assets.open("open_closed_eye.tflite").use { it.readBytes() }
+        val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply { put(bytes); rewind() }
+        interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2).setUseXNNPACK(true))
+        require(interpreter.getInputTensor(0).shape().contentEquals(intArrayOf(1, 32, 32, 3))) {
+            "OpenVINO 输入形状不匹配：" + interpreter.getInputTensor(0).shape().contentToString()
+        }
+        val shape = interpreter.getOutputTensor(0).shape()
+        require(shape.contentEquals(intArrayOf(1, 2, 1, 1)) || shape.contentEquals(intArrayOf(1, 2))) {
+            "OpenVINO 输出形状不匹配：" + shape.contentToString()
+        }
+    }
+
+    fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation = try {
+        val crop = cropOpenVino(bitmap, contour) ?: return unknown(contour.size)
+        try {
+            canvas.drawColor(android.graphics.Color.BLACK)
+            canvas.drawBitmap(crop, null, Rect(0, 0, 32, 32), paint)
+            val pixels = IntArray(1024)
+            resized.getPixels(pixels, 0, 32, 0, 0, 32, 32)
+            input.clear()
+            pixels.forEach { px ->
+                input.putFloat((((px shr 16) and 255) - 127f) / 255f)
+                input.putFloat((((px shr 8) and 255) - 127f) / 255f)
+                input.putFloat(((px and 255) - 127f) / 255f)
+            }
+            input.rewind()
+            val shape = interpreter.getOutputTensor(0).shape()
+            val values = if (shape.contentEquals(intArrayOf(1, 2, 1, 1))) {
+                val out = Array(1) { Array(2) { Array(1) { FloatArray(1) } } }
+                interpreter.run(input, out)
+                floatArrayOf(out[0][0][0][0], out[0][1][0][0])
+            } else {
+                val out = Array(1) { FloatArray(2) }
+                interpreter.run(input, out)
+                out[0]
+            }
+            val sum = values[0] + values[1]
+            if (!sum.isFinite() || sum <= 0f) unknown(contour.size) else {
+                val open = (values[0] / sum).coerceIn(0f, 1f)
+                PairedEyeObservation(if (open >= .70f) PairedEyeState.OPEN else PairedEyeState.CLOSED,
+                    open, true, contour.size)
+            }
+        } finally { crop.recycle() }
+    } catch (_: Exception) { unknown(contour.size) }
+
+    /** Own bbox/margin crop; deliberately does not call OCEC-S crop helpers. */
+    private fun cropOpenVino(source: Bitmap, points: List<FaceKeypoint>): Bitmap? {
+        if (points.size < 6 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
+        val minX = points.minOf { it.x }; val maxX = points.maxOf { it.x }
+        val minY = points.minOf { it.y }; val maxY = points.maxOf { it.y }
+        val w = (maxX - minX).coerceAtLeast(1f); val h = (maxY - minY).coerceAtLeast(1f)
+        val left = (minX - w * .40f).toInt().coerceAtLeast(0)
+        val top = (minY - h * .60f).toInt().coerceAtLeast(0)
+        val right = (maxX + w * .40f).toInt().coerceAtMost(source.width)
+        val bottom = (maxY + h * .60f).toInt().coerceAtMost(source.height)
+        if (right-left < 4 || bottom-top < 3 || right-left > source.width/2 || bottom-top > source.height/3) return null
+        return Bitmap.createBitmap(source, left, top, right-left, bottom-top)
+    }
+
+    private fun unknown(count: Int) = PairedEyeObservation(PairedEyeState.UNKNOWN, null, false, count)
+    override fun close() { interpreter.close(); resized.recycle() }
+}
+
+/** Independent contour crop and DrowsyGuard eye_state_cnn inference. */
+internal class DrowsyGuardEyeClassifier(context: Context) : Closeable {
+    private val interpreter: Interpreter
+    private val input = ByteBuffer.allocateDirect(64 * 64 * 4).order(ByteOrder.nativeOrder())
+    private val output = Array(1) { FloatArray(1) }
+    private val resized = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+    private val canvas = Canvas(resized)
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+
+    init {
+        val bytes = context.applicationContext.assets.open("drowsyguard_eye_state.tflite").use { it.readBytes() }
+        val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply { put(bytes); rewind() }
+        interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2).setUseXNNPACK(true))
+        require(interpreter.getInputTensor(0).shape().contentEquals(intArrayOf(1, 64, 64, 1))) {
+            "DrowsyGuard 输入形状不匹配：" + interpreter.getInputTensor(0).shape().contentToString()
+        }
+        require(interpreter.getOutputTensor(0).shape().contentEquals(intArrayOf(1, 1))) {
+            "DrowsyGuard 输出形状不匹配：" + interpreter.getOutputTensor(0).shape().contentToString()
+        }
+    }
+
+    fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation = try {
+        val crop = cropDrowsyGuard(bitmap, contour) ?: return unknown(contour.size)
+        try {
+            canvas.drawColor(android.graphics.Color.BLACK)
+            canvas.drawBitmap(crop, null, Rect(0, 0, 64, 64), paint)
+            val pixels = IntArray(4096)
+            resized.getPixels(pixels, 0, 64, 0, 0, 64, 64)
+            input.clear()
+            pixels.forEach { px ->
+                val r = (px shr 16) and 255; val g = (px shr 8) and 255; val b = px and 255
+                input.putFloat((r * .299f + g * .587f + b * .114f) / 255f)
+            }
+            input.rewind()
+            output[0][0] = Float.NaN
+            interpreter.run(input, output)
+            val p = output[0][0]
+            if (!p.isFinite() || p !in 0f..1f) unknown(contour.size) else
+                PairedEyeObservation(if (p >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED, p, true, contour.size)
+        } finally { crop.recycle() }
+    } catch (_: Exception) { unknown(contour.size) }
+
+    /** Separate, wider crop geometry for this model; no OCEC-S shared crop. */
+    private fun cropDrowsyGuard(source: Bitmap, points: List<FaceKeypoint>): Bitmap? {
+        if (points.size < 6 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
+        val minX=points.minOf { it.x }; val maxX=points.maxOf { it.x }
+        val minY=points.minOf { it.y }; val maxY=points.maxOf { it.y }
+        val w=(maxX-minX).coerceAtLeast(1f); val h=(maxY-minY).coerceAtLeast(1f)
+        val left=(minX-w*.55f).toInt().coerceAtLeast(0)
+        val top=(minY-h*.85f).toInt().coerceAtLeast(0)
+        val right=(maxX+w*.55f).toInt().coerceAtMost(source.width)
+        val bottom=(maxY+h*.85f).toInt().coerceAtMost(source.height)
+        if (right-left<4 || bottom-top<3 || right-left>source.width*.6f || bottom-top>source.height*.45f) return null
+        return Bitmap.createBitmap(source,left,top,right-left,bottom-top)
+    }
+
+    private fun unknown(count: Int) = PairedEyeObservation(PairedEyeState.UNKNOWN, null, false, count)
+    override fun close() { interpreter.close(); resized.recycle() }
+}
