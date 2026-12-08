@@ -49,9 +49,13 @@ internal class FaceValidationEngine(
         targetTrackId = null
     }
 
-    fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? {
+    fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? =
+        targetIndexForBoxes(candidates.map { Rect(it.boundingBox) }, acceptedIndexes)
+
+    /** Apply the same stability/ambiguity rules to boxes recovered from rotated ML Kit frames. */
+    fun targetIndexForBoxes(candidates: List<Rect>, acceptedIndexes: Set<Int>): Int? {
         val eligible = acceptedIndexes.mapNotNull { index ->
-            candidates.getOrNull(index)?.let { index to Rect(it.boundingBox) }
+            candidates.getOrNull(index)?.let { index to Rect(it) }
         }
         // Match each existing track to at most one candidate using best IoU.
         val used = mutableSetOf<Int>()
@@ -64,7 +68,7 @@ internal class FaceValidationEngine(
                 (options.size == 1 || options[0].second - options[1].second >= AMBIGUITY_MARGIN)
             ) {
                 val index = options[0].first
-                track.box = Rect(candidates[index].boundingBox)
+                track.box = Rect(candidates[index])
                 track.hits++
                 track.missed = 0
                 track.lastIndex = index
