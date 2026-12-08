@@ -124,8 +124,6 @@ internal fun RecognitionExperimentScreen(
     var liveMlKitError by remember { mutableStateOf("") }
     var liveDirectLeft by remember { mutableStateOf("未提供") }; var liveDirectRight by remember { mutableStateOf("未提供") }
     var liveOpenVinoLeft by remember { mutableStateOf("等待") }; var liveOpenVinoRight by remember { mutableStateOf("等待") }; var liveOpenVinoTime by remember { mutableStateOf("—") }; var liveOpenVinoError by remember { mutableStateOf("") }
-    var liveDrowsyLeft by remember { mutableStateOf("等待") }; var liveDrowsyRight by remember { mutableStateOf("等待") }; var liveDrowsyTime by remember { mutableStateOf("—") }; var liveDrowsyError by remember { mutableStateOf("") }
-    var liveOpenVinoLeftDiagnostics by remember { mutableStateOf("") }; var liveOpenVinoRightDiagnostics by remember { mutableStateOf("") }; var liveDrowsyLeftDiagnostics by remember { mutableStateOf("") }; var liveDrowsyRightDiagnostics by remember { mutableStateOf("") }
     var samplePreviewFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var samplePreviewEyeBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
@@ -201,7 +199,6 @@ internal fun RecognitionExperimentScreen(
         var mlKitFaceDetector: MlKitFaceDetector? = null
         var eyeClassifier: OcecEyeClassifier? = null
         var openVinoClassifier: OpenVinoEyeClassifier? = null
-        var drowsyGuardClassifier: DrowsyGuardEyeClassifier? = null
         val analysisExecutor = if (cameraGranted && !protectionRunning) {
             Executors.newSingleThreadExecutor()
         } else null
@@ -216,12 +213,9 @@ internal fun RecognitionExperimentScreen(
             catch (error: Exception) { liveMlKitError = listOf(liveMlKitError, "OCEC-S 初始化失败：" + (error.message ?: error.javaClass.simpleName)).filter { it.isNotBlank() }.joinToString("；") }
             try { openVinoClassifier = OpenVinoEyeClassifier(activity.applicationContext) }
             catch (error: Exception) { liveOpenVinoError = "初始化失败：" + (error.message ?: error.javaClass.simpleName) }
-            try { drowsyGuardClassifier = DrowsyGuardEyeClassifier(activity.applicationContext) }
-            catch (error: Exception) { liveDrowsyError = "初始化失败：" + (error.message ?: error.javaClass.simpleName) }
             val activeMlKitFaceDetector = mlKitFaceDetector
             val activeEyeClassifier = eyeClassifier
             val activeOpenVinoClassifier = openVinoClassifier
-            val activeDrowsyGuardClassifier = drowsyGuardClassifier
             if (activeMlKitFaceDetector != null) {
                 val future = ProcessCameraProvider.getInstance(activity)
                 future.addListener({
@@ -260,8 +254,6 @@ internal fun RecognitionExperimentScreen(
                                 var mlKitEyeAnalysisTime = "—"
                                 var directLeftText = "未提供"; var directRightText = "未提供"
                                 var openVinoLeftText = "无法判断"; var openVinoRightText = "无法判断"; var openVinoTimeText = "—"
-                                var openVinoLeftDiagnosticsText = activeOpenVinoClassifier?.lastError.orEmpty(); var openVinoRightDiagnosticsText = activeOpenVinoClassifier?.lastError.orEmpty(); var drowsyLeftDiagnosticsText = activeDrowsyGuardClassifier?.lastError.orEmpty(); var drowsyRightDiagnosticsText = activeDrowsyGuardClassifier?.lastError.orEmpty()
-                                var drowsyLeftText = "无法判断"; var drowsyRightText = "无法判断"; var drowsyTimeText = "—"
                                 var mlKitErrorText = mlKitResult.errorMessage.orEmpty()
                                 var mlKitLeftContour = emptyList<FaceKeypoint>()
                                 var mlKitRightContour = emptyList<FaceKeypoint>()
@@ -358,10 +350,9 @@ internal fun RecognitionExperimentScreen(
                                                         val reason = "ML Kit 轮廓裁剪失败：左眼=" + (leftCrop != null) + "；右眼=" + (rightCrop != null)
                                                         mlKitErrorText = reason
                                                         openVinoLeftText = reason; openVinoRightText = reason
-                                                        drowsyLeftText = reason; drowsyRightText = reason
                                                         mlKitLeftEyeText = reason; mlKitRightEyeText = reason
                                                     } else {
-                                                        // The exact same two Bitmap instances are passed to all three classifiers.
+                                                        // The same two Bitmap instances are passed to OpenVINO and OCEC-S.
                                                         val ovStart = System.nanoTime()
                                                         val ovL = activeOpenVinoClassifier?.classifyCrop(leftCrop.first, pose.leftEyeContour.size)
                                                         openVinoLeftDiagnosticsText = activeOpenVinoClassifier?.lastError.orEmpty()
@@ -371,14 +362,6 @@ internal fun RecognitionExperimentScreen(
                                                         openVinoLeftText = resultText(ovL)
                                                         openVinoRightText = resultText(ovR)
 
-                                                        val dgStart = System.nanoTime()
-                                                        val dgL = activeDrowsyGuardClassifier?.classifyCrop(leftCrop.first, pose.leftEyeContour.size)
-                                                        drowsyLeftDiagnosticsText = activeDrowsyGuardClassifier?.lastError.orEmpty()
-                                                        val dgR = activeDrowsyGuardClassifier?.classifyCrop(rightCrop.first, pose.rightEyeContour.size)
-                                                        drowsyRightDiagnosticsText = activeDrowsyGuardClassifier?.lastError.orEmpty()
-                                                        drowsyTimeText = String.format(Locale.US, "%.2f ms", (System.nanoTime()-dgStart)/1_000_000.0)
-                                                        drowsyLeftText = resultText(dgL)
-                                                        drowsyRightText = resultText(dgR)
 
                                                         val ocStart = System.nanoTime()
                                                         val ocL = activeEyeClassifier?.classifyCrop(leftCrop.first, leftCrop.second, pose.leftEyeContour.size)
@@ -407,7 +390,6 @@ internal fun RecognitionExperimentScreen(
                                                     rightCrop?.first?.recycle()
                                                 }
                                                 if (activeOpenVinoClassifier == null) openVinoLeftText = "模型未初始化"
-                                                if (activeDrowsyGuardClassifier == null) drowsyLeftText = "模型未初始化"
                                                 mlKitEyeAnalysisTime = if (mlKitEyeAnalysisTime == "—")
                                                     String.format(Locale.US, "%.2f ms", (System.nanoTime()-cropStarted)/1_000_000.0)
                                                 else mlKitEyeAnalysisTime
@@ -452,8 +434,6 @@ internal fun RecognitionExperimentScreen(
                                         liveDirectLeft = directLeftText; liveDirectRight = directRightText
                                         liveOpenVinoLeft = openVinoLeftText; liveOpenVinoRight = openVinoRightText; liveOpenVinoTime = openVinoTimeText
                                         liveOpenVinoLeftDiagnostics = openVinoLeftDiagnosticsText; liveOpenVinoRightDiagnostics = openVinoRightDiagnosticsText
-                                        liveDrowsyLeftDiagnostics = drowsyLeftDiagnosticsText; liveDrowsyRightDiagnostics = drowsyRightDiagnosticsText
-                                        liveDrowsyLeft = drowsyLeftText; liveDrowsyRight = drowsyRightText; liveDrowsyTime = drowsyTimeText
                                         liveMlKitError = mlKitErrorText
                                         if (savedSample != null) {
                                             scope.launch {
@@ -538,7 +518,6 @@ internal fun RecognitionExperimentScreen(
             val cleanup = {
                 runCatching { eyeClassifier?.close() }
                 runCatching { openVinoClassifier?.close() }
-                runCatching { drowsyGuardClassifier?.close() }
                 runCatching { mlKitFaceDetector?.close() }
                 analysisExecutor?.shutdown()
             }
@@ -650,13 +629,9 @@ internal fun RecognitionExperimentScreen(
                                 Text("① ML Kit 自身眼睑概率：左 " + liveDirectLeft + "；右 " + liveDirectRight, style = MaterialTheme.typography.bodySmall)
                                 Text("② OCEC-S：左 " + liveMlKitLeftEye + "；右 " + liveMlKitRightEye + "；耗时 " + liveMlKitEyeTime, style = MaterialTheme.typography.bodySmall)
                                 Text("③ OpenVINO open-closed-eye-0001：左 " + liveOpenVinoLeft + "；右 " + liveOpenVinoRight + "；耗时 " + liveOpenVinoTime, style = MaterialTheme.typography.bodySmall)
-                                Text("④ DrowsyGuard eye_state_cnn：左 " + liveDrowsyLeft + "；右 " + liveDrowsyRight + "；耗时 " + liveDrowsyTime, style = MaterialTheme.typography.bodySmall)
                                 if (liveOpenVinoError.isNotBlank()) Text("OpenVINO：" + liveOpenVinoError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                 if (liveOpenVinoLeftDiagnostics.isNotBlank()) Text("OpenVINO 左眼原始诊断：" + liveOpenVinoLeftDiagnostics, style = MaterialTheme.typography.bodySmall)
                                 if (liveOpenVinoRightDiagnostics.isNotBlank()) Text("OpenVINO 右眼原始诊断：" + liveOpenVinoRightDiagnostics, style = MaterialTheme.typography.bodySmall)
-                                if (liveDrowsyLeftDiagnostics.isNotBlank()) Text("DrowsyGuard 左眼原始诊断：" + liveDrowsyLeftDiagnostics, style = MaterialTheme.typography.bodySmall)
-                                if (liveDrowsyRightDiagnostics.isNotBlank()) Text("DrowsyGuard 右眼原始诊断：" + liveDrowsyRightDiagnostics, style = MaterialTheme.typography.bodySmall)
-                                if (liveDrowsyError.isNotBlank()) Text("DrowsyGuard：" + liveDrowsyError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                 Text("ML Kit 人脸检测耗时：" + liveMlKitDetectionTime, style = MaterialTheme.typography.bodySmall)
                                 if (liveMlKitError.isNotBlank()) {
                                     Text("状态：" + liveMlKitError, style = MaterialTheme.typography.bodySmall,
