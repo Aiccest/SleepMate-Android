@@ -47,7 +47,7 @@ internal data class MlKitFaceDetectionResult(
  * Independent ML Kit face detection with complete eye contours and pose data.
  * Contours are only returned for the most prominent face, so tracking is intentionally disabled.
  */
-internal class MlKitFaceDetector(context: Context, includeEyeClassification: Boolean = false) : Closeable {
+internal class MlKitFaceDetector(context: Context, private val includeEyeClassification: Boolean = false) : Closeable {
     private val detector: FaceDetector
     private val lastRecoveryNanos = AtomicLong(0L)
     // Keep the successful recovery orientation fixed for this camera session.
@@ -273,8 +273,8 @@ internal class MlKitFaceDetector(context: Context, includeEyeClassification: Boo
                     rightEyeContour = rightContour,
                     leftEyeCenterFromContour = leftContourCenter != null,
                     rightEyeCenterFromContour = rightContourCenter != null,
-                    leftEyeOpenProbability = face.leftEyeOpenProbability.takeIf { includeEyeClassification && it.isFinite() && it in 0f..1f },
-                    rightEyeOpenProbability = face.rightEyeOpenProbability.takeIf { includeEyeClassification && it.isFinite() && it in 0f..1f }
+                    leftEyeOpenProbability = face.leftEyeOpenProbability?.takeIf { includeEyeClassification && it.isFinite() && it in 0f..1f },
+                    rightEyeOpenProbability = face.rightEyeOpenProbability?.takeIf { includeEyeClassification && it.isFinite() && it in 0f..1f }
                 )
                 box to pose
             }
