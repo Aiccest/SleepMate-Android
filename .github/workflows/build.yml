@@ -12,6 +12,7 @@ on:
       - fix/build776-eye-model-preprocess-ab
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
+      - fix/build915-formal-openvino-eye-pipeline
 
 permissions:
   contents: write
@@ -130,6 +131,19 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "SleepMate ML Kit full eye contours + OCEC-S formal monitoring - Build ${{ github.run_number }}" \
             --notes "Signed ARM64 APK based on Build 776. Formal monitoring uses ML Kit face detection, complete left/right eye contours, and OCEC-S eye-state classification. Existing monitoring timing, awake-confirmation rules, and protection sequence are retained." \
+            --prerelease --latest=false
+
+      - name: Publish formal OpenVINO eye-pipeline APK
+        if: github.ref == 'refs/heads/fix/build915-formal-openvino-eye-pipeline'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-formal-openvino-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate formal OpenVINO eye pipeline - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK. Formal monitoring uses ML Kit full eye contours, contour-derived eye crops, adaptive Gamma + CLAHE, and the experiment OpenVINO eye classifier. OCEC-S is not used by formal monitoring. Existing monitoring timing, awake-confirmation rules, and protection sequence are retained." \
             --prerelease --latest=false
 
       - name: Upload signed APK as a downloadable Actions artifact
