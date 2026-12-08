@@ -5,7 +5,6 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
 import android.util.Log
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.view.OrientationEventListener
 import android.view.Surface
@@ -28,13 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,11 +40,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size as DrawSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -317,9 +311,6 @@ internal fun RecognitionExperimentScreen(
                                         }
                                     }
                                 }
-
- else null
-
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 val publishFrame = now - lastUiUpdate.get() >= 250L
                                 if (publishFrame) {
@@ -356,10 +347,7 @@ internal fun RecognitionExperimentScreen(
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
                                         liveMlKitError = message
-                                                                                                                                                                if (capturing) {
-                                            capturing = false
-                                            status = message
-                                        }
+                                                                                                                                
                                     }
                                 }
                             } catch (error: OutOfMemoryError) {
@@ -368,10 +356,7 @@ internal fun RecognitionExperimentScreen(
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
                                         liveMlKitError = message
-                                                                                                                                                                if (capturing) {
-                                            capturing = false
-                                            status = message
-                                        }
+                                                                                                                                
                                     }
                                 }
                             } finally {
@@ -401,9 +386,8 @@ internal fun RecognitionExperimentScreen(
                         }
                         boundAnalysis = analysis
                         cameraReady = true
-                        status = "实验摄像头已就绪：ML Kit 人脸/完整双眼轮廓与眼睑概率 → Gamma + CLAHE → OpenVINO。"
                     } catch (error: Exception) {
-                        status = "摄像头启动失败：" + error.javaClass.simpleName +
+                        liveMlKitError = "摄像头启动失败：" + error.javaClass.simpleName +
                             "：" + (error.message ?: "未知错误")
                     }
                 }, ContextCompat.getMainExecutor(activity))
@@ -467,7 +451,30 @@ internal fun RecognitionExperimentScreen(
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("自动曝光补偿画面（实时）", style = MaterialTheme.typography.labelMedium)
-                                    compensatedFrame?.let { Image(it.asImageBitmap(), "摄像头自动曝光补偿后的实时画面", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(145.dp)) }
+                                    compensatedFrame?.let { frame ->
+                                        Box(Modifier.fillMaxWidth().height(145.dp)) {
+                                            Image(frame.asImageBitmap(), "摄像头自动曝光补偿后的实时画面",
+                                                contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                                            Canvas(Modifier.matchParentSize()) {
+                                                val scale = minOf(size.width / frame.width, size.height / frame.height)
+                                                val imageWidth = frame.width * scale
+                                                val imageHeight = frame.height * scale
+                                                val offsetX = (size.width - imageWidth) / 2f
+                                                val offsetY = (size.height - imageHeight) / 2f
+                                                fun drawContour(points: List<FaceKeypoint>, color: Color) {
+                                                    if (points.size < 3) return
+                                                    val path = Path().apply {
+                                                        moveTo(offsetX + points[0].x * scale, offsetY + points[0].y * scale)
+                                                        points.drop(1).forEach { lineTo(offsetX + it.x * scale, offsetY + it.y * scale) }
+                                                        close()
+                                                    }
+                                                    drawPath(path, color, style = Stroke(width = 2.dp.toPx()))
+                                                }
+                                                drawContour(liveMlKitLeftEyeContour, Color(0xFFFFEB3B))
+                                                drawContour(liveMlKitRightEyeContour, Color(0xFFFF80AB))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             Text("左侧为摄像头启动时的基准帧；右侧为自动曝光控制后的当前帧。暗光时才提高整图曝光，正常或强光环境不主动增亮。",
