@@ -127,6 +127,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var eyeDiagnosticSamplesInWindow = 0
     @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
     @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
+    // ML Kit eye-open probabilities are diagnostic-only; OCEC-S remains authoritative.
+    @Volatile private var lastMlKitLeftEyeOpenProbabilityInWindow: Float? = null
+    @Volatile private var lastMlKitRightEyeOpenProbabilityInWindow: Float? = null
+    @Volatile private var mlKitEyeProbabilityPairsInWindow = 0
+    @Volatile private var mlKitEyeProbabilityUnavailableFramesInWindow = 0
     private data class CameraWindowResult(
         val analysisWindowValid: Boolean,
         val awakeConfirmed: Boolean
@@ -820,6 +825,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitResultDiagnosticSamplesInWindow.set(0)
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
+            lastMlKitLeftEyeOpenProbabilityInWindow = null
+            lastMlKitRightEyeOpenProbabilityInWindow = null
+            mlKitEyeProbabilityPairsInWindow = 0
+            mlKitEyeProbabilityUnavailableFramesInWindow = 0
             firstEyeStateFrameAtElapsedMs = 0L
             firstSuccessfulFrameArrivalElapsedMs = 0L
             lastSuccessfulFrameArrivalElapsedMs = 0L
@@ -970,7 +979,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
                     "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
                     "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
-                    "awakeAtWindowEnd=$awakeConfirmedInWindow classifier=OCEC-S-contours-openThreshold=0.18"
+                    "mlKitEyeProbabilityPairs=$mlKitEyeProbabilityPairsInWindow mlKitEyeProbabilityUnavailableFrames=$mlKitEyeProbabilityUnavailableFramesInWindow " +
+                    "mlKitLastLeft=$lastMlKitLeftEyeOpenProbabilityInWindow mlKitLastRight=$lastMlKitRightEyeOpenProbabilityInWindow " +
+                    "awakeAtWindowEnd=$awakeConfirmedInWindow classifier=OCEC-S-contours-openThreshold=0.18 mlKitEyeProbability=diagnostic-only"
             )
             if (verboseCameraDiagnosticsInWindow) {
                 SleepMateLog.addCameraVerbose(this, "camera exposure window summary: ${exposureController?.summary() ?: "unavailable"}")
@@ -1019,7 +1030,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val options = FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                 .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
                 .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
                 .build()
             FaceDetection.getClient(options).also { detector = it }
@@ -1346,6 +1357,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val trackingEngine = getFaceValidationEngine()
                         val targetIndex = trackingEngine.targetIndexForFrame(faces, acceptedIndexes)
                         val targetFace = targetIndex?.let { faces.getOrNull(it) }
+                        // Read ML Kit's own probabilities from the exact same selected Face/frame
+                        // used by OCEC-S. These values never feed frameState or protection logic.
+                        val mlKitLeftEyeOpenProbability = targetFace?.leftEyeOpenProbability
+                            ?.takeIf { it.isFinite() && it in 0f..1f }
+                        val mlKitRightEyeOpenProbability = targetFace?.rightEyeOpenProbability
+                            ?.takeIf { it.isFinite() && it in 0f..1f }
+                        if (mlKitLeftEyeOpenProbability != null && mlKitRightEyeOpenProbability != null) {
+                            mlKitEyeProbabilityPairsInWindow++
+                            lastMlKitLeftEyeOpenProbabilityInWindow = mlKitLeftEyeOpenProbability
+                            lastMlKitRightEyeOpenProbabilityInWindow = mlKitRightEyeOpenProbability
+                        } else if (targetFace != null) {
+                            mlKitEyeProbabilityUnavailableFramesInWindow++
+                        }
                         val frameBitmap = orientedBitmap
                         val leftContour = targetFace?.getContour(FaceContour.LEFT_EYE)?.points
                             ?.map { FaceKeypoint(it.x, it.y) }.orEmpty()
@@ -1371,6 +1395,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val bothOpen = eyeStatesValid && leftState == PairedEyeState.OPEN &&
                             rightState == PairedEyeState.OPEN
                         val frameState = if (!eyeStatesValid) "UNKNOWN" else if (bothOpen) "OPEN" else "NOT_BOTH_OPEN"
+                        if (verboseCameraDiagnosticsInWindow &&
+                            (analyzedFrameCount <= 8 || analyzedFrameCount % 10 == 0)
+                        ) {
+                            SleepMateLog.addCameraVerbose(
+                                this@ProtectionService,
+                                "EYE_COMPARE window=$windowId frame=$analyzedFrameCount " +
+                                    "MLKit(left=${mlKitLeftEyeOpenProbability ?: "unavailable"},right=${mlKitRightEyeOpenProbability ?: "unavailable"}) " +
+                                    "OCEC(left=${left ?: "unknown"}/$leftState,right=${right ?: "unknown"}/$rightState) " +
+                                    "sameFaceIndex=${targetIndex ?: "none"} pose=" +
+                                    (targetFace?.let { "X=${it.headEulerAngleX},Y=${it.headEulerAngleY},Z=${it.headEulerAngleZ}" } ?: "none") +
+                                    "; MLKit values are diagnostic-only"
+                            )
+                        }
                         val unknownCause = if (eyeStatesValid) null else when {
                             validationFailed -> "VALIDATION_ERROR"
                             faces.isEmpty() -> "NO_FACE"
