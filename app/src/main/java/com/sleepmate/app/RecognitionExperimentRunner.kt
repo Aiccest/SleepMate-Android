@@ -434,10 +434,11 @@ internal object RecognitionExperimentRunner {
                 it.boundingBox.width().toFloat() / working.width >= MIN_FACE_WIDTH_RATIO
             }
             val usablePairs = observations.count {
-                it.leftEyeRegion != null && it.rightEyeRegion != null
+                eyeCropBounds(working, it.leftEyeRegion) != null &&
+                    eyeCropBounds(working, it.rightEyeRegion) != null
             }
             val posture = "恢复旋转=${recoveryRotation}°；检测人脸=${observations.size}；达到5%尺寸=${eligibleCount}；" +
-                "有效双眼轮廓=${usablePairs}；候选质量分=${bestScore}；所有人脸框均保留"
+                "有效双眼模型输入尺寸=${usablePairs}；候选质量分=${bestScore}；所有人脸框均保留"
             val visual = drawDetectionOverlay(working, observations)
             return FaceDetectionRun(
                 observations.first(), System.nanoTime() - started, faces.size, eligibleCount,
@@ -709,7 +710,7 @@ internal object RecognitionExperimentRunner {
             addOnSuccessListener { value -> continuation.resume(value) }
             addOnFailureListener { error -> continuation.resumeWithException(error) }
             addOnCanceledListener {
-                continuation.resumeWithException(java.util.concurrent.CancellationException("ML Kit task cancelled"))
+                continuation.resumeWithException(IllegalStateException("ML Kit task cancelled"))
             }
         }
         currentCoroutineContext().ensureActive()
