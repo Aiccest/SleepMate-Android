@@ -45,7 +45,8 @@ internal data class MlKitFaceDetectionResult(
 
 /**
  * Independent ML Kit face detection with complete eye contours and pose data.
- * Contours are only returned for the most prominent face, so tracking is intentionally disabled.
+ * Complete contours and pose data are returned for each detected face. The caller
+ * applies the same face validation/selection policy used by its monitoring flow.
  */
 internal class MlKitFaceDetector(context: Context, private val includeEyeClassification: Boolean = false) : Closeable {
     private val detector: FaceDetector
