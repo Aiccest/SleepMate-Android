@@ -27,7 +27,10 @@ internal data class PairedEyeObservation(
     val mlKitOpenProbability: Float? = null,
     val rawOpenProbability: Float? = null,
     val rollCorrectedOpenProbability: Float? = null,
-    val poseCorrectedOpenProbability: Float? = null
+    val poseCorrectedOpenProbability: Float? = null,
+    val rawModelInput: Bitmap? = null,
+    val rollModelInput: Bitmap? = null,
+    val poseModelInput: Bitmap? = null
 )
 
 internal data class NormalizedFaceBox(
@@ -541,15 +544,18 @@ internal object RecognitionExperimentRunner {
             val top = (region.top * source.height).roundToInt()
             val right = (region.right * source.width).roundToInt()
             val bottom = (region.bottom * source.height).roundToInt()
+            var rawInput: Bitmap? = null
+            var rollInput: Bitmap? = null
+            var poseInput: Bitmap? = null
             val raw = runCatching {
-                classifier.classify(source, left, top, right, bottom, 0f)
+                classifier.classify(source, left, top, right, bottom, 0f) { rawInput = it }
             }.getOrNull()
             val rollCorrected = runCatching {
-                classifier.classify(source, left, top, right, bottom, headEulerAngleZ)
+                classifier.classify(source, left, top, right, bottom, headEulerAngleZ) { rollInput = it }
             }.getOrNull()
             val poseCorrected = runCatching {
                 classifier.classify(source, left, top, right, bottom,
-                    headEulerAngleZ, headEulerAngleX, headEulerAngleY)
+                    headEulerAngleZ, headEulerAngleX, headEulerAngleY) { poseInput = it }
             }.getOrNull()
             fun toState(probability: Float?): PairedEyeState? = probability?.let {
                 if (classifier.isOpen(it) == true) PairedEyeState.OPEN else PairedEyeState.CLOSED
@@ -568,7 +574,10 @@ internal object RecognitionExperimentRunner {
                 openProbability = poseCorrected ?: rollCorrected ?: raw,
                 rawOpenProbability = raw,
                 rollCorrectedOpenProbability = rollCorrected,
-                poseCorrectedOpenProbability = poseCorrected
+                poseCorrectedOpenProbability = poseCorrected,
+                rawModelInput = rawInput,
+                rollModelInput = rollInput,
+                poseModelInput = poseInput
             )
         }
 
