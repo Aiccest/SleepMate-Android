@@ -45,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
@@ -59,12 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -81,7 +75,6 @@ internal fun RecognitionExperimentScreen(
     onRequestCamera: () -> Unit,
     onBack: () -> Unit
 ) {
-    val store = remember(activity) { RecognitionExperimentStore(activity) }
     val deviceOrientation = LocalConfiguration.current.orientation
     var displayRotation by remember(activity) { mutableStateOf(activity.windowManager.defaultDisplay.rotation) }
     var sensorOrientation by remember(activity) { mutableStateOf(OrientationEventListener.ORIENTATION_UNKNOWN) }
@@ -105,19 +98,8 @@ internal fun RecognitionExperimentScreen(
         if (listener.canDetectOrientation()) listener.enable()
         onDispose { listener.disable() }
     }
-    var samples by remember { mutableStateOf(emptyList<RecognitionExperimentSample>()) }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    var leftLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
-    var rightLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
-    var leftVisibility by rememberSaveable { mutableStateOf(SampleEyeVisibility.UNCERTAIN) }
-    var rightVisibility by rememberSaveable { mutableStateOf(SampleEyeVisibility.UNCERTAIN) }
-    var lightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
-    var captureLightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
-    val captureRequested = remember { AtomicBoolean(false) }
-    val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
+    var liveOriginalFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var liveMlKitFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
-    var liveMlKitEyeRegionBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMlKitLeftEyeContour by remember { mutableStateOf(emptyList<FaceKeypoint>()) }
     var liveMlKitRightEyeContour by remember { mutableStateOf(emptyList<FaceKeypoint>()) }
     var liveMlKitPoseDetails by remember { mutableStateOf("等待姿态与轮廓数据") }
@@ -129,73 +111,11 @@ internal fun RecognitionExperimentScreen(
     var liveExposureStatus by remember { mutableStateOf("等待摄像头启动") }
     var liveDirectLeft by remember { mutableStateOf("未提供") }; var liveDirectRight by remember { mutableStateOf("未提供") }
     var liveOpenVinoLeft by remember { mutableStateOf("等待") }; var liveOpenVinoRight by remember { mutableStateOf("等待") }; var liveOpenVinoTime by remember { mutableStateOf("—") }; var liveOpenVinoError by remember { mutableStateOf("") }
-    var samplePreviewFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
-    var samplePreviewEyeBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
-    var capturing by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
-    var confirmClear by remember { mutableStateOf(false) }
-    var comparing by remember { mutableStateOf(false) }
-    var showEnhancementComparison by rememberSaveable { mutableStateOf(false) }
-    var showSampleTechnicalDetails by rememberSaveable { mutableStateOf(false) }
-    var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
-    val scope = rememberCoroutineScope()
-    val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
-    var samplePreview by remember { mutableStateOf<Bitmap?>(null) }
-
-    LaunchedEffect(store) {
-        samples = withContext(Dispatchers.IO) { store.listSamples() }
-    }
-
-    LaunchedEffect(selectedSample?.id) {
-        val imagePath = selectedSample?.imageFile?.absolutePath
-        samplePreview = null
-        samplePreviewFaceBounds = null
-        samplePreviewEyeBounds = null
-        if (imagePath != null) {
-            kotlinx.coroutines.yield()
-            val previewData = withContext(Dispatchers.IO) {
-                val bitmap = decodeExperimentPreview(imagePath)
-                if (bitmap == null) return@withContext Triple(null, null, null)
-                val detector = MlKitFaceDetector(activity.applicationContext)
-                try {
-                    val detection = detector.detect(bitmap, forceRecovery = true)
-                    val eligible = detection.faces.filter { face ->
-                        face.left.isFinite() && face.top.isFinite() && face.right.isFinite() && face.bottom.isFinite() &&
-                            face.right > face.left && face.bottom > face.top &&
-                            (face.right - face.left) / bitmap.width.toFloat() >= 0.05f &&
-                            faceVisibleAreaRatio(face, bitmap.width, bitmap.height) >= MIN_VISIBLE_FACE_AREA_RATIO
-                    }
-                    val face = eligible.maxByOrNull { (it.right - it.left) * (it.bottom - it.top) }
-                    val index = face?.let { detection.faces.indexOf(it) } ?: -1
-                    val pose = detection.poseData.getOrNull(index)
-                    val faceRegion = face?.let { orientedFaceRegion(it) }
-                    val eyeRegion = pose?.let { bilateralContourEyeRegion(it.leftEyeContour, it.rightEyeContour, bitmap.width, bitmap.height, it.eulerZDegrees) }
-                    Triple(bitmap, faceRegion, eyeRegion)
-                } finally { detector.close() }
-            }
-            samplePreview = previewData.first
-            samplePreviewFaceBounds = previewData.second
-            samplePreviewEyeBounds = previewData.third
-        }
-    }
 
     // Do not manually recycle bitmaps when these state values change.
     // Compose may still be drawing the previous ImageBitmap on another frame;
     // Bitmap is reclaimed by GC after the old composition releases its reference.
-
-    LaunchedEffect(samples, selectedId) {
-        val sample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
-        if (sample != null) {
-            selectedId = sample.id
-            leftLabel = sample.leftEye
-            rightLabel = sample.rightEye
-            leftVisibility = sample.leftEyeVisibility
-            rightVisibility = sample.rightEyeVisibility
-            lightingCondition = sample.lightingCondition
-            comparisonResult = null
-        }
-    }
 
     DisposableEffect(activity, cameraGranted, protectionRunning, deviceOrientation, displayRotation) {
         val disposed = AtomicBoolean(false)
@@ -209,7 +129,7 @@ internal fun RecognitionExperimentScreen(
             Executors.newSingleThreadExecutor()
         } else null
         val lastUiUpdate = AtomicLong(0L)
-        captureRequested.set(false)
+
         cameraReady = false
 
         if (cameraGranted && !protectionRunning && analysisExecutor != null) {
@@ -398,16 +318,10 @@ internal fun RecognitionExperimentScreen(
                                     }
                                 }
 
-                                val savedSample = if (captureRequested.compareAndSet(true, false)) {
-                                    store.registerAnalysisFrame(
-                                        orientedBitmap,
-                                        0,
-                                        requestedLighting.get()
-                                    )
-                                } else null
+ else null
 
                                 val now = android.os.SystemClock.elapsedRealtime()
-                                val publishFrame = savedSample != null || now - lastUiUpdate.get() >= 250L
+                                val publishFrame = now - lastUiUpdate.get() >= 250L
                                 if (publishFrame) {
                                     lastUiUpdate.set(now)
                                     val previewBitmap = orientedBitmap
@@ -418,9 +332,8 @@ internal fun RecognitionExperimentScreen(
                                             mlKitCropPreview?.recycle()
                                             return@execute
                                         }
+                                        if (liveOriginalFrame == null) liveOriginalFrame = previewBitmap.copy(Bitmap.Config.ARGB_8888, false)
                                         liveFrame = previewBitmap
-                                        liveMlKitFaceBounds = mlKitFaceBounds
-                                        liveMlKitEyeRegionBounds = mlKitEyeRegionBounds
                                         liveMlKitLeftEyeContour = mlKitLeftContour
                                         liveMlKitRightEyeContour = mlKitRightContour
                                         liveMlKitPoseDetails = mlKitPoseSummary
@@ -431,22 +344,13 @@ internal fun RecognitionExperimentScreen(
                                         liveDirectLeft = directLeftText; liveDirectRight = directRightText
                                         liveOpenVinoLeft = openVinoLeftText; liveOpenVinoRight = openVinoRightText; liveOpenVinoTime = openVinoTimeText
                                         liveMlKitError = mlKitErrorText
-                                        if (savedSample != null) {
-                                            scope.launch {
-                                                samples = withContext(Dispatchers.IO) {
-                                                    store.listSamples()
-                                                }
-                                            }
-                                            selectedId = savedSample.id
-                                            status = "已保存 ML Kit + OpenVINO 样本：" + savedSample.id
-                                            capturing = false
-                                        }
+
                                     }
                                 } else {
                                     mlKitCropPreview?.recycle()
                                 }
                             } catch (error: Exception) {
-                                captureRequested.set(false)
+
                                 val message = "摄像头帧分析失败：" + error.javaClass.simpleName +
                                     "：" + (error.message ?: "未知错误")
                                 ContextCompat.getMainExecutor(activity).execute {
@@ -459,7 +363,7 @@ internal fun RecognitionExperimentScreen(
                                     }
                                 }
                             } catch (error: OutOfMemoryError) {
-                                captureRequested.set(false)
+
                                 val message = "摄像头帧处理内存不足：" + (error.message ?: "OutOfMemoryError")
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
@@ -508,12 +412,11 @@ internal fun RecognitionExperimentScreen(
 
         onDispose {
             disposed.set(true)
-            captureRequested.set(false)
+
             boundAnalysis?.clearAnalyzer()
             runCatching { provider?.unbindAll() }
             liveFrame = null
-            liveMlKitFaceBounds = null
-            liveMlKitEyeRegionBounds = null
+            liveOriginalFrame = null
             liveMlKitLeftEyeContour = emptyList()
             liveMlKitRightEyeContour = emptyList()
             liveMlKitEyeCropPreview = null
@@ -546,458 +449,57 @@ internal fun RecognitionExperimentScreen(
         }
 
         Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("前置摄像头采集", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "照片仅保存到 SleepMate 应用内部私有目录，不进入系统相册、不上传网络。建议同一光照下分别采集正脸、左右转头（Yaw）、抬头/低头（Pitch）、头部左右倾斜（Roll）及组合姿势，并记录真实左右眼状态。",
-                    style = MaterialTheme.typography.bodySmall
-                )
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("前置摄像头实时识别", style = MaterialTheme.typography.titleMedium)
+                Text("实验仅用于观察 ML Kit、图像增强与 OpenVINO 的实时处理，不参与正式睡眠判断，也不会保存分析样本。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 when {
-                    protectionRunning -> Text(
-                        "正式保护正在运行。请先在首页主动停止保护，再进入实验采集；实验不会替你停止正式保护。",
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    !cameraGranted -> {
-                        Text("需要摄像头权限才能采集样本。")
-                        Button(onClick = onRequestCamera) { Text("授权摄像头") }
-                    }
+                    protectionRunning -> Text("正式保护正在运行。请先在首页主动停止保护，再进入实验；实验不会替你停止正式保护。", color = MaterialTheme.colorScheme.error)
+                    !cameraGranted -> { Text("需要摄像头权限才能进行实时识别。"); Button(onClick = onRequestCamera) { Text("授权摄像头") } }
                     else -> {
-                        val currentFrame = liveFrame
-                        if (currentFrame != null) {
-                            Box(Modifier.fillMaxWidth().height(300.dp)) {
-                                Image(
-                                    bitmap = currentFrame.asImageBitmap(),
-                                    contentDescription = "摄像头实时分析帧预览",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Canvas(Modifier.matchParentSize()) {
-                                    val scale = minOf(size.width / currentFrame.width, size.height / currentFrame.height)
-                                    val imageWidth = currentFrame.width * scale
-                                    val imageHeight = currentFrame.height * scale
-                                    val offsetX = (size.width - imageWidth) / 2f
-                                    val offsetY = (size.height - imageHeight) / 2f
-                                    val strokeWidth = 2.dp.toPx()
-                                    fun drawOrientedRegion(region: OrientedRegion?, color: Color) {
-                                        val points = region?.corners ?: return
-                                        if (points.size != 4) return
-                                        val path = Path().apply {
-                                            moveTo(offsetX + points[0].x * scale, offsetY + points[0].y * scale)
-                                            for (index in 1 until points.size) {
-                                                lineTo(offsetX + points[index].x * scale, offsetY + points[index].y * scale)
-                                            }
-                                            close()
-                                        }
-                                        drawPath(path, color, style = Stroke(width = strokeWidth))
-                                    }
-                                    drawOrientedRegion(liveMlKitFaceBounds, Color(0xFFFF9800))
-                                    drawOrientedRegion(liveMlKitEyeRegionBounds, Color(0xFFFF4081))
-                                    fun drawContour(points: List<FaceKeypoint>, color: Color) {
-                                        if (points.size < 3) return
-                                        val path = Path().apply {
-                                            moveTo(offsetX + points[0].x * scale, offsetY + points[0].y * scale)
-                                            points.drop(1).forEach {
-                                                lineTo(offsetX + it.x * scale, offsetY + it.y * scale)
-                                            }
-                                            close()
-                                        }
-                                        drawPath(path, color, style = Stroke(width = strokeWidth * 1.5f))
-                                    }
-                                    drawContour(liveMlKitLeftEyeContour, Color(0xFFFFEB3B))
-                                    drawContour(liveMlKitRightEyeContour, Color(0xFFFF80AB))
+                        val originalFrame = liveOriginalFrame
+                        val compensatedFrame = liveFrame
+                        if (originalFrame != null || compensatedFrame != null) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("原始画面", style = MaterialTheme.typography.labelMedium)
+                                    originalFrame?.let { Image(it.asImageBitmap(), "摄像头自动曝光调整前的基准画面", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(145.dp)) }
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("自动曝光补偿画面（实时）", style = MaterialTheme.typography.labelMedium)
+                                    compensatedFrame?.let { Image(it.asImageBitmap(), "摄像头自动曝光补偿后的实时画面", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(145.dp)) }
                                 }
                             }
-                        } else {
-                            Box(
-                                Modifier.fillMaxWidth().height(300.dp),
-                                contentAlignment = Alignment.Center
-                            ) { Text("正在获取摄像头分析帧……") }
-                        }
+                            Text("左侧为摄像头启动时的基准帧；右侧为自动曝光控制后的当前帧。暗光时才提高整图曝光，正常或强光环境不主动增亮。",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) { Text("正在获取摄像头分析帧……") }
                         Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("ML Kit 人脸检测 + 完整左右眼轮廓定位（橙框/粉框）", style = MaterialTheme.typography.titleSmall)
+                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("ML Kit 独立人脸检测与左右眼完整轮廓", style = MaterialTheme.typography.titleSmall)
                                 Text(liveMlKitFaceCount, style = MaterialTheme.typography.bodySmall)
-                                Text("人脸框、姿态角与眼轮廓：\\n" + liveMlKitFaceDetails, style = MaterialTheme.typography.bodySmall)
+                                Text("检测信息：\n" + liveMlKitFaceDetails, style = MaterialTheme.typography.bodySmall)
                                 Text(liveMlKitPoseDetails, style = MaterialTheme.typography.bodySmall)
                                 liveMlKitEyeCropPreview?.let { crop ->
-                                    Text("Gamma + CLAHE 增强后的实际 OpenVINO 左右眼输入裁剪（左/右并排）",
-                                        style = MaterialTheme.typography.bodySmall)
-                                    Image(
-                                        bitmap = crop.asImageBitmap(),
-                                        contentDescription = "ML Kit 双眼区域实际裁剪预览",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth().height(100.dp)
-                                    )
+                                    Text("Gamma + CLAHE 增强后的 OpenVINO 实际左右眼输入（与预览完全相同）", style = MaterialTheme.typography.bodySmall)
+                                    Image(crop.asImageBitmap(), "增强后的左右眼实际模型输入", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(105.dp))
                                 }
-                                Text("摄像头整图曝光补偿：" + liveExposureStatus, style = MaterialTheme.typography.bodySmall,
+                                Text("摄像头整图自动曝光补偿：" + liveExposureStatus, style = MaterialTheme.typography.bodySmall,
                                     color = if (liveExposureStatus.startsWith("自动曝光补偿未启用")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("ML Kit 眼睑原始概率（相机当前曝光帧）：左 " + liveDirectLeft + "；右 " + liveDirectRight, style = MaterialTheme.typography.bodySmall)
+                                Text("ML Kit 眼睑概率（相机实际曝光帧）：左 " + liveDirectLeft + "；右 " + liveDirectRight, style = MaterialTheme.typography.bodySmall)
                                 Text("OpenVINO（Gamma + CLAHE 增强裁剪图）：左 " + liveOpenVinoLeft + "；右 " + liveOpenVinoRight + "；耗时 " + liveOpenVinoTime, style = MaterialTheme.typography.bodySmall)
                                 if (liveOpenVinoError.isNotBlank()) Text("OpenVINO：" + liveOpenVinoError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                                Text("ML Kit 人脸检测耗时：" + liveMlKitDetectionTime, style = MaterialTheme.typography.bodySmall)
-                                if (liveMlKitError.isNotBlank()) {
-                                    Text("状态：" + liveMlKitError, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error)
-                                }
+                                Text("ML Kit 检测耗时：" + liveMlKitDetectionTime, style = MaterialTheme.typography.bodySmall)
+                                if (liveMlKitError.isNotBlank()) Text("状态：" + liveMlKitError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
                         }
-                        Text(
-                            "画面框颜色：ML Kit 橙色人脸框/粉色双眼区域框，黄/粉线为 ML Kit 左右眼完整轮廓。ML Kit独立检测人脸并以完整眼轮廓生成左右眼裁剪；裁剪图经 adaptive Gamma + CLAHE 增强后，同时作为 OpenVINO 实际输入和预览图。ML Kit的Euler X/Y用于姿态相关裁剪边界扩展，Euler Z与轮廓主轴核对Roll方向；初次检测失败或双眼轮廓不完整时，独立尝试旋转原图并把检测坐标映射回原图。旋转恢复次数、采用角度和实际模型输入裁剪均显示在ML Kit面板。注意ML Kit轮廓模式只为最显著人脸提供轮廓，极端侧转仍可能缺失眼部轮廓；本实验不参与正式睡眠判断。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
-                        LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
-                        Text(status, style = MaterialTheme.typography.bodySmall)
-                        Button(
-                            onClick = {
-                                if (!cameraReady || capturing) return@Button
-                                capturing = true
-                                requestedLighting.set(captureLightingCondition)
-                                captureRequested.set(true)
-                                status = "等待下一帧摄像头分析图像并保存……"
-                            },
-                            enabled = cameraReady && !capturing,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (capturing) CircularProgressIndicator(Modifier.size(18.dp))
-                            else Text("保存下一帧分析样本")
-                        }
-                        
-                    }
-                }
-            }
-        }
-
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("本机样本", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.weight(1f))
-                    Text("${samples.size} 张", style = MaterialTheme.typography.labelLarge)
-                    TextButton(onClick = { confirmClear = true }, enabled = samples.isNotEmpty()) {
-                        Text("清空")
-                    }
-                }
-                if (selectedSample == null) {
-                    Text("还没有样本。先用前置摄像头拍摄一张。", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    val bitmap = samplePreview
-                    if (bitmap != null) {
-                        Box(Modifier.fillMaxWidth().height(220.dp)) {
-                            Image(
-                                bitmap = bitmap.asImageBitmap(),
-                                contentDescription = "实验样本照片",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Canvas(Modifier.matchParentSize()) {
-                                val scale = minOf(size.width / bitmap.width, size.height / bitmap.height)
-                                val imageWidth = bitmap.width * scale
-                                val imageHeight = bitmap.height * scale
-                                val offsetX = (size.width - imageWidth) / 2f
-                                val offsetY = (size.height - imageHeight) / 2f
-                                val strokeWidth = 2.dp.toPx()
-                                fun drawOrientedRegion(region: OrientedRegion?, color: Color) {
-                                    val points = region?.corners ?: return
-                                    if (points.size != 4) return
-                                    val path = Path().apply {
-                                        moveTo(offsetX + points[0].x * scale, offsetY + points[0].y * scale)
-                                        for (index in 1 until points.size) {
-                                            lineTo(offsetX + points[index].x * scale, offsetY + points[index].y * scale)
-                                        }
-                                        close()
-                                    }
-                                    drawPath(path, color, style = Stroke(width = strokeWidth))
-                                }
-                                drawOrientedRegion(samplePreviewFaceBounds, Color(0xFFFF9800))
-                                drawOrientedRegion(samplePreviewEyeBounds, Color(0xFFFF4081))
-                            }
-                        }
-                    } else {
-                        Text("正在加载样本缩略预览……", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(
-                        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-                            .format(Date(selectedSample.capturedAtMillis)),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text("核对光照环境，并按照片中的真实状态填写双眼睁闭与可见性；左右眼按被拍摄者自身左右区分。被遮挡或无法确认的眼睛不得标成闭眼。不要按算法结果填写。")
-                    LightingConditionPicker(lightingCondition) { lightingCondition = it }
-                    EyeLabelPicker("左眼状态", leftLabel) { leftLabel = it }
-                    EyeLabelPicker("右眼状态", rightLabel) { rightLabel = it }
-                    EyeVisibilityPicker("左眼可见性", leftVisibility) {
-                        leftVisibility = it
-                        if (it != SampleEyeVisibility.VISIBLE) leftLabel = SampleEyeLabel.UNCERTAIN
-                    }
-                    EyeVisibilityPicker("右眼可见性", rightVisibility) {
-                        rightVisibility = it
-                        if (it != SampleEyeVisibility.VISIBLE) rightLabel = SampleEyeLabel.UNCERTAIN
-                    }
-                    Button(
-                        onClick = {
-                            runCatching {
-                                store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition, leftVisibility, rightVisibility)
-                                scope.launch {
-                                    samples = withContext(Dispatchers.IO) { store.listSamples() }
-                                }
-                                status = "人工标注已保存在本机。"
-                            }.onFailure { status = "保存标注失败：${it.message}" }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("保存人工标注") }
-                    Text("样本：${selectedSample.id}", style = MaterialTheme.typography.labelSmall)
-                    Button(
-                        onClick = {
-                            if (comparing) return@Button
-                            comparing = true
-                            comparisonResult = null
-                            status = "正在运行识别、Roll 校正和头部姿态对照……"
-                            scope.launch {
-                                runCatching {
-                                    withContext(Dispatchers.Default) {
-                                        RecognitionExperimentRunner.run(selectedSample, activity.applicationContext)
-                                    }
-                                }.onSuccess { result ->
-                                    comparisonResult = result
-                                    status = "识别对照完成。结果仅供实验分析，不作为睡眠判断。"
-                                }.onFailure { error ->
-                                    status = "识别对照失败：${error.message ?: error.javaClass.simpleName}"
-                                }
-                                comparing = false
-                            }
-                        },
-                        enabled = selectedSample.annotated && !comparing,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (comparing) CircularProgressIndicator(Modifier.size(18.dp))
-                        else Text("运行识别与姿态对照")
-                    }
-                    if (!selectedSample.annotated) {
-                        Text(
-                            "请先保存左右眼人工标注，才能运行准确率对照。",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    comparisonResult?.let { result ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(
-                                Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text("识别与姿态对照结果", style = MaterialTheme.typography.titleMedium)
-                                Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
-                                Text("各路径统一使用同一张原始彩色样本、同一尺寸和方向；增强及 Roll 校正均只作用于独立副本，睁闭眼概率由 ML Kit 自身分类接口提供。")
-                                val primary = result.paths.firstOrNull()
-                                if (primary == null) {
-                                    Text("没有可显示的识别结果。", color = MaterialTheme.colorScheme.error)
-                                } else {
-                                    Text("原始样本", style = MaterialTheme.typography.titleSmall)
-                                    FaceDetectionOverlay(
-                                        bitmap = primary.bitmap,
-                                        faceBoxes = primary.faceBoxes,
-                                        detectorLabel = "ML Kit"
-                                    )
-                                    if (primary.detectionError != null) {
-                                        Text("检测失败：${primary.detectionError}", color = MaterialTheme.colorScheme.error)
-                                    } else {
-                                        Text("检测人脸：${primary.faceCount}；符合尺寸与可见面积条件：${primary.eligibleFaceCount}")
-                                        Text("左眼：${eyeStateText(primary.observation.leftEye?.state)}（${primary.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                        Text("右眼：${eyeStateText(primary.observation.rightEye?.state)}（${primary.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                        Text("眼部定位：ML Kit 完整左右眼轮廓裁剪；左眼 ${if (primary.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (primary.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；睁闭眼概率由 ML Kit 自身分类接口提供。")
-                                        Text("人工标注：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
-                                        Text("人工标注对照：左眼 ${accuracyText(primary.leftEyeCorrect)}；右眼 ${accuracyText(primary.rightEyeCorrect)}")
-                                    }
-                                    TextButton(onClick = { showSampleTechnicalDetails = !showSampleTechnicalDetails }) {
-                                        Text(if (showSampleTechnicalDetails) "收起技术详情" else "查看技术详情")
-                                    }
-                                    if (showSampleTechnicalDetails) {
-                                        Text("ML Kit 人脸、轮廓与眼睑概率检测：${primary.inferenceNanos / 1_000_000} ms")
-                                        Text("平均亮度：${String.format(Locale.US, "%.1f", primary.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", primary.standardDeviation)}")
-                                        Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", primary.highlightClipRatio * 100f)}")
-                                        Text("头部姿态：Yaw ${angleText(primary.observation.yawDegrees)}；Pitch ${angleText(primary.observation.pitchDegrees)}；Euler Roll ${angleText(primary.observation.rollEulerDegrees)}")
-                                        Text("双眼连线 Roll：${angleText(primary.observation.eyeLineRollDegrees)}")
-                                    }
-                                }
-                                if (result.paths.size > 1) {
-                                    TextButton(onClick = { showEnhancementComparison = !showEnhancementComparison }) {
-                                        Text(if (showEnhancementComparison) "收起图像增强对照" else "展开图像增强对照（Gamma/CLAHE、软件 EV）")
-                                    }
-                                    if (showEnhancementComparison) {
-                                        result.paths.drop(1).forEach { path ->
-                                            Card(Modifier.fillMaxWidth()) {
-                                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                    Text(path.pathName, style = MaterialTheme.typography.titleSmall)
-                                                    FaceDetectionOverlay(bitmap = path.bitmap, faceBoxes = path.faceBoxes, detectorLabel = "ML Kit")
-                                                    if (path.detectionError != null) {
-                                                        Text("检测失败：${path.detectionError}", color = MaterialTheme.colorScheme.error)
-                                                    } else {
-                                                        Text("左眼：${eyeStateText(path.observation.leftEye?.state)}；右眼：${eyeStateText(path.observation.rightEye?.state)}")
-                                                        Text("人工标注对照：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
-                                                    }
-                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit 检测与眼睑概率：${path.inferenceNanos / 1_000_000} ms")
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                Text(
-                                    "眼部结构线索只用于发现关键点/轮廓缺失，不单独认定遮挡或闭眼；被遮挡/不确定的人工标注不参与准确率统计。C/D 的 +1 EV 是软件亮度模拟。UNKNOWN 不计为正确或错误。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-                if (samples.size > 1) {
-                    samples.forEach { sample ->
-                        TextButton(
-                            onClick = { selectedId = sample.id },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                "${if (sample.id == selectedSample?.id) "● " else ""}${sample.id}  ·  ${if (sample.annotated) "已标注" else "待标注"}"
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Text(
-            "当前对照仅在本机运行：每张样本的原始图及增强图只交给 ML Kit 独立检测；ML Kit 使用 Euler X/Y/Z 和完整左右眼轮廓生成姿态感知裁剪。眼睑概率由 ML Kit 自身分类接口提供；多张合格人脸时选择最显著/有完整轮廓的人脸。ML Kit旋转恢复只在初次检测或轮廓缺失时触发，仍不能保证极端侧转/遮挡时恢复。实验结果不进入正式睡眠判断。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-
-    if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("清空全部实验样本？") },
-            text = { Text("将删除应用内部保存的全部实验照片和标注，无法恢复。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    store.deleteAll()
-                    samples = emptyList()
-                    selectedId = null
-                    confirmClear = false
-                    status = "本机实验样本已清空。"
-                }) { Text("删除全部") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("取消") }
-            }
-        )
-    }
-}
-
-@Composable
-private fun FaceDetectionOverlay(
-    bitmap: Bitmap,
-    faceBoxes: List<NormalizedFaceBox>,
-    detectorLabel: String
-) {
-    Box(Modifier.fillMaxWidth().height(125.dp)) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = detectorLabel + " 人脸检测框",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize()
-        )
-        Canvas(Modifier.matchParentSize()) {
-            val scale = minOf(size.width / bitmap.width, size.height / bitmap.height)
-            val imageWidth = bitmap.width * scale
-            val imageHeight = bitmap.height * scale
-            val offsetX = (size.width - imageWidth) / 2f
-            val offsetY = (size.height - imageHeight) / 2f
-            val strokeWidth = 2.dp.toPx()
-
-            fun drawNormalizedBox(box: NormalizedFaceBox, color: Color) {
-                val values = listOf(box.left, box.top, box.right, box.bottom)
-                if (values.any { !it.isFinite() }) return
-                val left = offsetX + box.left * imageWidth
-                val top = offsetY + box.top * imageHeight
-                val right = offsetX + box.right * imageWidth
-                val bottom = offsetY + box.bottom * imageHeight
-                if (right <= left || bottom <= top) return
-                drawRect(
-                    color = color,
-                    topLeft = Offset(left, top),
-                    size = DrawSize(right - left, bottom - top),
-                    style = Stroke(width = strokeWidth)
-                )
-            }
-
-            val boxColor = if (detectorLabel == "ML Kit") Color(0xFFFF9800) else Color(0xFF3B82F6)
-            faceBoxes.forEach { drawNormalizedBox(it, boxColor) }
-        }
-    }
-}
-
-@Composable
-private fun LightingConditionPicker(
-    selected: SampleLightingCondition,
-    onSelect: (SampleLightingCondition) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("光照环境", style = MaterialTheme.typography.labelLarge)
-        SampleLightingCondition.entries.chunked(3).forEach { rowConditions ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                rowConditions.forEach { condition ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(
-                            selected = selected == condition,
-                            onClick = { onSelect(condition) }
-                        )
-                        Text(condition.displayName, style = MaterialTheme.typography.bodySmall)
+                        Text("黄/粉线分别表示 ML Kit 左右眼完整轮廓。ML Kit 独立检测人脸，并依据完整眼轮廓生成左右眼裁剪；Euler X/Y 用于姿态相关裁剪边界扩展，Euler Z 与轮廓主轴核对 Roll 方向。初次检测失败或双眼轮廓不完整时，独立尝试旋转原图并将检测坐标映射回原图。旋转恢复次数、采用角度及最终实际模型输入裁剪显示在 ML Kit 面板。轮廓模式只为最显著人脸提供轮廓，极端侧转仍可能缺失眼部轮廓。整图仅在暗光时自动曝光补偿；眼部裁剪图再做 adaptive Gamma + CLAHE 增强，夜间主题可作为额外增强提示，但不单独触发整图曝光补偿。本实验不参与正式睡眠判断。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
     }
-}
 
-@Composable
-private fun EyeLabelPicker(
-    title: String,
-    selected: SampleEyeLabel,
-    onSelect: (SampleEyeLabel) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            SampleEyeLabel.entries.forEach { label ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = selected == label,
-                        onClick = { onSelect(label) }
-                    )
-                    Text(label.displayName, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EyeVisibilityPicker(
-    title: String,
-    selected: SampleEyeVisibility,
-    onSelect: (SampleEyeVisibility) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            SampleEyeVisibility.entries.forEach { value ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = selected == value, onClick = { onSelect(value) })
-                    Text(value.displayName, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-    }
 }
 
 private fun eyeStateText(value: PairedEyeState?): String = when (value) {
@@ -1015,29 +517,6 @@ private fun accuracyText(value: Boolean?): String = when (value) {
 }
 
 
-
-private fun decodeExperimentPreview(path: String?): Bitmap? {
-    if (path.isNullOrBlank()) return null
-    return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > 1200 || bounds.outHeight / sampleSize > 1200) {
-            sampleSize *= 2
-        }
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        BitmapFactory.decodeFile(path, options)
-    } catch (_: OutOfMemoryError) {
-        null
-    } catch (_: Exception) {
-        null
-    }
-}
 
 private fun rotateAnalysisFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
     val normalized = ((rotationDegrees % 360) + 360) % 360
