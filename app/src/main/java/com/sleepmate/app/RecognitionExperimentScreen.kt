@@ -123,13 +123,10 @@ internal fun RecognitionExperimentScreen(
     var liveMlKitEyeCropPreview by remember { mutableStateOf<Bitmap?>(null) }
     var liveMlKitFaceCount by remember { mutableStateOf("等待") }
     var liveMlKitFaceDetails by remember { mutableStateOf("等待检测结果") }
-    var liveMlKitLeftEye by remember { mutableStateOf("无法判断") }
-    var liveMlKitRightEye by remember { mutableStateOf("无法判断") }
     var liveMlKitDetectionTime by remember { mutableStateOf("—") }
-    var liveMlKitEyeTime by remember { mutableStateOf("—") }
     var liveMlKitError by remember { mutableStateOf("") }
     var liveDirectLeft by remember { mutableStateOf("未提供") }; var liveDirectRight by remember { mutableStateOf("未提供") }
-    var liveOpenVinoLeft by remember { mutableStateOf("等待") }; var liveOpenVinoRight by remember { mutableStateOf("等待") }; var liveOpenVinoTime by remember { mutableStateOf("—") }; var liveOpenVinoError by remember { mutableStateOf("") }; var liveOpenVinoLeftDiagnostics by remember { mutableStateOf("") }; var liveOpenVinoRightDiagnostics by remember { mutableStateOf("") }
+    var liveOpenVinoLeft by remember { mutableStateOf("等待") }; var liveOpenVinoRight by remember { mutableStateOf("等待") }; var liveOpenVinoTime by remember { mutableStateOf("—") }; var liveOpenVinoError by remember { mutableStateOf("") }
     var samplePreviewFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var samplePreviewEyeBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var cameraReady by remember { mutableStateOf(false) }
@@ -267,11 +264,8 @@ internal fun RecognitionExperimentScreen(
 
                                 var mlKitFaceBounds: OrientedRegion? = null
                                 var mlKitEyeRegionBounds: OrientedRegion? = null
-                                var mlKitLeftEyeText = "无法判断"
-                                var mlKitRightEyeText = "无法判断"
-                                var mlKitEyeAnalysisTime = "—"
                                 var directLeftText = "未提供"; var directRightText = "未提供"
-                                var openVinoLeftText = "无法判断"; var openVinoRightText = "无法判断"; var openVinoTimeText = "—"; var openVinoLeftDiagnosticsText = ""; var openVinoRightDiagnosticsText = ""
+                                var openVinoLeftText = "无法判断"; var openVinoRightText = "无法判断"; var openVinoTimeText = "—"
                                 var mlKitErrorText = mlKitResult.errorMessage.orEmpty()
                                 var mlKitLeftContour = emptyList<FaceKeypoint>()
                                 var mlKitRightContour = emptyList<FaceKeypoint>()
@@ -368,7 +362,6 @@ internal fun RecognitionExperimentScreen(
                                                         val reason = "ML Kit 轮廓裁剪失败：左眼=" + (leftCrop != null) + "；右眼=" + (rightCrop != null)
                                                         mlKitErrorText = reason
                                                         openVinoLeftText = reason; openVinoRightText = reason
-                                                        mlKitLeftEyeText = reason; mlKitRightEyeText = reason
                                                     } else {
                                                         val enhancedLeftCrop = EyeBitmapEnhancer.enhanceGammaClahe(leftCrop.first, System.nanoTime())
                                                         val enhancedRightCrop = EyeBitmapEnhancer.enhanceGammaClahe(rightCrop.first, System.nanoTime())
@@ -398,9 +391,6 @@ internal fun RecognitionExperimentScreen(
                                                     rightCrop?.first?.recycle()
                                                 }
                                                 if (activeOpenVinoClassifier == null) openVinoLeftText = "模型未初始化"
-                                                mlKitEyeAnalysisTime = if (mlKitEyeAnalysisTime == "—")
-                                                    String.format(Locale.US, "%.2f ms", (System.nanoTime()-cropStarted)/1_000_000.0)
-                                                else mlKitEyeAnalysisTime
                                             }
                                         }
                                     }
@@ -435,13 +425,9 @@ internal fun RecognitionExperimentScreen(
                                         liveMlKitEyeCropPreview = mlKitCropPreview
                                         liveMlKitFaceCount = "检测到人脸：" + mlKitResult.faceCount + " 张；宽度≥5%且可见面积≥45%：" + mlKitEligibleFaces.size + " 张；旋转恢复：" + mlKitResult.recoveryAttempts + "次（采用 " + mlKitResult.recoveryRotationDegrees + "°）"
                                         liveMlKitFaceDetails = mlKitFaceDetailsText
-                                        liveMlKitLeftEye = mlKitLeftEyeText
-                                        liveMlKitRightEye = mlKitRightEyeText
                                         liveMlKitDetectionTime = String.format(Locale.US, "%.2f ms", mlKitResult.elapsedNanos / 1_000_000.0)
-                                        liveMlKitEyeTime = mlKitEyeAnalysisTime
                                         liveDirectLeft = directLeftText; liveDirectRight = directRightText
                                         liveOpenVinoLeft = openVinoLeftText; liveOpenVinoRight = openVinoRightText; liveOpenVinoTime = openVinoTimeText
-                                        liveOpenVinoLeftDiagnostics = openVinoLeftDiagnosticsText; liveOpenVinoRightDiagnostics = openVinoRightDiagnosticsText
                                         liveMlKitError = mlKitErrorText
                                         if (savedSample != null) {
                                             scope.launch {
@@ -450,7 +436,7 @@ internal fun RecognitionExperimentScreen(
                                                 }
                                             }
                                             selectedId = savedSample.id
-                                            status = "已保存 ML Kit + OCEC-S 样本：" + savedSample.id
+                                            status = "已保存 ML Kit + OpenVINO 样本：" + savedSample.id
                                             capturing = false
                                         }
                                     }
@@ -464,10 +450,7 @@ internal fun RecognitionExperimentScreen(
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
                                         liveMlKitError = message
-                                        liveMlKitLeftEye = "无法判断"
-                                        liveMlKitRightEye = "无法判断"
-                                        liveMlKitEyeTime = "—"
-                                        if (capturing) {
+                                                                                                                                                                if (capturing) {
                                             capturing = false
                                             status = message
                                         }
@@ -479,10 +462,7 @@ internal fun RecognitionExperimentScreen(
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
                                         liveMlKitError = message
-                                        liveMlKitLeftEye = "无法判断"
-                                        liveMlKitRightEye = "无法判断"
-                                        liveMlKitEyeTime = "—"
-                                        if (capturing) {
+                                                                                                                                                                if (capturing) {
                                             capturing = false
                                             status = message
                                         }
@@ -627,12 +607,12 @@ internal fun RecognitionExperimentScreen(
                         }
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("ML Kit 独立人脸 + 完整眼轮廓定位 + OCEC-S（橙框/粉框）", style = MaterialTheme.typography.titleSmall)
+                                Text("ML Kit 人脸检测 + 完整左右眼轮廓定位（橙框/粉框）", style = MaterialTheme.typography.titleSmall)
                                 Text(liveMlKitFaceCount, style = MaterialTheme.typography.bodySmall)
                                 Text("人脸框、姿态角与眼轮廓：\\n" + liveMlKitFaceDetails, style = MaterialTheme.typography.bodySmall)
                                 Text(liveMlKitPoseDetails, style = MaterialTheme.typography.bodySmall)
                                 liveMlKitEyeCropPreview?.let { crop ->
-                                    Text("左右眼完整轮廓生成的实际 OCEC-S 模型输入裁剪（左/右并排）",
+                                    Text("Gamma + CLAHE 增强后的实际 OpenVINO 左右眼输入裁剪（左/右并排）",
                                         style = MaterialTheme.typography.bodySmall)
                                     Image(
                                         bitmap = crop.asImageBitmap(),
@@ -641,14 +621,9 @@ internal fun RecognitionExperimentScreen(
                                         modifier = Modifier.fillMaxWidth().height(100.dp)
                                     )
                                 }
-                                Text("左眼：" + liveMlKitLeftEye, style = MaterialTheme.typography.bodySmall)
-                                Text("右眼：" + liveMlKitRightEye, style = MaterialTheme.typography.bodySmall)
-                                Text("① ML Kit 自身眼睑概率：左 " + liveDirectLeft + "；右 " + liveDirectRight, style = MaterialTheme.typography.bodySmall)
-                                Text("② OCEC-S：左 " + liveMlKitLeftEye + "；右 " + liveMlKitRightEye + "；耗时 " + liveMlKitEyeTime, style = MaterialTheme.typography.bodySmall)
-                                Text("③ OpenVINO open-closed-eye-0001：左 " + liveOpenVinoLeft + "；右 " + liveOpenVinoRight + "；耗时 " + liveOpenVinoTime, style = MaterialTheme.typography.bodySmall)
+                                Text("ML Kit 眼睑原始概率（摄像头自动曝光补偿后的整帧）：左 " + liveDirectLeft + "；右 " + liveDirectRight, style = MaterialTheme.typography.bodySmall)
+                                Text("OpenVINO（Gamma + CLAHE 增强裁剪图）：左 " + liveOpenVinoLeft + "；右 " + liveOpenVinoRight + "；耗时 " + liveOpenVinoTime, style = MaterialTheme.typography.bodySmall)
                                 if (liveOpenVinoError.isNotBlank()) Text("OpenVINO：" + liveOpenVinoError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                                if (liveOpenVinoLeftDiagnostics.isNotBlank()) Text("OpenVINO 左眼原始诊断：" + liveOpenVinoLeftDiagnostics, style = MaterialTheme.typography.bodySmall)
-                                if (liveOpenVinoRightDiagnostics.isNotBlank()) Text("OpenVINO 右眼原始诊断：" + liveOpenVinoRightDiagnostics, style = MaterialTheme.typography.bodySmall)
                                 Text("ML Kit 人脸检测耗时：" + liveMlKitDetectionTime, style = MaterialTheme.typography.bodySmall)
                                 if (liveMlKitError.isNotBlank()) {
                                     Text("状态：" + liveMlKitError, style = MaterialTheme.typography.bodySmall,
@@ -803,7 +778,7 @@ internal fun RecognitionExperimentScreen(
                             ) {
                                 Text("识别与姿态对照结果", style = MaterialTheme.typography.titleMedium)
                                 Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
-                                Text("各路径统一使用同一张原始彩色样本、同一尺寸和方向；增强及 Roll 校正均只作用于独立副本，左右眼状态统一由 OCEC-S 分类。")
+                                Text("各路径统一使用同一张原始彩色样本、同一尺寸和方向；增强及 Roll 校正均只作用于独立副本，睁闭眼概率由 ML Kit 自身分类接口提供。")
                                 val primary = result.paths.firstOrNull()
                                 if (primary == null) {
                                     Text("没有可显示的识别结果。", color = MaterialTheme.colorScheme.error)
@@ -820,7 +795,7 @@ internal fun RecognitionExperimentScreen(
                                         Text("检测人脸：${primary.faceCount}；符合尺寸与可见面积条件：${primary.eligibleFaceCount}")
                                         Text("左眼：${eyeStateText(primary.observation.leftEye?.state)}（${primary.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
                                         Text("右眼：${eyeStateText(primary.observation.rightEye?.state)}（${primary.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                        Text("眼部定位：ML Kit 完整左右眼轮廓裁剪；左眼 ${if (primary.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (primary.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；睁闭眼由 OCEC-S 分类。")
+                                        Text("眼部定位：ML Kit 完整左右眼轮廓裁剪；左眼 ${if (primary.observation.leftEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；右眼 ${if (primary.observation.rightEye?.landmarkDetected == true) "有效" else "无效/无法定位"}；睁闭眼概率由 ML Kit 自身分类接口提供。")
                                         Text("人工标注：左眼 ${selectedSample.leftEye.displayName}/${selectedSample.leftEyeVisibility.displayName}；右眼 ${selectedSample.rightEye.displayName}/${selectedSample.rightEyeVisibility.displayName}")
                                         Text("人工标注对照：左眼 ${accuracyText(primary.leftEyeCorrect)}；右眼 ${accuracyText(primary.rightEyeCorrect)}")
                                     }
@@ -828,7 +803,7 @@ internal fun RecognitionExperimentScreen(
                                         Text(if (showSampleTechnicalDetails) "收起技术详情" else "查看技术详情")
                                     }
                                     if (showSampleTechnicalDetails) {
-                                        Text("ML Kit 定位与 OCEC-S 推理：${primary.inferenceNanos / 1_000_000} ms")
+                                        Text("ML Kit 人脸、轮廓与眼睑概率检测：${primary.inferenceNanos / 1_000_000} ms")
                                         Text("平均亮度：${String.format(Locale.US, "%.1f", primary.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", primary.standardDeviation)}")
                                         Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", primary.highlightClipRatio * 100f)}")
                                         Text("头部姿态：Yaw ${angleText(primary.observation.yawDegrees)}；Pitch ${angleText(primary.observation.pitchDegrees)}；Euler Roll ${angleText(primary.observation.rollEulerDegrees)}")
@@ -851,7 +826,7 @@ internal fun RecognitionExperimentScreen(
                                                         Text("左眼：${eyeStateText(path.observation.leftEye?.state)}；右眼：${eyeStateText(path.observation.rightEye?.state)}")
                                                         Text("人工标注对照：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
                                                     }
-                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit + OCEC-S：${path.inferenceNanos / 1_000_000} ms")
+                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit 检测与眼睑概率：${path.inferenceNanos / 1_000_000} ms")
                                                 }
                                             }
                                         }
@@ -881,7 +856,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
         Text(
-            "当前对照仅在本机运行：每张样本的原始图及增强图只交给 ML Kit 独立检测；ML Kit 使用 Euler X/Y/Z 和完整左右眼轮廓生成姿态感知裁剪。两组统一使用 OCEC-S 分类睁闭眼，便于比较检测框、眼部裁剪和分类准确性；多张合格人脸时选择最显著/有完整轮廓的人脸。ML Kit旋转恢复只在初次检测或轮廓缺失时触发，仍不能保证极端侧转/遮挡时恢复。实验结果不进入正式睡眠判断。",
+            "当前对照仅在本机运行：每张样本的原始图及增强图只交给 ML Kit 独立检测；ML Kit 使用 Euler X/Y/Z 和完整左右眼轮廓生成姿态感知裁剪。眼睑概率由 ML Kit 自身分类接口提供；多张合格人脸时选择最显著/有完整轮廓的人脸。ML Kit旋转恢复只在初次检测或轮廓缺失时触发，仍不能保证极端侧转/遮挡时恢复。实验结果不进入正式睡眠判断。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
