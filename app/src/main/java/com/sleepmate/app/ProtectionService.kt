@@ -1339,8 +1339,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
                         // Reuse the experiment's independent ML Kit rotation-recovery path
                         // when the primary pass cannot supply both complete eye contours.
-                        // A recovered face must match the tracked face, or be the sole eligible
-                        // face in the frame; ambiguous multi-face recovery remains UNKNOWN.
+                        // A recovered face must match the existing tracked face; rotation recovery
+                        // never bypasses the formal multi-frame target-stability requirement.
                         if (frameBitmap != null && !hasEyeTarget) {
                             val recoveryResult = runCatching {
                                 eyeRecoveryDetector?.detect(frameBitmap)
@@ -1362,10 +1362,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                             it.leftEyeContour.size >= 6 && it.rightEyeContour.size >= 6
                                         } == true
                                 }
-                                val recoveredIndex = if (targetFace != null) {
+                                val recoveredIndex = targetFace?.let { trackedFace ->
                                     eligibleRecovered.map { index ->
                                         val box = recoveryResult.faces[index]
-                                        val a = targetFace.boundingBox
+                                        val a = trackedFace.boundingBox
                                         val left = maxOf(a.left.toFloat(), box.left)
                                         val top = maxOf(a.top.toFloat(), box.top)
                                         val right = minOf(a.right.toFloat(), box.right)
@@ -1376,7 +1376,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                             (box.right - box.left) * (box.bottom - box.top) - intersection
                                         index to if (union > 0f) intersection / union else 0f
                                     }.maxByOrNull { it.second }?.takeIf { it.second >= 0.20f }?.first
-                                } else eligibleRecovered.singleOrNull()
+                                }
                                 val recoveredPose = recoveredIndex?.let { recoveryResult.poseData.getOrNull(it) }
                                 if (recoveredPose != null) {
                                     leftContour = recoveredPose.leftEyeContour
