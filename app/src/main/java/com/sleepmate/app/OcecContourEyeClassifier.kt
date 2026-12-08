@@ -60,6 +60,10 @@ internal class OcecContourEyeClassifier(context: Context) : Closeable {
         }
     }
 
+    fun isOpen(probability: Float?): Boolean? = probability?.takeIf {
+        it.isFinite() && it in 0f..1f
+    }?.let { it >= OPEN_THRESHOLD }
+
     fun classify(
         source: Bitmap,
         left: Int,
