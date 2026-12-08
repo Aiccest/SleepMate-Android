@@ -844,7 +844,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.addCameraVerbose(
                     this,
                     "ML Kit face detector config: performance=ACCURATE landmark=ALL classification=ALL contour=ALL " +
-                        "input=InputImage.fromMediaImage(rotationDegrees)"
+                        "input=rotated bitmap → adaptive Gamma + CLAHE → InputImage.fromBitmap"
                 )
             }
             SleepMateLog.record(this, "waiting for ProcessCameraProvider; timeout=${CAMERA_PROVIDER_TIMEOUT_MS}ms")
@@ -1223,7 +1223,50 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
                 null
             }
-            val image = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
+            var compensationSummary = "unavailable"
+            val sourceBitmap = orientedBitmap
+            if (sourceBitmap != null) {
+                try {
+                    val compensation = CameraFrameCompensation.apply(
+                        sourceBitmap,
+                        SystemClock.elapsedRealtimeNanos()
+                    )
+                    orientedBitmap = compensation.bitmap
+                    if (compensation.bitmap !== sourceBitmap) sourceBitmap.recycle()
+                    compensationSummary = String.format(
+                        java.util.Locale.US,
+                        "Gamma+CLAHE %.2fms Y %.1f→%.1f σ %.1f→%.1f",
+                        compensation.processingNanos / 1_000_000.0,
+                        compensation.inputMeanLuma,
+                        compensation.outputMeanLuma,
+                        compensation.inputStdDev,
+                        compensation.outputStdDev
+                    )
+                } catch (compensationError: Exception) {
+                    compensationSummary = "Gamma+CLAHE failed; raw frame fallback: " +
+                        compensationError.javaClass.simpleName + ": " +
+                        (compensationError.message ?: "no message")
+                    SleepMateLog.addCameraVerbose(this@ProtectionService, compensationSummary)
+                } catch (compensationError: OutOfMemoryError) {
+                    compensationSummary = "Gamma+CLAHE memory failure; raw frame fallback"
+                    SleepMateLog.addCameraVerbose(this@ProtectionService, compensationSummary)
+                }
+            }
+            if (verboseCameraDiagnosticsInWindow &&
+                (analyzedFrameCount < 3 || analyzedFrameCount % 30 == 0)
+            ) {
+                SleepMateLog.addCameraVerbose(
+                    this@ProtectionService,
+                    "formal camera compensation: window=$windowId frame=${analyzedFrameCount + 1} $compensationSummary"
+                )
+            }
+            val analysisBitmap = orientedBitmap
+            val image = if (analysisBitmap != null) {
+                InputImage.fromBitmap(analysisBitmap, 0)
+            } else {
+                // Preserve face-only diagnostics if bitmap conversion fails; OCEC-S will remain UNKNOWN.
+                InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
+            }
             val mlKitTask = activeDetector.process(image)
             mlKitSubmittedCountInWindow++
             mlKitTask
