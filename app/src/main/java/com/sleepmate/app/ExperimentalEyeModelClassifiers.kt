@@ -156,7 +156,7 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
         }
     }
 
-    /** Own bbox/margin crop; deliberately does not call OCEC-S crop helpers. */
+    /** OpenVINO fallback crop from the supplied bitmap and eye contour. */
     private fun cropOpenVino(source: Bitmap, points: List<FaceKeypoint>): Bitmap? {
         if (points.size < 6 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
         val minX = points.minOf { it.x }; val maxX = points.maxOf { it.x }
