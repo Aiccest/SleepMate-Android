@@ -111,7 +111,7 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
         OcecFaceEyePrediction(left, right, System.nanoTime() - started, preview)
     }
 
-    private fun createContourEyeCrop(
+    internal fun createContourEyeCrop(
         source: Bitmap,
         contour: List<FaceKeypoint>,
         eulerXDegrees: Float,
