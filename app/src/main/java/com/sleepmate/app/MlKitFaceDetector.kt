@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Per-face ML Kit pose and complete eye-contour data, in the exact input bitmap
  * coordinates. Contour centroids are retained for overlays/face alignment;
- * the ML Kit OCEC-S path crops from all contour points independently.
+ * the OpenVINO path crops each eye from its complete contour independently.
  */
 internal data class MlKitFacePose(
     val eulerXDegrees: Float,
