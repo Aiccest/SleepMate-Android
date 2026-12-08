@@ -420,7 +420,7 @@ internal fun RecognitionExperimentScreen(
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                                LiveFaceOverlayCanvas(liveFaceOverlays, Modifier.fillMaxSize())
+                                LiveFaceOverlayCanvas(liveFaceOverlays, currentFrame.width, currentFrame.height, Modifier.fillMaxSize())
                             }
                         } else {
                             Box(
@@ -762,14 +762,21 @@ private fun accuracyText(value: Boolean?): String = when (value) {
 
 
 @Composable
-private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, modifier: Modifier = Modifier) {
+private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, frameWidth: Int, frameHeight: Int, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         if (faces.isEmpty() || size.width <= 0f || size.height <= 0f) return@Canvas
+        if (frameWidth <= 0 || frameHeight <= 0) return@Canvas
         val canvas = drawContext.canvas.nativeCanvas
+        val fitScale = minOf(size.width / frameWidth, size.height / frameHeight)
+        val offsetX = (size.width - frameWidth * fitScale) * 0.5f
+        val offsetY = (size.height - frameHeight * fitScale) * 0.5f
+        val viewportSave = canvas.save()
+        canvas.translate(offsetX, offsetY)
+        canvas.scale(fitScale, fitScale)
         val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f }
         val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f }
         faces.forEach { face ->
-            val rect = RectF(face.left * size.width, face.top * size.height, face.right * size.width, face.bottom * size.height)
+            val rect = RectF(face.left * frameWidth, face.top * frameHeight, face.right * frameWidth, face.bottom * frameHeight)
             facePaint.color = if (face.accepted) android.graphics.Color.GREEN else android.graphics.Color.RED
             canvas.save()
             canvas.rotate(face.rotationDegrees, rect.centerX(), rect.centerY())
@@ -778,7 +785,7 @@ private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, modifier: Modifi
             fun eye(roi: LiveEyeOverlay?, color: Int) {
                 if (roi == null) return
                 eyePaint.color = color
-                val eyeRect = RectF(roi.left * size.width, roi.top * size.height, roi.right * size.width, roi.bottom * size.height)
+                val eyeRect = RectF(roi.left * frameWidth, roi.top * frameHeight, roi.right * frameWidth, roi.bottom * frameHeight)
                 canvas.save()
                 canvas.rotate(face.rotationDegrees, eyeRect.centerX(), eyeRect.centerY())
                 canvas.drawRect(eyeRect, eyePaint)
@@ -787,6 +794,7 @@ private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, modifier: Modifi
             eye(face.leftEye, android.graphics.Color.CYAN)
             eye(face.rightEye, android.graphics.Color.YELLOW)
         }
+        canvas.restoreToCount(viewportSave)
     }
 }
 
