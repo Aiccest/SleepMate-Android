@@ -69,7 +69,7 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
             val values = FloatArray(2) { outputBuffer.float }
             val sum = values[0] + values[1]
             if (!sum.isFinite() || sum <= 0f) unknown(contour.size) else {
-                val open = (values[0] / sum).coerceIn(0f, 1f)
+                val open = (values[1] / sum).coerceIn(0f, 1f)
                 PairedEyeObservation(if (open >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED,
                     open, true, contour.size)
             }
@@ -105,8 +105,9 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
                     "；输出张量=" + interpreter.getOutputTensor(0).shape().contentToString()
                 unknown(contourPointCount)
             } else {
-                val open = (raw[0] / sum).coerceIn(0f, 1f)
-                val closed = (raw[1] / sum).coerceIn(0f, 1f)
+                // Model output order is [CLOSED, OPEN].
+                val closed = (raw[0] / sum).coerceIn(0f, 1f)
+                val open = (raw[1] / sum).coerceIn(0f, 1f)
 
                 // Diagnostic-only comparison: preserve the crop aspect ratio and pad with black.
                 // The production result above remains the original stretch-to-square inference.
@@ -138,10 +139,10 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
                 }.getOrElse { floatArrayOf(Float.NaN, Float.NaN) }
                 val letterboxSum = letterboxRaw[0] + letterboxRaw[1]
                 val letterboxOpen = if (letterboxSum.isFinite() && letterboxSum > 0f)
-                    letterboxRaw[0] / letterboxSum else Float.NaN
+                    letterboxRaw[1] / letterboxSum else Float.NaN
 
-                lastError = "推理成功；原始拉伸 raw[0]=" + raw[0] + "（OPEN候选）; raw[1]=" + raw[1] +
-                    "（CLOSED候选）；归一化 OPEN=" + String.format(java.util.Locale.US, "%.4f", open) +
+                lastError = "推理成功；原始拉伸 raw[0]=" + raw[0] + "（CLOSED候选）; raw[1]=" + raw[1] +
+                    "（OPEN候选）；归一化 OPEN=" + String.format(java.util.Locale.US, "%.4f", open) +
                     "；CLOSED=" + String.format(java.util.Locale.US, "%.4f", closed) +
                     "；等比例补边对照 OPEN=" + String.format(java.util.Locale.US, "%.4f", letterboxOpen) +
                     "（raw[0]=" + letterboxRaw[0] + "；raw[1]=" + letterboxRaw[1] + "）" +
@@ -167,127 +168,6 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
         val bottom = (maxY + h * .60f).toInt().coerceAtMost(source.height)
         if (right-left < 4 || bottom-top < 3 || right-left > source.width/2 || bottom-top > source.height/3) return null
         return Bitmap.createBitmap(source, left, top, right-left, bottom-top)
-    }
-
-    private fun unknown(count: Int) = PairedEyeObservation(PairedEyeState.UNKNOWN, null, false, count)
-    override fun close() { interpreter.close(); resized.recycle() }
-}
-
-/** Independent contour crop and DrowsyGuard eye_state_cnn inference. */
-internal class DrowsyGuardEyeClassifier(context: Context) : Closeable {
-    private val interpreter: Interpreter
-    private val input = ByteBuffer.allocateDirect(64 * 64 * 4).order(ByteOrder.nativeOrder())
-    private val output = Array(1) { FloatArray(1) }
-    private val resized = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-    private val canvas = Canvas(resized)
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
-    @Volatile var lastError: String = "模型已加载，等待推理"
-        private set
-
-    init {
-        val bytes = context.applicationContext.assets.open("drowsyguard_eye_state.tflite").use { it.readBytes() }
-        val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply { put(bytes); rewind() }
-        interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2).setUseXNNPACK(true))
-        require(interpreter.getInputTensor(0).shape().contentEquals(intArrayOf(1, 64, 64, 1))) {
-            "DrowsyGuard 输入形状不匹配：" + interpreter.getInputTensor(0).shape().contentToString()
-        }
-        require(interpreter.getOutputTensor(0).shape().contentEquals(intArrayOf(1, 1))) {
-            "DrowsyGuard 输出形状不匹配：" + interpreter.getOutputTensor(0).shape().contentToString()
-        }
-        lastError = "模型已加载；输入=" + interpreter.getInputTensor(0).shape().contentToString() + "；输出=" + interpreter.getOutputTensor(0).shape().contentToString()
-    }
-
-    fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation { return try {
-        val crop = cropDrowsyGuard(bitmap, contour) ?: return unknown(contour.size)
-        try {
-            canvas.drawColor(android.graphics.Color.BLACK)
-            canvas.drawBitmap(crop, null, Rect(0, 0, 64, 64), paint)
-            val pixels = IntArray(4096)
-            resized.getPixels(pixels, 0, 64, 0, 0, 64, 64)
-            input.clear()
-            pixels.forEach { px ->
-                val r = (px shr 16) and 255; val g = (px shr 8) and 255; val b = px and 255
-                input.putFloat((r * .299f + g * .587f + b * .114f) / 255f)
-            }
-            input.rewind()
-            output[0][0] = Float.NaN
-            interpreter.run(input, output)
-            val p = output[0][0]
-            if (!p.isFinite() || p !in 0f..1f) unknown(contour.size) else
-                PairedEyeObservation(if (p >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED, p, true, contour.size)
-        } finally { crop.recycle() }
-    } catch (_: Exception) { unknown(contour.size) } }
-
-    /** Uses the shared ML Kit contour crop without generating a second crop. */
-    fun classifyCrop(crop: Bitmap, contourPointCount: Int): PairedEyeObservation {
-        if (crop.isRecycled || crop.width < 4 || crop.height < 3) {
-            lastError = "共享眼部裁剪图无效"
-            return unknown(contourPointCount)
-        }
-        return try {
-            canvas.drawColor(android.graphics.Color.BLACK)
-            canvas.drawBitmap(crop, null, Rect(0, 0, 64, 64), paint)
-            val pixels = IntArray(4096)
-            resized.getPixels(pixels, 0, 64, 0, 0, 64, 64)
-            input.clear()
-            pixels.forEach { px ->
-                val r=(px shr 16) and 255; val g=(px shr 8) and 255; val b=px and 255
-                input.putFloat((r*.299f + g*.587f + b*.114f)/255f)
-            }
-            input.rewind(); output[0][0] = Float.NaN
-            interpreter.run(input, output)
-            val p=output[0][0]
-            if (!p.isFinite() || p !in 0f..1f) {
-                lastError = "模型输出概率无效：" + p
-                unknown(contourPointCount)
-            } else {
-                // Diagnostic-only aspect-preserving comparison. Keep the original stretched
-                // inference as the displayed classifier result until model preprocessing is verified.
-                val scale = minOf(64f / crop.width, 64f / crop.height)
-                val drawWidth = (crop.width * scale).toInt().coerceAtLeast(1)
-                val drawHeight = (crop.height * scale).toInt().coerceAtLeast(1)
-                canvas.drawColor(android.graphics.Color.BLACK)
-                canvas.drawBitmap(crop, null, Rect(
-                    (64 - drawWidth) / 2, (64 - drawHeight) / 2,
-                    (64 - drawWidth) / 2 + drawWidth, (64 - drawHeight) / 2 + drawHeight
-                ), paint)
-                val letterboxOutput = runCatching {
-                    val letterboxPixels = IntArray(4096)
-                    resized.getPixels(letterboxPixels, 0, 64, 0, 0, 64, 64)
-                    input.clear()
-                    letterboxPixels.forEach { px ->
-                        val r=(px shr 16) and 255; val g=(px shr 8) and 255; val b=px and 255
-                        input.putFloat((r*.299f + g*.587f + b*.114f)/255f)
-                    }
-                    input.rewind(); output[0][0] = Float.NaN
-                    interpreter.run(input, output)
-                    output[0][0]
-                }.getOrElse { Float.NaN }
-                lastError = "推理成功；原始拉伸输出=" + p +
-                    "；等比例补边原始输出=" + letterboxOutput +
-                    "（尚未确认输出标签语义）" +
-                    "；原始裁剪=" + crop.width + "x" + crop.height +
-                    "；补边输入内容=" + drawWidth + "x" + drawHeight + "/64x64"
-                PairedEyeObservation(if (p >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED, p, true, contourPointCount)
-            }
-        } catch (error: Exception) {
-            lastError = "推理异常 " + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
-            unknown(contourPointCount)
-        }
-    }
-
-    /** Separate, wider crop geometry for this model; no OCEC-S shared crop. */
-    private fun cropDrowsyGuard(source: Bitmap, points: List<FaceKeypoint>): Bitmap? {
-        if (points.size < 6 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
-        val minX=points.minOf { it.x }; val maxX=points.maxOf { it.x }
-        val minY=points.minOf { it.y }; val maxY=points.maxOf { it.y }
-        val w=(maxX-minX).coerceAtLeast(1f); val h=(maxY-minY).coerceAtLeast(1f)
-        val left=(minX-w*.55f).toInt().coerceAtLeast(0)
-        val top=(minY-h*.85f).toInt().coerceAtLeast(0)
-        val right=(maxX+w*.55f).toInt().coerceAtMost(source.width)
-        val bottom=(maxY+h*.85f).toInt().coerceAtMost(source.height)
-        if (right-left<4 || bottom-top<3 || right-left>source.width*.6f || bottom-top>source.height*.45f) return null
-        return Bitmap.createBitmap(source,left,top,right-left,bottom-top)
     }
 
     private fun unknown(count: Int) = PairedEyeObservation(PairedEyeState.UNKNOWN, null, false, count)
