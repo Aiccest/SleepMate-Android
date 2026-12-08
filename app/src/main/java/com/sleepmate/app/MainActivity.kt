@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -234,6 +235,13 @@ private fun SleepMateApp(activity: MainActivity) {
                     .setAction(ProtectionService.ACTION_SELECTION_CHANGED)
             )
         }
+    }
+
+    // Hardware Back in the experiment performs two page-back steps:
+    // experiment -> settings (software Back), then settings -> home (system Back).
+    BackHandler(enabled = screen == Screen.RECOGNITION_EXPERIMENT) {
+        screen = Screen.SETTINGS.name
+        screen = Screen.HOME.name
     }
 
     MaterialTheme(colorScheme = if (useDarkTheme) darkColorScheme() else lightColorScheme()) {
