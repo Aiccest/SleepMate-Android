@@ -350,7 +350,6 @@ internal fun RecognitionExperimentScreen(
                                                             "本轮已尝试" + mlKitResult.recoveryAttempts + "次旋转恢复，仍未获得双眼轮廓。"
                                                         else "实时恢复节流期间本帧未重复执行旋转搜索；请结合下一轮检测结果判断。")
                                             } else {
-                                                val cropStarted = System.nanoTime()
                                                 val leftCrop = EyeContourCropFactory.create(orientedBitmap, pose.leftEyeContour,
                                                     pose.eulerXDegrees, pose.eulerYDegrees, pose.eulerZDegrees)
                                                 val rightCrop = EyeContourCropFactory.create(orientedBitmap, pose.rightEyeContour,
