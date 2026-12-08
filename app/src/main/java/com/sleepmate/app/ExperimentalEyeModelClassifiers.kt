@@ -14,6 +14,8 @@ import java.nio.ByteOrder
 internal class OpenVinoEyeClassifier(context: Context) : Closeable {
     private val interpreter: Interpreter
     private val input = ByteBuffer.allocateDirect(32 * 32 * 3 * 4).order(ByteOrder.nativeOrder())
+    private val inputIsNhwc: Boolean
+    private val outputBuffer: ByteBuffer
     private val resized = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(resized)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
@@ -22,13 +24,13 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
         val bytes = context.applicationContext.assets.open("open_closed_eye.tflite").use { it.readBytes() }
         val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply { put(bytes); rewind() }
         interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2).setUseXNNPACK(true))
-        require(interpreter.getInputTensor(0).shape().contentEquals(intArrayOf(1, 32, 32, 3))) {
-            "OpenVINO 输入形状不匹配：" + interpreter.getInputTensor(0).shape().contentToString()
+        val inputShape = interpreter.getInputTensor(0).shape()
+        require(inputShape.contentEquals(intArrayOf(1, 32, 32, 3)) || inputShape.contentEquals(intArrayOf(1, 3, 32, 32))) {
+            "OpenVINO 输入形状不匹配：" + inputShape.contentToString()
         }
-        val shape = interpreter.getOutputTensor(0).shape()
-        require(shape.contentEquals(intArrayOf(1, 2, 1, 1)) || shape.contentEquals(intArrayOf(1, 2))) {
-            "OpenVINO 输出形状不匹配：" + shape.contentToString()
-        }
+        inputIsNhwc = inputShape[1] == 32
+        require(interpreter.getOutputTensor(0).numElements() == 2) { "OpenVINO 输出元素数量不匹配" }
+        outputBuffer = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
     }
 
     fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation { return try {
@@ -39,26 +41,23 @@ internal class OpenVinoEyeClassifier(context: Context) : Closeable {
             val pixels = IntArray(1024)
             resized.getPixels(pixels, 0, 32, 0, 0, 32, 32)
             input.clear()
-            pixels.forEach { px ->
-                input.putFloat((((px shr 16) and 255) - 127f) / 255f)
-                input.putFloat((((px shr 8) and 255) - 127f) / 255f)
-                input.putFloat(((px and 255) - 127f) / 255f)
+            val bgr = FloatArray(1024 * 3)
+            pixels.forEachIndexed { i, px ->
+                val r=(px shr 16) and 255; val g=(px shr 8) and 255; val blue=px and 255
+                bgr[i*3]=(blue-127f)/255f; bgr[i*3+1]=(g-127f)/255f; bgr[i*3+2]=(r-127f)/255f
             }
+            input.clear()
+            if (inputIsNhwc) bgr.forEach { input.putFloat(it) }
+            else for (channel in 0..2) for (pixel in 0 until 1024) input.putFloat(bgr[pixel*3+channel])
             input.rewind()
-            val shape = interpreter.getOutputTensor(0).shape()
-            val values = if (shape.contentEquals(intArrayOf(1, 2, 1, 1))) {
-                val out = Array(1) { Array(2) { Array(1) { FloatArray(1) } } }
-                interpreter.run(input, out)
-                floatArrayOf(out[0][0][0][0], out[0][1][0][0])
-            } else {
-                val out = Array(1) { FloatArray(2) }
-                interpreter.run(input, out)
-                out[0]
-            }
+            outputBuffer.clear()
+            interpreter.run(input, outputBuffer)
+            outputBuffer.rewind()
+            val values = FloatArray(2) { outputBuffer.float }
             val sum = values[0] + values[1]
             if (!sum.isFinite() || sum <= 0f) unknown(contour.size) else {
                 val open = (values[0] / sum).coerceIn(0f, 1f)
-                PairedEyeObservation(if (open >= .70f) PairedEyeState.OPEN else PairedEyeState.CLOSED,
+                PairedEyeObservation(if (open >= .5f) PairedEyeState.OPEN else PairedEyeState.CLOSED,
                     open, true, contour.size)
             }
         } finally { crop.recycle() }
@@ -103,7 +102,7 @@ internal class DrowsyGuardEyeClassifier(context: Context) : Closeable {
         }
     }
 
-    fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation = try {
+    fun classify(bitmap: Bitmap, contour: List<FaceKeypoint>): PairedEyeObservation { return try {
         val crop = cropDrowsyGuard(bitmap, contour) ?: return unknown(contour.size)
         try {
             canvas.drawColor(android.graphics.Color.BLACK)
