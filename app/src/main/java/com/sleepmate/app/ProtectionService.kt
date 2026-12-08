@@ -29,6 +29,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.view.KeyEvent
@@ -1322,7 +1323,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (faces.isNotEmpty() && acceptedFaces.isEmpty()) validationRejectedFramesInWindow++
                         if (acceptedFaces.isNotEmpty()) framesWithFaceInWindow++
                         val trackingEngine = getFaceValidationEngine()
-                        val targetIndex = trackingEngine.targetIndexForFrame(faces, acceptedIndexes)
+                        // When the primary pass returns no face, defer this frame's track
+                        // update until the rotated-frame candidates are available.
+                        val targetIndex = if (faces.isNotEmpty()) {
+                            trackingEngine.targetIndexForFrame(faces, acceptedIndexes)
+                        } else null
                         val targetFace = targetIndex?.let { faces.getOrNull(it) }
                         val frameBitmap = orientedBitmap
                         var leftContour = targetFace?.getContour(FaceContour.LEFT_EYE)?.points
@@ -1333,6 +1338,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         var eyeEulerY = targetFace?.headEulerAngleY ?: 0f
                         var eyeEulerZ = targetFace?.headEulerAngleZ ?: 0f
                         var recoveredFaceBox = "none"
+                        var recoveredCandidateCount = 0
                         var recoverySummary = "not_needed"
                         var hasEyeTarget = targetFace != null &&
                             leftContour.size >= 6 && rightContour.size >= 6
@@ -1362,10 +1368,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                             it.leftEyeContour.size >= 6 && it.rightEyeContour.size >= 6
                                         } == true
                                 }
-                                val recoveredIndex = targetFace?.let { trackedFace ->
+                                recoveredCandidateCount = eligibleRecovered.size
+                                val recoveredIndex = if (targetFace != null) {
                                     eligibleRecovered.map { index ->
                                         val box = recoveryResult.faces[index]
-                                        val a = trackedFace.boundingBox
+                                        val a = targetFace.boundingBox
                                         val left = maxOf(a.left.toFloat(), box.left)
                                         val top = maxOf(a.top.toFloat(), box.top)
                                         val right = minOf(a.right.toFloat(), box.right)
@@ -1376,7 +1383,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                             (box.right - box.left) * (box.bottom - box.top) - intersection
                                         index to if (union > 0f) intersection / union else 0f
                                     }.maxByOrNull { it.second }?.takeIf { it.second >= 0.20f }?.first
-                                }
+                                } else if (faces.isEmpty() && eligibleRecovered.isNotEmpty()) {
+                                    val recoveredBoxes = recoveryResult.faces.map { box ->
+                                        Rect(
+                                            box.left.toInt(), box.top.toInt(),
+                                            box.right.toInt(), box.bottom.toInt()
+                                        )
+                                    }
+                                    trackingEngine.targetIndexForBoxes(
+                                        recoveredBoxes, eligibleRecovered.toSet()
+                                    )
+                                } else null
                                 val recoveredPose = recoveredIndex?.let { recoveryResult.poseData.getOrNull(it) }
                                 if (recoveredPose != null) {
                                     leftContour = recoveredPose.leftEyeContour
@@ -1458,9 +1475,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val frameState = if (!eyeStatesValid) "UNKNOWN" else if (bothOpen) "OPEN" else "NOT_BOTH_OPEN"
                         val unknownCause = if (eyeStatesValid) null else when {
                             validationFailed -> "VALIDATION_ERROR"
-                            faces.isEmpty() -> "NO_FACE"
-                            acceptedFaces.isEmpty() -> "FACE_REJECTED"
-                            targetFace == null -> "TRACKING_NO_TARGET"
+                            faces.isEmpty() && recoveredCandidateCount > 0 && !hasEyeTarget -> "TRACKING_NO_TARGET"
+                            faces.isEmpty() && !hasEyeTarget -> "NO_FACE"
+                            acceptedFaces.isEmpty() && !hasEyeTarget -> "FACE_REJECTED"
+                            targetFace == null && !hasEyeTarget -> "TRACKING_NO_TARGET"
                             frameBitmap == null -> "FRAME_BITMAP_INVALID"
                             !hasEyeTarget || leftContour.size < 6 || rightContour.size < 6 -> "EYE_CONTOUR_INVALID"
                             else -> "OPENVINO_CLASSIFICATION_INVALID"
