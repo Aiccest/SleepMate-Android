@@ -49,7 +49,7 @@ SleepMate 是一款面向 Android 的开源睡眠保护与省电应用。用户�
 - Gamma + CLAHE 只处理亮度平面，重建 RGB 时保留源图色度；正式 ML Kit 和 OCEC-S 使用同一张补偿后帧。左右眼区域由对应眼睛的完整轮廓点生成姿态感知裁剪；不以六点人脸关键点中心代替完整眼轮廓。
 - OCEC-S 分别处理左右眼裁剪图，输入为 40×24 RGB Float32；睁眼阈值为 0.18。ML Kit 的 leftEyeOpenProbability / rightEyeOpenProbability 不参与眼睛状态判定。
 - 缺失或不足的眼轮廓、越界或尺寸无效的裁剪、推理异常及无效输出均记为 UNKNOWN，不得伪装成闭眼或睁眼。
-- 实验诊断画面使用橙色人脸框、粉色双眼区域框，并显示左右眼完整轮廓及实际送入 OCEC-S 的裁剪预览。
+- 图像识别实验单独使用摄像头自动曝光补偿后的整帧运行 ML Kit 人脸检测、完整左右眼轮廓定位及 ML Kit 自身眼睑概率；随后按轮廓裁剪左右眼，对裁剪图执行 adaptive Gamma + CLAHE，再将增强后的同一图像送入 OpenVINO 并并排显示。实验页不调用 OCEC-S；正式保护链路仍保留 OCEC-S。
 - 多张合格人脸时按当前 ML Kit 路径的显著人脸选择规则处理；ML Kit 轮廓模式本身可能只为最显著人脸提供轮廓。
 - 正式补偿参数复用 `LowLightEnhancementLab` 默认值：自适应 Gamma（目标中间调 0.46，有界 gamma 0.55–1.65）后执行 CLAHE（tile 32、clip limit 2.0）；双边滤波和时域降噪关闭。补偿失败时记录诊断并回退原始帧，不将处理失败伪装成眼睛状态。
 - 当前方案不包含 BlazeFace、YuNet 或其他并行人脸检测器，也不提供照片、视频攻击检测或生物活体检测能力。
