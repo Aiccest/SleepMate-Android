@@ -565,9 +565,6 @@ internal fun RecognitionExperimentScreen(
                                         liveMediaPipeLeftEye = "无法判断"
                                         liveMediaPipeRightEye = "无法判断"
                                         liveMediaPipeEyeAnalysisTime = "—"
-                                        liveDrowsyGuardLeftEye = "无法判断"
-                                        liveDrowsyGuardRightEye = "无法判断"
-                                        liveDrowsyGuardTime = "—"
                                         if (capturing) {
                                             capturing = false
                                             status = message
@@ -613,7 +610,6 @@ internal fun RecognitionExperimentScreen(
             cameraReady = false
 
             val cleanup = {
-                runCatching { drowsyGuardClassifier?.close() }
                 runCatching { eyeClassifier?.close() }
                 runCatching { faceDetector?.close() }
                 runCatching { mlKitFaceDetector?.close() }
