@@ -418,7 +418,7 @@ internal fun RecognitionExperimentScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("本机样本", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.weight(1f))
-                    Text("${samples.size} 张", style = MaterialTheme.typography.labelLarge)
+                    Text("${samples.size}/${RecognitionExperimentStore.MAX_SAMPLE_COUNT} 张", style = MaterialTheme.typography.labelLarge)
                     TextButton(onClick = { confirmClear = true }, enabled = samples.isNotEmpty()) {
                         Text("清空")
                     }
