@@ -157,6 +157,9 @@ internal class CameraExposureController(
 
     private fun adaptToBrightness(mean: Double, now: Long) {
         if (closed.get() || now - lastAdjustmentAtElapsedMs < ADJUSTMENT_INTERVAL_MS) return
+        // Lock AE only after brightness has actually converged near TARGET_LUMA.
+        // A broad "acceptable" range can freeze a visibly dim frame before the
+        // exposure controller has corrected it.
         if (mean in DARK_LUMA_THRESHOLD..BRIGHT_LUMA_THRESHOLD) {
             lowBrightnessSamples = 0
             highBrightnessSamples = 0
@@ -427,9 +430,10 @@ internal class CameraExposureController(
         private const val REQUIRED_DARK_SAMPLES = 2
         private const val REQUIRED_BRIGHT_SAMPLES = 2
         private const val REQUIRED_STABLE_SAMPLES = 2
-        private const val DARK_LUMA_THRESHOLD = 72.0
-        private const val BRIGHT_LUMA_THRESHOLD = 138.0
         private const val TARGET_LUMA = 96.0
+        private const val TARGET_STABLE_TOLERANCE = 8.0
+        private const val DARK_LUMA_THRESHOLD = TARGET_LUMA - TARGET_STABLE_TOLERANCE
+        private const val BRIGHT_LUMA_THRESHOLD = TARGET_LUMA + TARGET_STABLE_TOLERANCE
         private const val MAX_MANUAL_EXPOSURE_NS = 33_333_333L // 1/30 s blur guard
     }
 }
