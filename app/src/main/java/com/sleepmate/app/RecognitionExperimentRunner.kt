@@ -39,7 +39,8 @@ internal data class NormalizedFaceBox(
     val left: Float,
     val top: Float,
     val right: Float,
-    val bottom: Float
+    val bottom: Float,
+    val rotationDegrees: Float = 0f
 )
 
 internal data class PairedFaceObservation(
@@ -478,10 +479,19 @@ internal object RecognitionExperimentRunner {
 
     private fun eyeCropBounds(source: Bitmap, region: NormalizedFaceBox?): android.graphics.Rect? {
         if (region == null || source.isRecycled || source.width <= 0 || source.height <= 0) return null
-        val left = (region.left * source.width).roundToInt().coerceIn(0, source.width)
-        val top = (region.top * source.height).roundToInt().coerceIn(0, source.height)
-        val right = (region.right * source.width).roundToInt().coerceIn(0, source.width)
-        val bottom = (region.bottom * source.height).roundToInt().coerceIn(0, source.height)
+        val centerX = (region.left + region.right) * 0.5f * source.width
+        val centerY = (region.top + region.bottom) * 0.5f * source.height
+        val halfWidth = (region.right - region.left) * 0.5f * source.width
+        val halfHeight = (region.bottom - region.top) * 0.5f * source.height
+        val radians = Math.toRadians(region.rotationDegrees.toDouble())
+        val cos = kotlin.math.cos(radians).toFloat()
+        val sin = kotlin.math.sin(radians).toFloat()
+        val extentX = kotlin.math.abs(halfWidth * cos) + kotlin.math.abs(halfHeight * sin)
+        val extentY = kotlin.math.abs(halfWidth * sin) + kotlin.math.abs(halfHeight * cos)
+        val left = (centerX - extentX).roundToInt().coerceIn(0, source.width)
+        val top = (centerY - extentY).roundToInt().coerceIn(0, source.height)
+        val right = (centerX + extentX).roundToInt().coerceIn(0, source.width)
+        val bottom = (centerY + extentY).roundToInt().coerceIn(0, source.height)
         if (right - left < 10 || bottom - top < 5) return null
         return android.graphics.Rect(left, top, right, bottom)
     }
@@ -622,7 +632,8 @@ internal object RecognitionExperimentRunner {
                 box.left.toFloat() / source.width,
                 box.top.toFloat() / source.height,
                 box.right.toFloat() / source.width,
-                box.bottom.toFloat() / source.height
+                box.bottom.toFloat() / source.height,
+                headEulerAngleZ
             ),
             leftEye = classify(leftRegion).copy(mlKitOpenProbability = leftEyeOpenProbability),
             rightEye = classify(rightRegion).copy(mlKitOpenProbability = rightEyeOpenProbability),
@@ -644,6 +655,12 @@ internal object RecognitionExperimentRunner {
      * roll (Euler Z) is applied to the actual cropped pixels before CNN input.
      * This is a practical 2-D crop correction, not claimed as 3-D reconstruction.
      */
+    /**
+     * Builds an oriented eye region in the head-roll coordinate system.
+     * The contour points are projected onto axes aligned with Euler Z, so
+     * both the crop geometry and its overlay follow the detected eye direction.
+     * Pitch/yaw continue to expand and shift the region for foreshortening.
+     */
     private fun poseAwareEyeRegion(
         points: List<android.graphics.PointF>,
         faceBox: android.graphics.Rect,
@@ -661,12 +678,38 @@ internal object RecognitionExperimentRunner {
         val padY = faceBox.height() * (0.02f + pitchFactor * 0.075f + rollFactor * 0.02f)
         val shiftX = faceBox.width() * (eulerY.coerceIn(-45f, 45f) / 45f) * 0.015f
         val shiftY = faceBox.height() * (eulerX.coerceIn(-45f, 45f) / 45f) * 0.012f
-        val left = (points.minOf { it.x } - padX + shiftX).coerceIn(0f, imageWidth.toFloat())
-        val right = (points.maxOf { it.x } + padX + shiftX).coerceIn(0f, imageWidth.toFloat())
-        val top = (points.minOf { it.y } - padY + shiftY).coerceIn(0f, imageHeight.toFloat())
-        val bottom = (points.maxOf { it.y } + padY + shiftY).coerceIn(0f, imageHeight.toFloat())
-        if (right - left < 2f || bottom - top < 2f) return null
-        return NormalizedFaceBox(left / imageWidth, top / imageHeight, right / imageWidth, bottom / imageHeight)
+        val radians = Math.toRadians(eulerZ.toDouble())
+        val cos = kotlin.math.cos(radians).toFloat()
+        val sin = kotlin.math.sin(radians).toFloat()
+        val originX = points.sumOf { it.x.toDouble() }.toFloat() / points.size + shiftX
+        val originY = points.sumOf { it.y.toDouble() }.toFloat() / points.size + shiftY
+        val projectedU = points.map { (it.x - originX) * cos + (it.y - originY) * sin }
+        val projectedV = points.map { -(it.x - originX) * sin + (it.y - originY) * cos }
+        val minU = projectedU.minOrNull() ?: return null
+        val maxU = projectedU.maxOrNull() ?: return null
+        val minV = projectedV.minOrNull() ?: return null
+        val maxV = projectedV.maxOrNull() ?: return null
+        val halfWidth = (maxU - minU) * 0.5f + padX
+        val halfHeight = (maxV - minV) * 0.5f + padY
+        if (halfWidth < 1f || halfHeight < 1f) return null
+        val centerU = (maxU + minU) * 0.5f
+        val centerV = (maxV + minV) * 0.5f
+        val centerX = originX + centerU * cos - centerV * sin
+        val centerY = originY + centerU * sin + centerV * cos
+        val left = centerX - halfWidth
+        val right = centerX + halfWidth
+        val top = centerY - halfHeight
+        val bottom = centerY + halfHeight
+        val radiansForBounds = radians
+        val boundHalfX = kotlin.math.abs(halfWidth * kotlin.math.cos(radiansForBounds).toFloat()) +
+            kotlin.math.abs(halfHeight * kotlin.math.sin(radiansForBounds).toFloat())
+        val boundHalfY = kotlin.math.abs(halfWidth * kotlin.math.sin(radiansForBounds).toFloat()) +
+            kotlin.math.abs(halfHeight * kotlin.math.cos(radiansForBounds).toFloat())
+        if (centerX - boundHalfX < 0f || centerY - boundHalfY < 0f ||
+            centerX + boundHalfX > imageWidth || centerY + boundHalfY > imageHeight) return null
+        return NormalizedFaceBox(
+            left / imageWidth, top / imageHeight, right / imageWidth, bottom / imageHeight, eulerZ
+        )
     }
 
     private fun drawDetectionOverlay(
@@ -686,10 +729,17 @@ internal object RecognitionExperimentRunner {
             strokeWidth = (source.width / 480f).coerceAtLeast(2f)
         }
         val rightPaint = Paint(leftPaint).apply { color = Color.YELLOW }
+        fun drawOriented(region: NormalizedFaceBox, paint: Paint) {
+            val rect = toRect(region, source)
+            val save = canvas.save()
+            canvas.rotate(region.rotationDegrees, rect.centerX(), rect.centerY())
+            canvas.drawRect(rect, paint)
+            canvas.restoreToCount(save)
+        }
         observations.forEach { face ->
-            face.faceBox?.let { canvas.drawRect(toRect(it, source), facePaint) }
-            face.leftEyeRegion?.let { canvas.drawRect(toRect(it, source), leftPaint) }
-            face.rightEyeRegion?.let { canvas.drawRect(toRect(it, source), rightPaint) }
+            face.faceBox?.let { drawOriented(it, facePaint) }
+            face.leftEyeRegion?.let { drawOriented(it, leftPaint) }
+            face.rightEyeRegion?.let { drawOriented(it, rightPaint) }
         }
         return output
     }
