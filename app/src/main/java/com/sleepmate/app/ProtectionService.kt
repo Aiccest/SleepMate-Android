@@ -65,6 +65,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     @Volatile private var detector: FaceDetector? = null
     @Volatile private var ocecEyeClassifier: OcecEyeClassifier? = null
+    @Volatile private var ocecInitializationFailed = false
     private val detectorLock = Any()
     private val detectorClosing = AtomicBoolean(false)
     private val inFlightDetectorTasks = AtomicInteger(0)
@@ -964,11 +965,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
                     "faceCandidates=$faceCandidatesInWindow reject(invalidFrameDimensions=$rejectedInvalidFrameDimensionsInWindow,invalidFaceBounds=$rejectedInvalidFaceBoundsInWindow,boundsOutside=$rejectedFaceBoundsOutsideImageInWindow,boundsExceed=$rejectedFaceBoundsExceedImageInWindow,tooSmall=$rejectedFaceTooSmallInWindow) " +
                     "openFrames=$bothEyesOpenFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
-                    "unknownCause(noFace=$unknownNoFaceFramesInWindow,faceRejected=$unknownFaceRejectedFramesInWindow,trackingNoTarget=$unknownTrackingNoTargetFramesInWindow,eyeProbabilityInvalid=$unknownEyeProbabilityInvalidFramesInWindow,validationError=$unknownValidationErrorFramesInWindow) " +
+                    "unknownCause(noFace=$unknownNoFaceFramesInWindow,faceRejected=$unknownFaceRejectedFramesInWindow,trackingNoTarget=$unknownTrackingNoTargetFramesInWindow,eyeContourOrClassifierInvalid=$unknownEyeProbabilityInvalidFramesInWindow,validationError=$unknownValidationErrorFramesInWindow) " +
                     "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
                     "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
                     "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
-                    "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD"
+                    "awakeAtWindowEnd=$awakeConfirmedInWindow classifier=OCEC-S-contours-openThreshold=0.18"
             )
             if (verboseCameraDiagnosticsInWindow) {
                 SleepMateLog.addCameraVerbose(this, "camera exposure window summary: ${exposureController?.summary() ?: "unavailable"}")
@@ -1022,7 +1023,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 .build()
             FaceDetection.getClient(options).also { detector = it }
         }
-        if (ocecEyeClassifier == null) ocecEyeClassifier = OcecEyeClassifier(applicationContext)
+        if (ocecEyeClassifier == null && !ocecInitializationFailed) {
+            try {
+                ocecEyeClassifier = OcecEyeClassifier(applicationContext)
+            } catch (error: Exception) {
+                ocecInitializationFailed = true
+                SleepMateLog.record(this, "OCEC-S initialization failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}")
+            }
+        }
         inFlightDetectorTasks.incrementAndGet()
         activeDetector
     }
@@ -1046,6 +1054,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             detector = null
             ocecEyeClassifier?.close()
             ocecEyeClassifier = null
+            ocecInitializationFailed = false
             // shutdown() drains already queued analyzer/completion callbacks; it does
             // not interrupt an ML Kit operation that is still running.
             cameraExecutor.shutdown()
@@ -1328,8 +1337,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val faceEvidence = if (targetFace != null) {
                             listOf(Triple(targetIndex!!, targetFace, frameState))
                         } else emptyList()
-                        lastLeftEyeProbabilityInWindow = if (probabilitiesValid) left else null
-                        lastRightEyeProbabilityInWindow = if (probabilitiesValid) right else null
+                        lastLeftEyeProbabilityInWindow = if (eyeStatesValid) left else null
+                        lastRightEyeProbabilityInWindow = if (eyeStatesValid) right else null
                         when (frameState) {
                             "OPEN" -> {
                                 bothEyesOpenFramesInWindow++
@@ -1742,8 +1751,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MOTION_SENSOR_SAMPLING_PERIOD_US = 300_000
         private const val MOTION_SENSOR_MAX_REPORT_LATENCY_US = 0
         private const val PHONE_STILL_REQUIRED_MS = 8000L
-        private const val LEFT_EYE_OPEN_THRESHOLD = 0.25f
-        private const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
         // Technical window validity is evaluated independently from awake confirmation.
         // Initial values intentionally match the previous thresholds; tune separately only
         // after real-device frame timing has been measured.
