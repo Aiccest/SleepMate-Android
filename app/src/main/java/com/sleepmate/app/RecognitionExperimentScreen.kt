@@ -94,6 +94,8 @@ internal fun RecognitionExperimentScreen(
     }
     var liveOriginalFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var liveMlKitFaceBounds by remember { mutableStateOf<OrientedRegion?>(null) }
+    var liveMlKitEyeRegionBounds by remember { mutableStateOf<OrientedRegion?>(null) }
     var liveMlKitLeftEyeContour by remember { mutableStateOf(emptyList<FaceKeypoint>()) }
     var liveMlKitRightEyeContour by remember { mutableStateOf(emptyList<FaceKeypoint>()) }
     var liveMlKitPoseDetails by remember { mutableStateOf("等待姿态与轮廓数据") }
@@ -325,6 +327,8 @@ internal fun RecognitionExperimentScreen(
                                         }
                                         if (liveOriginalFrame == null) liveOriginalFrame = previewBitmap.copy(Bitmap.Config.ARGB_8888, false)
                                         liveFrame = previewBitmap
+                                        liveMlKitFaceBounds = mlKitFaceBounds
+                                        liveMlKitEyeRegionBounds = mlKitEyeRegionBounds
                                         liveMlKitLeftEyeContour = mlKitLeftContour
                                         liveMlKitRightEyeContour = mlKitRightContour
                                         liveMlKitPoseDetails = mlKitPoseSummary
@@ -401,6 +405,8 @@ internal fun RecognitionExperimentScreen(
             runCatching { provider?.unbindAll() }
             liveFrame = null
             liveOriginalFrame = null
+            liveMlKitFaceBounds = null
+            liveMlKitEyeRegionBounds = null
             liveMlKitLeftEyeContour = emptyList()
             liveMlKitRightEyeContour = emptyList()
             liveMlKitEyeCropPreview = null
@@ -461,6 +467,19 @@ internal fun RecognitionExperimentScreen(
                                                 val imageHeight = frame.height * scale
                                                 val offsetX = (size.width - imageWidth) / 2f
                                                 val offsetY = (size.height - imageHeight) / 2f
+                                                val strokeWidth = 2.dp.toPx()
+                                                fun drawRegion(region: OrientedRegion?, color: Color) {
+                                                    val points = region?.corners ?: return
+                                                    if (points.size != 4) return
+                                                    val path = Path().apply {
+                                                        moveTo(offsetX + points[0].x * scale, offsetY + points[0].y * scale)
+                                                        points.drop(1).forEach { lineTo(offsetX + it.x * scale, offsetY + it.y * scale) }
+                                                        close()
+                                                    }
+                                                    drawPath(path, color, style = Stroke(width = strokeWidth))
+                                                }
+                                                drawRegion(liveMlKitFaceBounds, Color(0xFFFF9800))
+                                                drawRegion(liveMlKitEyeRegionBounds, Color(0xFFFF4081))
                                                 fun drawContour(points: List<FaceKeypoint>, color: Color) {
                                                     if (points.size < 3) return
                                                     val path = Path().apply {
@@ -468,7 +487,7 @@ internal fun RecognitionExperimentScreen(
                                                         points.drop(1).forEach { lineTo(offsetX + it.x * scale, offsetY + it.y * scale) }
                                                         close()
                                                     }
-                                                    drawPath(path, color, style = Stroke(width = 2.dp.toPx()))
+                                                    drawPath(path, color, style = Stroke(width = strokeWidth * 1.5f))
                                                 }
                                                 drawContour(liveMlKitLeftEyeContour, Color(0xFFFFEB3B))
                                                 drawContour(liveMlKitRightEyeContour, Color(0xFFFF80AB))
@@ -499,8 +518,6 @@ internal fun RecognitionExperimentScreen(
                                 if (liveMlKitError.isNotBlank()) Text("状态：" + liveMlKitError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
                         }
-                        Text("黄/粉线分别表示 ML Kit 左右眼完整轮廓。ML Kit 独立检测人脸，并依据完整眼轮廓生成左右眼裁剪；Euler X/Y 用于姿态相关裁剪边界扩展，Euler Z 与轮廓主轴核对 Roll 方向。初次检测失败或双眼轮廓不完整时，独立尝试旋转原图并将检测坐标映射回原图。旋转恢复次数、采用角度及最终实际模型输入裁剪显示在 ML Kit 面板。轮廓模式只为最显著人脸提供轮廓，极端侧转仍可能缺失眼部轮廓。整图仅在暗光时自动曝光补偿；眼部裁剪图再做 adaptive Gamma + CLAHE 增强，夜间主题可作为额外增强提示，但不单独触发整图曝光补偿。本实验不参与正式睡眠判断。",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
