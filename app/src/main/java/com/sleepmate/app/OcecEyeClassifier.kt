@@ -75,8 +75,7 @@ internal class OcecEyeClassifier(context: Context) : Closeable {
     }
 
     /**
-     * Classify ML Kit's complete eye contours directly. Unlike the BlazeFace path,
-     * the crop geometry comes from every contour point, not just an eye-center point.
+     * Classify ML Kit's complete eye contours directly. The crop geometry comes from every contour point, not an eye-center point.
      * Euler X/Y enlarge the crop for pitch/yaw foreshortening; Euler Z is checked
      * against the contour principal axis before it is used as the roll reference.
      */
