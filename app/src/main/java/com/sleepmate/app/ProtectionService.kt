@@ -1302,7 +1302,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val trackingEngine = getFaceValidationEngine()
                         val targetIndex = trackingEngine.targetIndexForFrame(faces, acceptedIndexes)
                         val targetFace = targetIndex?.let { faces.getOrNull(it) }
-                        val frameBitmap = frameBitmap
+                        val frameBitmap = orientedBitmap
                         val leftContour = targetFace?.getContour(FaceContour.LEFT_EYE)?.points
                             ?.map { MediaPipeFaceKeypoint(it.x, it.y) }.orEmpty()
                         val rightContour = targetFace?.getContour(FaceContour.RIGHT_EYE)?.points
