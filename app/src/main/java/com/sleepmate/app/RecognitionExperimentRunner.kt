@@ -13,7 +13,9 @@ import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.suspendCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.sqrt
@@ -63,6 +65,7 @@ internal data class RecognitionPathResult(
     val faceCount: Int?,
     val eligibleFaceCount: Int?,
     val detectionError: String?,
+    val detectionWarning: String?,
     val enhancementNanos: Long,
     val inferenceNanos: Long,
     val meanLuma: Float,
@@ -89,7 +92,8 @@ private data class FaceDetectionRun(
     val errorMessage: String? = null,
     val postureCorrection: String = "未校正",
     val faceObservations: List<PairedFaceObservation> = listOf(observation),
-    val visualizationBitmap: Bitmap? = null
+    val visualizationBitmap: Bitmap? = null,
+    val warningMessage: String? = null
 )
 
 private data class PreparedPath(
@@ -190,8 +194,8 @@ internal object RecognitionExperimentRunner {
 
             val results = mutableListOf<RecognitionPathResult>()
             OcecContourEyeClassifier(context.applicationContext).use { classifier ->
-                for (path in paths) {
-                    val detection = detect(path.bitmap, frameId, classifier)
+                for ((pathIndex, path) in paths.withIndex()) {
+                    val detection = detect(path.bitmap, frameId, classifier, captureModelInputs = pathIndex == 0)
                     val visual = detection.visualizationBitmap ?: path.bitmap.copy(Bitmap.Config.ARGB_8888, false)
                     outputBitmaps += visual
                     val stats = statistics(path.lumaPixels)
@@ -203,6 +207,7 @@ internal object RecognitionExperimentRunner {
                         faceCount = detection.detectedFaceCount,
                         eligibleFaceCount = detection.eligibleFaceCount,
                         detectionError = detection.errorMessage,
+                        detectionWarning = detection.warningMessage,
                         enhancementNanos = path.enhancementNanos,
                         inferenceNanos = detection.elapsedNanos,
                         meanLuma = stats.mean,
@@ -365,7 +370,8 @@ internal object RecognitionExperimentRunner {
     private suspend fun detect(
         bitmap: Bitmap,
         frameId: Long,
-        classifier: OcecContourEyeClassifier
+        classifier: OcecContourEyeClassifier,
+        captureModelInputs: Boolean
     ): FaceDetectionRun {
         val detector = FaceDetection.getClient(detectorOptions)
         val started = System.nanoTime()
@@ -375,6 +381,8 @@ internal object RecognitionExperimentRunner {
         try {
             var faces = try {
                 detector.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 recoveryErrors += "0°: ${error.javaClass.simpleName}"
                 emptyList()
@@ -387,6 +395,9 @@ internal object RecognitionExperimentRunner {
                     val candidate = rotateBitmap(bitmap, rotation)
                     val candidateFaces = try {
                         detector.process(InputImage.fromBitmap(candidate, 0)).awaitResult()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        candidate.recycle()
+                        throw cancelled
                     } catch (error: Exception) {
                         recoveryErrors += "${rotation}°: ${error.javaClass.simpleName}"
                         candidate.recycle()
@@ -417,7 +428,7 @@ internal object RecognitionExperimentRunner {
                 )
             }
             val observations = faces.mapIndexed { index, face ->
-                face.toObservation(frameId, working, classifier, index, recoveryRotation)
+                face.toObservation(frameId, working, classifier, index, recoveryRotation, captureModelInputs)
             }
             val eligibleCount = faces.count {
                 it.boundingBox.width().toFloat() / working.width >= MIN_FACE_WIDTH_RATIO
@@ -430,9 +441,12 @@ internal object RecognitionExperimentRunner {
             val visual = drawDetectionOverlay(working, observations)
             return FaceDetectionRun(
                 observations.first(), System.nanoTime() - started, faces.size, eligibleCount,
-                recoveryErrors.takeIf { it.isNotEmpty() }?.joinToString(),
-                posture, observations, visual
+                null,
+                posture, observations, visual,
+                recoveryErrors.takeIf { it.isNotEmpty() }?.joinToString()
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             val visual = bitmap.copy(Bitmap.Config.ARGB_8888, false)
             return FaceDetectionRun(
@@ -453,11 +467,22 @@ internal object RecognitionExperimentRunner {
         if (box.width().toFloat() / source.width < MIN_FACE_WIDTH_RATIO) return false
         val left = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
         val right = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
-        return left.size >= 4 && right.size >= 4 &&
-            poseAwareEyeRegion(left, box, face.headEulerAngleX, face.headEulerAngleY,
-                face.headEulerAngleZ, source.width, source.height) != null &&
-            poseAwareEyeRegion(right, box, face.headEulerAngleX, face.headEulerAngleY,
-                face.headEulerAngleZ, source.width, source.height) != null
+        if (left.size < 4 || right.size < 4) return false
+        val leftRegion = poseAwareEyeRegion(left, box, face.headEulerAngleX, face.headEulerAngleY,
+            face.headEulerAngleZ, source.width, source.height)
+        val rightRegion = poseAwareEyeRegion(right, box, face.headEulerAngleX, face.headEulerAngleY,
+            face.headEulerAngleZ, source.width, source.height)
+        return eyeCropBounds(source, leftRegion) != null && eyeCropBounds(source, rightRegion) != null
+    }
+
+    private fun eyeCropBounds(source: Bitmap, region: NormalizedFaceBox?): android.graphics.Rect? {
+        if (region == null || source.isRecycled || source.width <= 0 || source.height <= 0) return null
+        val left = (region.left * source.width).roundToInt().coerceIn(0, source.width)
+        val top = (region.top * source.height).roundToInt().coerceIn(0, source.height)
+        val right = (region.right * source.width).roundToInt().coerceIn(0, source.width)
+        val bottom = (region.bottom * source.height).roundToInt().coerceIn(0, source.height)
+        if (right - left < 10 || bottom - top < 5) return null
+        return android.graphics.Rect(left, top, right, bottom)
     }
 
     private fun scoreFaceSet(faces: List<Face>, source: Bitmap): Int {
@@ -475,24 +500,23 @@ internal object RecognitionExperimentRunner {
             val rightRegion = poseAwareEyeRegion(rightPoints, face.boundingBox,
                 face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ,
                 source.width, source.height)
-            if (leftRegion != null) score += 400 + leftPoints.size.coerceAtMost(32)
-            if (rightRegion != null) score += 400 + rightPoints.size.coerceAtMost(32)
-            if (leftRegion != null && rightRegion != null) score += 2500
-            score += eyeCropQuality(source, leftRegion)
-            score += eyeCropQuality(source, rightRegion)
+            val leftCrop = eyeCropBounds(source, leftRegion)
+            val rightCrop = eyeCropBounds(source, rightRegion)
+            if (leftCrop != null) score += 400 + leftPoints.size.coerceAtMost(32)
+            if (rightCrop != null) score += 400 + rightPoints.size.coerceAtMost(32)
+            if (leftCrop != null && rightCrop != null) score += 2500
+            score += eyeCropQuality(source, leftCrop)
+            score += eyeCropQuality(source, rightCrop)
         }
         return score
     }
 
-    private fun eyeCropQuality(source: Bitmap, region: NormalizedFaceBox?): Int {
-        if (region == null) return 0
-        val left = (region.left * source.width).roundToInt().coerceIn(0, source.width)
-        val top = (region.top * source.height).roundToInt().coerceIn(0, source.height)
-        val right = (region.right * source.width).roundToInt().coerceIn(0, source.width)
-        val bottom = (region.bottom * source.height).roundToInt().coerceIn(0, source.height)
-        val width = right - left
-        val height = bottom - top
-        if (width < 10 || height < 5) return 0
+    private fun eyeCropQuality(source: Bitmap, bounds: android.graphics.Rect?): Int {
+        if (bounds == null) return 0
+        val left = bounds.left
+        val top = bounds.top
+        val width = bounds.width()
+        val height = bounds.height()
         val pixels = IntArray(width * height)
         source.getPixels(pixels, 0, width, left, top, width, height)
         var sum = 0.0
@@ -518,7 +542,8 @@ internal object RecognitionExperimentRunner {
         source: Bitmap,
         classifier: OcecContourEyeClassifier,
         faceIndex: Int,
-        recoveryRotation: Int
+        recoveryRotation: Int,
+        captureModelInputs: Boolean
     ): PairedFaceObservation {
         val box = android.graphics.Rect(
             boundingBox.left.coerceIn(0, source.width),
@@ -540,22 +565,27 @@ internal object RecognitionExperimentRunner {
 
         fun classify(region: NormalizedFaceBox?): PairedEyeObservation {
             if (region == null) return PairedEyeObservation(PairedEyeState.UNKNOWN)
-            val left = (region.left * source.width).roundToInt()
-            val top = (region.top * source.height).roundToInt()
-            val right = (region.right * source.width).roundToInt()
-            val bottom = (region.bottom * source.height).roundToInt()
+            val crop = eyeCropBounds(source, region)
+                ?: return PairedEyeObservation(PairedEyeState.UNKNOWN)
+            val left = crop.left
+            val top = crop.top
+            val right = crop.right
+            val bottom = crop.bottom
             var rawInput: Bitmap? = null
             var rollInput: Bitmap? = null
             var poseInput: Bitmap? = null
             val raw = runCatching {
-                classifier.classify(source, left, top, right, bottom, 0f) { rawInput = it }
+                classifier.classify(source, left, top, right, bottom, 0f,
+                    onModelInputReady = if (captureModelInputs) ({ rawInput = it }) else null)
             }.getOrNull()
             val rollCorrected = runCatching {
-                classifier.classify(source, left, top, right, bottom, headEulerAngleZ) { rollInput = it }
+                classifier.classify(source, left, top, right, bottom, headEulerAngleZ,
+                    onModelInputReady = if (captureModelInputs) ({ rollInput = it }) else null)
             }.getOrNull()
             val poseCorrected = runCatching {
                 classifier.classify(source, left, top, right, bottom,
-                    headEulerAngleZ, headEulerAngleX, headEulerAngleY) { poseInput = it }
+                    headEulerAngleZ, headEulerAngleX, headEulerAngleY,
+                    onModelInputReady = if (captureModelInputs) ({ poseInput = it }) else null)
             }.getOrNull()
             fun toState(probability: Float?): PairedEyeState? = probability?.let {
                 if (classifier.isOpen(it) == true) PairedEyeState.OPEN else PairedEyeState.CLOSED
@@ -595,7 +625,8 @@ internal object RecognitionExperimentRunner {
             ),
             leftEye = classify(leftRegion).copy(mlKitOpenProbability = leftEyeOpenProbability),
             rightEye = classify(rightRegion).copy(mlKitOpenProbability = rightEyeOpenProbability),
-            valid = eligibleBySize && leftRegion != null && rightRegion != null,
+            valid = eligibleBySize && eyeCropBounds(source, leftRegion) != null &&
+                eyeCropBounds(source, rightRegion) != null,
             leftEyeRegion = leftRegion,
             rightEyeRegion = rightRegion,
             postureCorrection = posture,
@@ -671,14 +702,17 @@ internal object RecognitionExperimentRunner {
 
     private fun fmt(value: Float): String = String.format(java.util.Locale.US, "%.1f", value)
 
-    private suspend fun com.google.android.gms.tasks.Task<List<Face>>.awaitResult(): List<Face> =
-        suspendCancellableCoroutine { continuation ->
-            addOnSuccessListener { value ->
-                if (continuation.isActive) continuation.resume(value)
+    private suspend fun com.google.android.gms.tasks.Task<List<Face>>.awaitResult(): List<Face> {
+        // ML Kit Task has no cancellation handle. Wait until it settles before detect()
+        // closes the detector, then immediately re-check coroutine cancellation.
+        val result = suspendCoroutine<List<Face>> { continuation ->
+            addOnSuccessListener { value -> continuation.resume(value) }
+            addOnFailureListener { error -> continuation.resumeWithException(error) }
+            addOnCanceledListener {
+                continuation.resumeWithException(java.util.concurrent.CancellationException("ML Kit task cancelled"))
             }
-            addOnFailureListener { error ->
-                if (continuation.isActive) continuation.resumeWithException(error)
-            }
-            addOnCanceledListener { continuation.cancel() }
         }
+        currentCoroutineContext().ensureActive()
+        return result
+    }
 }
