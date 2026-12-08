@@ -64,8 +64,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     @Volatile private var detector: FaceDetector? = null
-    @Volatile private var ocecEyeClassifier: OcecEyeClassifier? = null
-    @Volatile private var ocecInitializationFailed = false
+    @Volatile private var eyeRecoveryDetector: MlKitFaceDetector? = null
+    @Volatile private var openVinoEyeClassifier: OpenVinoEyeClassifier? = null
+    @Volatile private var openVinoInitializationFailed = false
     private val detectorLock = Any()
     private val detectorClosing = AtomicBoolean(false)
     private val inFlightDetectorTasks = AtomicInteger(0)
@@ -956,7 +957,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 !cameraTaskDrainTimedOutInWindow
             SleepMateLog.record(
                 this,
-                "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=$verboseCameraDiagnosticsInWindow frames=$analyzedFrameCount validOcecEyeFrames=$reliableEyeFramesInWindow " +
+                "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=$verboseCameraDiagnosticsInWindow frames=$analyzedFrameCount validOpenVinoEyeFrames=$reliableEyeFramesInWindow " +
                     "analyzerCallbacks=$analyzerCallbackCountInWindow analyzeEntries=$analyzeFrameEntryCountInWindow " +
                     "drops(stale=$staleWindowDropCountInWindow,triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                     "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
@@ -970,7 +971,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
                     "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
                     "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
-                    "awakeAtWindowEnd=$awakeConfirmedInWindow classifier=OCEC-S-contours-openThreshold=0.18"
+                    "awakeAtWindowEnd=$awakeConfirmedInWindow classifier=OpenVINO-32x32-BGR-normalized-openThreshold=0.50"
             )
             if (verboseCameraDiagnosticsInWindow) {
                 SleepMateLog.addCameraVerbose(this, "camera exposure window summary: ${exposureController?.summary() ?: "unavailable"}")
@@ -1024,12 +1025,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 .build()
             FaceDetection.getClient(options).also { detector = it }
         }
-        if (ocecEyeClassifier == null && !ocecInitializationFailed) {
+        if (eyeRecoveryDetector == null) {
             try {
-                ocecEyeClassifier = OcecEyeClassifier(applicationContext)
+                eyeRecoveryDetector = MlKitFaceDetector(applicationContext)
             } catch (error: Exception) {
-                ocecInitializationFailed = true
-                SleepMateLog.record(this, "OCEC-S initialization failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}")
+                SleepMateLog.record(this, "ML Kit rotation-recovery detector initialization failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}")
+            }
+        }
+        if (openVinoEyeClassifier == null && !openVinoInitializationFailed) {
+            try {
+                openVinoEyeClassifier = OpenVinoEyeClassifier(applicationContext)
+            } catch (error: Exception) {
+                openVinoInitializationFailed = true
+                SleepMateLog.record(this, "OpenVINO eye classifier initialization failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}")
             }
         }
         inFlightDetectorTasks.incrementAndGet()
@@ -1053,9 +1061,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (!detectorClosing.get() || inFlightDetectorTasks.get() != 0) return
             detector?.close()
             detector = null
-            ocecEyeClassifier?.close()
-            ocecEyeClassifier = null
-            ocecInitializationFailed = false
+            eyeRecoveryDetector?.close()
+            eyeRecoveryDetector = null
+            openVinoEyeClassifier?.close()
+            openVinoEyeClassifier = null
+            openVinoInitializationFailed = false
             // shutdown() drains already queued analyzer/completion callbacks; it does
             // not interrupt an ML Kit operation that is still running.
             cameraExecutor.shutdown()
@@ -1219,52 +1229,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } catch (bitmapError: Exception) {
                 SleepMateLog.addCameraVerbose(
                     this@ProtectionService,
-                    "OCEC frame bitmap conversion failed: ${bitmapError.javaClass.simpleName}: ${bitmapError.message ?: "no message"}"
+                    "camera frame bitmap conversion failed: ${bitmapError.javaClass.simpleName}: ${bitmapError.message ?: "no message"}"
                 )
                 null
             }
-            var compensationSummary = "unavailable"
-            val sourceBitmap = orientedBitmap
-            if (sourceBitmap != null) {
-                try {
-                    val compensation = CameraFrameCompensation.apply(
-                        sourceBitmap,
-                        SystemClock.elapsedRealtimeNanos()
-                    )
-                    orientedBitmap = compensation.bitmap
-                    if (compensation.bitmap !== sourceBitmap) sourceBitmap.recycle()
-                    compensationSummary = String.format(
-                        java.util.Locale.US,
-                        "Gamma+CLAHE %.2fms Y %.1f→%.1f σ %.1f→%.1f",
-                        compensation.processingNanos / 1_000_000.0,
-                        compensation.inputMeanLuma,
-                        compensation.outputMeanLuma,
-                        compensation.inputStdDev,
-                        compensation.outputStdDev
-                    )
-                } catch (compensationError: Exception) {
-                    compensationSummary = "Gamma+CLAHE failed; raw frame fallback: " +
-                        compensationError.javaClass.simpleName + ": " +
-                        (compensationError.message ?: "no message")
-                    SleepMateLog.addCameraVerbose(this@ProtectionService, compensationSummary)
-                } catch (compensationError: OutOfMemoryError) {
-                    compensationSummary = "Gamma+CLAHE memory failure; raw frame fallback"
-                    SleepMateLog.addCameraVerbose(this@ProtectionService, compensationSummary)
-                }
-            }
-            if (verboseCameraDiagnosticsInWindow &&
-                (analyzedFrameCount < 3 || analyzedFrameCount % 30 == 0)
-            ) {
-                SleepMateLog.addCameraVerbose(
-                    this@ProtectionService,
-                    "formal camera compensation: window=$windowId frame=${analyzedFrameCount + 1} $compensationSummary"
-                )
-            }
+            // Match the experiment pipeline: use the hardware-AE camera frame as-is.
+            // Adaptive Gamma + CLAHE is applied only to the two contour-derived eye crops.
             val analysisBitmap = orientedBitmap
             val image = if (analysisBitmap != null) {
                 InputImage.fromBitmap(analysisBitmap, 0)
             } else {
-                // Preserve face-only diagnostics if bitmap conversion fails; OCEC-S will remain UNKNOWN.
+                // Preserve face-only diagnostics if bitmap conversion fails; eye classification remains UNKNOWN.
                 InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
             }
             val mlKitTask = activeDetector.process(image)
@@ -1347,25 +1322,128 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val targetIndex = trackingEngine.targetIndexForFrame(faces, acceptedIndexes)
                         val targetFace = targetIndex?.let { faces.getOrNull(it) }
                         val frameBitmap = orientedBitmap
-                        val leftContour = targetFace?.getContour(FaceContour.LEFT_EYE)?.points
+                        var leftContour = targetFace?.getContour(FaceContour.LEFT_EYE)?.points
                             ?.map { FaceKeypoint(it.x, it.y) }.orEmpty()
-                        val rightContour = targetFace?.getContour(FaceContour.RIGHT_EYE)?.points
+                        var rightContour = targetFace?.getContour(FaceContour.RIGHT_EYE)?.points
                             ?.map { FaceKeypoint(it.x, it.y) }.orEmpty()
-                        val eyePrediction = if (targetFace != null && frameBitmap != null &&
+                        var eyeEulerX = targetFace?.headEulerAngleX ?: 0f
+                        var eyeEulerY = targetFace?.headEulerAngleY ?: 0f
+                        var eyeEulerZ = targetFace?.headEulerAngleZ ?: 0f
+                        var recoveredFaceBox = "none"
+                        var recoverySummary = "not_needed"
+                        var hasEyeTarget = targetFace != null &&
                             leftContour.size >= 6 && rightContour.size >= 6
-                        ) {
-                            runCatching {
-                                ocecEyeClassifier?.classifyContours(
-                                    frameBitmap, leftContour, rightContour,
-                                    targetFace.headEulerAngleX, targetFace.headEulerAngleY,
-                                    targetFace.headEulerAngleZ
-                                )?.also { it.contourCropPreview?.recycle() }
+
+                        // Reuse the experiment's independent ML Kit rotation-recovery path
+                        // when the primary pass cannot supply both complete eye contours.
+                        // A recovered face must match the tracked face, or be the sole eligible
+                        // face in the frame; ambiguous multi-face recovery remains UNKNOWN.
+                        if (frameBitmap != null && !hasEyeTarget) {
+                            val recoveryResult = runCatching {
+                                eyeRecoveryDetector?.detect(frameBitmap)
                             }.getOrNull()
-                        } else null
-                        val left = eyePrediction?.leftEye?.observation?.openProbability
-                        val right = eyePrediction?.rightEye?.observation?.openProbability
-                        val leftState = eyePrediction?.leftEye?.observation?.state
-                        val rightState = eyePrediction?.rightEye?.observation?.state
+                            if (recoveryResult != null) {
+                                val eligibleRecovered = recoveryResult.faces.indices.filter { index ->
+                                    val box = recoveryResult.faces[index]
+                                    val width = box.right - box.left
+                                    val height = box.bottom - box.top
+                                    val area = width * height
+                                    val visibleWidth = (minOf(frameBitmap.width.toFloat(), box.right) -
+                                        maxOf(0f, box.left)).coerceAtLeast(0f)
+                                    val visibleHeight = (minOf(frameBitmap.height.toFloat(), box.bottom) -
+                                        maxOf(0f, box.top)).coerceAtLeast(0f)
+                                    width > 0f && height > 0f &&
+                                        width / frameBitmap.width.toFloat() >= 0.05f &&
+                                        area > 0f && (visibleWidth * visibleHeight) / area >= 0.45f &&
+                                        recoveryResult.poseData.getOrNull(index)?.let {
+                                            it.leftEyeContour.size >= 6 && it.rightEyeContour.size >= 6
+                                        } == true
+                                }
+                                val recoveredIndex = if (targetFace != null) {
+                                    eligibleRecovered.map { index ->
+                                        val box = recoveryResult.faces[index]
+                                        val a = targetFace.boundingBox
+                                        val left = maxOf(a.left.toFloat(), box.left)
+                                        val top = maxOf(a.top.toFloat(), box.top)
+                                        val right = minOf(a.right.toFloat(), box.right)
+                                        val bottom = minOf(a.bottom.toFloat(), box.bottom)
+                                        val intersection = (right - left).coerceAtLeast(0f) *
+                                            (bottom - top).coerceAtLeast(0f)
+                                        val union = a.width().toFloat() * a.height().toFloat() +
+                                            (box.right - box.left) * (box.bottom - box.top) - intersection
+                                        index to if (union > 0f) intersection / union else 0f
+                                    }.maxByOrNull { it.second }?.takeIf { it.second >= 0.20f }?.first
+                                } else eligibleRecovered.singleOrNull()
+                                val recoveredPose = recoveredIndex?.let { recoveryResult.poseData.getOrNull(it) }
+                                if (recoveredPose != null) {
+                                    leftContour = recoveredPose.leftEyeContour
+                                    rightContour = recoveredPose.rightEyeContour
+                                    eyeEulerX = recoveredPose.eulerXDegrees
+                                    eyeEulerY = recoveredPose.eulerYDegrees
+                                    eyeEulerZ = recoveredPose.eulerZDegrees
+                                    recoveredFaceBox = recoveryResult.faces[recoveredIndex].let {
+                                        "${it.left.toInt()},${it.top.toInt()}-${it.right.toInt()},${it.bottom.toInt()}"
+                                    }
+                                    recoverySummary = "rotation=${recoveryResult.recoveryRotationDegrees} attempts=${recoveryResult.recoveryAttempts}"
+                                    hasEyeTarget = true
+                                } else {
+                                    recoverySummary = "no_unambiguous_recovered_eye_target rotation=${recoveryResult.recoveryRotationDegrees} attempts=${recoveryResult.recoveryAttempts}"
+                                }
+                            } else {
+                                recoverySummary = "recovery_detector_unavailable_or_failed"
+                            }
+                        }
+
+                        var leftObservation: PairedEyeObservation? = null
+                        var rightObservation: PairedEyeObservation? = null
+                        var leftModelDiagnostic = "not_run"
+                        var rightModelDiagnostic = "not_run"
+                        var eyePipelineError: String? = null
+                        if (hasEyeTarget && frameBitmap != null) {
+                            var leftCrop: Bitmap? = null
+                            var rightCrop: Bitmap? = null
+                            var enhancedLeftCrop: Bitmap? = null
+                            var enhancedRightCrop: Bitmap? = null
+                            try {
+                                val leftRegion = EyeContourCropFactory.create(
+                                    frameBitmap, leftContour, eyeEulerX, eyeEulerY, eyeEulerZ
+                                )
+                                val rightRegion = EyeContourCropFactory.create(
+                                    frameBitmap, rightContour, eyeEulerX, eyeEulerY, eyeEulerZ
+                                )
+                                leftCrop = leftRegion?.first
+                                rightCrop = rightRegion?.first
+                                if (leftCrop == null || rightCrop == null) {
+                                    eyePipelineError = "contour_crop_invalid left=${leftCrop != null} right=${rightCrop != null}"
+                                } else {
+                                    val frameId = System.nanoTime()
+                                    enhancedLeftCrop = EyeBitmapEnhancer.enhanceGammaClahe(leftCrop, frameId)
+                                    enhancedRightCrop = EyeBitmapEnhancer.enhanceGammaClahe(rightCrop, frameId)
+                                    val classifier = openVinoEyeClassifier
+                                    if (classifier == null) {
+                                        eyePipelineError = "openvino_classifier_unavailable"
+                                    } else {
+                                        leftObservation = classifier.classifyCrop(enhancedLeftCrop, leftContour.size)
+                                        leftModelDiagnostic = classifier.lastError
+                                        rightObservation = classifier.classifyCrop(enhancedRightCrop, rightContour.size)
+                                        rightModelDiagnostic = classifier.lastError
+                                    }
+                                }
+                            } catch (error: Exception) {
+                                eyePipelineError = error.javaClass.simpleName + ": " + (error.message ?: "eye pipeline failed")
+                            } catch (error: OutOfMemoryError) {
+                                eyePipelineError = "OutOfMemoryError: eye crop enhancement/classification"
+                            } finally {
+                                enhancedLeftCrop?.takeIf { !it.isRecycled }?.recycle()
+                                enhancedRightCrop?.takeIf { !it.isRecycled }?.recycle()
+                                leftCrop?.takeIf { !it.isRecycled }?.recycle()
+                                rightCrop?.takeIf { !it.isRecycled }?.recycle()
+                            }
+                        }
+                        val left = leftObservation?.openProbability
+                        val right = rightObservation?.openProbability
+                        val leftState = leftObservation?.state
+                        val rightState = rightObservation?.state
                         val eyeStatesValid = (leftState == PairedEyeState.OPEN || leftState == PairedEyeState.CLOSED) &&
                             (rightState == PairedEyeState.OPEN || rightState == PairedEyeState.CLOSED)
                         val bothOpen = eyeStatesValid && leftState == PairedEyeState.OPEN &&
@@ -1377,8 +1455,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             acceptedFaces.isEmpty() -> "FACE_REJECTED"
                             targetFace == null -> "TRACKING_NO_TARGET"
                             frameBitmap == null -> "FRAME_BITMAP_INVALID"
-                            leftContour.size < 6 || rightContour.size < 6 -> "EYE_CONTOUR_INVALID"
-                            else -> "OCEC_CLASSIFICATION_INVALID"
+                            !hasEyeTarget || leftContour.size < 6 || rightContour.size < 6 -> "EYE_CONTOUR_INVALID"
+                            else -> "OPENVINO_CLASSIFICATION_INVALID"
                         }
                         val faceEvidence = if (targetFace != null) {
                             listOf(Triple(targetIndex!!, targetFace, frameState))
@@ -1397,15 +1475,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     "NO_FACE" -> unknownNoFaceFramesInWindow++
                                     "FACE_REJECTED" -> unknownFaceRejectedFramesInWindow++
                                     "TRACKING_NO_TARGET" -> unknownTrackingNoTargetFramesInWindow++
-                                    "FRAME_BITMAP_INVALID", "EYE_CONTOUR_INVALID", "OCEC_CLASSIFICATION_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
+                                    "FRAME_BITMAP_INVALID", "EYE_CONTOUR_INVALID", "OPENVINO_CLASSIFICATION_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
                                     else -> unknownValidationErrorFramesInWindow++
                                 }
                                 if (verboseCameraDiagnosticsInWindow && unknownDiagnosticSamplesInWindow < 8) {
                                     unknownDiagnosticSamplesInWindow++
-                                    val targetBox = targetFace?.boundingBox?.toShortString() ?: "none"
+                                    val targetBox = targetFace?.boundingBox?.toShortString() ?: recoveredFaceBox
                                     SleepMateLog.addCameraVerbose(
                                         this@ProtectionService,
-                                        "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${acceptedFaces.size} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox contours=${leftContour.size}/${rightContour.size} leftProb=$left rightProb=$right leftState=$leftState rightState=$rightState validationFailed=$validationFailed"
+                                        "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${acceptedFaces.size} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox contours=${leftContour.size}/${rightContour.size} leftProb=$left rightProb=$right leftState=$leftState rightState=$rightState recovery=$recoverySummary pipelineError=$eyePipelineError modelLeft=$leftModelDiagnostic modelRight=$rightModelDiagnostic validationFailed=$validationFailed"
                                     )
                                 }
                             }
@@ -1428,7 +1506,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             }.take(1000)
                             SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
-                                "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${acceptedFaces.size} contours=${leftContour.size}/${rightContour.size} class=$frameState open=$bothEyesOpenFramesInWindow validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
+                                "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${acceptedFaces.size} contours=${leftContour.size}/${rightContour.size} classifier=OpenVINO class=$frameState open=$bothEyesOpenFramesInWindow validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} recovery=$recoverySummary pipelineError=$eyePipelineError candidates=$faceDetails"
                             )
                         }
                         val hasMinimumAwakeEvidence =
