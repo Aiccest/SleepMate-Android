@@ -5,7 +5,6 @@ plugins {
 }
 
 val targetAbis = providers.gradleProperty("targetAbi").orNull ?: "arm64-v8a"
-
 android {
     namespace = "com.sleepmate.app"
     compileSdk = 37
@@ -33,8 +32,8 @@ android {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            isShrinkResources = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     buildFeatures { compose = true }
@@ -43,6 +42,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
@@ -57,6 +57,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("org.tensorflow:tensorflow-lite:2.17.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

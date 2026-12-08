@@ -1,8 +1,17 @@
 name: Build and publish SleepMate ARM64 APK
 # Camera exposure feature branch is built independently before merge; CI validates the current exposure controller revision.
+# Side-lying experiment branch includes same-frame FAST/ACCURATE and pixel-rotated bitmap diagnostics.
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - experiment/side-lying-fast-vs-accurate
+      - experiment/pose-roll-yaw-pitch
+      - fix/build776-drowsyguard-live-stability
+      - fix/build776-eye-model-preprocess-ab
+      - experiment/four-path-exposure-enhancement
+      - fix/build617-restore-mlkit-r8-rules
 
 permissions:
   contents: write
@@ -62,28 +71,85 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk SleepMate-arm64-v8a.apk
           test -s SleepMate-arm64-v8a.apk
 
+      - name: Upload side-lying comparison APK
+        if: github.ref == 'refs/heads/experiment/side-lying-fast-vs-accurate'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: SleepMate-side-lying-fast-vs-accurate
+          path: SleepMate-arm64-v8a.apk
+          retention-days: 7
+
       - name: Publish signed APK directly to GitHub Pre-release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/build617-restore-mlkit-r8-rules'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v1.3.1-build${{ github.run_number }}
+          TAG: ${{ github.ref == 'refs/heads/main' && format('v1.3.1-build{0}', github.run_number) || format('v1.3.1-mlkit-fix-build{0}', github.run_number) }}
         run: |
           gh release create "$TAG" SleepMate-arm64-v8a.apk \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "SleepMate 1.3.1 - Build ${{ github.run_number }}" \
-            --notes "SleepMate signed ARM64 release APK. For arm64-v8a Android devices. Version 1.3.1. This is a prerelease build." \
+            --notes "Signed ARM64 APK. ML Kit R8 registrar keep-rule validation build. This is a prerelease build." \
             --prerelease
 
-      - name: Publish experimental signed APK to GitHub Pre-release
-        if: github.ref == 'refs/heads/experiment/low-light-enhancement-lab'
+      - name: Publish side-lying experiment APK to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/side-lying-fast-vs-accurate'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v1.3.1-lowlightexp-build${{ github.run_number }}
+          TAG: v1.3.1-side-lying-exp-build${{ github.run_number }}
         run: |
           gh release create "$TAG" SleepMate-arm64-v8a.apk \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "SleepMate experimental build ${{ github.run_number }}" \
-            --notes "Signed ARM64 APK built from experiment/low-light-enhancement-lab. Install the APK directly; no ZIP extraction required." \
+            --title "SleepMate side-lying FAST ACCURATE Bitmap experiment - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK for same-frame FAST/ACCURATE and pixel-rotated 90/270 degree Bitmap comparison. Experimental diagnostics only; formal monitoring and sleep rules are unchanged." \
+            --prerelease --latest=false
+
+      - name: Publish pose and Roll experiment APK to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/pose-roll-yaw-pitch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-pose-roll-exp-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate pose and Roll experiment - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK for isolated Roll correction and head-pose/eye-visibility experiments. Formal monitoring and sleep-decision logic are unchanged." \
+            --prerelease --latest=false
+
+      - name: Publish Build 776 stability-fix experiment APK
+        if: github.ref == 'refs/heads/fix/build776-drowsyguard-live-stability'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-build776-ocec-s-formal-${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate ML Kit full eye contours + OCEC-S formal monitoring - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK based on Build 776. Formal monitoring uses ML Kit face detection, complete left/right eye contours, and OCEC-S eye-state classification. Existing monitoring timing, awake-confirmation rules, and protection sequence are retained." \
+            --prerelease --latest=false
+
+      - name: Upload signed APK as a downloadable Actions artifact
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: SleepMate-MLKit-R8-fix-arm64
+          path: SleepMate-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish experimental signed APK to GitHub Pre-release
+        if: github.ref == 'refs/heads/experiment/four-path-exposure-enhancement'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-fourpath-exp-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate four-path recognition experiment - Build ${{ github.run_number }}" \
+            --notes "Signed ARM64 APK for the four-path image recognition experiment. Install the APK directly; no ZIP extraction required. This experiment is isolated from the production sleep-protection detection path." \
             --prerelease

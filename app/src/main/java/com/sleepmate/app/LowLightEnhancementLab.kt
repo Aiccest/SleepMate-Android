@@ -9,11 +9,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Offline/experimental grayscale enhancement lab.
- *
- * This class is deliberately NOT connected to ProtectionService or ML Kit.
- * It operates on an owned byte-array copy and never mutates an ImageProxy.
- * Its output is for controlled experiments and paired-result diagnostics only.
+ * Shared luminance enhancement core used by formal camera compensation and
+ * the isolated sample comparison runner. It operates on an owned byte-array
+ * copy and never mutates an ImageProxy or caller-owned pixel buffer.
  */
 internal data class GrayFrame(
     val frameId: Long,
