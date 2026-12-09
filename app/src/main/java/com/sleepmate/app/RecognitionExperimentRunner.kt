@@ -417,7 +417,7 @@ internal object RecognitionExperimentRunner {
                     val candidateHasRecoveredPair = candidateFaces.any { hasUsableEyePair(it, candidate) } &&
                         minimumEligibleCompleteContourRoll(candidateFaces, candidate) <
                             ROLL_RECOVERY_THRESHOLD_DEGREES
-                    if (candidateScore > bestScore) {
+                    if (candidateScore > bestScore || candidateHasRecoveredPair) {
                         ownedWorking?.let { if (!it.isRecycled) it.recycle() }
                         working = candidate
                         ownedWorking = candidate
