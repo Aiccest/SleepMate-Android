@@ -415,7 +415,7 @@ internal fun RecognitionExperimentScreen(
                                         box.top.toFloat() / candidate.sourceHeight,
                                         box.right.toFloat() / candidate.sourceWidth,
                                         box.bottom.toFloat() / candidate.sourceHeight,
-                                        normalizeLiveRoll(face.headEulerAngleZ + candidate.rotationDegrees),
+                                        normalizeLiveRoll(face.headEulerAngleZ + candidate.rotationDegrees.toFloat()),
                                         index in validation.acceptedIndexes,
                                         eyeBounds(com.google.mlkit.vision.face.FaceContour.LEFT_EYE),
                                         eyeBounds(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
@@ -454,7 +454,7 @@ internal fun RecognitionExperimentScreen(
                                     "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation +
                                     "°；CameraX targetRotation：" + targetRotation +
                                     "\n原始帧：" + proxy.width + "×" + proxy.height +
-                                    "；rotationDegrees：" + rotation + "°；原始正向尺寸：" +
+                                    "；rotationDegrees：" + proxy.imageInfo.rotationDegrees + "°；原始正向尺寸：" +
                                     candidate.sourceWidth + "×" + candidate.sourceHeight +
                                     "\n恢复评估：" + recoveryInfo +
                                     "\n当前采用旋转：" + candidate.rotationDegrees + "°；候选质量分：" +
