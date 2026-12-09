@@ -2,6 +2,7 @@ package com.sleepmate.app
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.graphics.Matrix
 import android.graphics.RectF
 import android.graphics.Paint
@@ -10,6 +11,7 @@ import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
@@ -74,6 +76,110 @@ private data class LiveFaceOverlay(
     val rotationDegrees: Float, val accepted: Boolean,
     val leftEye: LiveEyeOverlay?, val rightEye: LiveEyeOverlay?
 )
+
+
+private const val LIVE_ROLL_RECOVERY_THRESHOLD_DEGREES = 35f
+private const val LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
+
+private data class LiveDetectionCandidate(
+    val faces: List<Face>,
+    val rotationDegrees: Int,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val validation: FaceFrameValidation,
+    val mappedBoxes: List<Rect>,
+    val eligibleCompletePairCount: Int,
+    val minimumEligibleRoll: Float,
+    val qualityScore: Long
+) {
+    val hasEligibleCompletePair: Boolean get() = eligibleCompletePairCount > 0
+    val isRecovered: Boolean get() =
+        hasEligibleCompletePair && minimumEligibleRoll < LIVE_ROLL_RECOVERY_THRESHOLD_DEGREES
+}
+
+private fun normalizeLiveRoll(degrees: Float): Float {
+    val normalized = ((degrees % 360f) + 540f) % 360f - 180f
+    return normalized
+}
+
+private fun mapLivePointToOriginal(
+    x: Float,
+    y: Float,
+    rotationDegrees: Int,
+    sourceWidth: Int,
+    sourceHeight: Int
+): Pair<Float, Float> = when (((rotationDegrees % 360) + 360) % 360) {
+    90 -> y to (sourceHeight - x)
+    180 -> (sourceWidth - x) to (sourceHeight - y)
+    270 -> (sourceWidth - y) to x
+    else -> x to y
+}
+
+private fun mapLiveRectToOriginal(
+    rect: android.graphics.Rect,
+    rotationDegrees: Int,
+    sourceWidth: Int,
+    sourceHeight: Int
+): Rect {
+    val corners = listOf(
+        rect.left.toFloat() to rect.top.toFloat(),
+        rect.right.toFloat() to rect.top.toFloat(),
+        rect.left.toFloat() to rect.bottom.toFloat(),
+        rect.right.toFloat() to rect.bottom.toFloat()
+    ).map { mapLivePointToOriginal(it.first, it.second, rotationDegrees, sourceWidth, sourceHeight) }
+    return Rect(
+        corners.minOf { it.first }.toInt().coerceIn(0, sourceWidth),
+        corners.minOf { it.second }.toInt().coerceIn(0, sourceHeight),
+        corners.maxOf { it.first }.toInt().coerceIn(0, sourceWidth),
+        corners.maxOf { it.second }.toInt().coerceIn(0, sourceHeight)
+    )
+}
+
+private fun createLiveDetectionCandidate(
+    faces: List<Face>,
+    rotationDegrees: Int,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    validationEngine: FaceValidationEngine
+): LiveDetectionCandidate {
+    val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
+    val frameWidth = if (normalizedRotation == 90 || normalizedRotation == 270) sourceHeight else sourceWidth
+    val frameHeight = if (normalizedRotation == 90 || normalizedRotation == 270) sourceWidth else sourceHeight
+    val validation = validationEngine.validateFrameDetailed(faces, frameWidth, frameHeight)
+    val eligibleComplete = validation.acceptedIndexes.count { index ->
+        val face = faces[index]
+        face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+            face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS
+    }
+    val completePairCount = faces.count { face ->
+        face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+            face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS
+    }
+    val eligibleRolls = validation.acceptedIndexes.mapNotNull { index ->
+        val face = faces[index]
+        val hasPair =
+            face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+            face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS
+        if (hasPair) kotlin.math.abs(normalizeLiveRoll(face.headEulerAngleZ)) else null
+    }
+    val minimumRoll = eligibleRolls.minOrNull() ?: Float.POSITIVE_INFINITY
+    val contourPoints = faces.sumOf { face ->
+        face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)?.points.orEmpty().size +
+            face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)?.points.orEmpty().size
+    }
+    val uprightScore = if (minimumRoll.isFinite()) ((180f - minimumRoll).coerceAtLeast(0f) * 1000f).toLong() else 0L
+    val score = eligibleComplete * 1_000_000L +
+        validation.acceptedIndexes.size * 100_000L +
+        completePairCount * 10_000L +
+        faces.size * 1_000L + uprightScore + contourPoints
+    val mappedBoxes = faces.map { face ->
+        mapLiveRectToOriginal(face.boundingBox, normalizedRotation, sourceWidth, sourceHeight)
+    }
+    return LiveDetectionCandidate(
+        faces, normalizedRotation, sourceWidth, sourceHeight, validation,
+        mappedBoxes, eligibleComplete, minimumRoll, score
+    )
+}
 
 @Composable
 internal fun RecognitionExperimentScreen(
@@ -272,83 +378,182 @@ internal fun RecognitionExperimentScreen(
                         inFlight.incrementAndGet()
                         try {
                             val task = activeDetector.process(InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees))
-                            task.addOnSuccessListener(analysisExecutor!!) { faces ->
-                                val rotation = proxy.imageInfo.rotationDegrees
-                                val width = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
-                                val height = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
-                                val validation = faceValidationEngine.validateFrameDetailed(faces, width, height)
-                                val overlayFaces = faces.mapIndexed { index, face ->
+                            val frameFinished = AtomicBoolean(false)
+                            fun finishFrame() {
+                                if (frameFinished.compareAndSet(false, true)) {
+                                    proxy.close()
+                                    inFlight.decrementAndGet()
+                                    finishIfDrained()
+                                }
+                            }
+                            fun publishCandidate(candidate: LiveDetectionCandidate, recoveryInfo: String) {
+                                val validation = candidate.validation
+                                val mappedBoxes = candidate.mappedBoxes
+                                val overlayFaces = candidate.faces.mapIndexed { index, face ->
                                     fun eyeBounds(type: Int): LiveEyeOverlay? {
                                         val points = face.getContour(type)?.points.orEmpty()
-                                        if (points.size < 4) return null
-                                        val minX = points.minOf { it.x }.coerceIn(0f, width.toFloat())
-                                        val maxX = points.maxOf { it.x }.coerceIn(0f, width.toFloat())
-                                        val minY = points.minOf { it.y }.coerceIn(0f, height.toFloat())
-                                        val maxY = points.maxOf { it.y }.coerceIn(0f, height.toFloat())
+                                        if (points.size < 6) return null
+                                        val mapped = points.map {
+                                            mapLivePointToOriginal(
+                                                it.x, it.y, candidate.rotationDegrees,
+                                                candidate.sourceWidth, candidate.sourceHeight
+                                            )
+                                        }
+                                        val minX = mapped.minOf { it.first }.coerceIn(0f, candidate.sourceWidth.toFloat())
+                                        val maxX = mapped.maxOf { it.first }.coerceIn(0f, candidate.sourceWidth.toFloat())
+                                        val minY = mapped.minOf { it.second }.coerceIn(0f, candidate.sourceHeight.toFloat())
+                                        val maxY = mapped.maxOf { it.second }.coerceIn(0f, candidate.sourceHeight.toFloat())
                                         if (maxX - minX < 2f || maxY - minY < 2f) return null
-                                        return LiveEyeOverlay(minX / width, minY / height, maxX / width, maxY / height)
+                                        return LiveEyeOverlay(
+                                            minX / candidate.sourceWidth, minY / candidate.sourceHeight,
+                                            maxX / candidate.sourceWidth, maxY / candidate.sourceHeight
+                                        )
                                     }
-                                    val box = face.boundingBox
+                                    val box = mappedBoxes[index]
                                     LiveFaceOverlay(
-                                        box.left.toFloat() / width, box.top.toFloat() / height,
-                                        box.right.toFloat() / width, box.bottom.toFloat() / height,
-                                        face.headEulerAngleZ, index in validation.acceptedIndexes,
+                                        box.left.toFloat() / candidate.sourceWidth,
+                                        box.top.toFloat() / candidate.sourceHeight,
+                                        box.right.toFloat() / candidate.sourceWidth,
+                                        box.bottom.toFloat() / candidate.sourceHeight,
+                                        normalizeLiveRoll(face.headEulerAngleZ + candidate.rotationDegrees),
+                                        index in validation.acceptedIndexes,
                                         eyeBounds(com.google.mlkit.vision.face.FaceContour.LEFT_EYE),
                                         eyeBounds(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
                                     )
                                 }
-                                val targetIndex = faceValidationEngine.targetIndexForFrame(faces, validation.acceptedIndexes)
-                                val target = targetIndex?.let { faces.getOrNull(it) }
-                                val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
-                                val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
+                                val targetIndex = faceValidationEngine.targetIndexForFrameBoxes(
+                                    mappedBoxes, validation.acceptedIndexes
+                                )
+                                val target = targetIndex?.let { candidate.faces.getOrNull(it) }
+                                val left = target?.leftEyeOpenProbability?.let {
+                                    String.format(Locale.US, "%.2f", it)
+                                } ?: "无法判断"
+                                val right = target?.rightEyeOpenProbability?.let {
+                                    String.format(Locale.US, "%.2f", it)
+                                } ?: "无法判断"
                                 val validationDetails = if (validation.candidates.isEmpty()) {
                                     "无检测人脸"
                                 } else {
-                                    validation.candidates.joinToString("\n") { candidate ->
-                                        val faceName = "Face ${candidate.index + 1}"
-                                        if (candidate.accepted) {
-                                            faceName + "：通过"
-                                        } else {
-                                            val reason = when (candidate.rejectionReason) {
+                                    validation.candidates.joinToString("\n") { item ->
+                                        val faceName = "Face ${item.index + 1}"
+                                        if (item.accepted) faceName + "：通过"
+                                        else {
+                                            val reason = when (item.rejectionReason) {
                                                 "face_too_small" -> "人脸框宽度不足"
-                                                "face_bounds_outside_image", "face_bounds_exceed_image" -> "超出图像边界"
+                                                "face_bounds_outside_image", "face_bounds_exceed_image" -> "可见面积不足45%或超出边界"
                                                 "invalid_face_bounds" -> "人脸框尺寸无效"
                                                 "invalid_frame_dimensions" -> "图像尺寸无效"
-                                                else -> candidate.rejectionReason ?: "未通过校验"
+                                                else -> item.rejectionReason ?: "未通过校验"
                                             }
                                             faceName + "：未通过（" + reason + "）"
                                         }
                                     }
                                 }
                                 val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
-                                val rotatedWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
-                                val rotatedHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
-                                val diagnostic = "实验页实时 ML Kit 输入：ImageProxy.mediaImage（同一帧）" +
-                                    "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation + "°；传感器换算的 CameraX targetRotation：" + targetRotation +
-                                    "\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + rotation + "°；旋转后尺寸：" + rotatedWidth + "×" + rotatedHeight +
-                                    "\nML Kit 人脸：" + faces.size +
-                                    "；通过正式人脸框校验：" + validation.acceptedIndexes.size +
-                                    "；未通过正式人脸框校验：" + rejectedCount +
+                                val diagnostic = "实验页实时 ML Kit 输入：ImageProxy.mediaImage（首轮同一帧）" +
+                                    "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation +
+                                    "°；CameraX targetRotation：" + targetRotation +
+                                    "\n原始帧：" + proxy.width + "×" + proxy.height +
+                                    "；rotationDegrees：" + rotation + "°；原始正向尺寸：" +
+                                    candidate.sourceWidth + "×" + candidate.sourceHeight +
+                                    "\n恢复评估：" + recoveryInfo +
+                                    "\n当前采用旋转：" + candidate.rotationDegrees + "°；候选质量分：" +
+                                    candidate.qualityScore + "；合格完整双眼人脸：" +
+                                    candidate.eligibleCompletePairCount +
+                                    "\nML Kit 人脸：" + candidate.faces.size +
+                                    "；通过5%宽度/45%可见面积校验：" + validation.acceptedIndexes.size +
+                                    "；未通过：" + rejectedCount +
                                     "\n人脸框校验明细：\n" + validationDetails +
                                     "\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
                                     "\n目标左眼概率：" + left + "；右眼概率：" + right +
-                                    "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
-                                    "\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
+                                    "\n睁眼阈值：0.25；本改动仅影响实验页实时检测与显示"
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
                                         liveDiagnostic = diagnostic
-                                        if (shouldUpdateOverlay) liveFaceOverlays = overlayFaces
+                                        liveFaceOverlays = overlayFaces
                                     }
                                 }
+                                finishFrame()
+                            }
+
+                            task.addOnSuccessListener(analysisExecutor!!) { faces ->
+                                val rotation = proxy.imageInfo.rotationDegrees
+                                val sourceWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
+                                val sourceHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
+                                try {
+                                    val first = createLiveDetectionCandidate(
+                                        faces, 0, sourceWidth, sourceHeight, faceValidationEngine
+                                    )
+                                    val needsRecovery = !first.hasEligibleCompletePair ||
+                                        first.minimumEligibleRoll >= LIVE_ROLL_RECOVERY_THRESHOLD_DEGREES
+                                    if (!needsRecovery) {
+                                        publishCandidate(first, "首轮已有合格双眼轮廓且 roll < 35°，不启动旋转恢复")
+                                    } else {
+                                        val rawBitmap = proxy.toBitmap()
+                                        val uprightBitmap = rotateAnalysisFrame(rawBitmap, rotation)
+                                        if (uprightBitmap !== rawBitmap) rawBitmap.recycle()
+                                        val rotations = listOf(90, 270, 180)
+                                        var best = first
+                                        var rotationIndex = 0
+                                        val recoveryErrors = mutableListOf<String>()
+                                        lateinit var tryNextRotation: () -> Unit
+                                        tryNextRotation = {
+                                            if (rotationIndex >= rotations.size || best.isRecovered) {
+                                                val reason = if (best.isRecovered) {
+                                                    "首轮未满足双眼/姿态条件；旋转尝试后找到合格双眼且 roll < 35°"
+                                                } else {
+                                                    "已尝试90°/270°/180°；未找到 roll < 35° 的合格完整双眼结果，采用质量评分最高候选"
+                                                }
+                                                val details = reason + "；恢复异常：" +
+                                                    if (recoveryErrors.isEmpty()) "无" else recoveryErrors.joinToString()
+                                                if (!uprightBitmap.isRecycled) uprightBitmap.recycle()
+                                                publishCandidate(best, details)
+                                            } else {
+                                                val degrees = rotations[rotationIndex++]
+                                                val rotatedBitmap = rotateAnalysisFrame(uprightBitmap, degrees)
+                                                val rotatedTask = activeDetector.process(InputImage.fromBitmap(rotatedBitmap, 0))
+                                                rotatedTask.addOnSuccessListener(analysisExecutor!!) { rotatedFaces ->
+                                                    try {
+                                                        val candidate = createLiveDetectionCandidate(
+                                                            rotatedFaces, degrees, sourceWidth, sourceHeight,
+                                                            faceValidationEngine
+                                                        )
+                                                        if (candidate.qualityScore > best.qualityScore) best = candidate
+                                                        if (candidate.isRecovered) best = candidate
+                                                    } catch (error: Exception) {
+                                                        recoveryErrors += "${degrees}°评分失败：${error.javaClass.simpleName}"
+                                                    } finally {
+                                                        if (rotatedBitmap !== uprightBitmap && !rotatedBitmap.isRecycled) {
+                                                            rotatedBitmap.recycle()
+                                                        }
+                                                    }
+                                                    tryNextRotation()
+                                                }.addOnFailureListener(analysisExecutor!!) { error ->
+                                                    recoveryErrors += "${degrees}°：${error.javaClass.simpleName}"
+                                                    if (rotatedBitmap !== uprightBitmap && !rotatedBitmap.isRecycled) {
+                                                        rotatedBitmap.recycle()
+                                                    }
+                                                    tryNextRotation()
+                                                }
+                                            }
+                                        }
+                                        tryNextRotation()
+                                    }
+                                } catch (error: Exception) {
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) liveDiagnostic =
+                                            "ML Kit 旋转恢复失败，保留首轮结果：" +
+                                            error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
+                                    }
+                                    finishFrame()
+                                }
                             }.addOnFailureListener(analysisExecutor!!) { error ->
-                                val message = "ML Kit 检测失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
+                                val message = "ML Kit 检测失败：" + error.javaClass.simpleName +
+                                    ": " + (error.message ?: "未知错误")
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) liveDiagnostic = message
                                 }
-                            }.addOnCompleteListener(analysisExecutor!!) {
-                                proxy.close()
-                                inFlight.decrementAndGet()
-                                finishIfDrained()
+                                finishFrame()
                             }
                         } catch (error: Exception) {
                             proxy.close()
