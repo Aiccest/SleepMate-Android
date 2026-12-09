@@ -49,9 +49,17 @@ internal class FaceValidationEngine(
         targetTrackId = null
     }
 
-    fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? {
+    fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? =
+        targetIndexForFrameBoxes(candidates.map { Rect(it.boundingBox) }, acceptedIndexes)
+
+    /**
+     * Tracks boxes already mapped back into the upright camera-frame coordinate
+     * system. This keeps target identity stable when a recovery pass used a
+     * rotated bitmap for ML Kit detection.
+     */
+    fun targetIndexForFrameBoxes(candidateBoxes: List<Rect>, acceptedIndexes: Set<Int>): Int? {
         val eligible = acceptedIndexes.mapNotNull { index ->
-            candidates.getOrNull(index)?.let { index to Rect(it.boundingBox) }
+            candidateBoxes.getOrNull(index)?.let { index to Rect(it) }
         }
         // Match each existing track to at most one candidate using best IoU.
         val used = mutableSetOf<Int>()
