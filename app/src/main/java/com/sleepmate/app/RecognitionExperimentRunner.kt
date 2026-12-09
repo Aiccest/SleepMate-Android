@@ -19,6 +19,9 @@ import kotlin.coroutines.suspendCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.sqrt
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal enum class PairedEyeState { OPEN, CLOSED, UNKNOWN }
@@ -114,6 +117,9 @@ internal object RecognitionExperimentRunner {
     private const val MAX_ANALYSIS_DIMENSION = 1280
     private const val SOFTWARE_EV_STOPS = 1.0
     private const val MIN_FACE_WIDTH_RATIO = 0.05f
+    private const val MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
+    private const val MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
+    private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 35f
 
     private val detectorOptions by lazy {
         FaceDetectorOptions.Builder()
@@ -390,9 +396,12 @@ internal object RecognitionExperimentRunner {
             }
             var bestScore = scoreFaceSet(faces, bitmap)
             val initialHasUsableEyes = faces.any { hasUsableEyePair(it, bitmap) }
+            val initialMinimumRoll = minimumEligibleCompleteContourRoll(faces, bitmap)
+            val firstNeedsRollRecovery = initialHasUsableEyes &&
+                initialMinimumRoll >= ROLL_RECOVERY_THRESHOLD_DEGREES
             var recoveryRotation = 0
-            if (!initialHasUsableEyes) {
-                for (rotation in listOf(90, 180, 270)) {
+            if (!initialHasUsableEyes || firstNeedsRollRecovery) {
+                for (rotation in listOf(90, 270, 180)) {
                     val candidate = rotateBitmap(bitmap, rotation)
                     val candidateFaces = try {
                         detector.process(InputImage.fromBitmap(candidate, 0)).awaitResult()
@@ -405,6 +414,9 @@ internal object RecognitionExperimentRunner {
                         continue
                     }
                     val candidateScore = scoreFaceSet(candidateFaces, candidate)
+                    val candidateHasRecoveredPair = candidateFaces.any { hasUsableEyePair(it, candidate) } &&
+                        minimumEligibleCompleteContourRoll(candidateFaces, candidate) <
+                            ROLL_RECOVERY_THRESHOLD_DEGREES
                     if (candidateScore > bestScore) {
                         ownedWorking?.let { if (!it.isRecycled) it.recycle() }
                         working = candidate
@@ -413,6 +425,9 @@ internal object RecognitionExperimentRunner {
                         bestScore = candidateScore
                         recoveryRotation = rotation
                     } else candidate.recycle()
+                    // Stop only when an eligible bilateral pair has actually recovered
+                    // to a near-upright orientation, not merely when any face/contour exists.
+                    if (candidateHasRecoveredPair) break
                 }
             }
             if (faces.isEmpty()) {
@@ -464,12 +479,35 @@ internal object RecognitionExperimentRunner {
         }
     }
 
+    private fun faceVisibleAreaRatio(face: Face, source: Bitmap): Float {
+        val box = face.boundingBox
+        val area = box.width().toLong() * box.height().toLong()
+        if (area <= 0L) return 0f
+        val visibleWidth = max(0, min(source.width, box.right) - max(0, box.left))
+        val visibleHeight = max(0, min(source.height, box.bottom) - max(0, box.top))
+        return (visibleWidth.toLong() * visibleHeight.toLong()).toFloat() / area.toFloat()
+    }
+
+    private fun isEligibleFace(face: Face, source: Bitmap): Boolean =
+        face.boundingBox.width().toFloat() / source.width >= MIN_FACE_WIDTH_RATIO &&
+            faceVisibleAreaRatio(face, source) >= MIN_VISIBLE_FACE_AREA_RATIO
+
+    private fun minimumEligibleCompleteContourRoll(faces: List<Face>, source: Bitmap): Float {
+        val rolls = faces.filter { face ->
+            isEligibleFace(face, source) &&
+                face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty().size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+                face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty().size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
+        }.map { abs(((it.headEulerAngleZ % 360f) + 540f) % 360f - 180f) }
+        return rolls.minOrNull() ?: Float.POSITIVE_INFINITY
+    }
+
     private fun hasUsableEyePair(face: Face, source: Bitmap): Boolean {
         val box = face.boundingBox
-        if (box.width().toFloat() / source.width < MIN_FACE_WIDTH_RATIO) return false
+        if (!isEligibleFace(face, source)) return false
         val left = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
         val right = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
-        if (left.size < 4 || right.size < 4) return false
+        if (left.size < MIN_COMPLETE_EYE_CONTOUR_POINTS ||
+            right.size < MIN_COMPLETE_EYE_CONTOUR_POINTS) return false
         val leftRegion = poseAwareEyeRegion(left, box, face.headEulerAngleX, face.headEulerAngleY,
             face.headEulerAngleZ, source.width, source.height)
         val rightRegion = poseAwareEyeRegion(right, box, face.headEulerAngleX, face.headEulerAngleY,
@@ -497,14 +535,17 @@ internal object RecognitionExperimentRunner {
     }
 
     private fun scoreFaceSet(faces: List<Face>, source: Bitmap): Int {
-        // Keep a small baseline for any detected face so a sub-5% face can still
-        // win over an orientation with no face and remain visible as "too small".
+        // Prioritize eligible complete bilateral contours, then eligible faces,
+        // bilateral crop quality and finally a roll angle close to upright.
         var score = faces.size * 10
         for (face in faces) {
-            if (face.boundingBox.width().toFloat() / source.width < MIN_FACE_WIDTH_RATIO) continue
-            score += 100
+            if (!isEligibleFace(face, source)) continue
+            score += 100_000
             val leftPoints = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
             val rightPoints = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
+            val completePair = leftPoints.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+                rightPoints.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
+            if (completePair) score += 1_000_000
             val leftRegion = poseAwareEyeRegion(leftPoints, face.boundingBox,
                 face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ,
                 source.width, source.height)
@@ -516,6 +557,10 @@ internal object RecognitionExperimentRunner {
             if (leftCrop != null) score += 400 + leftPoints.size.coerceAtMost(32)
             if (rightCrop != null) score += 400 + rightPoints.size.coerceAtMost(32)
             if (leftCrop != null && rightCrop != null) score += 2500
+            if (completePair) {
+                val roll = abs(((face.headEulerAngleZ % 360f) + 540f) % 360f - 180f)
+                score += ((180f - roll).coerceAtLeast(0f) * 100).toInt()
+            }
             score += eyeCropQuality(source, leftCrop)
             score += eyeCropQuality(source, rightCrop)
         }
