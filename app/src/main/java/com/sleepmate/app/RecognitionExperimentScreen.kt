@@ -406,7 +406,13 @@ internal fun RecognitionExperimentScreen(
                                     region(com.google.mlkit.vision.face.FaceContour.LEFT_EYE) to
                                         region(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
                                 }
-                                val overlayFaces = candidate.faces.mapIndexed { index, face ->
+                                // Show only the selected, validated face and that face's two eye contours.
+                                val targetIndex = faceValidationEngine.targetIndexForFrameBoxes(
+                                    mappedBoxes, validation.acceptedIndexes
+                                )
+                                val target = targetIndex?.let { candidate.faces.getOrNull(it) }
+                                val overlayFaces = candidate.faces.mapIndexedNotNull { index, face ->
+                                    if (index != targetIndex) return@mapIndexedNotNull null
                                     fun mapPointsToOverlay(points: List<Pair<Float, Float>>): LiveEyeOverlay? {
                                         if (points.size < 4) return null
                                         val mapped = points.map { point ->
@@ -444,10 +450,6 @@ internal fun RecognitionExperimentScreen(
                                         poseEyeRegion(eyeRegions[index].second)
                                     )
                                 }
-                                val targetIndex = faceValidationEngine.targetIndexForFrameBoxes(
-                                    mappedBoxes, validation.acceptedIndexes
-                                )
-                                val target = targetIndex?.let { candidate.faces.getOrNull(it) }
                                 // Build 1002's independent per-eye pose crops from this exact preview frame.
                                 // This is experiment-only; no sleep/production decision path is changed.
                                 var leftEyeCrop: Bitmap? = null
@@ -535,7 +537,8 @@ internal fun RecognitionExperimentScreen(
                                     if (!disposed.get()) {
                                         liveDiagnostic = diagnostic
                                         liveFaceOverlays = overlayFaces
-                                        liveEyeCrops = if (leftEyeCrop != null || rightEyeCrop != null) leftEyeCrop to rightEyeCrop else null
+                                        // Keep both crop slots present even when one or both eyes are temporarily unavailable.
+                                        liveEyeCrops = leftEyeCrop to rightEyeCrop
                                     }
                                 }
                                 finishFrame()
@@ -694,26 +697,29 @@ internal fun RecognitionExperimentScreen(
                                 )
                                 LiveFaceOverlayCanvas(liveFaceOverlays, currentFrame.width, currentFrame.height, Modifier.fillMaxSize())
                             }
-                            liveEyeCrops?.let { (leftCrop, rightCrop) ->
-                                Text("目标左右眼独立姿态裁剪（实际裁剪图）", style = MaterialTheme.typography.labelMedium)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        if (leftCrop != null) Image(leftCrop.asImageBitmap(), contentDescription = "左眼姿态裁剪", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(76.dp))
-                                        else Text("左眼裁剪不可用", style = MaterialTheme.typography.bodySmall)
-                                        Text("左眼", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        if (rightCrop != null) Image(rightCrop.asImageBitmap(), contentDescription = "右眼姿态裁剪", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(76.dp))
-                                        else Text("右眼裁剪不可用", style = MaterialTheme.typography.bodySmall)
-                                        Text("右眼", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
                         } else {
                             Box(
                                 Modifier.fillMaxWidth().height(300.dp),
                                 contentAlignment = Alignment.Center
                             ) { Text("正在获取摄像头分析帧……") }
+                        }
+                        Text("当前目标左右眼独立姿态裁剪（实际裁剪图）", style = MaterialTheme.typography.labelMedium)
+                        val (leftCrop, rightCrop) = liveEyeCrops ?: (null to null)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.Center) {
+                                    if (leftCrop != null) Image(leftCrop.asImageBitmap(), contentDescription = "左眼姿态裁剪", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                                    else Text("等待左眼轮廓/裁剪", style = MaterialTheme.typography.bodySmall)
+                                }
+                                Text("左眼", style = MaterialTheme.typography.labelSmall)
+                            }
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.Center) {
+                                    if (rightCrop != null) Image(rightCrop.asImageBitmap(), contentDescription = "右眼姿态裁剪", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                                    else Text("等待右眼轮廓/裁剪", style = MaterialTheme.typography.bodySmall)
+                                }
+                                Text("右眼", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                         TextButton(onClick = { showLiveDiagnostics = !showLiveDiagnostics }) { Text(if (showLiveDiagnostics) "收起实时诊断" else "查看实时诊断") }
                         if (showLiveDiagnostics) Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
