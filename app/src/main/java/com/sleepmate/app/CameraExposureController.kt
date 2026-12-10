@@ -264,9 +264,9 @@ internal class CameraExposureController(
         if (!manualSensorSupported || exposureDecisionCore.isHardwareRequestPending) return
         val timeRange = exposureTimeRange ?: return
         val isoRange = sensitivityRange ?: return
-        val currentTime = (manualExposureTimeNs ?: latestExposureTimeNs)?.coerceIn(timeRange.lower, timeRange.upper)
+        val currentTime = (latestExposureTimeNs ?: manualExposureTimeNs)?.coerceIn(timeRange.lower, timeRange.upper)
             ?: return
-        val currentIso = (manualIso ?: latestSensitivityIso)?.coerceIn(isoRange.lower, isoRange.upper)
+        val currentIso = (latestSensitivityIso ?: manualIso)?.coerceIn(isoRange.lower, isoRange.upper)
             ?: return
 
         val target = exposureDecisionCore.calculateManualExposureTarget(
