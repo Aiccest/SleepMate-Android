@@ -130,6 +130,8 @@ internal class SharedMlKitDetectionCore(
         return completion.task
     }
 
+    fun resetTracking() = validationEngine.resetTracking()
+
     fun diagnosticSnapshot(faces: List<Face>, frameWidth: Int, frameHeight: Int): String =
         validationEngine.diagnosticSnapshot(faces, frameWidth, frameHeight)
 
