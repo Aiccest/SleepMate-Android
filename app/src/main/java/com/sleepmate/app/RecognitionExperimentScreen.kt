@@ -11,6 +11,13 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.mlkit.vision.face.FaceContour
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -104,6 +111,7 @@ internal fun RecognitionExperimentScreen(
     val captureRequested = remember { AtomicBoolean(false) }
     val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var liveOverlay by remember { mutableStateOf<LiveFaceOverlay?>(null) }
     var liveDiagnostic by remember { mutableStateOf("等待实验页摄像头分析帧与 ML Kit 结果……") }
     var cameraReady by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
@@ -260,6 +268,20 @@ internal fun RecognitionExperimentScreen(
                                 val validation = faceValidationEngine.validateFrameDetailed(faces, width, height)
                                 val targetIndex = faceValidationEngine.targetIndexForFrame(faces, validation.acceptedIndexes)
                                 val target = targetIndex?.let { faces.getOrNull(it) }
+                                val overlay = target?.let { face ->
+                                    LiveFaceOverlay(
+                                        frameWidth = width,
+                                        frameHeight = height,
+                                        faceLeft = face.boundingBox.left.toFloat(),
+                                        faceTop = face.boundingBox.top.toFloat(),
+                                        faceRight = face.boundingBox.right.toFloat(),
+                                        faceBottom = face.boundingBox.bottom.toFloat(),
+                                        leftEye = face.getContour(FaceContour.LEFT_EYE)?.points
+                                            ?.map { it.x to it.y }.orEmpty(),
+                                        rightEye = face.getContour(FaceContour.RIGHT_EYE)?.points
+                                            ?.map { it.x to it.y }.orEmpty()
+                                    )
+                                }
                                 val left = target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
                                 val right = target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"
                                 val validationDetails = if (validation.candidates.isEmpty()) {
@@ -296,12 +318,15 @@ internal fun RecognitionExperimentScreen(
                                     "\n睁眼阈值：0.25；正式流程还会执行窗口统计与睡眠规则" +
                                     "\n相机曝光：使用手机原生自动曝光；本轮样本采集未启用 SleepMate 主动 EV/手动曝光"
                                 ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = diagnostic
+                                    if (!disposed.get()) {
+                                        liveDiagnostic = diagnostic
+                                        liveOverlay = overlay
+                                    }
                                 }
                             }.addOnFailureListener(analysisExecutor!!) { error ->
                                 val message = "ML Kit 检测失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
                                 ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = message
+                                    if (!disposed.get()) { liveDiagnostic = message; liveOverlay = null }
                                 }
                             }.addOnCompleteListener(analysisExecutor!!) {
                                 proxy.close()
@@ -338,6 +363,7 @@ internal fun RecognitionExperimentScreen(
                 runCatching { provider?.unbind(analysis) }
             }
             liveFrame = null
+            liveOverlay = null
             cameraReady = false
             finishIfDrained()
         }
@@ -371,12 +397,54 @@ internal fun RecognitionExperimentScreen(
                     else -> {
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
-                            Image(
-                                bitmap = currentFrame.asImageBitmap(),
-                                contentDescription = "摄像头实时分析帧预览",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth().height(300.dp)
-                            )
+                            Box(Modifier.fillMaxWidth().height(300.dp)) {
+                                Image(
+                                    bitmap = currentFrame.asImageBitmap(),
+                                    contentDescription = "摄像头实时分析帧预览",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Canvas(Modifier.fillMaxSize()) {
+                                    val overlay = liveOverlay ?: return@Canvas
+                                    if (overlay.frameWidth <= 0 || overlay.frameHeight <= 0) return@Canvas
+                                    val scale = minOf(
+                                        size.width / overlay.frameWidth.toFloat(),
+                                        size.height / overlay.frameHeight.toFloat()
+                                    )
+                                    val offsetX = (size.width - overlay.frameWidth * scale) / 2f
+                                    val offsetY = (size.height - overlay.frameHeight * scale) / 2f
+                                    val stroke = 1.dp.toPx()
+                                    drawRect(
+                                        color = Color(0xFF00E676),
+                                        topLeft = Offset(
+                                            offsetX + overlay.faceLeft * scale,
+                                            offsetY + overlay.faceTop * scale
+                                        ),
+                                        size = Size(
+                                            (overlay.faceRight - overlay.faceLeft) * scale,
+                                            (overlay.faceBottom - overlay.faceTop) * scale
+                                        ),
+                                        style = Stroke(width = stroke)
+                                    )
+                                    fun drawEyeContour(points: List<Pair<Float, Float>>) {
+                                        if (points.size < 2) return
+                                        val path = Path().apply {
+                                            moveTo(offsetX + points[0].first * scale, offsetY + points[0].second * scale)
+                                            points.drop(1).forEach { point ->
+                                                lineTo(offsetX + point.first * scale, offsetY + point.second * scale)
+                                            }
+                                            if (points.size >= 3) close()
+                                        }
+                                        drawPath(
+                                            path = path,
+                                            color = Color(0xFF40C4FF),
+                                            style = Stroke(width = stroke)
+                                        )
+                                    }
+                                    drawEyeContour(overlay.leftEye)
+                                    drawEyeContour(overlay.rightEye)
+                                }
+                            }
                         } else {
                             Box(
                                 Modifier.fillMaxWidth().height(300.dp),
@@ -583,6 +651,17 @@ internal fun RecognitionExperimentScreen(
         )
     }
 }
+
+private data class LiveFaceOverlay(
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val faceLeft: Float,
+    val faceTop: Float,
+    val faceRight: Float,
+    val faceBottom: Float,
+    val leftEye: List<Pair<Float, Float>>,
+    val rightEye: List<Pair<Float, Float>>
+)
 
 @Composable
 private fun LightingConditionPicker(
