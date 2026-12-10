@@ -212,7 +212,7 @@ internal class SharedMlKitDetectionCore(
             applyEnhancement: Boolean = true
         ): PreparedMlKitCameraFrame {
             val enhancement = if (applyEnhancement) AdaptiveFrameEnhancer.enhance(proxy) else null
-            val source = enhancement?.bitmap ?: proxy.toBitmap()
+            val source = enhancement?.bitmap ?: if (applyEnhancement) proxy.toBitmap() else AdaptiveFrameEnhancer.rawBitmap(proxy) ?: proxy.toBitmap()
             return try {
                 val normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
                 if (normalized !== source && !source.isRecycled) source.recycle()
