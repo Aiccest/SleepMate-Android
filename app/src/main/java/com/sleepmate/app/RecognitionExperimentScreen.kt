@@ -114,6 +114,7 @@ internal fun RecognitionExperimentScreen(
     var liveFrameWidth by remember { mutableStateOf(1) }
     var liveFrameHeight by remember { mutableStateOf(1) }
     var liveDiagnostic by remember { mutableStateOf("等待实验页摄像头分析帧与 ML Kit 结果……") }
+    var exposureDiagnostic by remember { mutableStateOf("曝光反馈初始化中……") }
     var cameraReady by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     DisposableEffect(activity, cameraGranted, protectionRunning, deviceOrientation, displayRotation) {
@@ -339,7 +340,7 @@ internal fun RecognitionExperimentScreen(
                                             val message = "实验页图像识别失败：" + error.javaClass.simpleName +
                                                 "：" + (error.message ?: "未知错误")
                                             ContextCompat.getMainExecutor(activity).execute {
-                                                if (!disposed.get()) liveDiagnostic = message
+                                                if (!disposed.get()) exposureDiagnostic = message
                                             }
                                         } catch (error: OutOfMemoryError) {
                                             val message = "实验页图像内存不足：" + (error.message ?: "OutOfMemoryError")
@@ -444,6 +445,7 @@ internal fun RecognitionExperimentScreen(
                             ) { Text("正在获取摄像头分析帧……") }
                         }
                         Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("曝光反馈：$exposureDiagnostic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(status, style = MaterialTheme.typography.bodySmall)
                     }
                 }
