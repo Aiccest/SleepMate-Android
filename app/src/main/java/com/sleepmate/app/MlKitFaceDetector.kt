@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
 private const val MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
-private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 35f
+private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 15f
 
 private fun faceVisibleAreaRatio(face: MlKitFaceBox, frameWidth: Int, frameHeight: Int): Float {
     val boxWidth = face.right - face.left
@@ -126,12 +126,16 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val rotatedFrame = rotateFrame(bitmap, lockedRotation)
                 lockedBitmap = rotatedFrame
                 val lockedDetection = detectOnce(rotatedFrame)
-                val faceStillUpright = hasEligibleUprightFace(
+                val lockedHasCompletePair = hasEligibleCompleteBilateralContours(
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
-                // No face in this frame is not evidence that the camera/face
-                // orientation changed. Keep the established orientation.
-                if (lockedDetection.faces.isEmpty() || faceStillUpright) {
+                val lockedRoll = minimumEligibleCompleteContourRoll(
+                    lockedDetection, rotatedFrame.width, rotatedFrame.height
+                )
+                // Keep a lock only while the same rotated frame still contains
+                // a validated face with BOTH complete eye contours and a
+                // sufficiently upright residual roll.
+                if (lockedHasCompletePair && lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES) {
                     return MlKitOrientedFrame(
                         rotatedFrame,
                         lockedDetection.copy(
@@ -142,6 +146,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     )
                 }
 
+                // Missing faces, incomplete bilateral contours, or renewed
+                // roll invalidate the lock. Throttle expensive rediscovery,
+                // but never turn a failed orientation into a permanent lock.
                 val now = System.nanoTime()
                 val previous = lastRecoveryNanos.get()
                 if (!forceRecovery && (now - previous < 700_000_000L ||
@@ -180,7 +187,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val hasEligibleCompletePair = hasEligibleCompleteBilateralContours(
             first, bitmap.width, bitmap.height
         )
-        val firstNeedsRollRecovery = hasCompleteBilateralContours(first) &&
+        val firstNeedsRollRecovery = hasEligibleCompletePair &&
             minimumEligibleCompleteContourRoll(first, bitmap.width, bitmap.height) >=
                 ROLL_RECOVERY_THRESHOLD_DEGREES
         if (hasEligibleCompletePair && !firstNeedsRollRecovery) {
@@ -245,18 +252,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     keepCandidate = true
                 }
 
-                // A selected candidate with complete bilateral contours and
-                // near-zero residual roll is already the final upright frame.
-                if (keepCandidate &&
-                    hasEligibleCompleteBilateralContours(
-                        candidate, rotatedCandidate.width, rotatedCandidate.height
-                    ) &&
-                    minimumEligibleCompleteContourRoll(
-                        candidate, rotatedCandidate.width, rotatedCandidate.height
-                    ) < ROLL_RECOVERY_THRESHOLD_DEGREES
-                ) {
-                    break
-                }
+                // Do not stop at the first plausible quarter-turn. Both -90°
+                // and +90° must be evaluated so the better bilateral-eye
+                // geometry and residual roll wins, independent of probe order.
             } catch (_: Exception) {
                 // A failed probe must not invalidate the best frame found so far.
             } catch (_: OutOfMemoryError) {
@@ -269,7 +267,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         }
 
         if (bestRotation != 0 &&
-            hasEligibleUprightFace(best, bestBitmap.width, bestBitmap.height)
+            hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
+            minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
+                ROLL_RECOVERY_THRESHOLD_DEGREES
         ) {
             lockedUprightRotationDegrees.set(bestRotation)
         } else {
@@ -309,23 +309,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             pose.eulerZDegrees.isFinite() &&
             abs(pose.eulerZDegrees) < ROLL_RECOVERY_THRESHOLD_DEGREES
     }
-
-    private fun hasCompleteBilateralContours(result: MlKitFaceDetectionResult): Boolean =
-        result.poseData.any {
-            it.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-                it.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
-        }
-
-    private fun minimumCompleteContourRoll(result: MlKitFaceDetectionResult): Float =
-        result.poseData.asSequence()
-            .filter {
-                it.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-                    it.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
-            }
-            .map { pose ->
-                if (pose.eulerZDegrees.isFinite()) abs(pose.eulerZDegrees) else 180f
-            }
-            .minOrNull() ?: 180f
 
     private fun hasEligibleCompleteBilateralContours(
         result: MlKitFaceDetectionResult,
