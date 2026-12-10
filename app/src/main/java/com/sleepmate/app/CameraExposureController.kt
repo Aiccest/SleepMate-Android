@@ -203,6 +203,7 @@ internal class CameraExposureController(
         val control = camera2Control ?: return
         if (!aeLockAvailable || exposureDecisionCore.isHardwareRequestPending) return
         if (!exposureDecisionCore.tryBeginHardwareRequest()) return
+        exposureDecisionCore.expectAeLockFeedback(enabled)
         val builder = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, enabled)
         if (autoAntibandingSupported) {
@@ -212,6 +213,7 @@ internal class CameraExposureController(
             )
         }
         val future = runCatching { control.setCaptureRequestOptions(builder.build()) }.getOrElse {
+            exposureDecisionCore.cancelExpectedCaptureFeedback()
             exposureDecisionCore.finishHardwareRequest()
             lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
             diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
@@ -225,6 +227,7 @@ internal class CameraExposureController(
                 exposureDecisionCore.onAeLockRequestApplied(enabled)
                 diagnostic("EXPOSURE_AE_LOCK_APPLIED enabled=$enabled")
             } catch (error: Exception) {
+                exposureDecisionCore.cancelExpectedCaptureFeedback()
                 lastControlError = "AE lock result: ${error.javaClass.simpleName}: ${error.message}"
                 diagnostic("EXPOSURE_AE_LOCK_APPLY_FAILED enabled=$enabled error=$lastControlError")
             } finally {
@@ -294,6 +297,7 @@ internal class CameraExposureController(
     private fun applyManualRequest(exposureNs: Long, iso: Int) {
         val control = camera2Control ?: return
         if (!exposureDecisionCore.tryBeginHardwareRequest()) return
+        exposureDecisionCore.expectManualExposureFeedback()
         val options = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
             .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureNs)
@@ -323,6 +327,7 @@ internal class CameraExposureController(
                         "requestCount=$manualAdjustmentCount"
                 )
             } catch (error: Exception) {
+                exposureDecisionCore.cancelExpectedCaptureFeedback()
                 lastControlError = "manual result: ${error.javaClass.simpleName}: ${error.message}"
                 diagnostic("EXPOSURE_MANUAL_APPLY_FAILED error=$lastControlError")
             } finally {
