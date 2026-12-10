@@ -347,13 +347,17 @@ internal fun RecognitionExperimentScreen(
                             } catch (error: OutOfMemoryError) {
                                 ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
                                 ownedBitmap = null
+                                if (captureAttempted || captureRequested.get()) {
+                                    captureRequested.set(false)
+                                    ContextCompat.getMainExecutor(activity).execute { capturing = false }
+                                }
                                 val message = "实验页图像内存不足：" + (error.message ?: "OutOfMemoryError")
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) liveDiagnostic = message
                                 }
                             } finally {
                                 ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
-                                proxy.close()
+                                runCatching { proxy.close() }
                                 inFlight.decrementAndGet()
                                 finishIfDrained()
                             }
