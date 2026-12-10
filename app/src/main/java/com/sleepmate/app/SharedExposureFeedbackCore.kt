@@ -29,6 +29,8 @@ internal class SharedExposureFeedbackCore {
     private var aeLockActiveState = false
     private var manualModeActiveState = false
     private var hardwareRequestPendingState = false
+    private var expectedAeLockFeedback: Boolean? = null
+    private var expectedManualFeedback: Boolean? = null
 
     @get:Synchronized
     val isHardwareRequestPending: Boolean get() = hardwareRequestPendingState
@@ -51,7 +53,26 @@ internal class SharedExposureFeedbackCore {
     @get:Synchronized
     val manualModeActive: Boolean get() = manualModeActiveState
 
-    /** Request completion is provisional; CaptureResult below remains authoritative. */
+    /** Ignore stale mode feedback until the camera reports the newly requested mode. */
+    @Synchronized
+    fun expectAeLockFeedback(enabled: Boolean) {
+        expectedAeLockFeedback = enabled
+        expectedManualFeedback = null
+    }
+
+    @Synchronized
+    fun expectManualExposureFeedback() {
+        expectedAeLockFeedback = false
+        expectedManualFeedback = true
+    }
+
+    @Synchronized
+    fun cancelExpectedCaptureFeedback() {
+        expectedAeLockFeedback = null
+        expectedManualFeedback = null
+    }
+
+    /** Request completion updates the provisional state; matching CaptureResult confirms it. */
     @Synchronized
     fun onAeLockRequestApplied(enabled: Boolean) {
         aeLockActiveState = enabled
@@ -66,6 +87,12 @@ internal class SharedExposureFeedbackCore {
     /** Synchronize the state machine with the camera's actual reported capture state. */
     @Synchronized
     fun onCaptureFeedback(aeLockEnabled: Boolean?, manualExposureEnabled: Boolean?) {
+        val expectedAe = expectedAeLockFeedback
+        val expectedManual = expectedManualFeedback
+        if ((expectedAe != null && aeLockEnabled != expectedAe) ||
+            (expectedManual != null && manualExposureEnabled != expectedManual)
+        ) return
+        if (expectedAe != null || expectedManual != null) cancelExpectedCaptureFeedback()
         if (aeLockEnabled != null) aeLockActiveState = aeLockEnabled
         if (manualExposureEnabled != null) {
             manualModeActiveState = manualExposureEnabled
