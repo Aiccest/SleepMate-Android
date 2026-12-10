@@ -117,10 +117,7 @@ internal fun RecognitionExperimentScreen(
         val inFlight = AtomicInteger(0)
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
-        var detector: MlKitFaceDetector? = null
-        // Keep the Build 645 experiment's 45% visible-area tolerance.
-        // Orientation probing itself is isolated inside MlKitFaceDetector.
-        val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
+        var detector: SharedMlKitDetectionCore? = null
         val lastPreviewUpdate = AtomicLong(0L)
         var lastStableOverlays = emptyList<LiveFaceOverlay>()
         var lastStableOverlayAtNanos = 0L
@@ -129,7 +126,7 @@ internal fun RecognitionExperimentScreen(
         fun finishIfDrained() {
             if (disposed.get() && inFlight.get() == 0) {
                 if (detectorClosed.compareAndSet(false, true)) {
-                    detector?.let { activeDetector -> runCatching { activeDetector.close() } }
+                    detector?.let { activeCore -> runCatching { activeCore.close() } }
                 }
                 analysisExecutor?.shutdown()
             }
@@ -137,15 +134,15 @@ internal fun RecognitionExperimentScreen(
 
         if (cameraGranted && !protectionRunning && analysisExecutor != null) {
             detector = try {
-                MlKitFaceDetector(activity.applicationContext)
+                SharedMlKitDetectionCore(activity.applicationContext)
             } catch (error: Exception) {
                 status = "人脸识别器初始化失败：" + error.javaClass.simpleName + "：" +
                     (error.message ?: "未知错误")
                 liveDiagnostic = status
                 null
             }
-            val activeDetector = detector
-            if (activeDetector != null) {
+            val activeCore = detector
+            if (activeCore != null) {
                 val future = ProcessCameraProvider.getInstance(activity)
                 future.addListener({
                     if (disposed.get()) return@addListener
@@ -160,50 +157,27 @@ internal fun RecognitionExperimentScreen(
                             inFlight.incrementAndGet()
                             var ownedBitmap: Bitmap? = null
                             try {
-                                // Stage 1: normalize the phone/camera orientation.
-                                // Use the same Gamma + CLAHE Y-plane input as formal monitoring.
-                                val rawBitmap = AdaptiveFrameEnhancer.enhance(proxy)?.bitmap ?: proxy.toBitmap()
-                                ownedBitmap = rawBitmap
-                                val cameraOrientedBitmap = normalizeCameraFrame(
-                                    rawBitmap, proxy.imageInfo.rotationDegrees
-                                )
-                                if (cameraOrientedBitmap !== rawBitmap) rawBitmap.recycle()
+                                // The shared core owns enhancement, CameraX rotation,
+                                // ML Kit orientation recovery, validation and target selection.
+                                val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(proxy)
+                                val cameraOrientedBitmap = preparedFrame.bitmap
                                 ownedBitmap = cameraOrientedBitmap
-
-                                // Stage 2: detect the person's own in-frame roll.
-                                // The detector first tries the normalized source frame,
-                                // conditionally probes +/-90, then uses fallback angles
-                                // only if a complete upright bilateral pair is not found.
-                                // Use the exact same asynchronous recovery/detection entry point as formal monitoring.
-                                // Await only on this dedicated experiment analysis executor; never on the UI thread.
-                                val orientedFrame = com.google.android.gms.tasks.Tasks.await(
-                                    activeDetector.detectUprightAsync(cameraOrientedBitmap),
+                                val recognizedFrame = com.google.android.gms.tasks.Tasks.await(
+                                    activeCore.detectAndValidateAsync(cameraOrientedBitmap),
                                     5,
                                     java.util.concurrent.TimeUnit.SECONDS
                                 )
-                                val uprightBitmap = orientedFrame.bitmap
+                                val uprightBitmap = recognizedFrame.bitmap
                                 if (uprightBitmap !== cameraOrientedBitmap &&
                                     !cameraOrientedBitmap.isRecycled
                                 ) cameraOrientedBitmap.recycle()
                                 ownedBitmap = uprightBitmap
 
-                                val detection = orientedFrame.detection
+                                val detection = recognizedFrame.detection
                                 val faces = detection.faces
-                                val validation = faceValidationEngine.validateMlKitFrameDetailed(
-                                    faces, uprightBitmap.width, uprightBitmap.height
-                                )
-                                val contourTargetIndex = faceValidationEngine.targetMlKitIndexForFrame(
-                                    faces,
-                                    validation.acceptedIndexes,
-                                    detection.poseData,
-                                    requireCompleteContours = true
-                                )
-                                // A face can pass box/eye validation while upside down.
-                                // Only expose a stable target after eyes -> nose -> mouth validation.
-                                val targetIndex = contourTargetIndex?.takeIf { index ->
-                                    detection.poseData.getOrNull(index)?.uprightOrderValid == true
-                                }
-                                val target = targetIndex?.let { faces.getOrNull(it) }
+                                val validation = recognizedFrame.validation
+                                val targetIndex = recognizedFrame.targetIndex
+                                val target = recognizedFrame.targetFace
                                 val orientationDiagnosticIndex = targetIndex ?: detection.poseData.indices.firstOrNull { index ->
                                     detection.poseData[index].leftEyeContour.size >= 6 &&
                                         detection.poseData[index].rightEyeContour.size >= 6
@@ -297,7 +271,7 @@ internal fun RecognitionExperimentScreen(
                                     "\n恢复规则：原图优先；先试 ±90°；仍不可靠才试斜角/180°；成功后锁定；失效后至少 700ms 才重搜" +
                                     "\n检测耗时：${String.format(Locale.US, "%.2f ms", detection.elapsedNanos / 1_000_000.0)}" +
                                     (detection.errorMessage?.let { "\n检测异常：${it}" } ?: "") +
-                                    "\n实验页与正式监测共用 MlKitFaceDetector 异步检测入口；本页仅展示结果，睡眠判定规则不变"
+                                    "\n实验页与正式监测共用 SharedMlKitDetectionCore；本页仅展示结果，睡眠判定规则不变"
 
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 if (now - lastPreviewUpdate.get() >= 250L) {
