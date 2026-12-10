@@ -207,8 +207,11 @@ internal class SharedMlKitDetectionCore(
          * Callers must perform any raw ImageProxy exposure/luma feedback
          * before invoking this method because enhancement is a separate path.
          */
-        fun prepareCameraFrame(proxy: ImageProxy): PreparedMlKitCameraFrame {
-            val enhancement = AdaptiveFrameEnhancer.enhance(proxy)
+        fun prepareCameraFrame(
+            proxy: ImageProxy,
+            applyEnhancement: Boolean = true
+        ): PreparedMlKitCameraFrame {
+            val enhancement = if (applyEnhancement) AdaptiveFrameEnhancer.enhance(proxy) else null
             val source = enhancement?.bitmap ?: proxy.toBitmap()
             return try {
                 val normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
