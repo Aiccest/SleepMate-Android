@@ -2,6 +2,7 @@ package com.sleepmate.app
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.camera.core.ImageProxy
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.mlkit.vision.face.Face
@@ -21,6 +22,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Each camera session owns one instance so tracking state is isolated between
  * sessions, while both screens execute identical recognition logic.
  */
+internal data class PreparedMlKitCameraFrame(
+    val bitmap: Bitmap,
+    val enhancementDiagnostic: String?
+)
+
 internal data class MlKitRecognizedFrame(
     val orientedFrame: MlKitOrientedFrame,
     val validation: FaceFrameValidation,
@@ -121,5 +127,33 @@ internal class SharedMlKitDetectionCore(
 
     companion object {
         const val DEFAULT_MINIMUM_VISIBLE_AREA_RATIO = 0.45f
+
+        /**
+         * The single camera-frame preparation path for both monitoring and
+         * the experiment: adaptive Gamma + CLAHE on the Y plane, then the
+         * CameraX rotationDegrees normalization. The returned bitmap belongs
+         * to the caller; temporary pre-normalized storage is recycled here.
+         *
+         * Callers must perform any raw ImageProxy exposure/luma feedback
+         * before invoking this method because enhancement is a separate path.
+         */
+        fun prepareCameraFrame(proxy: ImageProxy): PreparedMlKitCameraFrame {
+            val enhancement = AdaptiveFrameEnhancer.enhance(proxy)
+            val source = enhancement?.bitmap ?: proxy.toBitmap()
+            return try {
+                val normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
+                if (normalized !== source && !source.isRecycled) source.recycle()
+                PreparedMlKitCameraFrame(
+                    bitmap = normalized,
+                    enhancementDiagnostic = enhancement?.diagnostic()
+                )
+            } catch (error: Exception) {
+                if (!source.isRecycled) source.recycle()
+                throw error
+            } catch (error: OutOfMemoryError) {
+                if (!source.isRecycled) source.recycle()
+                throw error
+            }
+        }
     }
 }
