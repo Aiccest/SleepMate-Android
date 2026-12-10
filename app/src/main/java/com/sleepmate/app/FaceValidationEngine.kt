@@ -145,7 +145,7 @@ internal class FaceValidationEngine(
         return stable[0].lastIndex.takeIf { it >= 0 }
     }
 
-    /** Same 5% face-width and 45% visible-area gate used by Build 823, on Build-776 bitmap boxes. */
+    /** Apply the configured face-width and visible-area acceptance gates to ML Kit boxes. */
     fun validateMlKitFrameDetailed(
         candidates: List<MlKitFaceBox>,
         frameWidth: Int,
