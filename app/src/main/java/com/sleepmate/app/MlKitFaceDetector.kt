@@ -3,6 +3,7 @@ package com.sleepmate.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.graphics.RectF
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
