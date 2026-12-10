@@ -67,15 +67,11 @@ internal class CameraExposureController(
     @Volatile private var lastLumaMean: Double? = null
     @Volatile private var lastLumaMin: Int? = null
     @Volatile private var lastLumaMax: Int? = null
-    @Volatile private var lastLumaAtElapsedMs = 0L
-    @Volatile private var lastAdjustmentAtElapsedMs = 0L
-    @Volatile private var lowBrightnessSamples = 0
-    @Volatile private var highBrightnessSamples = 0
+    private val exposureDecisionCore = SharedExposureFeedbackCore()
     @Volatile private var evAdjustmentCount = 0
     @Volatile private var manualAdjustmentCount = 0
     @Volatile private var manualModeActive = false
     @Volatile private var aeLockActive = false
-    @Volatile private var stableBrightnessSamples = 0
     @Volatile private var interopOptionsApplied = false
     @Volatile private var manualExposureTimeNs: Long? = null
     @Volatile private var manualIso: Int? = null
@@ -111,9 +107,9 @@ internal class CameraExposureController(
     fun onImageFrame(proxy: ImageProxy) {
         if (closed.get()) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastLumaAtElapsedMs < LUMA_SAMPLE_INTERVAL_MS) return
+        if (!exposureDecisionCore.shouldSample(now)) return
         val sample = sampleLuma(proxy) ?: return
-        lastLumaAtElapsedMs = now
+        exposureDecisionCore.recordLumaSample(now)
         lastLumaMean = sample.mean
         lastLumaMin = sample.minimum
         lastLumaMax = sample.maximum
@@ -156,80 +152,25 @@ internal class CameraExposureController(
     }
 
     private fun adaptToBrightness(mean: Double, now: Long) {
-        if (closed.get() || now - lastAdjustmentAtElapsedMs < ADJUSTMENT_INTERVAL_MS) return
-        if (mean in DARK_LUMA_THRESHOLD..BRIGHT_LUMA_THRESHOLD) {
-            lowBrightnessSamples = 0
-            highBrightnessSamples = 0
-            stableBrightnessSamples++
-            if (stableBrightnessSamples >= REQUIRED_STABLE_SAMPLES && aeLockAvailable &&
-                !aeLockActive && !manualModeActive
-            ) {
-                setAeLock(true, now)
-            }
-            return
+        if (closed.get()) return
+        when (val decision = exposureDecisionCore.evaluate(
+            mean = mean,
+            nowElapsedMs = now,
+            currentEvIndex = exposureState.exposureCompensationIndex,
+            compensationSupported = compensationSupported,
+            compensationLower = compensationRange.lower,
+            compensationUpper = compensationRange.upper,
+            compensationStepEv = compensationStepEv,
+            aeLockAvailable = aeLockAvailable,
+            aeLockActive = aeLockActive,
+            manualModeActive = manualModeActive,
+            manualSensorSupported = manualSensorSupported
+        )) {
+            SharedExposureFeedbackCore.Decision.None -> Unit
+            is SharedExposureFeedbackCore.Decision.SetAeLock -> setAeLock(decision.enabled, now)
+            is SharedExposureFeedbackCore.Decision.SetEvIndex -> requestEvIndex(decision.targetIndex, now)
+            SharedExposureFeedbackCore.Decision.AdjustManualExposure -> adjustManualExposure(mean, now)
         }
-
-        stableBrightnessSamples = 0
-        if (aeLockActive) {
-            setAeLock(false, now)
-            return
-        }
-
-        if (mean < DARK_LUMA_THRESHOLD) {
-            lowBrightnessSamples++
-            highBrightnessSamples = 0
-        } else if (mean > BRIGHT_LUMA_THRESHOLD) {
-            highBrightnessSamples++
-            lowBrightnessSamples = 0
-        } else {
-            lowBrightnessSamples = 0
-            highBrightnessSamples = 0
-            return
-        }
-
-        if (manualModeActive) {
-            if (lowBrightnessSamples >= REQUIRED_DARK_SAMPLES ||
-                highBrightnessSamples >= REQUIRED_BRIGHT_SAMPLES
-            ) {
-                adjustManualExposure(mean, now)
-            }
-            return
-        }
-
-        if (compensationSupported) {
-            val current = exposureState.exposureCompensationIndex
-            val target = calculateTargetEvIndex(mean, current)
-            if (target != current) {
-                requestEvIndex(target, now)
-                return
-            }
-        }
-
-        // Do not wait for a slow one-step EV walk. Once the requested EV is at
-        // the real device limit, two consecutive dark samples are enough to
-        // hand control to bounded MANUAL_SENSOR compensation.
-        val evAtLimit = !compensationSupported ||
-            (mean < DARK_LUMA_THRESHOLD && exposureState.exposureCompensationIndex >= compensationRange.upper) ||
-            (mean > BRIGHT_LUMA_THRESHOLD && exposureState.exposureCompensationIndex <= compensationRange.lower)
-        if (evAtLimit && lowBrightnessSamples >= REQUIRED_DARK_SAMPLES && manualSensorSupported) {
-            adjustManualExposure(mean, now)
-        }
-    }
-
-    /**
-     * Convert the measured brightness deficit/excess into an EV correction.
-     * One request may cross several hardware EV indices; the requested index
-     * is always clamped to the actual range reported by CameraX.
-     */
-    private fun calculateTargetEvIndex(mean: Double, currentIndex: Int): Int {
-        if (!compensationSupported) return currentIndex
-        val safeMean = mean.coerceAtLeast(1.0)
-        val correctionStops = kotlin.math.ln(TARGET_LUMA / safeMean) / kotlin.math.ln(2.0)
-        val correctionIndices = (correctionStops / compensationStepEv).roundToInt()
-        return (currentIndex + correctionIndices).coerceIn(
-            compensationRange.lower,
-            compensationRange.upper
-        )
     }
 
     private fun applyAutomaticAntibandingHint() {
@@ -261,7 +202,7 @@ internal class CameraExposureController(
         val control = camera2Control ?: return
         if (!aeLockAvailable || requestPending.get()) return
         if (!requestPending.compareAndSet(false, true)) return
-        lastAdjustmentAtElapsedMs = now
+        exposureDecisionCore.markAdjustmentRequested(now)
         val builder = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, enabled)
         if (autoAntibandingSupported) {
@@ -327,21 +268,18 @@ internal class CameraExposureController(
         val currentIso = (manualIso ?: latestSensitivityIso)?.coerceIn(isoRange.lower, isoRange.upper)
             ?: return
 
-        val targetRatio = (TARGET_LUMA / mean.coerceAtLeast(1.0)).coerceIn(0.5, 2.0)
-        if (targetRatio in 0.90..1.10) return
+        val target = exposureDecisionCore.calculateManualExposureTarget(
+            mean = mean,
+            currentExposureNs = currentTime,
+            currentIso = currentIso,
+            exposureLowerNs = timeRange.lower,
+            exposureUpperNs = timeRange.upper,
+            isoLower = isoRange.lower,
+            isoUpper = isoRange.upper,
+            maxFrameDurationNs = maxFrameDurationNs
+        ) ?: return
 
-        val frameLimit = maxFrameDurationNs ?: timeRange.upper
-        val blurAwareLimit = min(timeRange.upper, min(frameLimit, MAX_MANUAL_EXPOSURE_NS))
-        // Never shorten an already-long AE exposure merely to meet our blur guard.
-        val effectiveMaxExposure = max(currentTime, blurAwareLimit).coerceAtMost(timeRange.upper)
-        val desiredTime = (currentTime.toDouble() * targetRatio).toLong()
-            .coerceIn(timeRange.lower, effectiveMaxExposure)
-        val timeFactor = desiredTime.toDouble() / currentTime.toDouble().coerceAtLeast(1.0)
-        val desiredIso = (currentIso.toDouble() * targetRatio / timeFactor)
-            .roundToInt()
-            .coerceIn(isoRange.lower, isoRange.upper)
-
-        if (desiredTime == currentTime && desiredIso == currentIso) {
+        if (target.exposureTimeNs == currentTime && target.iso == currentIso) {
             diagnostic(
                 "EXPOSURE_MANUAL_LIMIT reached exposureNs=$currentTime iso=$currentIso " +
                     "exposureRange=$timeRange isoRange=$isoRange"
@@ -349,7 +287,7 @@ internal class CameraExposureController(
             return
         }
 
-        applyManualRequest(desiredTime, desiredIso, now)
+        applyManualRequest(target.exposureTimeNs, target.iso, now)
     }
 
     private fun applyManualRequest(exposureNs: Long, iso: Int, now: Long) {
@@ -422,14 +360,5 @@ internal class CameraExposureController(
     }
 
     companion object {
-        private const val LUMA_SAMPLE_INTERVAL_MS = 500L
-        private const val ADJUSTMENT_INTERVAL_MS = 350L
-        private const val REQUIRED_DARK_SAMPLES = 2
-        private const val REQUIRED_BRIGHT_SAMPLES = 2
-        private const val REQUIRED_STABLE_SAMPLES = 2
-        private const val DARK_LUMA_THRESHOLD = 88.0
-        private const val BRIGHT_LUMA_THRESHOLD = 138.0
-        private const val TARGET_LUMA = 96.0
-        private const val MAX_MANUAL_EXPOSURE_NS = 33_333_333L // 1/30 s blur guard
     }
 }
