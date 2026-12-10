@@ -6,6 +6,11 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
@@ -113,6 +118,7 @@ internal fun RecognitionExperimentScreen(
     DisposableEffect(activity, cameraGranted, protectionRunning, deviceOrientation, displayRotation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
+        var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
         val inFlight = AtomicInteger(0)
         val detectorClosed = AtomicBoolean(false)
@@ -149,10 +155,21 @@ internal fun RecognitionExperimentScreen(
                     try {
                         provider = future.get()
                         val targetRotation = displayRotation
-                        val analysis = ImageAnalysis.Builder()
+                        val analysisBuilder = ImageAnalysis.Builder()
                             .setTargetRotation(targetRotation)
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
+                        Camera2Interop.Extender(analysisBuilder).setSessionCaptureCallback(
+                            object : CameraCaptureSession.CaptureCallback() {
+                                override fun onCaptureCompleted(
+                                    session: CameraCaptureSession,
+                                    request: CaptureRequest,
+                                    result: TotalCaptureResult
+                                ) {
+                                    exposureController?.onCaptureResult(result)
+                                }
+                            }
+                        )
+                        val analysis = analysisBuilder.build()
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
                             inFlight.incrementAndGet()
                             var ownedBitmap: Bitmap? = null
@@ -166,6 +183,9 @@ internal fun RecognitionExperimentScreen(
                                 finishIfDrained()
                             }
                             try {
+                                // Match formal monitoring: feed untouched Y-plane luma into
+                                // the same automatic exposure controller before enhancement.
+                                exposureController?.onImageFrame(proxy)
                                 // Both pages submit the same prepared frame to the same
                                 // asynchronous recognition core. The analyzer thread is
                                 // released immediately; it does not wait for ML Kit.
@@ -344,10 +364,17 @@ internal fun RecognitionExperimentScreen(
                                 finishFrame()
                             }
                         }
-                        provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
+                        val boundCamera = provider!!.bindToLifecycle(
+                            activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis
+                        )
                         boundAnalysis = analysis
+                        exposureController = CameraExposureController(boundCamera, analysisExecutor) { message ->
+                            ContextCompat.getMainExecutor(activity).execute {
+                                if (!disposed.get()) liveDiagnostic = message
+                            }
+                        }
                         cameraReady = true
-                        status = "实验摄像头已就绪：调用正式监测共用的异步检测核心"
+                        status = "实验摄像头已就绪：共用正式监测的识别核心与自动曝光反馈"
                     } catch (error: Exception) {
                         status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
                         liveDiagnostic = status
@@ -358,6 +385,8 @@ internal fun RecognitionExperimentScreen(
 
         onDispose {
             disposed.set(true)
+            exposureController?.close()
+            exposureController = null
             boundAnalysis?.let { analysis ->
                 analysis.clearAnalyzer()
                 runCatching { provider?.unbind(analysis) }
