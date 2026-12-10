@@ -57,12 +57,10 @@ import kotlin.coroutines.resumeWithException
 class ProtectionService : LifecycleService(), SensorEventListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    @Volatile private var detector: MlKitFaceDetector? = null
+    @Volatile private var detector: SharedMlKitDetectionCore? = null
     private val detectorLock = Any()
     private val detectorClosing = AtomicBoolean(false)
     private val inFlightDetectorTasks = AtomicInteger(0)
-    @Volatile private var faceValidationEngine: FaceValidationEngine? = null
-    private val faceValidationLock = Any()
     @Volatile private var activeImageAnalysis: ImageAnalysis? = null
     @Volatile private var activeExposureController: CameraExposureController? = null
     private lateinit var sensorManager: SensorManager
@@ -772,7 +770,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         verboseCameraDiagnosticsInWindow = SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
         val windowId = synchronized(cameraWindowStateLock) {
             resetOpenEyeConfirmationLocked()
-            faceValidationEngine = FaceValidationEngine()
             validFrameAnalyzedInWindow = false
             analyzedFrameCount = 0
             analyzerCallbackCountInWindow = 0
@@ -1002,13 +999,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     // A detector task outlives the coroutine that opened the camera window. Keep
     // the detector and its executor alive until every submitted ML Kit Task completes.
-    private fun getFaceValidationEngine(): FaceValidationEngine = synchronized(faceValidationLock) {
-        faceValidationEngine ?: FaceValidationEngine(minimumVisibleAreaRatio = 0.45f).also { faceValidationEngine = it }
-    }
-
-    private fun beginDetectorTask(): MlKitFaceDetector? = synchronized(detectorLock) {
+    private fun beginDetectorTask(): SharedMlKitDetectionCore? = synchronized(detectorLock) {
         if (detectorClosing.get()) return@synchronized null
-        val activeDetector = detector ?: MlKitFaceDetector(applicationContext).also { detector = it }
+        val activeDetector = detector ?: SharedMlKitDetectionCore(applicationContext).also { detector = it }
         inFlightDetectorTasks.incrementAndGet()
         activeDetector
     }
@@ -1190,34 +1183,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Hardware exposure feedback always samples the untouched camera Y plane.
             activeExposureController?.onImageFrame(proxy)
 
-            // ML Kit receives a separately enhanced grayscale bitmap. The original
-            // ImageProxy/mediaImage remains untouched and is still used for raw-luma
-            // exposure control. If preprocessing is unavailable, retain the raw path.
-            val enhancedFrame = AdaptiveFrameEnhancer.enhance(proxy)
-            enhancedBitmap = enhancedFrame?.bitmap
-            if (verboseCameraDiagnosticsInWindow && enhancedFrame != null &&
+            // Raw ImageProxy exposure feedback above remains untouched. Both pages
+            // use the same Gamma + CLAHE and CameraX rotation preparation path.
+            val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(proxy)
+            cameraOrientedBitmap = preparedFrame.bitmap
+            trackBitmap(preparedFrame.bitmap)
+            if (verboseCameraDiagnosticsInWindow &&
+                preparedFrame.enhancementDiagnostic != null &&
                 (mlKitSubmittedCountInWindow < 3 || mlKitSubmittedCountInWindow % 30 == 0)
             ) {
                 SleepMateLog.addCameraVerbose(
                     this@ProtectionService,
                     "FRAME_ENHANCEMENT window=$windowId frame=${mlKitSubmittedCountInWindow + 1} " +
-                        "${enhancedFrame.diagnostic()} mode=Y_PLANE_GAMMA_CLAHE"
+                        "${preparedFrame.enhancementDiagnostic} mode=Y_PLANE_GAMMA_CLAHE"
                 )
             }
-            // Use the experiment's shared camera normalization and in-frame roll recovery.
-            val detectorInput = enhancedBitmap ?: proxy.toBitmap().also { enhancedBitmap = it }
-            trackBitmap(detectorInput)
-            cameraOrientedBitmap = normalizeCameraFrame(detectorInput, proxy.imageInfo.rotationDegrees)
-            trackBitmap(cameraOrientedBitmap!!)
-            val mlKitTask = activeDetector.detectUprightAsync(cameraOrientedBitmap!!)
+            val mlKitTask = activeDetector.detectAndValidateAsync(cameraOrientedBitmap!!)
             mlKitSubmittedCountInWindow++
             mlKitTask
-                .addOnSuccessListener(cameraExecutor) { orientedFrame ->
-                    recoveredBitmap = orientedFrame.bitmap
-                    trackBitmap(orientedFrame.bitmap)
-                    val detection = orientedFrame.detection
-                    val orientedWidth = orientedFrame.bitmap.width
-                    val orientedHeight = orientedFrame.bitmap.height
+                .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
+                    recoveredBitmap = recognizedFrame.bitmap
+                    trackBitmap(recognizedFrame.bitmap)
+                    val detection = recognizedFrame.detection
+                    val orientedWidth = recognizedFrame.bitmap.width
+                    val orientedHeight = recognizedFrame.bitmap.height
                     val faces = detection.rawFaces
                     mlKitSuccessCountInWindow++
                     synchronized(cameraWindowStateLock) {
@@ -1252,27 +1241,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)
                         ) {
                             eyeDiagnosticSamplesInWindow++
-                            val snapshot = getFaceValidationEngine().diagnosticSnapshot(faces, orientedWidth, orientedHeight)
+                            val snapshot = activeDetector.diagnosticSnapshot(faces, orientedWidth, orientedHeight)
                             SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
                                 "FACE_BOX window=$windowId sample=$eyeDiagnosticSamplesInWindow frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation $snapshot"
                             )
                         }
 
-                        // Match the experiment's box gate, bilateral contour and facial-order checks.
-                        var validationFailed = false
-                        val validationReport = try {
-                            getFaceValidationEngine().validateMlKitFrameDetailed(detection.faces, orientedWidth, orientedHeight)
-                        } catch (e: Exception) {
-                            validationFailed = true
-                            if (verboseCameraDiagnosticsInWindow) {
-                                SleepMateLog.addCameraVerbose(
-                                    this@ProtectionService,
-                                    "face validation exception: ${e.javaClass.simpleName}:${e.message ?: "no message"}"
-                                )
-                            }
-                            null
+                        // Validation and stable complete-eye target selection are
+                        // performed once by the shared recognition core.
+                        val validationFailed = recognizedFrame.validationErrorMessage != null
+                        if (validationFailed && verboseCameraDiagnosticsInWindow) {
+                            SleepMateLog.addCameraVerbose(
+                                this@ProtectionService,
+                                "face validation exception: ${recognizedFrame.validationErrorMessage}"
+                            )
                         }
+                        val validationReport = recognizedFrame.validation
                         validationReport?.candidates?.forEach { candidate ->
                             faceCandidatesInWindow++
                             when (candidate.rejectionReason) {
@@ -1289,14 +1274,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                         if (faces.isNotEmpty() && acceptedFaces.isEmpty()) validationRejectedFramesInWindow++
                         if (acceptedFaces.isNotEmpty()) framesWithFaceInWindow++
-                        val trackingEngine = getFaceValidationEngine()
-                        val contourTargetIndex = trackingEngine.targetMlKitIndexForFrame(
-                            detection.faces, acceptedIndexes, detection.poseData, requireCompleteContours = true
-                        )
-                        val targetIndex = contourTargetIndex?.takeIf { index ->
-                            detection.poseData.getOrNull(index)?.uprightOrderValid == true
-                        }
-                        val targetFace = targetIndex?.let { faces.getOrNull(it) }
+                        val targetIndex = recognizedFrame.targetIndex
+                        val targetFace = recognizedFrame.targetFace
                         val left = targetFace?.leftEyeOpenProbability
                         val right = targetFace?.rightEyeOpenProbability
                         val probabilitiesValid = left != null && right != null &&
