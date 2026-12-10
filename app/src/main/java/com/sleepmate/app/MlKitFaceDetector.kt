@@ -3,7 +3,6 @@ package com.sleepmate.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
-import android.graphics.RectF
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
@@ -36,19 +35,6 @@ internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap 
     if (normalized == 0) return source
     val matrix = Matrix().apply { postRotate(normalized.toFloat()) }
     return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-}
-
-/** Apply CameraX's frame rotation before face-roll recovery, identically in both callers. */
-internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
-    val normalized = ((rotationDegrees % 360) + 360) % 360
-    if (normalized == 0) return source
-    val matrix = Matrix().apply { setRotate(normalized.toFloat()) }
-    val bounds = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
-    matrix.mapRect(bounds)
-    matrix.postTranslate(-bounds.left, -bounds.top)
-    return Bitmap.createBitmap(
-        source, 0, 0, source.width, source.height, matrix, true
-    )
 }
 
 private fun faceVisibleAreaRatio(face: MlKitFaceBox, frameWidth: Int, frameHeight: Int): Float {
