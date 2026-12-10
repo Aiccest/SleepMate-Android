@@ -270,7 +270,7 @@ internal fun RecognitionExperimentScreen(
                                                 "；B " + enhancedTargetFrames.get() + "/" + pairCount +
                                                 "\n双路失败配对数：" + failedPairs.get() +
                                                 "\n旋转恢复：A " + rawRecognizedFrame.detection.recoveryRotationDegrees + "°/" + rawRecognizedFrame.detection.recoveryAttempts +
-                                                " 次；B " + recognizedFrame.detection.recoveryRotationDegrees + "°/" + recognizedFrame.detection.recoveryAttempts + " 次
+                                                " 次；B " + recognizedFrame.detection.recoveryRotationDegrees + "°/" + recognizedFrame.detection.recoveryAttempts + " 次"
                                             ContextCompat.getMainExecutor(activity).execute {
                                                 if (!disposed.get()) comparisonDiagnostic = stats
                                             }
@@ -359,7 +359,7 @@ internal fun RecognitionExperimentScreen(
                                             val diagnostic =
                                                 "增强组 B：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
                                                 "\n手机方向：屏幕配置 ${deviceOrientation}；传感器角度 ${sensorOrientation}°；targetRotation ${targetRotation}" +
-                                                "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${cameraOrientedBitmap.width}×${cameraOrientedBitmap.height}" +
+                                                "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${uprightBitmap.width}×${uprightBitmap.height}" +
                                                 "\n统一质量统计：人脸 ${recognizedFrame.quality.faceCount}；合格 ${recognizedFrame.quality.acceptedFaceCount}；拒绝 ${recognizedFrame.quality.rejectedFaceCount}；逐帧状态 ${recognizedFrame.quality.frameState}" +
                                                 "；未知原因 ${recognizedFrame.quality.unknownCause ?: "无"}；双眼概率 ${recognizedFrame.quality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}/${recognizedFrame.quality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}" +
                                                 "\n人脸校验：\n${validationDetails}" +
