@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -59,7 +60,12 @@ internal data class MlKitFacePose(
     val leftEyeContour: List<MlKitFacePoint>,
     val rightEyeContour: List<MlKitFacePoint>,
     val leftEyeCenterFromContour: Boolean,
-    val rightEyeCenterFromContour: Boolean
+    val rightEyeCenterFromContour: Boolean,
+    val noseCenter: MlKitFacePoint? = null,
+    val mouthCenter: MlKitFacePoint? = null,
+    val eyeLineAngleDegrees: Float? = null,
+    val uprightOrderValid: Boolean = false,
+    val uprightOrderReason: String = "缺少鼻部或嘴部关键点"
 )
 
 internal data class MlKitFaceDetectionResult(
@@ -132,10 +138,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val lockedRoll = minimumEligibleCompleteContourRoll(
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
+                val lockedHasUprightOrder = hasEligibleUprightFacialOrder(
+                    lockedDetection, rotatedFrame.width, rotatedFrame.height
+                )
                 // Keep a lock only while the same rotated frame still contains
                 // a validated face with BOTH complete eye contours and a
                 // sufficiently upright residual roll.
-                if (lockedHasCompletePair && lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES) {
+                if (lockedHasCompletePair && lockedHasUprightOrder && lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES) {
                     return MlKitOrientedFrame(
                         rotatedFrame,
                         lockedDetection.copy(
@@ -187,10 +196,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val hasEligibleCompletePair = hasEligibleCompleteBilateralContours(
             first, bitmap.width, bitmap.height
         )
+        val firstHasUprightOrder = hasEligibleUprightFacialOrder(first, bitmap.width, bitmap.height)
         val firstNeedsRollRecovery = hasEligibleCompletePair &&
             minimumEligibleCompleteContourRoll(first, bitmap.width, bitmap.height) >=
                 ROLL_RECOVERY_THRESHOLD_DEGREES
-        if (hasEligibleCompletePair && !firstNeedsRollRecovery) {
+        if (hasEligibleCompletePair && firstHasUprightOrder && !firstNeedsRollRecovery) {
             lockedUprightRotationDegrees.set(0)
             return MlKitOrientedFrame(
                 bitmap,
@@ -247,6 +257,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     }
                     val reliable = bestRotation != 0 &&
                         hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
+                        hasEligibleUprightFacialOrder(best, bestBitmap.width, bestBitmap.height) &&
                         minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
                             ROLL_RECOVERY_THRESHOLD_DEGREES
                     if (stopAfterReliableUpright && reliable) return
@@ -267,6 +278,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         probeCandidates(listOf(-90, 90), stopAfterReliableUpright = false)
         val quarterTurnIsReliable = bestRotation != 0 &&
             hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
+            hasEligibleUprightFacialOrder(best, bestBitmap.width, bestBitmap.height) &&
             minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
                 ROLL_RECOVERY_THRESHOLD_DEGREES
 
@@ -281,6 +293,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         if (bestRotation != 0 &&
             hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
+            hasEligibleUprightFacialOrder(best, bestBitmap.width, bestBitmap.height) &&
             minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
                 ROLL_RECOVERY_THRESHOLD_DEGREES
         ) {
@@ -336,6 +349,35 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
             pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
     }
+
+    /**
+     * A complete eye pair and Euler Z≈0 do not prove that the face is upright:
+     * an upside-down face can satisfy both. Require the image-space facial
+     * sequence eyes -> nose -> mouth to descend, and the eye axis to be near
+     * horizontal. Distances are normalized by the detected face height.
+     */
+    private fun hasEligibleUprightFacialOrder(
+        result: MlKitFaceDetectionResult,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Boolean = result.faces.indices.any { index ->
+        val face = result.faces[index]
+        val pose = result.poseData.getOrNull(index) ?: return@any false
+        val faceHeight = face.bottom - face.top
+        (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
+            pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+            pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+            pose.uprightOrderValid &&
+            faceHeight > 0f &&
+            (pose.noseCenter!!.y - eyeCenterY(pose)) / faceHeight >= 0.025f &&
+            (pose.mouthCenter!!.y - pose.noseCenter.y) / faceHeight >= 0.015f &&
+            pose.eyeLineAngleDegrees?.let { abs(it) <= ROLL_RECOVERY_THRESHOLD_DEGREES } == true
+    }
+
+    private fun eyeCenterY(pose: MlKitFacePose): Float =
+        ((pose.leftEyeContour.sumOf { it.y.toDouble() } / pose.leftEyeContour.size) +
+            (pose.rightEyeContour.sumOf { it.y.toDouble() } / pose.rightEyeContour.size)).toFloat() / 2f
 
     private fun minimumEligibleCompleteContourRoll(
         result: MlKitFaceDetectionResult,
@@ -466,6 +508,16 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     .map { MlKitFacePoint(it.x, it.y) }
                 val rightContour = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
                     .map { MlKitFacePoint(it.x, it.y) }
+                val noseBridgeContour = face.getContour(FaceContour.NOSE_BRIDGE)?.points.orEmpty()
+                    .map { MlKitFacePoint(it.x, it.y) }
+                val noseBottomContour = face.getContour(FaceContour.NOSE_BOTTOM)?.points.orEmpty()
+                    .map { MlKitFacePoint(it.x, it.y) }
+                val mouthContours = (
+                    face.getContour(FaceContour.UPPER_LIP_TOP)?.points.orEmpty() +
+                    face.getContour(FaceContour.UPPER_LIP_BOTTOM)?.points.orEmpty() +
+                    face.getContour(FaceContour.LOWER_LIP_TOP)?.points.orEmpty() +
+                    face.getContour(FaceContour.LOWER_LIP_BOTTOM)?.points.orEmpty()
+                ).map { MlKitFacePoint(it.x, it.y) }
 
                 fun center(points: List<MlKitFacePoint>): MlKitFacePoint? {
                     if (points.size < 4 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
@@ -497,6 +549,51 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     leftEyeOpenProbability = face.leftEyeOpenProbability,
                     rightEyeOpenProbability = face.rightEyeOpenProbability
                 )
+                fun contourCenter(points: List<MlKitFacePoint>): MlKitFacePoint? =
+                    center(points)
+
+                val noseLandmark = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
+                val mouthLeft = face.getLandmark(FaceLandmark.MOUTH_LEFT)?.position
+                val mouthRight = face.getLandmark(FaceLandmark.MOUTH_RIGHT)?.position
+                val mouthBottom = face.getLandmark(FaceLandmark.MOUTH_BOTTOM)?.position
+                val noseCenter = contourCenter(noseBottomContour)
+                    ?: contourCenter(noseBridgeContour)
+                    ?: noseLandmark?.let { MlKitFacePoint(it.x, it.y) }
+                val mouthCenter = contourCenter(mouthContours)
+                    ?: if (mouthLeft != null && mouthRight != null) {
+                        MlKitFacePoint((mouthLeft.x + mouthRight.x) / 2f, (mouthLeft.y + mouthRight.y) / 2f)
+                    } else mouthBottom?.let { MlKitFacePoint(it.x, it.y) }
+                val eyeLineAngle = if (leftContourCenter != null && rightContourCenter != null) {
+                    var angle = Math.toDegrees(atan2(
+                        (rightContourCenter.y - leftContourCenter.y).toDouble(),
+                        (rightContourCenter.x - leftContourCenter.x).toDouble()
+                    )).toFloat()
+                    if (angle > 90f) angle -= 180f
+                    if (angle < -90f) angle += 180f
+                    angle
+                } else null
+                val eyeCenter = if (leftContourCenter != null && rightContourCenter != null) {
+                    MlKitFacePoint(
+                        (leftContourCenter.x + rightContourCenter.x) / 2f,
+                        (leftContourCenter.y + rightContourCenter.y) / 2f
+                    )
+                } else null
+                val faceHeight = (bounds.bottom - bounds.top).toFloat()
+                val uprightOrderValid = eyeCenter != null && noseCenter != null && mouthCenter != null &&
+                    faceHeight > 0f &&
+                    (noseCenter.y - eyeCenter.y) / faceHeight >= 0.025f &&
+                    (mouthCenter.y - noseCenter.y) / faceHeight >= 0.015f &&
+                    eyeLineAngle != null && abs(eyeLineAngle) <= ROLL_RECOVERY_THRESHOLD_DEGREES
+                val orderReason = when {
+                    eyeCenter == null -> "缺少双眼中心"
+                    noseCenter == null -> "缺少鼻部关键点"
+                    mouthCenter == null -> "缺少嘴部关键点"
+                    (noseCenter.y - eyeCenter.y) / faceHeight < 0.025f -> "鼻部未位于双眼下方"
+                    (mouthCenter.y - noseCenter.y) / faceHeight < 0.015f -> "嘴部未位于鼻部下方"
+                    eyeLineAngle == null || abs(eyeLineAngle) > ROLL_RECOVERY_THRESHOLD_DEGREES ->
+                        "双眼连线倾角超出阈值"
+                    else -> "正常"
+                }
                 val pose = MlKitFacePose(
                     eulerXDegrees = face.headEulerAngleX,
                     eulerYDegrees = face.headEulerAngleY,
@@ -504,7 +601,12 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     leftEyeContour = leftContour,
                     rightEyeContour = rightContour,
                     leftEyeCenterFromContour = leftContourCenter != null,
-                    rightEyeCenterFromContour = rightContourCenter != null
+                    rightEyeCenterFromContour = rightContourCenter != null,
+                    noseCenter = noseCenter,
+                    mouthCenter = mouthCenter,
+                    eyeLineAngleDegrees = eyeLineAngle,
+                    uprightOrderValid = uprightOrderValid,
+                    uprightOrderReason = orderReason
                 )
                 box to pose
             }
