@@ -208,6 +208,7 @@ internal fun RecognitionExperimentScreen(
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
                             inFlight.incrementAndGet()
                             var ownedBitmap: Bitmap? = null
+                            var captureAttempted = false
                             try {
                                 // Stage 1: normalize the phone/camera orientation.
                                 val rawBitmap = proxy.toBitmap()
@@ -290,6 +291,7 @@ internal fun RecognitionExperimentScreen(
 
                                 var savedSample: RecognitionExperimentSample? = null
                                 if (captureRequested.compareAndSet(true, false)) {
+                                    captureAttempted = true
                                     savedSample = store.registerAnalysisFrame(
                                         uprightBitmap, 0, requestedLighting.get()
                                     )
@@ -333,7 +335,7 @@ internal fun RecognitionExperimentScreen(
                             } catch (error: Exception) {
                                 ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
                                 ownedBitmap = null
-                                if (captureRequested.get()) {
+                                if (captureAttempted || captureRequested.get()) {
                                     captureRequested.set(false)
                                     ContextCompat.getMainExecutor(activity).execute { capturing = false }
                                 }
