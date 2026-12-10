@@ -32,8 +32,7 @@ internal fun bilateralEyePoseRegion(
     sourceHeight: Int,
     leftContour: List<MlKitFacePoint>,
     rightContour: List<MlKitFacePoint>,
-    eulerZDegrees: Float,
-    sharedBilateralAngleDegrees: Float? = null
+    eulerZDegrees: Float
 ): OrientedRegion? {
     val points = leftContour + rightContour
     if (sourceWidth <= 0 || sourceHeight <= 0 || leftContour.size < 6 ||
@@ -57,9 +56,9 @@ internal fun bilateralEyePoseRegion(
     val delta = if (poseRoll.isFinite()) {
         kotlin.math.abs((contourDegrees - poseRoll + 540f) % 360f - 180f)
     } else Float.POSITIVE_INFINITY
-    val sharedAngle = sharedBilateralAngleDegrees?.takeIf { it.isFinite() }
-    val angle = if (sharedAngle != null) Math.toRadians(sharedAngle.toDouble()).toFloat()
-        else if (delta <= 30f) Math.toRadians(poseRoll.toDouble()).toFloat() else contourAngle
+    // This region is the bilateral pose reference only. Never feed its angle
+    // back into either single-eye crop: each eye must retain its own contour axis.
+    val angle = if (delta <= 30f) Math.toRadians(poseRoll.toDouble()).toFloat() else contourAngle
     val ux = cos(angle)
     val uy = sin(angle)
     val vx = -uy
@@ -128,10 +127,9 @@ internal fun eyeContourRegion(
     val delta = if (poseRoll.isFinite()) {
         kotlin.math.abs((contourDegrees - poseRoll + 540f) % 360f - 180f)
     } else Float.POSITIVE_INFINITY
-    val sharedAngle = sharedBilateralAngleDegrees?.takeIf { it.isFinite() }
-    val angle = if (sharedAngle != null) {
-        Math.toRadians(sharedAngle.toDouble()).toFloat()
-    } else if (delta <= 30f) {
+    // Keep each eye's measured contour axis independent. The bilateral
+    // pose region is a reference/overlay, not a replacement crop orientation.
+    val angle = if (delta <= 30f) {
         Math.toRadians(poseRoll.toDouble()).toFloat()
     } else contourAngle
 
