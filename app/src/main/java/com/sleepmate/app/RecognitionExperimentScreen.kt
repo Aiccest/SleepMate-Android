@@ -1,7 +1,6 @@
 package com.sleepmate.app
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.view.OrientationEventListener
 import android.view.Surface
@@ -53,15 +52,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -309,7 +302,7 @@ internal fun RecognitionExperimentScreen(
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 if (now - lastPreviewUpdate.get() >= 250L) {
                                     lastPreviewUpdate.set(now)
-                                    val preview = scaleExperimentPreview(uprightBitmap, 960)
+                                    val preview = scaleLivePreview(uprightBitmap, 960)
                                     if (preview !== uprightBitmap) uprightBitmap.recycle()
                                     ownedBitmap = null
                                     ContextCompat.getMainExecutor(activity).execute {
@@ -343,9 +336,6 @@ internal fun RecognitionExperimentScreen(
                             } catch (error: OutOfMemoryError) {
                                 ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
                                 ownedBitmap = null
-                                if (captureAttempted || captureRequested.get()) {
-                                                            ContextCompat.getMainExecutor(activity).execute { capturing = false }
-                                }
                                 val message = "实验页图像内存不足：" + (error.message ?: "OutOfMemoryError")
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) liveDiagnostic = message
@@ -371,7 +361,6 @@ internal fun RecognitionExperimentScreen(
 
         onDispose {
             disposed.set(true)
-            captureRequested.set(false)
             boundAnalysis?.let { analysis ->
                 analysis.clearAnalyzer()
                 runCatching { provider?.unbind(analysis) }
@@ -397,11 +386,11 @@ internal fun RecognitionExperimentScreen(
                 Text("实时摄像头识别", style = MaterialTheme.typography.titleMedium)
                 when {
                     protectionRunning -> Text(
-                        "正式保护正在运行。请先在首页主动停止保护，再进入实验采集；实验不会替你停止正式保护。",
+                        "正式保护正在运行。请先在首页主动停止保护，再进入实验；实验不会替你停止正式保护。",
                         color = MaterialTheme.colorScheme.error
                     )
                     !cameraGranted -> {
-                        Text("需要摄像头权限才能采集样本。")
+                        Text("需要摄像头权限才能运行实时识别。")
                         Button(onClick = onRequestCamera) { Text("授权摄像头") }
                     }
                     else -> {
@@ -493,6 +482,15 @@ private fun LiveFaceOverlayCanvas(
         }
         canvas.restoreToCount(save)
     }
+}
+
+private fun scaleLivePreview(source: Bitmap, maxDimension: Int): Bitmap {
+    val largest = maxOf(source.width, source.height)
+    if (largest <= maxDimension) return source
+    val scale = maxDimension.toFloat() / largest
+    val width = (source.width * scale).toInt().coerceAtLeast(1)
+    val height = (source.height * scale).toInt().coerceAtLeast(1)
+    return Bitmap.createScaledBitmap(source, width, height, true)
 }
 
 private fun rotateAnalysisFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
