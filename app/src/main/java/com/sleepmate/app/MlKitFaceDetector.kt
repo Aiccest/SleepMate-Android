@@ -211,20 +211,21 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         var best = first
         var attempts = 0
         try {
-            uprightBitmap = createUprightBitmap()
+            val upright = createUprightBitmap()
+            uprightBitmap = upright
             for (degrees in intArrayOf(90, 270, 180)) {
                 var rotated: Bitmap? = null
                 try {
                     val matrix = Matrix().apply { setRotate(degrees.toFloat()) }
                     val bounds = RectF(
                         0f, 0f,
-                        uprightBitmap.width.toFloat(),
-                        uprightBitmap.height.toFloat()
+                        upright.width.toFloat(),
+                        upright.height.toFloat()
                     )
                     matrix.mapRect(bounds)
                     matrix.postTranslate(-bounds.left, -bounds.top)
                     rotated = Bitmap.createBitmap(
-                        uprightBitmap, 0, 0, uprightBitmap.width, uprightBitmap.height,
+                        upright, 0, 0, upright.width, upright.height,
                         matrix, true
                     )
                     attempts++
