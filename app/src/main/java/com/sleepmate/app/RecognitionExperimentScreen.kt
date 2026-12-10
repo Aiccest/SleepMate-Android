@@ -501,13 +501,11 @@ internal fun RecognitionExperimentScreen(
                                     )
                                 }
                                 val eyeRegions = candidate.faces.mapIndexed { index, face ->
-                                    val sharedAngle = bilateralRegions[index]?.angleDegrees
                                     fun region(type: Int): OrientedRegion? {
                                         val points = face.getContour(type)?.points.orEmpty().map { MlKitFacePoint(it.x, it.y) }
                                         return eyeContourRegion(
                                             candidateWidth, candidateHeight, points,
-                                            face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ,
-                                            sharedAngle
+                                            face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ
                                         )
                                     }
                                     region(com.google.mlkit.vision.face.FaceContour.LEFT_EYE) to
