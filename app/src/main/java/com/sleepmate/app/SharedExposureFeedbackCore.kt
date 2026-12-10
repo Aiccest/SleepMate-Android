@@ -62,7 +62,7 @@ internal class SharedExposureFeedbackCore {
 
     @Synchronized
     fun expectManualExposureFeedback() {
-        expectedAeLockFeedback = false
+        expectedAeLockFeedback = null
         expectedManualFeedback = true
     }
 
