@@ -102,7 +102,7 @@ internal class CameraExposureController(
         latestFrameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION)
     }
 
-    /** Called on the camera analyzer executor; samples at most once per second. */
+    /** Called on the camera analyzer executor; samples at the shared core's 500 ms cadence. */
     fun onImageFrame(proxy: ImageProxy) {
         if (closed.get()) return
         val now = SystemClock.elapsedRealtime()
@@ -151,7 +151,7 @@ internal class CameraExposureController(
     }
 
     private fun adaptToBrightness(mean: Double, now: Long) {
-        if (closed.get()) return
+        if (closed.get() || requestPending.get()) return
         when (val decision = exposureDecisionCore.evaluate(
             mean = mean,
             nowElapsedMs = now,
@@ -186,6 +186,7 @@ internal class CameraExposureController(
             diagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
             return
         }
+        exposureDecisionCore.markAdjustmentRequested(now)
         interopOptionsApplied = true
         future.addListener({
             runCatching { future.get() }
@@ -201,7 +202,6 @@ internal class CameraExposureController(
         val control = camera2Control ?: return
         if (!aeLockAvailable || requestPending.get()) return
         if (!requestPending.compareAndSet(false, true)) return
-        exposureDecisionCore.markAdjustmentRequested(now)
         val builder = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, enabled)
         if (autoAntibandingSupported) {
@@ -233,7 +233,6 @@ internal class CameraExposureController(
 
     private fun requestEvIndex(targetIndex: Int, now: Long) {
         if (!requestPending.compareAndSet(false, true)) return
-        exposureDecisionCore.markAdjustmentRequested(now)
         val future = runCatching { camera.cameraControl.setExposureCompensationIndex(targetIndex) }
             .getOrElse {
                 requestPending.set(false)
@@ -241,6 +240,7 @@ internal class CameraExposureController(
                 diagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
                 return
             }
+        exposureDecisionCore.markAdjustmentRequested(now)
         future.addListener({
             try {
                 val applied = future.get()
@@ -292,7 +292,6 @@ internal class CameraExposureController(
     private fun applyManualRequest(exposureNs: Long, iso: Int, now: Long) {
         val control = camera2Control ?: return
         if (!requestPending.compareAndSet(false, true)) return
-        exposureDecisionCore.markAdjustmentRequested(now)
         val options = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
             .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureNs)
@@ -309,6 +308,7 @@ internal class CameraExposureController(
                 diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
                 return
             }
+        exposureDecisionCore.markAdjustmentRequested(now)
         future.addListener({
             try {
                 future.get()
