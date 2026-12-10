@@ -375,7 +375,8 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             nose != null && mouth != null &&
             (nose.y - eyeCenterY(pose)) / faceHeight >= 0.025f &&
             (mouth.y - nose.y) / faceHeight >= 0.015f &&
-            pose.eyeLineAngleDegrees?.let { abs(it) <= ROLL_RECOVERY_THRESHOLD_DEGREES } == true
+            // Initial roll is measured separately; it must not invalidate facial order.
+            pose.eyeLineAngleDegrees?.isFinite() == true
     }
 
     private fun eyeCenterY(pose: MlKitFacePose): Float =
@@ -434,14 +435,19 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             }
 
         if (largestEligibleIndex != null) {
-            val roll = result.poseData[largestEligibleIndex].eulerZDegrees
-            if (abs(roll) >= 15f) {
-                // Rotating the bitmap by the negative measured face roll should
-                // bring its eye axis closer to horizontal. Try neighboring
-                // angles because Euler Z is an estimate, not a pixel-perfect axis.
-                val correction = -roll
-                val quantized = (correction / 10f).roundToInt() * 10
-                for (offset in intArrayOf(0, -10, 10, -20, 20)) {
+            val pose = result.poseData[largestEligibleIndex]
+            // Eye-contour geometry is the direct image-space roll measurement;
+            // use Euler Z only when the eye axis cannot provide a useful estimate.
+            val measuredRoll = pose.eyeLineAngleDegrees
+                ?.takeIf { it.isFinite() && abs(it) >= ROLL_RECOVERY_THRESHOLD_DEGREES }
+                ?: pose.eulerZDegrees
+            if (measuredRoll.isFinite() && abs(measuredRoll) >= ROLL_RECOVERY_THRESHOLD_DEGREES) {
+                // Probe around the measured correction in 5-degree increments.
+                // A candidate is accepted only after re-detection confirms the
+                // facial order and a residual eye-line angle within 15 degrees.
+                val correction = -measuredRoll
+                val quantized = (correction / 5f).roundToInt() * 5
+                for (offset in intArrayOf(0, -5, 5, -10, 10)) {
                     val normalized = ((quantized + offset) % 360 + 360) % 360
                     if (normalized != 0 && normalized != 90 &&
                         normalized != 180 && normalized != 270
@@ -590,20 +596,21 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     )
                 } else null
                 val faceHeight = (bounds.bottom - bounds.top).toFloat()
+                // Facial order distinguishes upright from upside-down. Large in-plane
+                // roll is handled by the recovery search, not rejected here.
                 val uprightOrderValid = eyeCenter != null && noseCenter != null && mouthCenter != null &&
                     faceHeight > 0f &&
                     (noseCenter.y - eyeCenter.y) / faceHeight >= 0.025f &&
                     (mouthCenter.y - noseCenter.y) / faceHeight >= 0.015f &&
-                    eyeLineAngle != null && abs(eyeLineAngle) <= ROLL_RECOVERY_THRESHOLD_DEGREES
+                    eyeLineAngle != null && eyeLineAngle.isFinite()
                 val orderReason = when {
                     eyeCenter == null -> "缺少双眼中心"
                     noseCenter == null -> "缺少鼻部关键点"
                     mouthCenter == null -> "缺少嘴部关键点"
                     (noseCenter.y - eyeCenter.y) / faceHeight < 0.025f -> "鼻部未位于双眼下方"
                     (mouthCenter.y - noseCenter.y) / faceHeight < 0.015f -> "嘴部未位于鼻部下方"
-                    eyeLineAngle == null || abs(eyeLineAngle) > ROLL_RECOVERY_THRESHOLD_DEGREES ->
-                        "双眼连线倾角超出阈值"
-                    else -> "正常"
+                    eyeLineAngle == null || !eyeLineAngle.isFinite() -> "双眼连线角度无效"
+                    else -> "五官顺序正常（倾角另行校正）"
                 }
                 val pose = MlKitFacePose(
                     eulerXDegrees = face.headEulerAngleX,
