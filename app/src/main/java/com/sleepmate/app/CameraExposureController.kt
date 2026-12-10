@@ -69,8 +69,6 @@ internal class CameraExposureController(
     private val exposureDecisionCore = SharedExposureFeedbackCore()
     @Volatile private var evAdjustmentCount = 0
     @Volatile private var manualAdjustmentCount = 0
-    @Volatile private var manualModeActive = false
-    @Volatile private var aeLockActive = false
     @Volatile private var interopOptionsApplied = false
     @Volatile private var manualExposureTimeNs: Long? = null
     @Volatile private var manualIso: Int? = null
@@ -100,6 +98,11 @@ internal class CameraExposureController(
         latestSensitivityIso = result.get(CaptureResult.SENSOR_SENSITIVITY)
         latestAeState = result.get(CaptureResult.CONTROL_AE_STATE)
         latestFrameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION)
+        exposureDecisionCore.onCaptureFeedback(
+            aeLockEnabled = result.get(CaptureResult.CONTROL_AE_LOCK),
+            manualExposureEnabled = result.get(CaptureResult.CONTROL_AE_MODE)
+                ?.let { it == CaptureRequest.CONTROL_AE_MODE_OFF }
+        )
     }
 
     /** Called on the camera analyzer executor; samples at the shared core's 500 ms cadence. */
@@ -161,8 +164,8 @@ internal class CameraExposureController(
             compensationUpper = compensationRange.upper,
             compensationStepEv = compensationStepEv,
             aeLockAvailable = aeLockAvailable,
-            aeLockActive = aeLockActive,
-            manualModeActive = manualModeActive,
+            aeLockActive = exposureDecisionCore.aeLockActive,
+            manualModeActive = exposureDecisionCore.manualModeActive,
             manualSensorSupported = manualSensorSupported
         )) {
             SharedExposureFeedbackCore.Decision.None -> Unit
@@ -220,7 +223,7 @@ internal class CameraExposureController(
         future.addListener({
             try {
                 future.get()
-                aeLockActive = enabled
+                exposureDecisionCore.onAeLockRequestApplied(enabled)
                 diagnostic("EXPOSURE_AE_LOCK_APPLIED enabled=$enabled")
             } catch (error: Exception) {
                 lastControlError = "AE lock result: ${error.javaClass.simpleName}: ${error.message}"
@@ -312,8 +315,7 @@ internal class CameraExposureController(
         future.addListener({
             try {
                 future.get()
-                manualModeActive = true
-                aeLockActive = false
+                exposureDecisionCore.onManualExposureRequestApplied()
                 manualExposureTimeNs = exposureNs
                 manualIso = iso
                 manualAdjustmentCount++
@@ -333,7 +335,7 @@ internal class CameraExposureController(
     fun summary(): String =
         "evSupported=$compensationSupported evRange=$compensationRange evStep=$compensationStepEv " +
             "evCurrentIndex=${exposureState.exposureCompensationIndex} evAdjustments=$evAdjustmentCount " +
-            "manualSensorSupported=$manualSensorSupported manualMode=$manualModeActive aeLockAvailable=$aeLockAvailable aeLockActive=$aeLockActive " +
+            "manualSensorSupported=$manualSensorSupported manualMode=${exposureDecisionCore.manualModeActive} aeLockAvailable=$aeLockAvailable aeLockActive=${exposureDecisionCore.aeLockActive} " +
             "manualExposureNs=$manualExposureTimeNs manualIso=$manualIso manualAdjustments=$manualAdjustmentCount " +
             "lastLumaMean=$lastLumaMean lumaMin=$lastLumaMin lumaMax=$lastLumaMax " +
             "captureExposureNs=$latestExposureTimeNs captureIso=$latestSensitivityIso " +
@@ -342,7 +344,7 @@ internal class CameraExposureController(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
-        if (interopOptionsApplied || manualModeActive || aeLockActive) {
+        if (interopOptionsApplied || exposureDecisionCore.manualModeActive || exposureDecisionCore.aeLockActive) {
             runCatching { camera2Control?.clearCaptureRequestOptions() }
         }
     }
