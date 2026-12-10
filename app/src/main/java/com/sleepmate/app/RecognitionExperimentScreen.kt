@@ -322,6 +322,12 @@ internal fun RecognitionExperimentScreen(
                                 }.let { if (it.isEmpty()) "当前帧未检测到人脸" else it.joinToString("\n") }
                                 val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
                                 val target = targetIndex?.let { faces.getOrNull(it) }
+                                fun probabilityText(value: Float?): String =
+                                    value?.takeIf { it.isFinite() && it >= 0f }?.let {
+                                        String.format(Locale.US, "%.2f", it)
+                                    } ?: "无法判断"
+                                val targetLeftEyeProbability = probabilityText(target?.leftEyeOpenProbability)
+                                val targetRightEyeProbability = probabilityText(target?.rightEyeOpenProbability)
                                 val nowNanos = System.nanoTime()
                                 val currentValidOverlays = overlays.filter { it.accepted }
                                 if (currentValidOverlays.isNotEmpty()) {
@@ -354,6 +360,9 @@ internal fun RecognitionExperimentScreen(
                                     "\n人脸框校验明细：\n" + validationDetails +
                                     "\n人脸与双眼轮廓详情：\n" + faceDetails +
                                     "\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
+                                    "\n目标左眼 ML Kit 睁眼概率：" + targetLeftEyeProbability +
+                                    "；目标右眼 ML Kit 睁眼概率：" + targetRightEyeProbability +
+                                    "\n概率来自当前帧最终选定的 ML Kit 检测结果；未锁定目标时不借用其他人脸概率" +
                                     "\n旋转恢复：" + detection.recoveryAttempts + " 次；采用方向：" +
                                     detection.recoveryRotationDegrees + "°；检测耗时：" +
                                     String.format(Locale.US, "%.2f ms", detection.elapsedNanos / 1_000_000.0) +
