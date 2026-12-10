@@ -1,0 +1,125 @@
+package com.sleepmate.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.mlkit.vision.face.Face
+import java.io.Closeable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Shared ML Kit recognition pipeline used by formal monitoring and the
+ * recognition experiment.
+ *
+ * The detector owns image-space orientation recovery and ML Kit inference.
+ * This class then applies the same visible-area/face-box validation and
+ * stable complete-eye target selection for every caller.
+ *
+ * Each camera session owns one instance so tracking state is isolated between
+ * sessions, while both screens execute identical recognition logic.
+ */
+internal data class MlKitRecognizedFrame(
+    val orientedFrame: MlKitOrientedFrame,
+    val validation: FaceFrameValidation,
+    val targetIndex: Int?,
+    val targetFace: Face?
+) {
+    val bitmap: Bitmap
+        get() = orientedFrame.bitmap
+
+    val detection: MlKitFaceDetectionResult
+        get() = orientedFrame.detection
+}
+
+internal class SharedMlKitDetectionCore(
+    context: Context,
+    minimumVisibleAreaRatio: Float = DEFAULT_MINIMUM_VISIBLE_AREA_RATIO
+) : Closeable {
+    private val detector = MlKitFaceDetector(context.applicationContext)
+    private val validationEngine = FaceValidationEngine(
+        minimumVisibleAreaRatio = minimumVisibleAreaRatio
+    )
+    private val validationExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val closed = AtomicBoolean(false)
+
+    /**
+     * Runs orientation recovery, ML Kit inference, face validation and stable
+     * target selection as one ordered asynchronous operation.
+     *
+     * The caller retains ownership of [bitmap]. The returned oriented bitmap
+     * is owned by the caller and must be recycled after all UI/diagnostic use.
+     */
+    fun detectAndValidateAsync(
+        bitmap: Bitmap,
+        forceRecovery: Boolean = false
+    ): Task<MlKitRecognizedFrame> {
+        val completion = TaskCompletionSource<MlKitRecognizedFrame>()
+        if (closed.get()) {
+            completion.setException(IllegalStateException("Shared ML Kit detection core is closed"))
+            return completion.task
+        }
+
+        try {
+            detector.detectUprightAsync(bitmap, forceRecovery)
+                .addOnSuccessListener(validationExecutor) { orientedFrame ->
+                    try {
+                        val detection = orientedFrame.detection
+                        val validation = validationEngine.validateMlKitFrameDetailed(
+                            detection.faces,
+                            orientedFrame.bitmap.width,
+                            orientedFrame.bitmap.height
+                        )
+                        val contourTargetIndex = validationEngine.targetMlKitIndexForFrame(
+                            detection.faces,
+                            validation.acceptedIndexes,
+                            detection.poseData,
+                            requireCompleteContours = true
+                        )
+                        // Complete eye contours and a stable box are not enough:
+                        // the facial order must also be eyes -> nose -> mouth.
+                        val targetIndex = contourTargetIndex?.takeIf { index ->
+                            detection.poseData.getOrNull(index)?.uprightOrderValid == true
+                        }
+                        val targetFace = targetIndex?.let { detection.rawFaces.getOrNull(it) }
+                        completion.setResult(
+                            MlKitRecognizedFrame(
+                                orientedFrame = orientedFrame,
+                                validation = validation,
+                                targetIndex = targetIndex,
+                                targetFace = targetFace
+                            )
+                        )
+                    } catch (error: Exception) {
+                        completion.setException(error)
+                    } catch (error: OutOfMemoryError) {
+                        completion.setException(
+                            RuntimeException("Shared ML Kit validation ran out of memory", error)
+                        )
+                    }
+                }
+                .addOnFailureListener(validationExecutor) { error ->
+                    completion.setException(error)
+                }
+        } catch (error: Exception) {
+            completion.setException(error)
+        } catch (error: OutOfMemoryError) {
+            completion.setException(
+                RuntimeException("Shared ML Kit detection submission ran out of memory", error)
+            )
+        }
+        return completion.task
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        validationExecutor.shutdown()
+        detector.close()
+    }
+
+    companion object {
+        const val DEFAULT_MINIMUM_VISIBLE_AREA_RATIO = 0.45f
+    }
+}
