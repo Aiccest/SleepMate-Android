@@ -26,19 +26,53 @@ internal class SharedExposureFeedbackCore {
     private var lowBrightnessSamples = 0
     private var highBrightnessSamples = 0
     private var stableBrightnessSamples = 0
+    private var aeLockActiveState = false
+    private var manualModeActiveState = false
 
+    @get:Synchronized
+    val aeLockActive: Boolean get() = aeLockActiveState
+
+    @get:Synchronized
+    val manualModeActive: Boolean get() = manualModeActiveState
+
+    /** Request completion is provisional; CaptureResult below remains authoritative. */
+    @Synchronized
+    fun onAeLockRequestApplied(enabled: Boolean) {
+        aeLockActiveState = enabled
+    }
+
+    @Synchronized
+    fun onManualExposureRequestApplied() {
+        manualModeActiveState = true
+        aeLockActiveState = false
+    }
+
+    /** Synchronize the state machine with the camera's actual reported capture state. */
+    @Synchronized
+    fun onCaptureFeedback(aeLockEnabled: Boolean?, manualExposureEnabled: Boolean?) {
+        if (aeLockEnabled != null) aeLockActiveState = aeLockEnabled
+        if (manualExposureEnabled != null) {
+            manualModeActiveState = manualExposureEnabled
+            if (manualExposureEnabled) aeLockActiveState = false
+        }
+    }
+
+    @Synchronized
     fun shouldSample(nowElapsedMs: Long): Boolean =
         nowElapsedMs - lastLumaAtElapsedMs >= LUMA_SAMPLE_INTERVAL_MS
 
+    @Synchronized
     fun recordLumaSample(nowElapsedMs: Long) {
         lastLumaAtElapsedMs = nowElapsedMs
     }
 
     /** Call only after a hardware request has been accepted for dispatch. */
+    @Synchronized
     fun markAdjustmentRequested(nowElapsedMs: Long) {
         lastAdjustmentAtElapsedMs = nowElapsedMs
     }
 
+    @Synchronized
     fun evaluate(
         mean: Double,
         nowElapsedMs: Long,
