@@ -582,41 +582,6 @@ internal fun RecognitionExperimentScreen(
                             }
                             publishCandidate(detectionRun.candidate, detectionRun.recoveryInfo)
                         } catch (error: Exception) {
-                                                        recoveryErrors += "${degrees}°评分失败：${error.javaClass.simpleName}"
-                                                    } finally {
-                                                        if (rotatedBitmap !== uprightBitmap && !rotatedBitmap.isRecycled) {
-                                                            rotatedBitmap.recycle()
-                                                        }
-                                                    }
-                                                    tryNextRotation()
-                                                }.addOnFailureListener(analysisExecutor!!) { error ->
-                                                    recoveryErrors += "${degrees}°：${error.javaClass.simpleName}"
-                                                    if (rotatedBitmap !== uprightBitmap && !rotatedBitmap.isRecycled) {
-                                                        rotatedBitmap.recycle()
-                                                    }
-                                                    tryNextRotation()
-                                                }
-                                            }
-                                        }
-                                        tryNextRotation()
-                                    }
-                                } catch (error: Exception) {
-                                    ContextCompat.getMainExecutor(activity).execute {
-                                        if (!disposed.get()) liveDiagnostic =
-                                            "ML Kit 旋转恢复失败，保留首轮结果：" +
-                                            error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
-                                    }
-                                    finishFrame()
-                                }
-                            }.addOnFailureListener(analysisExecutor!!) { error ->
-                                val message = "ML Kit 检测失败：" + error.javaClass.simpleName +
-                                    ": " + (error.message ?: "未知错误")
-                                ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = message
-                                }
-                                finishFrame()
-                            }
-                        } catch (error: Exception) {
                             proxy.close()
                             inFlight.decrementAndGet()
                             val message = "ML Kit 输入失败：" + error.javaClass.simpleName + ": " + (error.message ?: "未知错误")
