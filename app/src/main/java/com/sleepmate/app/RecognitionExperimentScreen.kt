@@ -166,6 +166,13 @@ internal fun RecognitionExperimentScreen(
         // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
         val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
         val lastPreviewUpdate = AtomicLong(0L)
+        // Keep the chosen landscape correction stable across frames. A new direction
+        // must clearly win for several consecutive frames before the preview can rotate.
+        var committedExtraRotation: Int? = null
+        var pendingExtraRotation: Int? = null
+        var pendingRotationFrames = 0
+        val requiredRotationWins = 3
+        val minimumRotationScoreLead = 10_000
         captureRequested.set(false)
         cameraReady = false
 
@@ -270,10 +277,47 @@ internal fun RecognitionExperimentScreen(
                                 val score = completeEyes * 1_000_000 + candidateValidation.acceptedIndexes.size * 10_000 + acceptedWidth
                                 Triple(candidateBitmap, candidateFaces, score) to extraRotation
                             }
-                            val chosen = evaluated.maxByOrNull { it.first.third }!!
+                            val bestCandidate = evaluated.maxByOrNull { it.first.third }!!
+                            if (rotationCandidates.size == 1) {
+                                committedExtraRotation = 0
+                                pendingExtraRotation = null
+                                pendingRotationFrames = 0
+                            } else if (committedExtraRotation == null) {
+                                // Establish the initial direction once, then apply hysteresis.
+                                committedExtraRotation = bestCandidate.second
+                                pendingExtraRotation = null
+                                pendingRotationFrames = 0
+                            } else if (bestCandidate.second != committedExtraRotation) {
+                                val currentScore = evaluated.first { it.second == committedExtraRotation }.first.third
+                                val scoreLead = bestCandidate.first.third - currentScore
+                                if (scoreLead >= minimumRotationScoreLead) {
+                                    if (pendingExtraRotation == bestCandidate.second) {
+                                        pendingRotationFrames += 1
+                                    } else {
+                                        pendingExtraRotation = bestCandidate.second
+                                        pendingRotationFrames = 1
+                                    }
+                                    if (pendingRotationFrames >= requiredRotationWins) {
+                                        committedExtraRotation = bestCandidate.second
+                                        pendingExtraRotation = null
+                                        pendingRotationFrames = 0
+                                    }
+                                } else {
+                                    pendingExtraRotation = null
+                                    pendingRotationFrames = 0
+                                }
+                            } else {
+                                pendingExtraRotation = null
+                                pendingRotationFrames = 0
+                            }
+                            val chosen = evaluated.first { it.second == committedExtraRotation }
                             val uprightBitmap = chosen.first.first
                             val faces = chosen.first.second
                             val appliedRotation = chosen.second
+                            val rotationStabilityText = if (rotationCandidates.size == 2) {
+                                "方向锁定：${if (appliedRotation > 0) "+" else ""}${appliedRotation}°" +
+                                    (if (pendingExtraRotation != null) "；候选 ${if (pendingExtraRotation!! > 0) "+" else ""}${pendingExtraRotation}° 连续优势 ${pendingRotationFrames}/${requiredRotationWins} 帧" else "；无待切换方向")
+                            } else "竖向输入：0°"
                             val width = uprightBitmap.width
                             val height = uprightBitmap.height
                             val validation = faceValidationEngine.validateFrameDetailed(faces, width, height)
@@ -319,7 +363,7 @@ internal fun RecognitionExperimentScreen(
                             val diagnostic = "实验页实时 ML Kit 输入：CameraX Bitmap → 物理转正 Bitmap → ML Kit" +
                                 "\\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation + "°；CameraX targetRotation：" + targetRotation +
                                 "\\n原始帧：" + proxy.width + "×" + proxy.height + "；rotationDegrees：" + proxy.imageInfo.rotationDegrees + "°" +
-                                "\\n" + rotationText + "；候选比较：" + directionCandidates +
+                                "\\n" + rotationText + "；" + rotationStabilityText + "；候选比较：" + directionCandidates +
                                 "\\nML Kit 人脸：" + faces.size + "；通过人脸框校验：" + validation.acceptedIndexes.size + "；未通过人脸框校验：" + rejectedCount +
                                 "\\n人脸框校验明细：\\n" + validationDetails +
                                 "\\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
