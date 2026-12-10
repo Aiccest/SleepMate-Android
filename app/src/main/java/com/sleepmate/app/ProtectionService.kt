@@ -965,7 +965,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
                     "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
                     "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
-                    "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=$LEFT_EYE_OPEN_THRESHOLD/$RIGHT_EYE_OPEN_THRESHOLD"
+                    "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=${SharedMlKitDetectionCore.LEFT_EYE_OPEN_THRESHOLD}/${SharedMlKitDetectionCore.RIGHT_EYE_OPEN_THRESHOLD}"
             )
             if (verboseCameraDiagnosticsInWindow) {
                 SleepMateLog.addCameraVerbose(this, "camera exposure window summary: ${exposureController?.summary() ?: "unavailable"}")
@@ -1255,6 +1255,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
                         // Validation and stable complete-eye target selection are
                         // performed once by the shared recognition core.
+                        val quality = recognizedFrame.quality
                         val validationFailed = recognizedFrame.validationErrorMessage != null
                         if (validationFailed && verboseCameraDiagnosticsInWindow) {
                             SleepMateLog.addCameraVerbose(
@@ -1262,8 +1263,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 "face validation exception: ${recognizedFrame.validationErrorMessage}"
                             )
                         }
-                        val validationReport = recognizedFrame.validation
-                        validationReport?.candidates?.forEach { candidate ->
+                        recognizedFrame.validation.candidates.forEach { candidate ->
                             faceCandidatesInWindow++
                             when (candidate.rejectionReason) {
                                 "invalid_frame_dimensions" -> rejectedInvalidFrameDimensionsInWindow++
@@ -1273,30 +1273,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 "face_too_small" -> rejectedFaceTooSmallInWindow++
                             }
                         }
-                        val acceptedIndexes = validationReport?.acceptedIndexes.orEmpty()
-                        val acceptedFaces = faces.mapIndexedNotNull { index, face ->
-                            if (acceptedIndexes.contains(index)) index to face else null
-                        }
-                        if (faces.isNotEmpty() && acceptedFaces.isEmpty()) validationRejectedFramesInWindow++
-                        if (acceptedFaces.isNotEmpty()) framesWithFaceInWindow++
-                        val targetIndex = recognizedFrame.targetIndex
+                        if (faces.isNotEmpty() && quality.acceptedFaceCount == 0) validationRejectedFramesInWindow++
+                        if (quality.acceptedFaceCount > 0) framesWithFaceInWindow++
+                        val targetIndex = quality.targetIndex
                         val targetFace = recognizedFrame.targetFace
-                        val left = targetFace?.leftEyeOpenProbability
-                        val right = targetFace?.rightEyeOpenProbability
-                        val probabilitiesValid = left != null && right != null &&
-                            left.isFinite() && right.isFinite() &&
-                            left in 0f..1f && right in 0f..1f
-                        val bothOpen = probabilitiesValid &&
-                            left!! >= LEFT_EYE_OPEN_THRESHOLD &&
-                            right!! >= RIGHT_EYE_OPEN_THRESHOLD
-                        val frameState = if (!probabilitiesValid) "UNKNOWN" else if (bothOpen) "OPEN" else "NOT_BOTH_OPEN"
-                        val unknownCause = if (probabilitiesValid) null else when {
-                            validationFailed -> "VALIDATION_ERROR"
-                            faces.isEmpty() -> "NO_FACE"
-                            acceptedFaces.isEmpty() -> "FACE_REJECTED"
-                            targetFace == null -> "TRACKING_NO_TARGET"
-                            else -> "EYE_PROBABILITY_INVALID"
-                        }
+                        val left = quality.leftEyeProbability
+                        val right = quality.rightEyeProbability
+                        val probabilitiesValid = quality.probabilitiesValid
+                        val bothOpen = quality.bothEyesOpen
+                        val frameState = quality.frameState
+                        val unknownCause = quality.unknownCause
                         val faceEvidence = if (targetFace != null) {
                             listOf(Triple(targetIndex!!, targetFace, frameState))
                         } else emptyList()
@@ -1726,8 +1712,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MOTION_SENSOR_SAMPLING_PERIOD_US = 300_000
         private const val MOTION_SENSOR_MAX_REPORT_LATENCY_US = 0
         private const val PHONE_STILL_REQUIRED_MS = 8000L
-        private const val LEFT_EYE_OPEN_THRESHOLD = 0.25f
-        private const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
         // Technical window validity is evaluated independently from awake confirmation.
         // Initial values intentionally match the previous thresholds; tune separately only
         // after real-device frame timing has been measured.
