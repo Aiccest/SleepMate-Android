@@ -81,7 +81,8 @@ private data class LiveFaceOverlay(
     val leftEyeTrackedBox: LiveEyeOverlay? = null,
     val rightEyeTrackedBox: LiveEyeOverlay? = null,
     val leftEyePoseRegion: LiveEyeOverlay? = null,
-    val rightEyePoseRegion: LiveEyeOverlay? = null
+    val rightEyePoseRegion: LiveEyeOverlay? = null,
+    val bilateralEyePoseRegion: LiveEyeOverlay? = null
 )
 private data class TrackedEyeBox(
     val centerX: Float,
@@ -487,11 +488,27 @@ internal fun RecognitionExperimentScreen(
                                 val mappedBoxes = candidate.mappedBoxes
                                 val candidateWidth = if (candidate.rotationDegrees == 90 || candidate.rotationDegrees == 270) candidate.sourceHeight else candidate.sourceWidth
                                 val candidateHeight = if (candidate.rotationDegrees == 90 || candidate.rotationDegrees == 270) candidate.sourceWidth else candidate.sourceHeight
-                                // One detector-space ROI per eye is shared by the overlay and actual crop.
-                                val eyeRegions = candidate.faces.map { face ->
+                                // Establish one shared pose frame from both complete eye contours first.
+                                // Each local eye ROI is then projected using that common bilateral axis.
+                                val bilateralRegions = candidate.faces.map { face ->
+                                    val leftPoints = face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)
+                                        ?.points.orEmpty().map { MlKitFacePoint(it.x, it.y) }
+                                    val rightPoints = face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
+                                        ?.points.orEmpty().map { MlKitFacePoint(it.x, it.y) }
+                                    bilateralEyePoseRegion(
+                                        candidateWidth, candidateHeight, leftPoints, rightPoints,
+                                        face.headEulerAngleZ
+                                    )
+                                }
+                                val eyeRegions = candidate.faces.mapIndexed { index, face ->
+                                    val sharedAngle = bilateralRegions[index]?.angleDegrees
                                     fun region(type: Int): OrientedRegion? {
                                         val points = face.getContour(type)?.points.orEmpty().map { MlKitFacePoint(it.x, it.y) }
-                                        return eyeContourRegion(candidateWidth, candidateHeight, points, face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ)
+                                        return eyeContourRegion(
+                                            candidateWidth, candidateHeight, points,
+                                            face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ,
+                                            sharedAngle
+                                        )
                                     }
                                     region(com.google.mlkit.vision.face.FaceContour.LEFT_EYE) to
                                         region(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
@@ -560,7 +577,8 @@ internal fun RecognitionExperimentScreen(
                                             rightEyeTracker
                                         ) else null,
                                         poseEyeRegion(eyeRegions[index].first),
-                                        poseEyeRegion(eyeRegions[index].second)
+                                        poseEyeRegion(eyeRegions[index].second),
+                                        poseEyeRegion(bilateralRegions[index])
                                     )
                                 }
                                 // Build 1002's independent per-eye pose crops from this exact preview frame.
@@ -1215,6 +1233,8 @@ private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, frameWidth: Int,
                 }
                 canvas.drawPath(path, eyePaint)
             }
+            // Cyan outline shows the shared bilateral pose frame used by both local eye ROIs.
+            poseRegion(face.bilateralEyePoseRegion, android.graphics.Color.CYAN, 3f)
             // Inner magenta boxes visualize the independently tracked eye areas, strictly inside contours.
             poseRegion(face.leftEyePoseRegion, android.graphics.Color.GREEN)
             poseRegion(face.rightEyePoseRegion, android.graphics.Color.RED)
