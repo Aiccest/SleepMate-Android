@@ -223,21 +223,22 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val bounds = RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
                 matrix.mapRect(bounds)
                 matrix.postTranslate(-bounds.left, -bounds.top)
-                candidateBitmap = Bitmap.createBitmap(
+                val rotatedCandidate = Bitmap.createBitmap(
                     bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
                 )
+                candidateBitmap = rotatedCandidate
                 attempts++
-                val candidate = detectOnce(candidateBitmap)
+                val candidate = detectOnce(rotatedCandidate)
                 val score = detectionQuality(
-                    candidate, candidateBitmap.width, candidateBitmap.height
+                    candidate, rotatedCandidate.width, rotatedCandidate.height
                 )
                 if (score > bestScore) {
-                    if (bestBitmap !== bitmap && bestBitmap !== candidateBitmap &&
+                    if (bestBitmap !== bitmap && bestBitmap !== rotatedCandidate &&
                         !bestBitmap.isRecycled
                     ) {
                         bestBitmap.recycle()
                     }
-                    bestBitmap = candidateBitmap
+                    bestBitmap = rotatedCandidate
                     best = candidate
                     bestRotation = degrees
                     bestScore = score
@@ -248,10 +249,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 // near-zero residual roll is already the final upright frame.
                 if (keepCandidate &&
                     hasEligibleCompleteBilateralContours(
-                        candidate, candidateBitmap.width, candidateBitmap.height
+                        candidate, rotatedCandidate.width, rotatedCandidate.height
                     ) &&
                     minimumEligibleCompleteContourRoll(
-                        candidate, candidateBitmap.width, candidateBitmap.height
+                        candidate, rotatedCandidate.width, rotatedCandidate.height
                     ) < ROLL_RECOVERY_THRESHOLD_DEGREES
                 ) {
                     break
