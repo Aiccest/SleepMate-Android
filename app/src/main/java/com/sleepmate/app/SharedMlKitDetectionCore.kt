@@ -27,6 +27,25 @@ internal data class PreparedMlKitCameraFrame(
     val enhancementDiagnostic: String?
 )
 
+internal data class MlKitFrameQuality(
+    val faceCount: Int,
+    val acceptedFaceCount: Int,
+    val rejectedFaceCount: Int,
+    val targetIndex: Int?,
+    val leftEyeProbability: Float?,
+    val rightEyeProbability: Float?,
+    val probabilitiesValid: Boolean,
+    val bothEyesOpen: Boolean,
+    val unknownCause: String?
+) {
+    val frameState: String
+        get() = when {
+            !probabilitiesValid -> "UNKNOWN"
+            bothEyesOpen -> "OPEN"
+            else -> "NOT_BOTH_OPEN"
+        }
+}
+
 internal data class MlKitRecognizedFrame(
     val orientedFrame: MlKitOrientedFrame,
     val validation: FaceFrameValidation,
@@ -39,6 +58,39 @@ internal data class MlKitRecognizedFrame(
 
     val detection: MlKitFaceDetectionResult
         get() = orientedFrame.detection
+
+    /** Identical per-frame recognition-quality classification for every caller. */
+    val quality: MlKitFrameQuality
+        get() {
+            val faces = detection.rawFaces
+            val acceptedCount = validation.acceptedIndexes.size
+            val left = targetFace?.leftEyeOpenProbability
+            val right = targetFace?.rightEyeOpenProbability
+            val probabilitiesValid = left != null && right != null &&
+                left.isFinite() && right.isFinite() &&
+                left in 0f..1f && right in 0f..1f
+            val bothOpen = probabilitiesValid &&
+                left!! >= SharedMlKitDetectionCore.LEFT_EYE_OPEN_THRESHOLD &&
+                right!! >= SharedMlKitDetectionCore.RIGHT_EYE_OPEN_THRESHOLD
+            val unknownCause = if (probabilitiesValid) null else when {
+                validationErrorMessage != null -> "VALIDATION_ERROR"
+                faces.isEmpty() -> "NO_FACE"
+                acceptedCount == 0 -> "FACE_REJECTED"
+                targetFace == null -> "TRACKING_NO_TARGET"
+                else -> "EYE_PROBABILITY_INVALID"
+            }
+            return MlKitFrameQuality(
+                faceCount = faces.size,
+                acceptedFaceCount = acceptedCount,
+                rejectedFaceCount = (validation.candidates.size - acceptedCount).coerceAtLeast(0),
+                targetIndex = targetIndex,
+                leftEyeProbability = left,
+                rightEyeProbability = right,
+                probabilitiesValid = probabilitiesValid,
+                bothEyesOpen = bothOpen,
+                unknownCause = unknownCause
+            )
+        }
 }
 
 internal class SharedMlKitDetectionCore(
@@ -143,6 +195,8 @@ internal class SharedMlKitDetectionCore(
 
     companion object {
         const val DEFAULT_MINIMUM_VISIBLE_AREA_RATIO = 0.45f
+        const val LEFT_EYE_OPEN_THRESHOLD = 0.25f
+        const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
 
         /**
          * The single camera-frame preparation path for both monitoring and
