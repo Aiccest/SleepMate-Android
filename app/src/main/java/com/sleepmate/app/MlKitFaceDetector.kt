@@ -41,7 +41,9 @@ internal data class MlKitFaceBox(
     val top: Float,
     val right: Float,
     val bottom: Float,
-    val keypoints: List<MlKitFacePoint>
+    val keypoints: List<MlKitFacePoint>,
+    val leftEyeOpenProbability: Float? = null,
+    val rightEyeOpenProbability: Float? = null
 )
 
 /**
@@ -85,7 +87,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             .build()
         detector = FaceDetection.getClient(options)
     }
@@ -275,7 +277,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 top = ys.minOrNull()!!.coerceIn(-sourceHeight.toFloat(), sourceHeight * 2f),
                 right = xs.maxOrNull()!!.coerceIn(-sourceWidth.toFloat(), sourceWidth * 2f),
                 bottom = ys.maxOrNull()!!.coerceIn(-sourceHeight.toFloat(), sourceHeight * 2f),
-                keypoints = face.keypoints.map { mapPoint(it.x, it.y) }
+                keypoints = face.keypoints.map { mapPoint(it.x, it.y) },
+                leftEyeOpenProbability = face.leftEyeOpenProbability,
+                rightEyeOpenProbability = face.rightEyeOpenProbability
             )
         }
         val mappedPoses = result.poseData.map { pose ->
@@ -337,7 +341,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     right = bounds.right.toFloat(),
                     bottom = bounds.bottom.toFloat(),
                     // Keep the same right-eye / left-eye ordering as the BlazeFace adapter.
-                    keypoints = listOf(rightCenter, leftCenter)
+                    keypoints = listOf(rightCenter, leftCenter),
+                    leftEyeOpenProbability = face.leftEyeOpenProbability,
+                    rightEyeOpenProbability = face.rightEyeOpenProbability
                 )
                 val pose = MlKitFacePose(
                     eulerXDegrees = face.headEulerAngleX,
