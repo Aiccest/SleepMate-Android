@@ -56,6 +56,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
+import com.google.android.gms.tasks.Tasks
 
 private data class LiveEyeOverlay(
     val left: Float,
@@ -111,6 +112,7 @@ internal fun RecognitionExperimentScreen(
     var liveFrameWidth by remember { mutableStateOf(1) }
     var liveFrameHeight by remember { mutableStateOf(1) }
     var liveDiagnostic by remember { mutableStateOf("等待实验页摄像头分析帧与 ML Kit 结果……") }
+    var comparisonDiagnostic by remember { mutableStateOf("同帧 A/B 对照：等待采集") }
     var exposureDiagnostic by remember { mutableStateOf("曝光反馈初始化中……") }
     var cameraReady by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -120,9 +122,18 @@ internal fun RecognitionExperimentScreen(
         var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
         val inFlight = AtomicInteger(0)
+        val pairInFlight = AtomicBoolean(false)
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
-        var detector: SharedMlKitDetectionCore? = null
+        var rawDetector: SharedMlKitDetectionCore? = null
+        var enhancedDetector: SharedMlKitDetectionCore? = null
+        val pairedFrames = AtomicLong(0L)
+        val rawFaceFrames = AtomicLong(0L)
+        val enhancedFaceFrames = AtomicLong(0L)
+        val rawCompleteEyeFrames = AtomicLong(0L)
+        val enhancedCompleteEyeFrames = AtomicLong(0L)
+        val rawTargetFrames = AtomicLong(0L)
+        val enhancedTargetFrames = AtomicLong(0L)
         val lastPreviewUpdate = AtomicLong(0L)
         var lastStableOverlays = emptyList<LiveFaceOverlay>()
         var lastStableOverlayAtNanos = 0L
@@ -131,23 +142,29 @@ internal fun RecognitionExperimentScreen(
         fun finishIfDrained() {
             if (disposed.get() && inFlight.get() == 0) {
                 if (detectorClosed.compareAndSet(false, true)) {
-                    detector?.let { activeCore -> runCatching { activeCore.close() } }
+                    rawDetector?.let { activeCore -> runCatching { activeCore.close() } }
+                    enhancedDetector?.let { activeCore -> runCatching { activeCore.close() } }
                 }
                 analysisExecutor?.shutdown()
             }
         }
 
         if (cameraGranted && !protectionRunning && analysisExecutor != null) {
-            detector = try {
-                SharedMlKitDetectionCore(activity.applicationContext)
+            try {
+                rawDetector = SharedMlKitDetectionCore(activity.applicationContext)
+                enhancedDetector = SharedMlKitDetectionCore(activity.applicationContext)
             } catch (error: Exception) {
-                status = "人脸识别器初始化失败：" + error.javaClass.simpleName + "：" +
+                status = "A/B 检测器初始化失败：" + error.javaClass.simpleName + "：" +
                     (error.message ?: "未知错误")
                 liveDiagnostic = status
-                null
+                rawDetector?.close()
+                enhancedDetector?.close()
+                rawDetector = null
+                enhancedDetector = null
             }
-            val activeCore = detector
-            if (activeCore != null) {
+            val rawCore = rawDetector
+            val enhancedCore = enhancedDetector
+            if (rawCore != null && enhancedCore != null) {
                 val future = ProcessCameraProvider.getInstance(activity)
                 future.addListener({
                     if (disposed.get()) return@addListener
@@ -170,14 +187,23 @@ internal fun RecognitionExperimentScreen(
                         )
                         val analysis = analysisBuilder.build()
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
+                            // Keep one paired frame in flight to bound memory and avoid queued comparisons.
+                            if (!pairInFlight.compareAndSet(false, true)) {
+                                runCatching { proxy.close() }
+                                return@setAnalyzer
+                            }
                             inFlight.incrementAndGet()
-                            var ownedBitmap: Bitmap? = null
+                            val ownedBitmaps = mutableListOf<Bitmap>()
+                            val pairedTimestampNs = proxy.imageInfo.timestamp
                             val frameFinished = AtomicBoolean(false)
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
-                                ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
-                                ownedBitmap = null
+                                ownedBitmaps.distinct().forEach { bitmap ->
+                                    if (!bitmap.isRecycled) bitmap.recycle()
+                                }
+                                ownedBitmaps.clear()
                                 runCatching { proxy.close() }
+                                pairInFlight.set(false)
                                 inFlight.decrementAndGet()
                                 finishIfDrained()
                             }
@@ -188,22 +214,68 @@ internal fun RecognitionExperimentScreen(
                                 // Both pages submit the same prepared frame to the same
                                 // asynchronous recognition core. The analyzer thread is
                                 // released immediately; it does not wait for ML Kit.
-                                val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(proxy)
-                                val cameraOrientedBitmap = preparedFrame.bitmap
-                                ownedBitmap = cameraOrientedBitmap
-                                activeCore.detectAndValidateAsync(cameraOrientedBitmap)
-                                    .addOnCompleteListener(analysisExecutor) { completed ->
+                                val rawPreparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
+                                    proxy, applyEnhancement = false
+                                )
+                                val enhancedPreparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
+                                    proxy, applyEnhancement = true
+                                )
+                                val rawInputBitmap = rawPreparedFrame.bitmap
+                                val enhancedInputBitmap = enhancedPreparedFrame.bitmap
+                                ownedBitmaps += rawInputBitmap
+                                ownedBitmaps += enhancedInputBitmap
+                                val rawTask = rawCore.detectAndValidateAsync(rawInputBitmap)
+                                val enhancedTask = enhancedCore.detectAndValidateAsync(enhancedInputBitmap)
+                                Tasks.whenAllComplete(rawTask, enhancedTask)
+                                    .addOnCompleteListener(analysisExecutor) { pairCompleted ->
                                         try {
-                                            if (!completed.isSuccessful) {
-                                                throw completed.exception
-                                                    ?: IllegalStateException("Shared ML Kit detection failed")
+                                            val pairTasks = pairCompleted.result
+                                            if (pairTasks.any { !it.isSuccessful }) {
+                                                val failure = pairTasks.firstOrNull { !it.isSuccessful }?.exception
+                                                throw failure ?: IllegalStateException("A/B ML Kit detection failed")
                                             }
-                                            val recognizedFrame = completed.result
+                                            val rawRecognizedFrame = rawTask.result
+                                            val recognizedFrame = enhancedTask.result
+                                            val rawUprightBitmap = rawRecognizedFrame.bitmap
                                             val uprightBitmap = recognizedFrame.bitmap
-                                            if (uprightBitmap !== cameraOrientedBitmap &&
-                                                !cameraOrientedBitmap.isRecycled
-                                            ) cameraOrientedBitmap.recycle()
-                                            ownedBitmap = uprightBitmap
+                                            ownedBitmaps += rawUprightBitmap
+                                            ownedBitmaps += uprightBitmap
+                                            val pairCount = pairedFrames.incrementAndGet()
+                                            if (rawRecognizedFrame.quality.faceCount > 0) rawFaceFrames.incrementAndGet()
+                                            if (recognizedFrame.quality.faceCount > 0) enhancedFaceFrames.incrementAndGet()
+                                            fun hasCompleteEyePair(frame: MlKitRecognizedFrame): Boolean =
+                                                frame.detection.poseData.any { pose ->
+                                                    pose.leftEyeContour.size >= 6 && pose.rightEyeContour.size >= 6
+                                                }
+                                            if (hasCompleteEyePair(rawRecognizedFrame)) rawCompleteEyeFrames.incrementAndGet()
+                                            if (hasCompleteEyePair(recognizedFrame)) enhancedCompleteEyeFrames.incrementAndGet()
+                                            if (rawRecognizedFrame.targetIndex != null) rawTargetFrames.incrementAndGet()
+                                            if (recognizedFrame.targetIndex != null) enhancedTargetFrames.incrementAndGet()
+                                            val rawQuality = rawRecognizedFrame.quality
+                                            val enhancedQuality = recognizedFrame.quality
+                                            val stats = "同帧 A/B 对照（已配对 $pairCount 帧；时间戳 " + pairedTimestampNs + "ns）" +
+                                                "
+原图 A：人脸 " + rawQuality.faceCount + "；合格 " + rawQuality.acceptedFaceCount +
+                                                "；双眼完整 " + hasCompleteEyePair(rawRecognizedFrame) + "；目标锁定 " + (rawQuality.targetIndex != null) +
+                                                "；眼睛概率 " + (rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无") +
+                                                "/" + (rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无") +
+                                                "
+增强 B：人脸 " + enhancedQuality.faceCount + "；合格 " + enhancedQuality.acceptedFaceCount +
+                                                "；双眼完整 " + hasCompleteEyePair(recognizedFrame) + "；目标锁定 " + (enhancedQuality.targetIndex != null) +
+                                                "；眼睛概率 " + (enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无") +
+                                                "/" + (enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无") +
+                                                "
+累计检出率：A " + rawFaceFrames.get() + "/" + pairCount + "；B " + enhancedFaceFrames.get() + "/" + pairCount +
+                                                "
+累计双眼轮廓完整率：A " + rawCompleteEyeFrames.get() + "/" + pairCount +
+                                                "；B " + enhancedCompleteEyeFrames.get() + "/" + pairCount +
+                                                "
+累计稳定目标锁定率：A " + rawTargetFrames.get() + "/" + pairCount +
+                                                "；B " + enhancedTargetFrames.get() + "/" + pairCount
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (!disposed.get()) comparisonDiagnostic = stats
+                                            }
+
 
                                             val detection = recognizedFrame.detection
                                             val faces = detection.faces
@@ -286,7 +358,7 @@ internal fun RecognitionExperimentScreen(
                                                 else name + "：未通过（" + (candidate.rejectionReason ?: "未知原因") + "）"
                                             }
                                             val diagnostic =
-                                                "共同检测核心输入：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
+                                                "增强组 B：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
                                                 "\n手机方向：屏幕配置 ${deviceOrientation}；传感器角度 ${sensorOrientation}°；targetRotation ${targetRotation}" +
                                                 "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${cameraOrientedBitmap.width}×${cameraOrientedBitmap.height}" +
                                                 "\n统一质量统计：人脸 ${recognizedFrame.quality.faceCount}；合格 ${recognizedFrame.quality.acceptedFaceCount}；拒绝 ${recognizedFrame.quality.rejectedFaceCount}；逐帧状态 ${recognizedFrame.quality.frameState}" +
@@ -307,12 +379,23 @@ internal fun RecognitionExperimentScreen(
                                     (recognizedFrame.validationErrorMessage?.let { "\n校验异常：${it}" } ?: "") +
                                                 "\n实验页与正式监测共用 SharedMlKitDetectionCore；本页仅展示结果，睡眠判定规则不变"
             
+                                            // Raw output is used for metrics only; release it before preview rendering.
+                                            if (rawUprightBitmap !== rawInputBitmap && !rawUprightBitmap.isRecycled) rawUprightBitmap.recycle()
+                                            ownedBitmaps.remove(rawUprightBitmap)
+                                            if (rawInputBitmap !== rawUprightBitmap && !rawInputBitmap.isRecycled) rawInputBitmap.recycle()
+                                            ownedBitmaps.remove(rawInputBitmap)
+                                            if (enhancedInputBitmap !== uprightBitmap && !enhancedInputBitmap.isRecycled) enhancedInputBitmap.recycle()
+                                            ownedBitmaps.remove(enhancedInputBitmap)
                                             val now = android.os.SystemClock.elapsedRealtime()
                                             if (now - lastPreviewUpdate.get() >= 250L) {
                                                 lastPreviewUpdate.set(now)
                                                 val preview = scaleLivePreview(uprightBitmap, 960)
-                                                if (preview !== uprightBitmap) uprightBitmap.recycle()
-                                                ownedBitmap = null
+                                                if (preview !== uprightBitmap) {
+                                                    uprightBitmap.recycle()
+                                                    ownedBitmaps.remove(uprightBitmap)
+                                                } else {
+                                                    ownedBitmaps.remove(uprightBitmap)
+                                                }
                                                 ContextCompat.getMainExecutor(activity).execute {
                                                     if (disposed.get()) {
                                                         preview.recycle()
@@ -326,7 +409,7 @@ internal fun RecognitionExperimentScreen(
                                                 }
                                             } else {
                                                 uprightBitmap.recycle()
-                                                ownedBitmap = null
+                                                ownedBitmaps.remove(uprightBitmap)
                                                 ContextCompat.getMainExecutor(activity).execute {
                                                     if (!disposed.get()) {
                                                         liveDiagnostic = diagnostic
@@ -393,6 +476,7 @@ internal fun RecognitionExperimentScreen(
             }
             liveFrame = null
             liveOverlays = emptyList()
+            comparisonDiagnostic = "同帧 A/B 对照：摄像头已停止"
             cameraReady = false
             finishIfDrained()
         }
@@ -443,6 +527,7 @@ internal fun RecognitionExperimentScreen(
                             ) { Text("正在获取摄像头分析帧……") }
                         }
                         Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(comparisonDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("曝光反馈：$exposureDiagnostic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(status, style = MaterialTheme.typography.bodySmall)
                     }
