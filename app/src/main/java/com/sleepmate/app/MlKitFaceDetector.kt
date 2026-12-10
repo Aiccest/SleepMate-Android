@@ -31,6 +31,19 @@ private const val MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
 private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
 private const val LOCKED_MISSING_ORDER_GRACE_FRAMES = 3
 
+/** Apply CameraX's frame rotation before face-roll recovery, identically in both callers. */
+internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
+    val normalized = ((rotationDegrees % 360) + 360) % 360
+    if (normalized == 0) return source
+    val matrix = Matrix().apply { setRotate(normalized.toFloat()) }
+    val bounds = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
+    matrix.mapRect(bounds)
+    matrix.postTranslate(-bounds.left, -bounds.top)
+    return Bitmap.createBitmap(
+        source, 0, 0, source.width, source.height, matrix, true
+    )
+}
+
 private fun faceVisibleAreaRatio(face: MlKitFaceBox, frameWidth: Int, frameHeight: Int): Float {
     val boxWidth = face.right - face.left
     val boxHeight = face.bottom - face.top
