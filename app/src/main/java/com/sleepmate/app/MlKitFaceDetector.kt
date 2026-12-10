@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
-import android.media.Image
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
@@ -158,9 +157,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         )
     }
 
+    /**
+     * Build-776 input path: convert the CameraX frame to an upright Bitmap first,
+     * then give that exact pixel orientation to ML Kit. If the first pass lacks
+     * a validated bilateral contour pair or reports a large roll, retry rotated
+     * copies of the same upright frame in 90/270/180 order.
+     */
     fun detect(
-        mediaImage: Image,
-        rotationDegrees: Int,
         sourceWidth: Int,
         sourceHeight: Int,
         validationEngine: FaceValidationEngine,
@@ -168,64 +171,65 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     ): MlKitDetectionRun {
         val started = System.nanoTime()
         val errors = mutableListOf<String>()
-        val firstFaces = try {
-            Tasks.await(
-                detector.process(InputImage.fromMediaImage(mediaImage, rotationDegrees)),
-                3,
-                TimeUnit.SECONDS
-            )
-        } catch (error: Exception) {
-            errors += "0°首轮：${error.javaClass.simpleName}"
-            emptyList()
-        }
-        val first = createLiveDetectionCandidate(
-            firstFaces, 0, sourceWidth, sourceHeight, validationEngine
-        )
-        val needsRecovery = !first.hasEligibleCompletePair ||
-            first.minimumEligibleRoll >= LIVE_ROLL_RECOVERY_THRESHOLD_DEGREES
-        if (!needsRecovery) {
-            return MlKitDetectionRun(
-                first,
-                "首轮已有合格双眼轮廓且 roll < 35°，不启动旋转恢复",
-                firstFaces.size,
-                0,
-                System.nanoTime() - started
-            )
-        }
-
-        val now = System.nanoTime()
-        val previous = lastRecoveryNanos.get()
-        if (now - previous < 700_000_000L ||
-            !lastRecoveryNanos.compareAndSet(previous, now)
-        ) {
-            return MlKitDetectionRun(
-                first,
-                "首轮未满足双眼/姿态条件；旋转恢复限频中，保留首轮结果",
-                firstFaces.size,
-                0,
-                System.nanoTime() - started
-            )
-        }
-
         var uprightBitmap: Bitmap? = null
-        var best = first
-        var attempts = 0
+        var firstFaces: List<Face> = emptyList()
         try {
-            val upright = createUprightBitmap()
-            uprightBitmap = upright
+            uprightBitmap = createUprightBitmap()
+            firstFaces = try {
+                Tasks.await(
+                    detector.process(InputImage.fromBitmap(uprightBitmap, 0)),
+                    3,
+                    TimeUnit.SECONDS
+                )
+            } catch (error: Exception) {
+                errors += "正向Bitmap首轮：${error.javaClass.simpleName}"
+                emptyList()
+            }
+
+            val first = createLiveDetectionCandidate(
+                firstFaces, 0, sourceWidth, sourceHeight, validationEngine
+            )
+            val needsRecovery = !first.hasEligibleCompletePair ||
+                first.minimumEligibleRoll >= LIVE_ROLL_RECOVERY_THRESHOLD_DEGREES
+            if (!needsRecovery) {
+                return MlKitDetectionRun(
+                    first,
+                    "正向Bitmap首轮已有合格双眼轮廓且 roll < 35°，不启动旋转恢复",
+                    firstFaces.size,
+                    0,
+                    System.nanoTime() - started
+                )
+            }
+
+            val now = System.nanoTime()
+            val previous = lastRecoveryNanos.get()
+            if (now - previous < 700_000_000L ||
+                !lastRecoveryNanos.compareAndSet(previous, now)
+            ) {
+                return MlKitDetectionRun(
+                    first,
+                    "正向Bitmap首轮未满足双眼/姿态条件；旋转恢复限频中，保留首轮结果",
+                    firstFaces.size,
+                    0,
+                    System.nanoTime() - started
+                )
+            }
+
+            var best = first
+            var attempts = 0
             for (degrees in intArrayOf(90, 270, 180)) {
                 var rotated: Bitmap? = null
                 try {
                     val matrix = Matrix().apply { setRotate(degrees.toFloat()) }
                     val bounds = RectF(
                         0f, 0f,
-                        upright.width.toFloat(),
-                        upright.height.toFloat()
+                        uprightBitmap.width.toFloat(),
+                        uprightBitmap.height.toFloat()
                     )
                     matrix.mapRect(bounds)
                     matrix.postTranslate(-bounds.left, -bounds.top)
                     rotated = Bitmap.createBitmap(
-                        upright, 0, 0, upright.width, upright.height,
+                        uprightBitmap, 0, 0, uprightBitmap.width, uprightBitmap.height,
                         matrix, true
                     )
                     attempts++
@@ -244,30 +248,45 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     }
                 } catch (error: Exception) {
                     errors += "${degrees}°：${error.javaClass.simpleName}"
+                } catch (_: OutOfMemoryError) {
+                    errors += "${degrees}°恢复帧内存不足"
+                    break
                 } finally {
                     rotated?.takeIf { it !== uprightBitmap && !it.isRecycled }?.recycle()
                 }
             }
+
+            val reason = if (best.isRecovered) {
+                "正向Bitmap首轮未满足双眼/姿态条件；旋转尝试后找到合格双眼且 roll < 35°"
+            } else {
+                "已按90°/270°/180°尝试恢复；未找到 roll < 35° 的合格完整双眼结果，采用质量评分最高候选"
+            }
+            return MlKitDetectionRun(
+                best,
+                reason + "；恢复异常：" + if (errors.isEmpty()) "无" else errors.joinToString(),
+                firstFaces.size,
+                attempts,
+                System.nanoTime() - started
+            )
         } catch (error: Exception) {
-            errors += "恢复帧准备失败：${error.javaClass.simpleName}"
-        } catch (error: OutOfMemoryError) {
-            errors += "恢复帧内存不足"
+            errors += "正向分析帧准备失败：${error.javaClass.simpleName}"
+            val empty = createLiveDetectionCandidate(
+                emptyList(), 0, sourceWidth, sourceHeight, validationEngine
+            )
+            return MlKitDetectionRun(
+                empty, errors.joinToString(), 0, 0, System.nanoTime() - started
+            )
+        } catch (_: OutOfMemoryError) {
+            errors += "正向分析帧内存不足"
+            val empty = createLiveDetectionCandidate(
+                emptyList(), 0, sourceWidth, sourceHeight, validationEngine
+            )
+            return MlKitDetectionRun(
+                empty, errors.joinToString(), 0, 0, System.nanoTime() - started
+            )
         } finally {
             uprightBitmap?.takeIf { !it.isRecycled }?.recycle()
         }
-
-        val reason = if (best.isRecovered) {
-            "首轮未满足双眼/姿态条件；旋转尝试后找到合格双眼且 roll < 35°"
-        } else {
-            "已尝试90°/270°/180°；未找到 roll < 35° 的合格完整双眼结果，采用质量评分最高候选"
-        }
-        return MlKitDetectionRun(
-            best,
-            reason + "；恢复异常：" + if (errors.isEmpty()) "无" else errors.joinToString(),
-            firstFaces.size,
-            attempts,
-            System.nanoTime() - started
-        )
     }
 
     override fun close() {
