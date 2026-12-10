@@ -19,8 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * This class then applies the same visible-area/face-box validation and
  * stable complete-eye target selection for every caller.
  *
- * Each camera session owns one instance so tracking state is isolated between
- * sessions, while both screens execute identical recognition logic.
+ * Each recognition stream owns an instance so tracking state is isolated between
+ * streams; paired A/B streams use identical recognition logic and configuration.
  */
 internal data class PreparedMlKitCameraFrame(
     val bitmap: Bitmap,
@@ -199,10 +199,9 @@ internal class SharedMlKitDetectionCore(
         const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
 
         /**
-         * The single camera-frame preparation path for both monitoring and
-         * the experiment: adaptive Gamma + CLAHE on the Y plane, then the
-         * CameraX rotationDegrees normalization. The returned bitmap belongs
-         * to the caller; temporary pre-normalized storage is recycled here.
+         * Prepares a grayscale camera frame from the Y plane, optionally applying
+         * adaptive Gamma + CLAHE, then CameraX rotationDegrees normalization.
+         * The returned bitmap belongs to the caller; temporary storage is recycled here.
          *
          * Callers must perform any raw ImageProxy exposure/luma feedback
          * before invoking this method because enhancement is a separate path.
