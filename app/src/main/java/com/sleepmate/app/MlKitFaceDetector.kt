@@ -419,8 +419,8 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         result: MlKitFaceDetectionResult,
         frameWidth: Int,
         frameHeight: Int
-    ): Int {
-        if (result.errorMessage != null) return -1_000_000
+    ): Long {
+        if (result.errorMessage != null) return -1_000_000L
         val completePairs = result.poseData.count {
             it.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
                 it.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
@@ -443,11 +443,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val uprightScore = ((180f - roll.coerceIn(0f, 180f)) * 100f).toInt()
         // Priority: eligible complete bilateral pairs first; then residual roll;
         // then contour evidence; face visibility/count are only tie-breakers.
-        return eligibleCompletePairs * 10_000_000 +
-            uprightScore * 10_000 +
-            contourPoints * 100 +
-            result.eligibleFaceCount * 10 +
-            result.faces.size
+        return eligibleCompletePairs.toLong() * 1_000_000_000L +
+            uprightScore.toLong() * 10_000L +
+            contourPoints.toLong() * 100L +
+            result.eligibleFaceCount.toLong() * 10L +
+            result.faces.size.toLong()
     }
 
     private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
