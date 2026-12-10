@@ -1149,6 +1149,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
         }
         var enhancedBitmap: Bitmap? = null
+        var cameraOrientedBitmap: Bitmap? = null
+        var recoveredBitmap: Bitmap? = null
+        val ownedBitmaps = mutableListOf<Bitmap>()
+        fun trackBitmap(bitmap: Bitmap) {
+            if (ownedBitmaps.none { it === bitmap }) ownedBitmaps += bitmap
+        }
         try {
             val mediaImage = proxy.image
             if (mediaImage == null) {
@@ -1200,12 +1206,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             // Use the experiment's shared camera normalization and in-frame roll recovery.
             val detectorInput = enhancedBitmap ?: proxy.toBitmap().also { enhancedBitmap = it }
-            val cameraOrientedBitmap = normalizeCameraFrame(detectorInput, proxy.imageInfo.rotationDegrees)
-            if (cameraOrientedBitmap !== detectorInput) enhancedBitmap = cameraOrientedBitmap
-            val mlKitTask = activeDetector.detectUprightAsync(cameraOrientedBitmap)
+            trackBitmap(detectorInput)
+            cameraOrientedBitmap = normalizeCameraFrame(detectorInput, proxy.imageInfo.rotationDegrees)
+            trackBitmap(cameraOrientedBitmap!!)
+            val mlKitTask = activeDetector.detectUprightAsync(cameraOrientedBitmap!!)
             mlKitSubmittedCountInWindow++
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { orientedFrame ->
+                    recoveredBitmap = orientedFrame.bitmap
+                    trackBitmap(orientedFrame.bitmap)
                     val detection = orientedFrame.detection
                     val orientedWidth = orientedFrame.bitmap.width
                     val orientedHeight = orientedFrame.bitmap.height
@@ -1394,8 +1403,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     mlKitCompleteCountInWindow++
                     try {
                         closeProxyOnce()
-                        enhancedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                        ownedBitmaps.forEach { bitmap ->
+                            if (!bitmap.isRecycled) bitmap.recycle()
+                        }
+                        ownedBitmaps.clear()
                         enhancedBitmap = null
+                        cameraOrientedBitmap = null
+                        recoveredBitmap = null
                     } finally {
                         finishDetectorTaskOnce()
                     }
@@ -1412,8 +1426,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Submission can fail before a Task is returned; release both resources.
             try {
                 closeProxyOnce()
-                enhancedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                ownedBitmaps.forEach { bitmap ->
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+                ownedBitmaps.clear()
                 enhancedBitmap = null
+                cameraOrientedBitmap = null
+                recoveredBitmap = null
             } finally {
                 finishDetectorTaskOnce()
             }
