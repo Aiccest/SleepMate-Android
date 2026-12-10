@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -213,6 +214,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SleepMateApp(activity: MainActivity) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME.name) }
+    BackHandler(enabled = Screen.valueOf(screen) != Screen.HOME) {
+        screen = when (Screen.valueOf(screen)) {
+            Screen.SETTINGS -> Screen.HOME.name
+            else -> Screen.SETTINGS.name
+        }
+    }
     var themeMode by remember { mutableStateOf(ThemePreferences.getMode(activity)) }
     val systemDark = isSystemInDarkTheme()
     val useDarkTheme = when (themeMode) {
