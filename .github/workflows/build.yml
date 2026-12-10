@@ -10,6 +10,7 @@ on:
       - experiment/build645-mlkit-side-lying-posture
       - fix/build817-pose-adaptive-boxes
       - fix/build823-live-roll-recovery
+      - fix/build1023-independent-eye-pose-roi
 
 permissions:
   contents: write
@@ -119,6 +120,19 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "SleepMate Build 823 live ML Kit roll-recovery experiment - Build ${{ github.run_number }}" \
             --notes "Build 823 live ML Kit experiment with Build 776-style large-roll rotation recovery, eligible bilateral contour validation, candidate quality ranking, and original-frame coordinate mapping. Production sleep-monitoring path remains unchanged." \
+            --prerelease --latest=false
+
+      - name: Publish Build 1023 independent eye-pose ROI experiment APK
+        if: github.ref == 'refs/heads/fix/build1023-independent-eye-pose-roi'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-build1023-eye-pose-roi-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate Build 1023 independent eye-pose ROI experiment - Build ${{ github.run_number }}" \
+            --notes "Build 1023 experiment integrating Build 1002 independent left/right eye contour PCA regions, bounded Euler X/Y pose expansion, contour-aligned ROI extraction and live crop previews. Existing 5% face-width and 45% visible-area thresholds, ML Kit first-pass input, roll recovery, and production sleep-decision path are unchanged." \
             --prerelease --latest=false
 
       - name: Upload signed APK as a downloadable Actions artifact
