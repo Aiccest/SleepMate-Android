@@ -168,9 +168,9 @@ internal class CameraExposureController(
             manualSensorSupported = manualSensorSupported
         )) {
             SharedExposureFeedbackCore.Decision.None -> Unit
-            is SharedExposureFeedbackCore.Decision.SetAeLock -> setAeLock(decision.enabled, now)
-            is SharedExposureFeedbackCore.Decision.SetEvIndex -> requestEvIndex(decision.targetIndex, now)
-            SharedExposureFeedbackCore.Decision.AdjustManualExposure -> adjustManualExposure(mean, now)
+            is SharedExposureFeedbackCore.Decision.SetAeLock -> setAeLock(decision.enabled)
+            is SharedExposureFeedbackCore.Decision.SetEvIndex -> requestEvIndex(decision.targetIndex)
+            SharedExposureFeedbackCore.Decision.AdjustManualExposure -> adjustManualExposure(mean)
         }
     }
 
@@ -199,7 +199,7 @@ internal class CameraExposureController(
         }, callbackExecutor)
     }
 
-    private fun setAeLock(enabled: Boolean, now: Long) {
+    private fun setAeLock(enabled: Boolean) {
         val control = camera2Control ?: return
         if (!aeLockAvailable || exposureDecisionCore.isHardwareRequestPending) return
         if (!exposureDecisionCore.tryBeginHardwareRequest()) return
@@ -217,11 +217,11 @@ internal class CameraExposureController(
             diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
             return
         }
-        exposureDecisionCore.markAdjustmentRequested(now)
         interopOptionsApplied = true
         future.addListener({
             try {
                 future.get()
+                exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
                 exposureDecisionCore.onAeLockRequestApplied(enabled)
                 diagnostic("EXPOSURE_AE_LOCK_APPLIED enabled=$enabled")
             } catch (error: Exception) {
@@ -233,7 +233,7 @@ internal class CameraExposureController(
         }, callbackExecutor)
     }
 
-    private fun requestEvIndex(targetIndex: Int, now: Long) {
+    private fun requestEvIndex(targetIndex: Int) {
         if (!exposureDecisionCore.tryBeginHardwareRequest()) return
         val future = runCatching { camera.cameraControl.setExposureCompensationIndex(targetIndex) }
             .getOrElse {
@@ -242,10 +242,10 @@ internal class CameraExposureController(
                 diagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
                 return
             }
-        exposureDecisionCore.markAdjustmentRequested(now)
         future.addListener({
             try {
                 val applied = future.get()
+                exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
                 evAdjustmentCount++
                 diagnostic(
                     "EXPOSURE_EV_APPLIED requestedIndex=$targetIndex appliedIndex=$applied " +
@@ -260,7 +260,7 @@ internal class CameraExposureController(
         }, callbackExecutor)
     }
 
-    private fun adjustManualExposure(mean: Double, now: Long) {
+    private fun adjustManualExposure(mean: Double) {
         if (!manualSensorSupported || exposureDecisionCore.isHardwareRequestPending) return
         val timeRange = exposureTimeRange ?: return
         val isoRange = sensitivityRange ?: return
@@ -288,10 +288,10 @@ internal class CameraExposureController(
             return
         }
 
-        applyManualRequest(target.exposureTimeNs, target.iso, now)
+        applyManualRequest(target.exposureTimeNs, target.iso)
     }
 
-    private fun applyManualRequest(exposureNs: Long, iso: Int, now: Long) {
+    private fun applyManualRequest(exposureNs: Long, iso: Int) {
         val control = camera2Control ?: return
         if (!exposureDecisionCore.tryBeginHardwareRequest()) return
         val options = CaptureRequestOptions.Builder()
@@ -310,10 +310,10 @@ internal class CameraExposureController(
                 diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
                 return
             }
-        exposureDecisionCore.markAdjustmentRequested(now)
         future.addListener({
             try {
                 future.get()
+                exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
                 exposureDecisionCore.onManualExposureRequestApplied()
                 manualExposureTimeNs = exposureNs
                 manualIso = iso
