@@ -73,6 +73,15 @@ internal data class MlKitFaceDetectionResult(
 )
 
 /**
+ * The selected upright bitmap and the ML Kit result measured in that bitmap's
+ * own coordinates. The caller owns the returned bitmap and must recycle it.
+ */
+internal data class MlKitOrientedFrame(
+    val bitmap: Bitmap,
+    val detection: MlKitFaceDetectionResult
+)
+
+/**
  * ML Kit adapter for the side-by-side posture experiment.
  *
  * ML Kit receives the source bitmap independently of BlazeFace.
@@ -100,75 +109,114 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
      * original frame so overlays and crops still reference the exact camera pixels.
      * Recovery is throttled to avoid multiplying work on every failed video frame.
      */
-    fun detect(bitmap: Bitmap, forceRecovery: Boolean = false): MlKitFaceDetectionResult {
+    /**
+     * Resolve the face's in-frame roll once, then return the selected upright
+     * bitmap together with the detection already performed on that exact bitmap.
+     *
+     * Rotation candidates are discovery probes only. Once one orientation wins,
+     * downstream validation, contours, eye crops, preview and saved samples all
+     * use that same bitmap. Detection coordinates remain in its coordinates;
+     * they are not mapped back and then re-rotated by later stages.
+     */
+    fun detectUpright(bitmap: Bitmap, forceRecovery: Boolean = false): MlKitOrientedFrame {
         val started = System.nanoTime()
         val first = detectOnce(bitmap)
-        val hasBothEyeContours = hasCompleteBilateralContours(first)
-        // Do not stop at a merely detected face: the initial discovery pass is
-        // complete only when an eligible face has both eye contours. A face box
-        // without a usable bilateral contour pair must keep searching rotations.
-        // A complete pair at a strong in-frame roll also needs recovery.
         val hasEligibleCompletePair = hasEligibleCompleteBilateralContours(
             first, bitmap.width, bitmap.height
         )
-        val firstNeedsRollRecovery = hasBothEyeContours &&
+        val firstNeedsRollRecovery = hasCompleteBilateralContours(first) &&
             minimumEligibleCompleteContourRoll(first, bitmap.width, bitmap.height) >=
                 ROLL_RECOVERY_THRESHOLD_DEGREES
         if (hasEligibleCompletePair && !firstNeedsRollRecovery) {
-            return first.copy(elapsedNanos = System.nanoTime() - started)
+            return MlKitOrientedFrame(
+                bitmap,
+                first.copy(elapsedNanos = System.nanoTime() - started)
+            )
         }
 
         val now = System.nanoTime()
         val previous = lastRecoveryNanos.get()
         if (!forceRecovery && (now - previous < 700_000_000L ||
             !lastRecoveryNanos.compareAndSet(previous, now))
-        ) return first.copy(elapsedNanos = System.nanoTime() - started)
+        ) {
+            return MlKitOrientedFrame(
+                bitmap,
+                first.copy(elapsedNanos = System.nanoTime() - started)
+            )
+        }
         if (forceRecovery) lastRecoveryNanos.set(now)
 
+        var bestBitmap = bitmap
         var best = first
+        var bestRotation = 0
         var bestScore = detectionQuality(first, bitmap.width, bitmap.height)
         var attempts = 0
-        // First use the face's measured roll to try a small, targeted set of
-        // non-cardinal rotations. The camera frame has already been physically
-        // oriented with ImageProxy.rotationDegrees; phone/gravity orientation
-        // must not be applied again here or the image and mapped coordinates
-        // would be rotated twice. Euler Z describes the face within that frame.
-        val recoveryAngles = adaptiveRecoveryRotationCandidates(first, bitmap.width, bitmap.height)
+        val recoveryAngles = adaptiveRecoveryRotationCandidates(
+            first, bitmap.width, bitmap.height
+        )
+
         for (degrees in recoveryAngles) {
-            var rotated: Bitmap? = null
+            var candidateBitmap: Bitmap? = null
+            var keepCandidate = false
             try {
+                // Android's positive Matrix rotation is clockwise in image
+                // coordinates. Probe both signed quarter-turns; the quality
+                // result, not a guessed camera direction, decides which is upright.
                 val matrix = Matrix().apply { setRotate(degrees.toFloat()) }
                 val bounds = RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
                 matrix.mapRect(bounds)
                 matrix.postTranslate(-bounds.left, -bounds.top)
-                rotated = Bitmap.createBitmap(
+                candidateBitmap = Bitmap.createBitmap(
                     bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
                 )
                 attempts++
-                val candidate = detectOnce(rotated)
-                val mapped = mapResultToOriginal(candidate, matrix, bitmap.width, bitmap.height)
-                val score = detectionQuality(mapped, bitmap.width, bitmap.height)
+                val candidate = detectOnce(candidateBitmap)
+                val score = detectionQuality(
+                    candidate, candidateBitmap.width, candidateBitmap.height
+                )
                 if (score > bestScore) {
-                    best = mapped.copy(recoveryRotationDegrees = degrees)
+                    if (bestBitmap !== bitmap && bestBitmap !== candidateBitmap &&
+                        !bestBitmap.isRecycled
+                    ) {
+                        bestBitmap.recycle()
+                    }
+                    bestBitmap = candidateBitmap
+                    best = candidate
+                    bestRotation = degrees
                     bestScore = score
+                    keepCandidate = true
                 }
-                // Stop early only after a rotated candidate has a complete pair
-                // and its roll is no longer in the side-lying recovery range.
-                if (hasEligibleCompleteBilateralContours(best, bitmap.width, bitmap.height) &&
-                    minimumEligibleCompleteContourRoll(best, bitmap.width, bitmap.height) <
-                        ROLL_RECOVERY_THRESHOLD_DEGREES
-                ) break
+
+                // A selected candidate with complete bilateral contours and
+                // near-zero residual roll is already the final upright frame.
+                if (keepCandidate &&
+                    hasEligibleCompleteBilateralContours(
+                        candidate, candidateBitmap.width, candidateBitmap.height
+                    ) &&
+                    minimumEligibleCompleteContourRoll(
+                        candidate, candidateBitmap.width, candidateBitmap.height
+                    ) < ROLL_RECOVERY_THRESHOLD_DEGREES
+                ) {
+                    break
+                }
             } catch (_: Exception) {
-                // A failed rotated candidate must not invalidate the original result.
+                // A failed probe must not invalidate the best frame found so far.
             } catch (_: OutOfMemoryError) {
                 break
             } finally {
-                rotated?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
+                candidateBitmap?.takeIf {
+                    !keepCandidate && it !== bitmap && !it.isRecycled
+                }?.recycle()
             }
         }
-        return best.copy(
-            elapsedNanos = System.nanoTime() - started,
-            recoveryAttempts = attempts
+
+        return MlKitOrientedFrame(
+            bestBitmap,
+            best.copy(
+                elapsedNanos = System.nanoTime() - started,
+                recoveryRotationDegrees = bestRotation,
+                recoveryAttempts = attempts
+            )
         )
     }
 
@@ -239,8 +287,8 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // to read. Rotate the whole frame by +/-90 degrees first so a
         // landscape-oriented face is presented upright to ML Kit.
         val angles = linkedSetOf<Int>()
+        angles += -90
         angles += 90
-        angles += 270
 
         val largestEligibleIndex = result.faces.indices
             .filter { index ->
@@ -267,7 +315,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     if (normalized != 0 && normalized != 90 &&
                         normalized != 180 && normalized != 270
                     ) {
-                        angles += normalized
+                        angles += if (normalized > 180) normalized - 360 else normalized
                     }
                 }
             }
@@ -277,7 +325,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // quarter-turn midpoints as a bounded second discovery tier. 180
         // remains the final cardinal fallback. Every candidate is detected
         // in its rotated (upright-oriented) bitmap and mapped back afterwards.
-        angles += listOf(45, 135, 225, 315, 180)
+        angles += listOf(-45, 45, 135, -135, 180)
         return angles.toList()
     }
 
@@ -313,54 +361,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             result.faces.size * 1_000 +
             uprightScore +
             contourPoints
-    }
-
-    private fun mapResultToOriginal(
-        result: MlKitFaceDetectionResult,
-        sourceToRotated: Matrix,
-        sourceWidth: Int,
-        sourceHeight: Int
-    ): MlKitFaceDetectionResult {
-        val inverse = Matrix()
-        if (!sourceToRotated.invert(inverse)) return result
-        fun mapPoint(x: Float, y: Float): MlKitFacePoint {
-            val pts = floatArrayOf(x, y)
-            inverse.mapPoints(pts)
-            return MlKitFacePoint(pts[0], pts[1])
-        }
-        val mappedFaces = result.faces.map { face ->
-            val corners = floatArrayOf(
-                face.left, face.top, face.right, face.top,
-                face.right, face.bottom, face.left, face.bottom
-            )
-            inverse.mapPoints(corners)
-            val xs = listOf(corners[0], corners[2], corners[4], corners[6])
-            val ys = listOf(corners[1], corners[3], corners[5], corners[7])
-            MlKitFaceBox(
-                score = face.score,
-                left = xs.minOrNull()!!.coerceIn(-sourceWidth.toFloat(), sourceWidth * 2f),
-                top = ys.minOrNull()!!.coerceIn(-sourceHeight.toFloat(), sourceHeight * 2f),
-                right = xs.maxOrNull()!!.coerceIn(-sourceWidth.toFloat(), sourceWidth * 2f),
-                bottom = ys.maxOrNull()!!.coerceIn(-sourceHeight.toFloat(), sourceHeight * 2f),
-                keypoints = face.keypoints.map { mapPoint(it.x, it.y) },
-                leftEyeOpenProbability = face.leftEyeOpenProbability,
-                rightEyeOpenProbability = face.rightEyeOpenProbability
-            )
-        }
-        val mappedPoses = result.poseData.map { pose ->
-            pose.copy(
-                leftEyeContour = pose.leftEyeContour.map { mapPoint(it.x, it.y) },
-                rightEyeContour = pose.rightEyeContour.map { mapPoint(it.x, it.y) }
-            )
-        }
-        return result.copy(
-            faces = mappedFaces,
-            poseData = mappedPoses,
-            eligibleFaceCount = mappedFaces.count {
-                (it.right - it.left) / sourceWidth.toFloat() >= 0.05f &&
-                    faceVisibleAreaRatio(it, sourceWidth, sourceHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
-            }
-        )
     }
 
     private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
