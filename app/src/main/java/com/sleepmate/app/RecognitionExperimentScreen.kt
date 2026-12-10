@@ -536,7 +536,7 @@ internal fun RecognitionExperimentScreen(
                                     }
                                 }
                                 val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
-                                val diagnostic = "实验页实时 ML Kit 输入：ImageProxy.mediaImage（首轮同一帧）" +
+                                val diagnostic = "实验页实时 ML Kit 输入：正向 Bitmap（ImageProxy.toBitmap + rotationDegrees）" +
                                     "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation +
                                     "°；CameraX targetRotation：" + targetRotation +
                                     "\n原始帧：" + proxy.width + "×" + proxy.height +
@@ -569,8 +569,6 @@ internal fun RecognitionExperimentScreen(
                             val sourceWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
                             val sourceHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
                             val detectionRun = activeDetector.detect(
-                                mediaImage,
-                                rotation,
                                 sourceWidth,
                                 sourceHeight,
                                 faceValidationEngine
