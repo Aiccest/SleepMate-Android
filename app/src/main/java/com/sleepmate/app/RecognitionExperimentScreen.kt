@@ -212,6 +212,7 @@ internal fun RecognitionExperimentScreen(
                             try {
                                 // Stage 1: normalize the phone/camera orientation.
                                 val rawBitmap = proxy.toBitmap()
+                                ownedBitmap = rawBitmap
                                 val cameraOrientedBitmap = rotateAnalysisFrame(
                                     rawBitmap, proxy.imageInfo.rotationDegrees
                                 )
