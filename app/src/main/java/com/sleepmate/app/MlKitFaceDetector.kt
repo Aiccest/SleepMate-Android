@@ -264,7 +264,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         // Tier 1: test both quarter-turns. Stop once a candidate has a validated
         // face, complete bilateral eye contours and sufficiently upright roll.
-        probeCandidates(listOf(-90, 90), stopAfterReliableUpright = true)
+        probeCandidates(listOf(-90, 90), stopAfterReliableUpright = false)
         val quarterTurnIsReliable = bestRotation != 0 &&
             hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
             minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
@@ -441,12 +441,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // Prefer an eligible face with both contours. If none is available,
         // keep the best face/contour evidence so the experiment can diagnose it.
         val uprightScore = ((180f - roll.coerceIn(0f, 180f)) * 100f).toInt()
-        return eligibleCompletePairs * 1_000_000 +
-            result.eligibleFaceCount * 100_000 +
-            completePairs * 10_000 +
-            result.faces.size * 1_000 +
-            uprightScore +
-            contourPoints
+        // Priority: eligible complete bilateral pairs first; then residual roll;
+        // then contour evidence; face visibility/count are only tie-breakers.
+        return eligibleCompletePairs * 10_000_000 +
+            uprightScore * 10_000 +
+            contourPoints * 100 +
+            result.eligibleFaceCount * 10 +
+            result.faces.size
     }
 
     private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
