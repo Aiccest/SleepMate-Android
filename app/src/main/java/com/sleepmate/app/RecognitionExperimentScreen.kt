@@ -216,30 +216,40 @@ internal fun RecognitionExperimentScreen(
                             var ownedBitmap: Bitmap? = null
                             try {
                                 val rawBitmap = proxy.toBitmap()
-                                val orientedBitmap = rotateAnalysisFrame(rawBitmap, proxy.imageInfo.rotationDegrees)
-                                if (orientedBitmap !== rawBitmap) rawBitmap.recycle()
-                                ownedBitmap = orientedBitmap
+                                val cameraOrientedBitmap = rotateAnalysisFrame(
+                                    rawBitmap, proxy.imageInfo.rotationDegrees
+                                )
+                                if (cameraOrientedBitmap !== rawBitmap) rawBitmap.recycle()
 
-                                // ML Kit and the preview/sample capture now share the same
-                                // physically oriented Bitmap for this ImageProxy frame.
-                                val detection = activeDetector.detect(orientedBitmap)
+                                // Resolve the person's in-frame roll once. The selected upright
+                                // bitmap becomes the sole source for ML Kit, validation, eye
+                                // geometry, preview and saved samples for this camera frame.
+                                val uprightFrame = activeDetector.detectUpright(cameraOrientedBitmap)
+                                val uprightBitmap = uprightFrame.bitmap
+                                if (uprightBitmap !== cameraOrientedBitmap &&
+                                    !cameraOrientedBitmap.isRecycled
+                                ) {
+                                    cameraOrientedBitmap.recycle()
+                                }
+                                ownedBitmap = uprightBitmap
+                                val detection = uprightFrame.detection
                                 val faces = detection.faces
                                 val validation = faceValidationEngine.validateMlKitFrameDetailed(
-                                    faces, orientedBitmap.width, orientedBitmap.height
+                                    faces, uprightBitmap.width, uprightBitmap.height
                                 )
                                 val overlays = faces.mapIndexed { index, face ->
                                     val pose = detection.poseData.getOrNull(index)
                                     fun eyeBounds(points: List<MlKitFacePoint>): LiveEyeOverlay? {
                                         if (points.size < 4 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
-                                        val minX = points.minOf { it.x }.coerceIn(0f, orientedBitmap.width.toFloat())
-                                        val maxX = points.maxOf { it.x }.coerceIn(0f, orientedBitmap.width.toFloat())
-                                        val minY = points.minOf { it.y }.coerceIn(0f, orientedBitmap.height.toFloat())
-                                        val maxY = points.maxOf { it.y }.coerceIn(0f, orientedBitmap.height.toFloat())
+                                        val minX = points.minOf { it.x }.coerceIn(0f, uprightBitmap.width.toFloat())
+                                        val maxX = points.maxOf { it.x }.coerceIn(0f, uprightBitmap.width.toFloat())
+                                        val minY = points.minOf { it.y }.coerceIn(0f, uprightBitmap.height.toFloat())
+                                        val maxY = points.maxOf { it.y }.coerceIn(0f, uprightBitmap.height.toFloat())
                                         if (maxX - minX < 2f || maxY - minY < 2f) return null
                                         return LiveEyeOverlay(
-                                            minX / orientedBitmap.width, minY / orientedBitmap.height,
-                                            maxX / orientedBitmap.width, maxY / orientedBitmap.height,
-                                            points.map { (it.x / orientedBitmap.width) to (it.y / orientedBitmap.height) }
+                                            minX / uprightBitmap.width, minY / uprightBitmap.height,
+                                            maxX / uprightBitmap.width, maxY / uprightBitmap.height,
+                                            points.map { (it.x / uprightBitmap.width) to (it.y / uprightBitmap.height) }
                                         )
                                     }
                                     val leftEye = eyeBounds(pose?.leftEyeContour.orEmpty())
@@ -248,14 +258,14 @@ internal fun RecognitionExperimentScreen(
                                         bilateralContourEyeRegion(
                                             it.leftEyeContour,
                                             it.rightEyeContour,
-                                            orientedBitmap.width,
-                                            orientedBitmap.height,
+                                            uprightBitmap.width,
+                                            uprightBitmap.height,
                                             it.eulerZDegrees
                                         )
                                     }
                                     val eyeRegion = orientedEyeRegion?.let { region ->
                                         val corners = region.corners.map {
-                                            (it.x / orientedBitmap.width) to (it.y / orientedBitmap.height)
+                                            (it.x / uprightBitmap.width) to (it.y / uprightBitmap.height)
                                         }
                                         val xs = corners.map { it.first }
                                         val ys = corners.map { it.second }
@@ -268,10 +278,10 @@ internal fun RecognitionExperimentScreen(
                                         )
                                     }
                                     LiveFaceOverlay(
-                                        face.left / orientedBitmap.width,
-                                        face.top / orientedBitmap.height,
-                                        face.right / orientedBitmap.width,
-                                        face.bottom / orientedBitmap.height,
+                                        face.left / uprightBitmap.width,
+                                        face.top / uprightBitmap.height,
+                                        face.right / uprightBitmap.width,
+                                        face.bottom / uprightBitmap.height,
                                         index in validation.acceptedIndexes,
                                         eyeRegion,
                                         leftEye,
@@ -357,7 +367,7 @@ internal fun RecognitionExperimentScreen(
                                     "°；CameraX targetRotation：" + targetRotation +
                                     "\n原始帧：" + proxy.width + "×" + proxy.height +
                                     "；rotationDegrees：" + proxy.imageInfo.rotationDegrees + "°；送入 ML Kit 的 Bitmap：" +
-                                    orientedBitmap.width + "×" + orientedBitmap.height +
+                                    uprightBitmap.width + "×" + uprightBitmap.height +
                                     "\nML Kit 人脸：" + detection.faceCount +
                                     "；叠框显示：" + overlayDisplayNote +
                                     "；通过人脸框校验：" + validation.acceptedIndexes.size +
@@ -368,21 +378,21 @@ internal fun RecognitionExperimentScreen(
                                     "\n目标左眼 ML Kit 睁眼概率：" + targetLeftEyeProbability +
                                     "；目标右眼 ML Kit 睁眼概率：" + targetRightEyeProbability +
                                     "\n概率来自当前帧最终选定的 ML Kit 检测结果；未锁定目标时不借用其他人脸概率" +
-                                    "\n旋转恢复：" + detection.recoveryAttempts + " 次；采用方向：" +
+                                    "\n人脸自动转正探测：" + detection.recoveryAttempts + " 次；最终采用旋转：" +
                                     detection.recoveryRotationDegrees + "°；检测耗时：" +
                                     String.format(Locale.US, "%.2f ms", detection.elapsedNanos / 1_000_000.0) +
                                     (detection.errorMessage?.let { "\n检测异常：" + it } ?: "") +
                                     "\n相机曝光：使用手机原生自动曝光；正式保护监测路径未作修改"
 
                                 val savedSample = if (captureRequested.compareAndSet(true, false)) {
-                                    store.registerAnalysisFrame(orientedBitmap, 0, requestedLighting.get())
+                                    store.registerAnalysisFrame(uprightBitmap, 0, requestedLighting.get())
                                 } else null
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 val publishFrame = savedSample != null || now - lastPreviewUpdate.get() >= 250L
                                 if (publishFrame) {
                                     lastPreviewUpdate.set(now)
-                                    val previewBitmap = scaleExperimentPreview(orientedBitmap, 960)
-                                    if (previewBitmap !== orientedBitmap) orientedBitmap.recycle()
+                                    val previewBitmap = scaleExperimentPreview(uprightBitmap, 960)
+                                    if (previewBitmap !== uprightBitmap) uprightBitmap.recycle()
                                     ownedBitmap = null
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (disposed.get()) {
