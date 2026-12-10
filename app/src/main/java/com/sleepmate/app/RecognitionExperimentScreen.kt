@@ -212,9 +212,8 @@ internal fun RecognitionExperimentScreen(
                                 // Match formal monitoring: feed untouched Y-plane luma into
                                 // the same automatic exposure controller before enhancement.
                                 exposureController?.onImageFrame(proxy)
-                                // Both pages submit the same prepared frame to the same
-                                // asynchronous recognition core. The analyzer thread is
-                                // released immediately; it does not wait for ML Kit.
+                                // Prepare two grayscale versions of this exact ImageProxy frame.
+                                // Independent cores keep A/B tracking state isolated; inference is asynchronous.
                                 val rawPreparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
                                     proxy, applyEnhancement = false
                                 )
