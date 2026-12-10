@@ -474,14 +474,21 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
                 pose != null &&
                 pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-                pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
+                pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+                pose.uprightOrderValid &&
+                pose.eyeLineAngleDegrees?.let { abs(it) <= ROLL_RECOVERY_THRESHOLD_DEGREES } == true
         }
         val contourPoints = result.poseData.sumOf {
             it.leftEyeContour.size + it.rightEyeContour.size
         }
         val roll = minimumEligibleCompleteContourRoll(result, frameWidth, frameHeight)
-        // Prefer an eligible face with both contours. If none is available,
-        // keep the best face/contour evidence so the experiment can diagnose it.
+        // A complete eye pair without correct eyes -> nose -> mouth order is
+        // diagnostic evidence only; it must never win an orientation candidate.
+        if (eligibleCompletePairs == 0) {
+            return -500_000_000L +
+                result.eligibleFaceCount.toLong() * 10L +
+                result.faces.size.toLong()
+        }
         val uprightScore = ((180f - roll.coerceIn(0f, 180f)) * 100f).toInt()
         // Priority: eligible complete bilateral pairs first; then residual roll;
         // then contour evidence; face visibility/count are only tie-breakers.
