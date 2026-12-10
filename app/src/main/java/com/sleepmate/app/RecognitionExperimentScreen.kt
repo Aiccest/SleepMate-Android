@@ -161,7 +161,8 @@ internal fun RecognitionExperimentScreen(
                             var ownedBitmap: Bitmap? = null
                             try {
                                 // Stage 1: normalize the phone/camera orientation.
-                                val rawBitmap = proxy.toBitmap()
+                                // Use the same Gamma + CLAHE Y-plane input as formal monitoring.
+                                val rawBitmap = AdaptiveFrameEnhancer.enhance(proxy)?.bitmap ?: proxy.toBitmap()
                                 ownedBitmap = rawBitmap
                                 val cameraOrientedBitmap = normalizeCameraFrame(
                                     rawBitmap, proxy.imageInfo.rotationDegrees
