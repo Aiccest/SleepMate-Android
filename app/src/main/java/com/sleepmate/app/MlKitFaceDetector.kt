@@ -234,7 +234,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         frameWidth: Int,
         frameHeight: Int
     ): List<Int> {
+        // Horizontal-in-frame faces must be discovered before relying on
+        // Euler Z: when ML Kit misses a sideways face, there is no pose angle
+        // to read. Rotate the whole frame by +/-90 degrees first so a
+        // landscape-oriented face is presented upright to ML Kit.
         val angles = linkedSetOf<Int>()
+        angles += 90
+        angles += 270
+
         val largestEligibleIndex = result.faces.indices
             .filter { index ->
                 val face = result.faces[index]
@@ -266,8 +273,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             }
         }
 
-        // Keep Build 776's proven 90/270/180 recovery path as the fallback.
-        angles += listOf(90, 270, 180)
+        // If a face is diagonal rather than exactly sideways, test the
+        // quarter-turn midpoints as a bounded second discovery tier. 180
+        // remains the final cardinal fallback. Every candidate is detected
+        // in its rotated (upright-oriented) bitmap and mapped back afterwards.
+        angles += listOf(45, 135, 225, 315, 180)
         return angles.toList()
     }
 
