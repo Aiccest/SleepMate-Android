@@ -31,7 +31,8 @@ internal data class MlKitRecognizedFrame(
     val orientedFrame: MlKitOrientedFrame,
     val validation: FaceFrameValidation,
     val targetIndex: Int?,
-    val targetFace: Face?
+    val targetFace: Face?,
+    val validationErrorMessage: String? = null
 ) {
     val bitmap: Bitmap
         get() = orientedFrame.bitmap
@@ -73,17 +74,26 @@ internal class SharedMlKitDetectionCore(
                 .addOnSuccessListener(validationExecutor) { orientedFrame ->
                     try {
                         val detection = orientedFrame.detection
-                        val validation = validationEngine.validateMlKitFrameDetailed(
-                            detection.faces,
-                            orientedFrame.bitmap.width,
-                            orientedFrame.bitmap.height
-                        )
-                        val contourTargetIndex = validationEngine.targetMlKitIndexForFrame(
-                            detection.faces,
-                            validation.acceptedIndexes,
-                            detection.poseData,
-                            requireCompleteContours = true
-                        )
+                        var validationErrorMessage: String? = null
+                        val validation = try {
+                            validationEngine.validateMlKitFrameDetailed(
+                                detection.faces,
+                                orientedFrame.bitmap.width,
+                                orientedFrame.bitmap.height
+                            )
+                        } catch (error: Exception) {
+                            validationErrorMessage = error.javaClass.simpleName + ": " +
+                                (error.message ?: "face validation failed")
+                            FaceFrameValidation(emptySet(), emptyList())
+                        }
+                        val contourTargetIndex = if (validationErrorMessage == null) {
+                            validationEngine.targetMlKitIndexForFrame(
+                                detection.faces,
+                                validation.acceptedIndexes,
+                                detection.poseData,
+                                requireCompleteContours = true
+                            )
+                        } else null
                         // Complete eye contours and a stable box are not enough:
                         // the facial order must also be eyes -> nose -> mouth.
                         val targetIndex = contourTargetIndex?.takeIf { index ->
@@ -95,7 +105,8 @@ internal class SharedMlKitDetectionCore(
                                 orientedFrame = orientedFrame,
                                 validation = validation,
                                 targetIndex = targetIndex,
-                                targetFace = targetFace
+                                targetFace = targetFace,
+                                validationErrorMessage = validationErrorMessage
                             )
                         )
                     } catch (error: Exception) {
@@ -118,6 +129,9 @@ internal class SharedMlKitDetectionCore(
         }
         return completion.task
     }
+
+    fun diagnosticSnapshot(faces: List<Face>, frameWidth: Int, frameHeight: Int): String =
+        validationEngine.diagnosticSnapshot(faces, frameWidth, frameHeight)
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
