@@ -32,7 +32,6 @@ internal class CameraExposureController(
     private val diagnostic: (String) -> Unit
 ) {
     private val closed = AtomicBoolean(false)
-    private val requestPending = AtomicBoolean(false)
     private val exposureState = camera.cameraInfo.exposureState
     private val camera2Info = runCatching { Camera2CameraInfo.from(camera.cameraInfo) }.getOrNull()
     private val camera2Control = runCatching { Camera2CameraControl.from(camera.cameraControl) }.getOrNull()
@@ -154,7 +153,7 @@ internal class CameraExposureController(
     }
 
     private fun adaptToBrightness(mean: Double, now: Long) {
-        if (closed.get() || requestPending.get()) return
+        if (closed.get() || exposureDecisionCore.isHardwareRequestPending) return
         when (val decision = exposureDecisionCore.evaluate(
             mean = mean,
             nowElapsedMs = now,
@@ -202,8 +201,8 @@ internal class CameraExposureController(
 
     private fun setAeLock(enabled: Boolean, now: Long) {
         val control = camera2Control ?: return
-        if (!aeLockAvailable || requestPending.get()) return
-        if (!requestPending.compareAndSet(false, true)) return
+        if (!aeLockAvailable || exposureDecisionCore.isHardwareRequestPending) return
+        if (!exposureDecisionCore.tryBeginHardwareRequest()) return
         val builder = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, enabled)
         if (autoAntibandingSupported) {
@@ -213,7 +212,7 @@ internal class CameraExposureController(
             )
         }
         val future = runCatching { control.setCaptureRequestOptions(builder.build()) }.getOrElse {
-            requestPending.set(false)
+            exposureDecisionCore.finishHardwareRequest()
             lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
             diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
             return
@@ -229,16 +228,16 @@ internal class CameraExposureController(
                 lastControlError = "AE lock result: ${error.javaClass.simpleName}: ${error.message}"
                 diagnostic("EXPOSURE_AE_LOCK_APPLY_FAILED enabled=$enabled error=$lastControlError")
             } finally {
-                requestPending.set(false)
+                exposureDecisionCore.finishHardwareRequest()
             }
         }, callbackExecutor)
     }
 
     private fun requestEvIndex(targetIndex: Int, now: Long) {
-        if (!requestPending.compareAndSet(false, true)) return
+        if (!exposureDecisionCore.tryBeginHardwareRequest()) return
         val future = runCatching { camera.cameraControl.setExposureCompensationIndex(targetIndex) }
             .getOrElse {
-                requestPending.set(false)
+                exposureDecisionCore.finishHardwareRequest()
                 lastControlError = "EV request: ${it.javaClass.simpleName}: ${it.message}"
                 diagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
                 return
@@ -256,13 +255,13 @@ internal class CameraExposureController(
                 lastControlError = "EV result: ${error.javaClass.simpleName}: ${error.message}"
                 diagnostic("EXPOSURE_EV_APPLY_FAILED targetIndex=$targetIndex error=$lastControlError")
             } finally {
-                requestPending.set(false)
+                exposureDecisionCore.finishHardwareRequest()
             }
         }, callbackExecutor)
     }
 
     private fun adjustManualExposure(mean: Double, now: Long) {
-        if (!manualSensorSupported || requestPending.get()) return
+        if (!manualSensorSupported || exposureDecisionCore.isHardwareRequestPending) return
         val timeRange = exposureTimeRange ?: return
         val isoRange = sensitivityRange ?: return
         val currentTime = (manualExposureTimeNs ?: latestExposureTimeNs)?.coerceIn(timeRange.lower, timeRange.upper)
@@ -294,7 +293,7 @@ internal class CameraExposureController(
 
     private fun applyManualRequest(exposureNs: Long, iso: Int, now: Long) {
         val control = camera2Control ?: return
-        if (!requestPending.compareAndSet(false, true)) return
+        if (!exposureDecisionCore.tryBeginHardwareRequest()) return
         val options = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
             .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureNs)
@@ -306,7 +305,7 @@ internal class CameraExposureController(
             .build()
         val future = runCatching { control.setCaptureRequestOptions(options) }
             .getOrElse {
-                requestPending.set(false)
+                exposureDecisionCore.finishHardwareRequest()
                 lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
                 diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
                 return
@@ -327,7 +326,7 @@ internal class CameraExposureController(
                 lastControlError = "manual result: ${error.javaClass.simpleName}: ${error.message}"
                 diagnostic("EXPOSURE_MANUAL_APPLY_FAILED error=$lastControlError")
             } finally {
-                requestPending.set(false)
+                exposureDecisionCore.finishHardwareRequest()
             }
         }, callbackExecutor)
     }
