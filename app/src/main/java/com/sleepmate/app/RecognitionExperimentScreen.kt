@@ -65,6 +65,16 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 
+private data class LiveFaceOverlay(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val accepted: Boolean,
+    val leftEye: List<Pair<Float, Float>>,
+    val rightEye: List<Pair<Float, Float>>
+)
+
 @Composable
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
@@ -366,6 +376,7 @@ internal fun RecognitionExperimentScreen(
                 runCatching { provider?.unbind(analysis) }
             }
             liveFrame = null
+            liveOverlays = emptyList()
             cameraReady = false
             finishIfDrained()
         }
@@ -399,12 +410,20 @@ internal fun RecognitionExperimentScreen(
                     else -> {
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
-                            Image(
-                                bitmap = currentFrame.asImageBitmap(),
-                                contentDescription = "摄像头实时分析帧预览",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth().height(300.dp)
-                            )
+                            Box(Modifier.fillMaxWidth().height(300.dp)) {
+                                Image(
+                                    bitmap = currentFrame.asImageBitmap(),
+                                    contentDescription = "摄像头实时分析帧预览",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                LiveFaceOverlayCanvas(
+                                    faces = liveOverlays,
+                                    frameWidth = liveFrameWidth,
+                                    frameHeight = liveFrameHeight,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         } else {
                             Box(
                                 Modifier.fillMaxWidth().height(300.dp),
@@ -670,6 +689,70 @@ private fun accuracyText(value: Boolean?): String = when (value) {
 }
 
 
+
+@Composable
+private fun LiveFaceOverlayCanvas(
+    faces: List<LiveFaceOverlay>,
+    frameWidth: Int,
+    frameHeight: Int,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier) {
+        if (faces.isEmpty() || frameWidth <= 0 || frameHeight <= 0 ||
+            size.width <= 0f || size.height <= 0f
+        ) return@Canvas
+        val canvas = drawContext.canvas.nativeCanvas
+        val scale = minOf(size.width / frameWidth, size.height / frameHeight)
+        val offsetX = (size.width - frameWidth * scale) * 0.5f
+        val offsetY = (size.height - frameHeight * scale) * 0.5f
+        val save = canvas.save()
+        canvas.translate(offsetX, offsetY)
+        canvas.scale(scale, scale)
+
+        val facePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1.5f
+        }
+        val eyePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1.2f
+        }
+        faces.forEach { face ->
+            facePaint.color = if (face.accepted) android.graphics.Color.GREEN else android.graphics.Color.RED
+            canvas.drawRect(
+                face.left * frameWidth,
+                face.top * frameHeight,
+                face.right * frameWidth,
+                face.bottom * frameHeight,
+                facePaint
+            )
+            fun drawEye(points: List<Pair<Float, Float>>, color: Int) {
+                if (points.size < 3) return
+                eyePaint.color = color
+                val path = android.graphics.Path().apply {
+                    moveTo(points.first().first * frameWidth, points.first().second * frameHeight)
+                    points.drop(1).forEach { point ->
+                        lineTo(point.first * frameWidth, point.second * frameHeight)
+                    }
+                    close()
+                }
+                canvas.drawPath(path, eyePaint)
+            }
+            drawEye(face.leftEye, android.graphics.Color.YELLOW)
+            drawEye(face.rightEye, android.graphics.Color.CYAN)
+        }
+        canvas.restoreToCount(save)
+    }
+}
+
+private fun scaleExperimentPreview(source: Bitmap, maxDimension: Int): Bitmap {
+    val largest = maxOf(source.width, source.height)
+    if (largest <= maxDimension) return source
+    val scale = maxDimension.toFloat() / largest
+    val width = (source.width * scale).toInt().coerceAtLeast(1)
+    val height = (source.height * scale).toInt().coerceAtLeast(1)
+    return Bitmap.createScaledBitmap(source, width, height, true)
+}
 
 private fun decodeExperimentPreview(path: String?): Bitmap? {
     if (path.isNullOrBlank()) return null
