@@ -229,17 +229,17 @@ internal fun RecognitionExperimentScreen(
                                 Tasks.whenAllComplete(rawTask, enhancedTask)
                                     .addOnCompleteListener(analysisExecutor) { pairCompleted ->
                                         try {
-                                            val pairTasks = pairCompleted.result
-                                            if (pairTasks.any { !it.isSuccessful }) {
-                                                val failure = pairTasks.firstOrNull { !it.isSuccessful }?.exception
+                                            val rawRecognizedFrame = if (rawTask.isSuccessful) rawTask.result else null
+                                            val enhancedRecognizedFrame = if (enhancedTask.isSuccessful) enhancedTask.result else null
+                                            rawRecognizedFrame?.let { ownedBitmaps += it.bitmap }
+                                            enhancedRecognizedFrame?.let { ownedBitmaps += it.bitmap }
+                                            if (rawRecognizedFrame == null || enhancedRecognizedFrame == null) {
+                                                val failure = rawTask.exception ?: enhancedTask.exception
                                                 throw failure ?: IllegalStateException("A/B ML Kit detection failed")
                                             }
-                                            val rawRecognizedFrame = rawTask.result
-                                            val recognizedFrame = enhancedTask.result
+                                            val recognizedFrame = enhancedRecognizedFrame
                                             val rawUprightBitmap = rawRecognizedFrame.bitmap
                                             val uprightBitmap = recognizedFrame.bitmap
-                                            ownedBitmaps += rawUprightBitmap
-                                            ownedBitmaps += uprightBitmap
                                             val pairCount = pairedFrames.incrementAndGet()
                                             if (rawRecognizedFrame.quality.faceCount > 0) rawFaceFrames.incrementAndGet()
                                             if (recognizedFrame.quality.faceCount > 0) enhancedFaceFrames.incrementAndGet()
