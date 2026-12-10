@@ -1,0 +1,213 @@
+package com.sleepmate.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PointF
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
+
+/** Eye-contour-aligned region in source-frame coordinates. */
+internal data class OrientedRegion(
+    val centerX: Float,
+    val centerY: Float,
+    val width: Float,
+    val height: Float,
+    val angleDegrees: Float,
+    val corners: List<PointF>
+)
+
+/**
+ * Recreates Build 776's bilateral-contour principal-axis crop using ML Kit
+ * contour points. Euler Z is used only when it agrees with the contour axis;
+ * otherwise the measured contour principal axis wins.
+ */
+internal fun bilateralContourEyeRegion(
+    leftContour: List<MlKitFacePoint>,
+    rightContour: List<MlKitFacePoint>,
+    frameWidth: Int,
+    frameHeight: Int,
+    eulerZDegrees: Float
+): OrientedRegion? {
+    val points = leftContour + rightContour
+    if (frameWidth <= 0 || frameHeight <= 0 ||
+        leftContour.size < 6 || rightContour.size < 6 ||
+        points.any { !it.x.isFinite() || !it.y.isFinite() }
+    ) return null
+
+    val centerX = points.map { it.x }.average().toFloat()
+    val centerY = points.map { it.y }.average().toFloat()
+    var xx = 0.0
+    var yy = 0.0
+    var xy = 0.0
+    points.forEach {
+        val dx = (it.x - centerX).toDouble()
+        val dy = (it.y - centerY).toDouble()
+        xx += dx * dx
+        yy += dy * dy
+        xy += dx * dy
+    }
+
+    val contourAngle = (0.5 * atan2(2.0 * xy, xx - yy)).toFloat()
+    val contourDegrees = Math.toDegrees(contourAngle.toDouble()).toFloat()
+    val poseAngle = -eulerZDegrees
+    val delta = if (poseAngle.isFinite()) {
+        kotlin.math.abs((contourDegrees - poseAngle + 540f) % 360f - 180f)
+    } else Float.POSITIVE_INFINITY
+    val angle = if (delta <= 30f) Math.toRadians(poseAngle.toDouble()).toFloat() else contourAngle
+
+    val ux = cos(angle)
+    val uy = sin(angle)
+    val vx = -uy
+    val vy = ux
+    val projected = points.map {
+        val dx = it.x - centerX
+        val dy = it.y - centerY
+        (dx * ux + dy * uy) to (dx * vx + dy * vy)
+    }
+    val minU = projected.minOf { it.first }
+    val maxU = projected.maxOf { it.first }
+    val minV = projected.minOf { it.second }
+    val maxV = projected.maxOf { it.second }
+    val width = (maxU - minU).coerceAtLeast(1f) * 1.25f
+    val height = (maxV - minV).coerceAtLeast(1f) * 1.65f
+    val halfW = width / 2f
+    val halfH = height / 2f
+    fun point(u: Float, v: Float) = PointF(
+        centerX + ux * u + vx * v,
+        centerY + uy * u + vy * v
+    )
+    val corners = listOf(
+        point(-halfW, -halfH),
+        point(halfW, -halfH),
+        point(halfW, halfH),
+        point(-halfW, halfH)
+    )
+    if (corners.any {
+        it.x < 0f || it.y < 0f || it.x > frameWidth || it.y > frameHeight
+    }) return null
+
+    return OrientedRegion(
+        centerX, centerY, width, height,
+        Math.toDegrees(angle.toDouble()).toFloat(),
+        corners
+    )
+}
+
+/** Extract the oriented region and rotate its eye axis to horizontal. */
+internal fun cropOrientedRegion(source: Bitmap, region: OrientedRegion): Bitmap? {
+    if (source.isRecycled || region.width <= 0f || region.height <= 0f) return null
+    val width = ceil(region.width).toInt().coerceAtLeast(1)
+    val height = ceil(region.height).toInt().coerceAtLeast(1)
+    if (width > source.width * 2 || height > source.height * 2) return null
+    return try {
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { output ->
+            val canvas = Canvas(output)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            canvas.translate(width / 2f, height / 2f)
+            canvas.rotate(-region.angleDegrees)
+            canvas.drawBitmap(
+                source, -region.centerX, -region.centerY,
+                Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            )
+        }
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
+    }
+}
+
+
+/**
+ * Single-eye contour crop geometry from Build 776. Pitch (Euler X) expands
+ * crop height, yaw (Euler Y) expands crop width, and roll (Euler Z) is used
+ * only when it agrees with the contour principal axis.
+ */
+internal fun eyeContourRegion(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    contour: List<MlKitFacePoint>,
+    eulerXDegrees: Float,
+    eulerYDegrees: Float,
+    eulerZDegrees: Float
+): OrientedRegion? {
+    if (sourceWidth <= 0 || sourceHeight <= 0 || contour.size < 6 ||
+        contour.any { !it.x.isFinite() || !it.y.isFinite() }
+    ) return null
+
+    val centerX = contour.map { it.x }.average().toFloat()
+    val centerY = contour.map { it.y }.average().toFloat()
+    var xx = 0.0
+    var yy = 0.0
+    var xy = 0.0
+    contour.forEach {
+        val dx = (it.x - centerX).toDouble()
+        val dy = (it.y - centerY).toDouble()
+        xx += dx * dx
+        yy += dy * dy
+        xy += dx * dy
+    }
+    val contourAngle = (0.5 * atan2(2.0 * xy, xx - yy)).toFloat()
+    val contourDegrees = Math.toDegrees(contourAngle.toDouble()).toFloat()
+    val poseRoll = -eulerZDegrees
+    val delta = if (poseRoll.isFinite()) {
+        kotlin.math.abs((contourDegrees - poseRoll + 540f) % 360f - 180f)
+    } else Float.POSITIVE_INFINITY
+    val angle = if (delta <= 30f) {
+        Math.toRadians(poseRoll.toDouble()).toFloat()
+    } else contourAngle
+
+    val ux = cos(angle)
+    val uy = sin(angle)
+    val vx = -uy
+    val vy = ux
+    val projected = contour.map {
+        val dx = it.x - centerX
+        val dy = it.y - centerY
+        (dx * ux + dy * uy) to (dx * vx + dy * vy)
+    }
+    val minU = projected.minOf { it.first }
+    val maxU = projected.maxOf { it.first }
+    val minV = projected.minOf { it.second }
+    val maxV = projected.maxOf { it.second }
+
+    val yaw = kotlin.math.abs(eulerYDegrees).coerceIn(0f, 65f)
+    val pitch = kotlin.math.abs(eulerXDegrees).coerceIn(0f, 65f)
+    val yawExpansion = (1f / kotlin.math.cos(Math.toRadians(yaw.toDouble())).toFloat())
+        .coerceIn(1f, 2.37f)
+    val pitchExpansion = (1f / kotlin.math.cos(Math.toRadians(pitch.toDouble())).toFloat())
+        .coerceIn(1f, 2.37f)
+    val width = (maxU - minU).coerceAtLeast(1f) * 1.35f *
+        (1f + (yawExpansion - 1f) * 0.65f)
+    val height = (maxV - minV).coerceAtLeast(1f) * 1.75f *
+        (1f + (pitchExpansion - 1f) * 0.65f)
+    if (width < 6f || height < 4f ||
+        width > sourceWidth * 0.45f || height > sourceHeight * 0.35f
+    ) return null
+
+    val halfW = width / 2f
+    val halfH = height / 2f
+    fun point(u: Float, v: Float) = PointF(
+        centerX + ux * u + vx * v,
+        centerY + uy * u + vy * v
+    )
+    val corners = listOf(
+        point(-halfW, -halfH),
+        point(halfW, -halfH),
+        point(halfW, halfH),
+        point(-halfW, halfH)
+    )
+    if (corners.any {
+        it.x < 0f || it.y < 0f || it.x > sourceWidth || it.y > sourceHeight
+    }) return null
+
+    return OrientedRegion(
+        centerX, centerY, width, height,
+        Math.toDegrees(angle.toDouble()).toFloat(),
+        corners
+    )
+}
