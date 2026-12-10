@@ -310,11 +310,12 @@ internal class CameraExposureController(
                 .build()
             control.setCaptureRequestOptions(options)
         }.getOrElse {
-                exposureDecisionCore.finishHardwareRequest()
-                lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
-                diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
-                return
-            }
+            exposureDecisionCore.cancelExpectedCaptureFeedback()
+            exposureDecisionCore.finishHardwareRequest()
+            lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
+            diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
+            return
+        }
         future.addListener({
             try {
                 future.get()
