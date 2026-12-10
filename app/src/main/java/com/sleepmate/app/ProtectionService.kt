@@ -962,6 +962,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
                     "faceCandidates=$faceCandidatesInWindow reject(invalidFrameDimensions=$rejectedInvalidFrameDimensionsInWindow,invalidFaceBounds=$rejectedInvalidFaceBoundsInWindow,boundsOutside=$rejectedFaceBoundsOutsideImageInWindow,boundsExceed=$rejectedFaceBoundsExceedImageInWindow,tooSmall=$rejectedFaceTooSmallInWindow) " +
                     "openFrames=$bothEyesOpenFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
+                    "recognitionQuality(faceFramePct=${if (analyzedFrameCount > 0) String.format(java.util.Locale.US, "%.1f", framesWithFaceInWindow.toFloat() / analyzedFrameCount * 100f) else "0.0"}," +
+                    "validBilateralEyePct=${if (analyzedFrameCount > 0) String.format(java.util.Locale.US, "%.1f", reliableEyeFramesInWindow.toFloat() / analyzedFrameCount * 100f) else "0.0"}) " +
                     "unknownCause(noFace=$unknownNoFaceFramesInWindow,faceRejected=$unknownFaceRejectedFramesInWindow,trackingNoTarget=$unknownTrackingNoTargetFramesInWindow,eyeProbabilityInvalid=$unknownEyeProbabilityInvalidFramesInWindow,validationError=$unknownValidationErrorFramesInWindow) " +
                     "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
                     "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
@@ -1159,6 +1161,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val finishDetectorTaskOnce: () -> Unit = {
             if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
         }
+        var enhancedBitmap: Bitmap? = null
         try {
             val mediaImage = proxy.image
             if (mediaImage == null) {
@@ -1191,8 +1194,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     )
                 }
             }
+            // Hardware exposure feedback always samples the untouched camera Y plane.
             activeExposureController?.onImageFrame(proxy)
-            val image = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
+
+            // ML Kit receives a separately enhanced grayscale bitmap. The original
+            // ImageProxy/mediaImage remains untouched and is still used for raw-luma
+            // exposure control. If preprocessing is unavailable, retain the raw path.
+            val enhancedFrame = AdaptiveFrameEnhancer.enhance(proxy)
+            enhancedBitmap = enhancedFrame?.bitmap
+            if (verboseCameraDiagnosticsInWindow && enhancedFrame != null &&
+                (mlKitSubmittedCountInWindow < 3 || mlKitSubmittedCountInWindow % 30 == 0)
+            ) {
+                SleepMateLog.addCameraVerbose(
+                    this@ProtectionService,
+                    "FRAME_ENHANCEMENT window=$windowId frame=${mlKitSubmittedCountInWindow + 1} " +
+                        "${enhancedFrame.diagnostic()} mode=Y_PLANE_GAMMA_CLAHE"
+                )
+            }
+            val image = enhancedBitmap?.let {
+                InputImage.fromBitmap(it, proxy.imageInfo.rotationDegrees)
+            } ?: InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
             val mlKitTask = activeDetector.process(image)
             mlKitSubmittedCountInWindow++
             mlKitTask
@@ -1378,6 +1399,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     mlKitCompleteCountInWindow++
                     try {
                         closeProxyOnce()
+                        enhancedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                        enhancedBitmap = null
                     } finally {
                         finishDetectorTaskOnce()
                     }
@@ -1394,6 +1417,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Submission can fail before a Task is returned; release both resources.
             try {
                 closeProxyOnce()
+                enhancedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                enhancedBitmap = null
             } finally {
                 finishDetectorTaskOnce()
             }
