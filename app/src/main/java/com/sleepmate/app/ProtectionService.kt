@@ -32,6 +32,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.view.KeyEvent
+import android.view.Surface
 import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -860,6 +861,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
             if (!frontCameraAvailable) throw IllegalStateException("Front camera is unavailable")
             val imageAnalysisBuilder = ImageAnalysis.Builder()
+                // Match the experiment page: use one fixed target rotation for identical
+                // ImageProxy.rotationDegrees regardless of which UI owns the camera.
+                .setTargetRotation(Surface.ROTATION_0)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             Camera2Interop.Extender(imageAnalysisBuilder).setSessionCaptureCallback(
                 object : CameraCaptureSession.CaptureCallback() {
