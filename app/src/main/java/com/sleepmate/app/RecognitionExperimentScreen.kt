@@ -395,14 +395,22 @@ internal fun RecognitionExperimentScreen(
                             fun publishCandidate(candidate: LiveDetectionCandidate, recoveryInfo: String) {
                                 val validation = candidate.validation
                                 val mappedBoxes = candidate.mappedBoxes
+                                val candidateWidth = if (candidate.rotationDegrees == 90 || candidate.rotationDegrees == 270) candidate.sourceHeight else candidate.sourceWidth
+                                val candidateHeight = if (candidate.rotationDegrees == 90 || candidate.rotationDegrees == 270) candidate.sourceWidth else candidate.sourceHeight
+                                // One detector-space ROI per eye is shared by the overlay and actual crop.
+                                val eyeRegions = candidate.faces.map { face ->
+                                    fun region(type: Int): OrientedRegion? {
+                                        val points = face.getContour(type)?.points.orEmpty().map { MlKitFacePoint(it.x, it.y) }
+                                        return eyeContourRegion(candidateWidth, candidateHeight, points, face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ)
+                                    }
+                                    region(com.google.mlkit.vision.face.FaceContour.LEFT_EYE) to
+                                        region(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
+                                }
                                 val overlayFaces = candidate.faces.mapIndexed { index, face ->
                                     fun mapPointsToOverlay(points: List<Pair<Float, Float>>): LiveEyeOverlay? {
                                         if (points.size < 4) return null
                                         val mapped = points.map { point ->
-                                            mapLivePointToOriginal(
-                                                point.first, point.second, candidate.rotationDegrees,
-                                                candidate.sourceWidth, candidate.sourceHeight
-                                            )
+                                            mapLivePointToOriginal(point.first, point.second, candidate.rotationDegrees, candidate.sourceWidth, candidate.sourceHeight)
                                         }
                                         val minX = mapped.minOf { it.first }.coerceIn(0f, candidate.sourceWidth.toFloat())
                                         val maxX = mapped.maxOf { it.first }.coerceIn(0f, candidate.sourceWidth.toFloat())
@@ -420,17 +428,8 @@ internal fun RecognitionExperimentScreen(
                                         if (points.size < LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS) return null
                                         return mapPointsToOverlay(points.map { it.x to it.y })
                                     }
-                                    fun poseEyeRegion(type: Int): LiveEyeOverlay? {
-                                        val points = face.getContour(type)?.points.orEmpty()
-                                            .map { MlKitFacePoint(it.x, it.y) }
-                                        val candidateWidth = if (candidate.rotationDegrees == 90 || candidate.rotationDegrees == 270) candidate.sourceHeight else candidate.sourceWidth
-                                        val candidateHeight = if (candidate.rotationDegrees == 90 || candidate.rotationDegrees == 270) candidate.sourceWidth else candidate.sourceHeight
-                                        val region = eyeContourRegion(
-                                            candidateWidth, candidateHeight, points,
-                                            face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ
-                                        ) ?: return null
-                                        return mapPointsToOverlay(region.corners.map { it.x to it.y })
-                                    }
+                                    fun poseEyeRegion(region: OrientedRegion?): LiveEyeOverlay? =
+                                        region?.let { mapPointsToOverlay(it.corners.map { p -> p.x to p.y }) }
                                     val box = mappedBoxes[index]
                                     LiveFaceOverlay(
                                         box.left.toFloat() / candidate.sourceWidth,
@@ -441,8 +440,8 @@ internal fun RecognitionExperimentScreen(
                                         index in validation.acceptedIndexes,
                                         eyeBounds(com.google.mlkit.vision.face.FaceContour.LEFT_EYE),
                                         eyeBounds(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE),
-                                        poseEyeRegion(com.google.mlkit.vision.face.FaceContour.LEFT_EYE),
-                                        poseEyeRegion(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
+                                        poseEyeRegion(eyeRegions[index].first),
+                                        poseEyeRegion(eyeRegions[index].second)
                                     )
                                 }
                                 val targetIndex = faceValidationEngine.targetIndexForFrameBoxes(
@@ -453,26 +452,38 @@ internal fun RecognitionExperimentScreen(
                                 // This is experiment-only; no sleep/production decision path is changed.
                                 var leftEyeCrop: Bitmap? = null
                                 var rightEyeCrop: Bitmap? = null
+                                var cropGeometryDiagnostic = "无当前帧预览图或未锁定目标"
                                 val previewFrame = frameBitmap
-                                if (previewFrame != null && target != null) {
+                                if (previewFrame != null && target != null && targetIndex != null) {
                                     val candidatePreview = rotateAnalysisFrame(previewFrame, candidate.rotationDegrees)
                                     try {
-                                        val candidateWidth = if (candidate.rotationDegrees == 90 || candidate.rotationDegrees == 270) candidate.sourceHeight else candidate.sourceWidth
-                                        val candidateHeight = if (candidate.rotationDegrees == 90 || candidate.rotationDegrees == 270) candidate.sourceWidth else candidate.sourceHeight
                                         val scaleX = candidatePreview.width / candidateWidth.toFloat()
                                         val scaleY = candidatePreview.height / candidateHeight.toFloat()
-                                        fun cropEye(type: Int): Bitmap? {
-                                            val contour = target.getContour(type)?.points.orEmpty().map {
-                                                MlKitFacePoint(it.x * scaleX, it.y * scaleY)
-                                            }
-                                            val region = eyeContourRegion(
-                                                candidatePreview.width, candidatePreview.height, contour,
-                                                target.headEulerAngleX, target.headEulerAngleY, target.headEulerAngleZ
-                                            ) ?: return null
-                                            return cropOrientedRegion(candidatePreview, region)
+                                        fun scaleRegion(region: OrientedRegion?): OrientedRegion? {
+                                            if (region == null) return null
+                                            return region.copy(
+                                                centerX = region.centerX * scaleX,
+                                                centerY = region.centerY * scaleY,
+                                                width = region.width * scaleX,
+                                                height = region.height * scaleY,
+                                                corners = region.corners.map { p -> android.graphics.PointF(p.x * scaleX, p.y * scaleY) }
+                                            )
                                         }
-                                        leftEyeCrop = cropEye(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)
-                                        rightEyeCrop = cropEye(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
+                                        val regions = eyeRegions[targetIndex]
+                                        val leftRegion = scaleRegion(regions.first)
+                                        val rightRegion = scaleRegion(regions.second)
+                                        leftEyeCrop = leftRegion?.let { cropOrientedRegion(candidatePreview, it) }
+                                        rightEyeCrop = rightRegion?.let { cropOrientedRegion(candidatePreview, it) }
+                                        fun describe(label: String, region: OrientedRegion?, crop: Bitmap?): String {
+                                            if (region == null) return "${label}: ROI无效"
+                                            val detectorX = region.centerX / scaleX
+                                            val detectorY = region.centerY / scaleY
+                                            val original = mapLivePointToOriginal(detectorX, detectorY, candidate.rotationDegrees, candidate.sourceWidth, candidate.sourceHeight)
+                                            return "${label}: 检测中心=(${String.format(Locale.US, "%.1f", detectorX)},${String.format(Locale.US, "%.1f", detectorY)})" +
+                                                "；原图中心=(${String.format(Locale.US, "%.1f", original.first)},${String.format(Locale.US, "%.1f", original.second)})" +
+                                                "；裁剪=${crop?.width ?: 0}×${crop?.height ?: 0}"
+                                        }
+                                        cropGeometryDiagnostic = describe("左眼", leftRegion, leftEyeCrop) + "；" + describe("右眼", rightRegion, rightEyeCrop)
                                     } finally {
                                         if (candidatePreview !== previewFrame && !candidatePreview.isRecycled) candidatePreview.recycle()
                                     }
@@ -518,6 +529,7 @@ internal fun RecognitionExperimentScreen(
                                     "\n人脸框校验明细：\n" + validationDetails +
                                     "\n稳定目标脸：" + (if (target != null) "已锁定（Face " + (targetIndex!! + 1) + "）" else "尚未锁定/无法唯一确定") +
                                     "\n目标左眼概率：" + left + "；右眼概率：" + right +
+                                    "\n眼部坐标/裁剪核对：" + cropGeometryDiagnostic +
                                     "\n睁眼阈值：0.25；本改动仅影响实验页实时检测与显示"
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
