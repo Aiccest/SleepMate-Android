@@ -364,14 +364,17 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val face = result.faces[index]
         val pose = result.poseData.getOrNull(index) ?: return@any false
         val faceHeight = face.bottom - face.top
+        val nose = pose.noseCenter
+        val mouth = pose.mouthCenter
         (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
             faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
             pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
             pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
             pose.uprightOrderValid &&
             faceHeight > 0f &&
-            (pose.noseCenter!!.y - eyeCenterY(pose)) / faceHeight >= 0.025f &&
-            (pose.mouthCenter!!.y - pose.noseCenter.y) / faceHeight >= 0.015f &&
+            nose != null && mouth != null &&
+            (nose.y - eyeCenterY(pose)) / faceHeight >= 0.025f &&
+            (mouth.y - nose.y) / faceHeight >= 0.015f &&
             pose.eyeLineAngleDegrees?.let { abs(it) <= ROLL_RECOVERY_THRESHOLD_DEGREES } == true
     }
 
@@ -485,9 +488,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // A complete eye pair without correct eyes -> nose -> mouth order is
         // diagnostic evidence only; it must never win an orientation candidate.
         if (eligibleCompletePairs == 0) {
-            return -500_000_000L +
-                result.eligibleFaceCount.toLong() * 10L +
-                result.faces.size.toLong()
+            // Preserve the unrotated source for diagnosis; never let a candidate
+            // with inverted/unknown facial order replace it just by having more
+            // detected faces or contour points.
+            return -1_000_000_000L
         }
         val uprightScore = ((180f - roll.coerceIn(0f, 180f)) * 100f).toInt()
         // Priority: eligible complete bilateral pairs first; then residual roll;
