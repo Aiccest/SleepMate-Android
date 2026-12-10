@@ -5,6 +5,7 @@ import com.google.mlkit.vision.face.Face
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.roundToInt
 
 internal data class FaceCandidateValidation(
     val index: Int,
@@ -49,11 +50,54 @@ internal class FaceValidationEngine(
         targetTrackId = null
     }
 
-    fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? {
-        val eligible = acceptedIndexes.mapNotNull { index ->
-            candidates.getOrNull(index)?.let { index to Rect(it.boundingBox) }
+    fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? =
+        targetIndexForBoxes(candidates.map { Rect(it.boundingBox) }, acceptedIndexes)
+
+    /**
+     * Prefer a face with complete bilateral ML Kit eye contours. If the previously
+     * locked face loses its contours while another eligible face has both contours,
+     * release that lock so the complete-contour face can become the stable target.
+     * If no eligible face has a complete pair, retain the normal eligible-face fallback.
+     */
+    fun targetMlKitIndexForFrame(
+        candidates: List<MlKitFaceBox>,
+        acceptedIndexes: Set<Int>,
+        poseData: List<MlKitFacePose>,
+        requireCompleteContours: Boolean = false
+    ): Int? {
+        val completeContourIndexes = acceptedIndexes.filterTo(linkedSetOf()) { index ->
+            val pose = poseData.getOrNull(index)
+            pose != null && pose.leftEyeContour.size >= 6 && pose.rightEyeContour.size >= 6
         }
-        // Match each existing track to at most one candidate using best IoU.
+        // The experiment may display incomplete faces for diagnosis, but must
+        // not create a stable tracking target until both eye contours are present.
+        // Keep the default fallback for any existing non-experiment caller.
+        val preferredIndexes = when {
+            completeContourIndexes.isNotEmpty() -> completeContourIndexes
+            requireCompleteContours -> emptySet()
+            else -> acceptedIndexes
+        }
+
+        val lockedTrack = targetTrackId?.let { id -> tracks.firstOrNull { it.id == id } }
+        if (lockedTrack != null && lockedTrack.lastIndex !in preferredIndexes) {
+            targetTrackId = null
+        }
+
+        val boxes = candidates.map {
+            Rect(
+                (if (it.left.isFinite()) it.left else 0f).roundToInt(),
+                (if (it.top.isFinite()) it.top else 0f).roundToInt(),
+                (if (it.right.isFinite()) it.right else 0f).roundToInt(),
+                (if (it.bottom.isFinite()) it.bottom else 0f).roundToInt()
+            )
+        }
+        return targetIndexForBoxes(boxes, preferredIndexes)
+    }
+
+    private fun targetIndexForBoxes(boxes: List<Rect>, acceptedIndexes: Set<Int>): Int? {
+        val eligible = acceptedIndexes.mapNotNull { index ->
+            boxes.getOrNull(index)?.let { index to Rect(it) }
+        }
         val used = mutableSetOf<Int>()
         for (track in tracks) {
             val options = eligible.filter { it.first !in used }
@@ -64,7 +108,7 @@ internal class FaceValidationEngine(
                 (options.size == 1 || options[0].second - options[1].second >= AMBIGUITY_MARGIN)
             ) {
                 val index = options[0].first
-                track.box = Rect(candidates[index].boundingBox)
+                track.box = Rect(boxes[index])
                 track.hits++
                 track.missed = 0
                 track.lastIndex = index
@@ -86,7 +130,6 @@ internal class FaceValidationEngine(
                 targetTrackId = null
             }
             if (target.missed != 0 || target.lastIndex < 0) return null
-            // A second candidate close to the target match makes identity ambiguous.
             val competitors = eligible.filter { it.first != target.lastIndex }
                 .map { overlap(target.box, it.second) }
                 .filter { it >= COMPETING_IOU }
@@ -100,6 +143,43 @@ internal class FaceValidationEngine(
         if (stable.size > 1 && stable[0].hits - stable[1].hits < STABLE_TRACK_MARGIN) return null
         targetTrackId = stable[0].id
         return stable[0].lastIndex.takeIf { it >= 0 }
+    }
+
+    /** Same 5% face-width and 45% visible-area gate used by Build 823, on Build-776 bitmap boxes. */
+    fun validateMlKitFrameDetailed(
+        candidates: List<MlKitFaceBox>,
+        frameWidth: Int,
+        frameHeight: Int
+    ): FaceFrameValidation {
+        if (candidates.isEmpty()) return FaceFrameValidation(emptySet(), emptyList())
+        val accepted = linkedSetOf<Int>()
+        val reports = candidates.mapIndexed { index, face ->
+            val width = face.right - face.left
+            val height = face.bottom - face.top
+            val ratio = if (frameWidth > 0) width / frameWidth.toFloat() else null
+            val boxArea = width * height
+            val visibleWidth = (min(frameWidth.toFloat(), face.right) - max(0f, face.left)).coerceAtLeast(0f)
+            val visibleHeight = (min(frameHeight.toFloat(), face.bottom) - max(0f, face.top)).coerceAtLeast(0f)
+            val visibleArea = visibleWidth * visibleHeight
+            val visibleRatio = if (boxArea > 0f) visibleArea / boxArea else 0f
+            val boundaryAccepted = if (minimumVisibleAreaRatio >= 1f) {
+                face.left >= -1f && face.top >= -1f &&
+                    face.right <= frameWidth + 1f && face.bottom <= frameHeight + 1f
+            } else {
+                visibleRatio >= minimumVisibleAreaRatio
+            }
+            val reason = when {
+                frameWidth <= 0 || frameHeight <= 0 -> "invalid_frame_dimensions"
+                !width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f -> "invalid_face_bounds"
+                face.right <= 0f || face.bottom <= 0f || face.left >= frameWidth || face.top >= frameHeight -> "face_bounds_outside_image"
+                !boundaryAccepted -> "face_bounds_exceed_image"
+                ratio == null || ratio < MIN_FACE_WIDTH_RATIO -> "face_too_small"
+                else -> null
+            }
+            if (reason == null) accepted += index
+            FaceCandidateValidation(index, reason == null, reason, ratio)
+        }
+        return FaceFrameValidation(accepted, reports)
     }
 
     fun diagnosticSnapshot(candidates: List<Face>, frameWidth: Int, frameHeight: Int): String {
