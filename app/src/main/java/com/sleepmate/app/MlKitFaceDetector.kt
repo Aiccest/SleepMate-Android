@@ -13,6 +13,7 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.face.FaceLandmark
 import java.io.Closeable
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
@@ -91,6 +92,7 @@ internal data class MlKitOrientedFrame(
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
     private val lastRecoveryNanos = AtomicLong(0L)
+    private val lockedUprightRotationDegrees = AtomicInteger(0)
 
     init {
         val options = FaceDetectorOptions.Builder()
@@ -113,6 +115,66 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
      */
     fun detectUpright(bitmap: Bitmap, forceRecovery: Boolean = false): MlKitOrientedFrame {
         val started = System.nanoTime()
+
+        // Once a face orientation has been resolved, apply that same single
+        // rotation to each new camera frame. Do not re-run the multi-angle
+        // search or send a later stage a differently oriented image.
+        val lockedRotation = lockedUprightRotationDegrees.get()
+        if (lockedRotation != 0) {
+            var lockedBitmap: Bitmap? = null
+            try {
+                lockedBitmap = rotateFrame(bitmap, lockedRotation)
+                val lockedDetection = detectOnce(lockedBitmap)
+                val faceStillUpright = hasEligibleUprightFace(
+                    lockedDetection, lockedBitmap.width, lockedBitmap.height
+                )
+                // No face in this frame is not evidence that the camera/face
+                // orientation changed. Keep the established orientation.
+                if (lockedDetection.faces.isEmpty() || faceStillUpright) {
+                    return MlKitOrientedFrame(
+                        lockedBitmap,
+                        lockedDetection.copy(
+                            elapsedNanos = System.nanoTime() - started,
+                            recoveryRotationDegrees = lockedRotation,
+                            recoveryAttempts = 1
+                        )
+                    )
+                }
+
+                val now = System.nanoTime()
+                val previous = lastRecoveryNanos.get()
+                if (!forceRecovery && (now - previous < 700_000_000L ||
+                    !lastRecoveryNanos.compareAndSet(previous, now))
+                ) {
+                    return MlKitOrientedFrame(
+                        lockedBitmap,
+                        lockedDetection.copy(
+                            elapsedNanos = System.nanoTime() - started,
+                            recoveryRotationDegrees = lockedRotation,
+                            recoveryAttempts = 1
+                        )
+                    )
+                }
+                if (forceRecovery) lastRecoveryNanos.set(now)
+
+                lockedBitmap.recycle()
+                lockedBitmap = null
+                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+            } catch (_: Exception) {
+                lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+            } catch (_: OutOfMemoryError) {
+                lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                return MlKitOrientedFrame(
+                    bitmap,
+                    MlKitFaceDetectionResult(
+                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                        "OutOfMemoryError while applying the locked upright rotation"
+                    )
+                )
+            }
+        }
+
         val first = detectOnce(bitmap)
         val hasEligibleCompletePair = hasEligibleCompleteBilateralContours(
             first, bitmap.width, bitmap.height
@@ -121,6 +183,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             minimumEligibleCompleteContourRoll(first, bitmap.width, bitmap.height) >=
                 ROLL_RECOVERY_THRESHOLD_DEGREES
         if (hasEligibleCompletePair && !firstNeedsRollRecovery) {
+            lockedUprightRotationDegrees.set(0)
             return MlKitOrientedFrame(
                 bitmap,
                 first.copy(elapsedNanos = System.nanoTime() - started)
@@ -203,6 +266,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             }
         }
 
+        if (bestRotation != 0 &&
+            hasEligibleUprightFace(best, bestBitmap.width, bestBitmap.height)
+        ) {
+            lockedUprightRotationDegrees.set(bestRotation)
+        } else {
+            lockedUprightRotationDegrees.set(0)
+        }
         return MlKitOrientedFrame(
             bestBitmap,
             best.copy(
@@ -211,6 +281,31 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 recoveryAttempts = attempts
             )
         )
+    }
+
+    private fun rotateFrame(source: Bitmap, degrees: Int): Bitmap {
+        val normalized = ((degrees % 360) + 360) % 360
+        if (normalized == 0) return source
+        val matrix = Matrix().apply { setRotate(degrees.toFloat()) }
+        val bounds = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
+        matrix.mapRect(bounds)
+        matrix.postTranslate(-bounds.left, -bounds.top)
+        return Bitmap.createBitmap(
+            source, 0, 0, source.width, source.height, matrix, true
+        )
+    }
+
+    private fun hasEligibleUprightFace(
+        result: MlKitFaceDetectionResult,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Boolean = result.faces.indices.any { index ->
+        val face = result.faces[index]
+        val pose = result.poseData.getOrNull(index) ?: return@any false
+        (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
+            pose.eulerZDegrees.isFinite() &&
+            abs(pose.eulerZDegrees) < ROLL_RECOVERY_THRESHOLD_DEGREES
     }
 
     private fun hasCompleteBilateralContours(result: MlKitFaceDetectionResult): Boolean =
