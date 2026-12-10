@@ -6,7 +6,6 @@ on:
   push:
     branches:
       - experiment/four-path-exposure-enhancement
-      - experiment/build645-horizontal-upright-only
       - fix/build617-restore-mlkit-r8-rules
 
 permissions:
