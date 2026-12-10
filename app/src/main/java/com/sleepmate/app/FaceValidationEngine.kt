@@ -72,7 +72,7 @@ internal class FaceValidationEngine(
                 (options.size == 1 || options[0].second - options[1].second >= AMBIGUITY_MARGIN)
             ) {
                 val index = options[0].first
-                track.box = Rect(candidates[index].boundingBox)
+                track.box = Rect(candidateBoxes[index])
                 track.hits++
                 track.missed = 0
                 track.lastIndex = index
