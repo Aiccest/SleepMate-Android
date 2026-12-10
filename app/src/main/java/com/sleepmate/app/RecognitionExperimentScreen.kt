@@ -254,23 +254,18 @@ internal fun RecognitionExperimentScreen(
                                             val rawQuality = rawRecognizedFrame.quality
                                             val enhancedQuality = recognizedFrame.quality
                                             val stats = "同帧 A/B 对照（已配对 $pairCount 帧；时间戳 " + pairedTimestampNs + "ns）" +
-                                                "
-原图 A：人脸 " + rawQuality.faceCount + "；合格 " + rawQuality.acceptedFaceCount +
+                                                "\n原图 A：人脸 " + rawQuality.faceCount + "；合格 " + rawQuality.acceptedFaceCount +
                                                 "；双眼完整 " + hasCompleteEyePair(rawRecognizedFrame) + "；目标锁定 " + (rawQuality.targetIndex != null) +
                                                 "；眼睛概率 " + (rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无") +
                                                 "/" + (rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无") +
-                                                "
-增强 B：人脸 " + enhancedQuality.faceCount + "；合格 " + enhancedQuality.acceptedFaceCount +
+                                                "\n增强 B：人脸 " + enhancedQuality.faceCount + "；合格 " + enhancedQuality.acceptedFaceCount +
                                                 "；双眼完整 " + hasCompleteEyePair(recognizedFrame) + "；目标锁定 " + (enhancedQuality.targetIndex != null) +
                                                 "；眼睛概率 " + (enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无") +
                                                 "/" + (enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无") +
-                                                "
-累计检出率：A " + rawFaceFrames.get() + "/" + pairCount + "；B " + enhancedFaceFrames.get() + "/" + pairCount +
-                                                "
-累计双眼轮廓完整率：A " + rawCompleteEyeFrames.get() + "/" + pairCount +
+                                                "\n累计检出率：A " + rawFaceFrames.get() + "/" + pairCount + "；B " + enhancedFaceFrames.get() + "/" + pairCount +
+                                                "\n累计双眼轮廓完整率：A " + rawCompleteEyeFrames.get() + "/" + pairCount +
                                                 "；B " + enhancedCompleteEyeFrames.get() + "/" + pairCount +
-                                                "
-累计稳定目标锁定率：A " + rawTargetFrames.get() + "/" + pairCount +
+                                                "\n累计稳定目标锁定率：A " + rawTargetFrames.get() + "/" + pairCount +
                                                 "；B " + enhancedTargetFrames.get() + "/" + pairCount
                                             ContextCompat.getMainExecutor(activity).execute {
                                                 if (!disposed.get()) comparisonDiagnostic = stats
