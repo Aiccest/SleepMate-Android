@@ -9,6 +9,7 @@ on:
       - fix/build617-restore-mlkit-r8-rules
       - experiment/build645-mlkit-side-lying-posture
       - fix/build817-pose-adaptive-boxes
+      - fix/build823-live-roll-recovery
 
 permissions:
   contents: write
@@ -105,6 +106,19 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "SleepMate pose-adaptive ML Kit experiment - Build ${{ github.run_number }}" \
             --notes "Experimental ARM64 APK based on Build 817 with pose-adaptive rotated face and eye regions. Production sleep-monitoring path and rules remain unchanged." \
+            --prerelease --latest=false
+
+      - name: Publish Build 823 live roll-recovery experiment APK
+        if: github.ref == 'refs/heads/fix/build823-live-roll-recovery'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.3.1-build823-live-roll-recovery-build${{ github.run_number }}
+        run: |
+          gh release create "$TAG" SleepMate-arm64-v8a.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SleepMate Build 823 live ML Kit roll-recovery experiment - Build ${{ github.run_number }}" \
+            --notes "Build 823 live ML Kit experiment with Build 776-style large-roll rotation recovery, eligible bilateral contour validation, candidate quality ranking, and original-frame coordinate mapping. Production sleep-monitoring path remains unchanged." \
             --prerelease --latest=false
 
       - name: Upload signed APK as a downloadable Actions artifact
