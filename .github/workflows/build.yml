@@ -7,7 +7,6 @@ on:
     branches:
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
-      - fix/build645-mlkit-side-lying-roll-recovery
 
 permissions:
   contents: write
