@@ -117,59 +117,13 @@ internal fun RecognitionExperimentScreen(
         if (listener.canDetectOrientation()) listener.enable()
         onDispose { listener.disable() }
     }
-    var samples by remember { mutableStateOf(emptyList<RecognitionExperimentSample>()) }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    var leftLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
-    var rightLabel by rememberSaveable { mutableStateOf(SampleEyeLabel.UNCERTAIN) }
-    var lightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
-    var captureLightingCondition by rememberSaveable { mutableStateOf(SampleLightingCondition.OTHER) }
-    val captureRequested = remember { AtomicBoolean(false) }
-    val requestedLighting = remember { AtomicReference(SampleLightingCondition.OTHER) }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
     var liveFrameWidth by remember { mutableStateOf(1) }
     var liveFrameHeight by remember { mutableStateOf(1) }
     var liveDiagnostic by remember { mutableStateOf("等待实验页摄像头分析帧与 ML Kit 结果……") }
     var cameraReady by remember { mutableStateOf(false) }
-    var capturing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    var confirmClear by remember { mutableStateOf(false) }
-    var comparing by remember { mutableStateOf(false) }
-    var comparisonResult by remember { mutableStateOf<RecognitionExperimentRun?>(null) }
-    val scope = rememberCoroutineScope()
-    val selectedSample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
-    var samplePreview by remember { mutableStateOf<Bitmap?>(null) }
-
-    LaunchedEffect(store) {
-        samples = withContext(Dispatchers.IO) { store.listSamples() }
-    }
-
-    LaunchedEffect(selectedSample?.id) {
-        val imagePath = selectedSample?.imageFile?.absolutePath
-        samplePreview = null
-        if (imagePath != null) {
-            kotlinx.coroutines.yield()
-            samplePreview = withContext(Dispatchers.IO) {
-                decodeExperimentPreview(imagePath)
-            }
-        }
-    }
-
-    // Do not manually recycle bitmaps when these state values change.
-    // Compose may still be drawing the previous ImageBitmap on another frame;
-    // Bitmap is reclaimed by GC after the old composition releases its reference.
-
-    LaunchedEffect(samples, selectedId) {
-        val sample = samples.firstOrNull { it.id == selectedId } ?: samples.firstOrNull()
-        if (sample != null) {
-            selectedId = sample.id
-            leftLabel = sample.leftEye
-            rightLabel = sample.rightEye
-            lightingCondition = sample.lightingCondition
-            comparisonResult = null
-        }
-    }
-
     DisposableEffect(activity, cameraGranted, protectionRunning, deviceOrientation, displayRotation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
@@ -184,7 +138,6 @@ internal fun RecognitionExperimentScreen(
         val lastPreviewUpdate = AtomicLong(0L)
         var lastStableOverlays = emptyList<LiveFaceOverlay>()
         var lastStableOverlayAtNanos = 0L
-        captureRequested.set(false)
         cameraReady = false
 
         fun finishIfDrained() {
@@ -220,7 +173,6 @@ internal fun RecognitionExperimentScreen(
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
                             inFlight.incrementAndGet()
                             var ownedBitmap: Bitmap? = null
-                            var captureAttempted = false
                             try {
                                 // Stage 1: normalize the phone/camera orientation.
                                 val rawBitmap = proxy.toBitmap()
@@ -354,16 +306,8 @@ internal fun RecognitionExperimentScreen(
                                     (detection.errorMessage?.let { "\n检测异常：${it}" } ?: "") +
                                     "\n本流程仅属于 Build 645 图像识别实验页；正式睡眠监测流程未修改"
 
-                                var savedSample: RecognitionExperimentSample? = null
-                                if (captureRequested.compareAndSet(true, false)) {
-                                    captureAttempted = true
-                                    savedSample = store.registerAnalysisFrame(
-                                        uprightBitmap, 0, requestedLighting.get()
-                                    )
-                                }
-
                                 val now = android.os.SystemClock.elapsedRealtime()
-                                if (savedSample != null || now - lastPreviewUpdate.get() >= 250L) {
+                                if (now - lastPreviewUpdate.get() >= 250L) {
                                     lastPreviewUpdate.set(now)
                                     val preview = scaleExperimentPreview(uprightBitmap, 960)
                                     if (preview !== uprightBitmap) uprightBitmap.recycle()
@@ -378,14 +322,6 @@ internal fun RecognitionExperimentScreen(
                                         liveFrameHeight = preview.height
                                         liveOverlays = displayOverlays
                                         liveDiagnostic = diagnostic
-                                        savedSample?.let { sample ->
-                                            scope.launch {
-                                                samples = withContext(Dispatchers.IO) { store.listSamples() }
-                                            }
-                                            selectedId = sample.id
-                                            status = "已保存这张最终转正的 ML Kit 分析帧：" + sample.id
-                                            capturing = false
-                                        }
                                     }
                                 } else {
                                     uprightBitmap.recycle()
@@ -393,17 +329,12 @@ internal fun RecognitionExperimentScreen(
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (!disposed.get()) {
                                             liveDiagnostic = diagnostic
-                                            savedSample?.let { capturing = false }
                                         }
                                     }
                                 }
                             } catch (error: Exception) {
                                 ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
                                 ownedBitmap = null
-                                if (captureAttempted || captureRequested.get()) {
-                                    captureRequested.set(false)
-                                    ContextCompat.getMainExecutor(activity).execute { capturing = false }
-                                }
                                 val message = "实验页图像识别失败：" + error.javaClass.simpleName +
                                     "：" + (error.message ?: "未知错误")
                                 ContextCompat.getMainExecutor(activity).execute {
@@ -413,8 +344,7 @@ internal fun RecognitionExperimentScreen(
                                 ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
                                 ownedBitmap = null
                                 if (captureAttempted || captureRequested.get()) {
-                                    captureRequested.set(false)
-                                    ContextCompat.getMainExecutor(activity).execute { capturing = false }
+                                                            ContextCompat.getMainExecutor(activity).execute { capturing = false }
                                 }
                                 val message = "实验页图像内存不足：" + (error.message ?: "OutOfMemoryError")
                                 ContextCompat.getMainExecutor(activity).execute {
@@ -464,11 +394,7 @@ internal fun RecognitionExperimentScreen(
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("前置摄像头采集", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "照片仅保存到 SleepMate 应用内部私有目录，不进入系统相册、不上传网络。建议分别采集暗光、强光、逆光和正常光样本，并覆盖睁眼、闭眼、半睁眼及戴眼镜等情况。",
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Text("实时摄像头识别", style = MaterialTheme.typography.titleMedium)
                 when {
                     protectionRunning -> Text(
                         "正式保护正在运行。请先在首页主动停止保护，再进入实验采集；实验不会替你停止正式保护。",
@@ -502,264 +428,15 @@ internal fun RecognitionExperimentScreen(
                             ) { Text("正在获取摄像头分析帧……") }
                         }
                         Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("拍摄环境", style = MaterialTheme.typography.labelLarge)
-                        LightingConditionPicker(captureLightingCondition) { captureLightingCondition = it }
                         Text(status, style = MaterialTheme.typography.bodySmall)
-                        Button(
-                            onClick = {
-                                if (!cameraReady || capturing) return@Button
-                                capturing = true
-                                requestedLighting.set(captureLightingCondition)
-                                captureRequested.set(true)
-                                status = "等待下一帧摄像头分析图像并保存……"
-                            },
-                            enabled = cameraReady && !capturing,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (capturing) CircularProgressIndicator(Modifier.size(18.dp))
-                            else Text("保存下一帧分析样本")
-                        }
                     }
                 }
             }
         }
 
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("本机样本", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.weight(1f))
-                    Text("${samples.size} 张", style = MaterialTheme.typography.labelLarge)
-                    TextButton(onClick = { confirmClear = true }, enabled = samples.isNotEmpty()) {
-                        Text("清空")
-                    }
-                }
-                if (selectedSample == null) {
-                    Text("还没有样本。先用前置摄像头拍摄一张。", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    val bitmap = samplePreview
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "实验样本照片",
-                            modifier = Modifier.fillMaxWidth().height(220.dp)
-                        )
-                    } else {
-                        Text("正在加载样本缩略预览……", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(
-                        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-                            .format(Date(selectedSample.capturedAtMillis)),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text("核对光照环境，并按照片中的真实状态填写双眼；左右眼按被拍摄者自身左右区分，不按屏幕左右判断。不要按算法结果填写。")
-                    LightingConditionPicker(lightingCondition) { lightingCondition = it }
-                    EyeLabelPicker("左眼", leftLabel) { leftLabel = it }
-                    EyeLabelPicker("右眼", rightLabel) { rightLabel = it }
-                    Button(
-                        onClick = {
-                            runCatching {
-                                store.saveLabels(selectedSample.id, leftLabel, rightLabel, lightingCondition)
-                                scope.launch {
-                                    samples = withContext(Dispatchers.IO) { store.listSamples() }
-                                }
-                                status = "人工标注已保存在本机。"
-                            }.onFailure { status = "保存标注失败：${it.message}" }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("保存人工标注") }
-                    Text("样本：${selectedSample.id}", style = MaterialTheme.typography.labelSmall)
-                    Button(
-                        onClick = {
-                            if (comparing) return@Button
-                            comparing = true
-                            comparisonResult = null
-                            status = "正在运行四路同帧识别对照……"
-                            scope.launch {
-                                runCatching {
-                                    withContext(Dispatchers.Default) {
-                                        RecognitionExperimentRunner.run(selectedSample)
-                                    }
-                                }.onSuccess { result ->
-                                    comparisonResult = result
-                                    status = "识别对照完成。结果仅供实验分析，不作为睡眠判断。"
-                                }.onFailure { error ->
-                                    status = "识别对照失败：${error.message ?: error.javaClass.simpleName}"
-                                }
-                                comparing = false
-                            }
-                        },
-                        enabled = selectedSample.annotated && !comparing,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (comparing) CircularProgressIndicator(Modifier.size(18.dp))
-                        else Text("运行四路识别对照")
-                    }
-                    if (!selectedSample.annotated) {
-                        Text(
-                            "请先保存左右眼人工标注，才能运行准确率对照。",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    comparisonResult?.let { result ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(
-                                Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text("四路同帧对照结果（2×2）", style = MaterialTheme.typography.titleMedium)
-                                Text("样本：${result.sampleId}；光照：${result.lightingCondition.displayName}")
-                                Text("四组统一使用同一张原始彩色样本、同一尺寸、同一旋转方向和相同 ML Kit 参数；增强只作用于各路径独立副本。")
-                                result.paths.chunked(2).forEach { rowPaths ->
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        rowPaths.forEach { path ->
-                                            Card(Modifier.weight(1f)) {
-                                                Column(
-                                                    Modifier.padding(8.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Text(path.pathName, style = MaterialTheme.typography.titleSmall)
-                                                    Image(
-                                                        bitmap = path.bitmap.asImageBitmap(),
-                                                        contentDescription = path.pathName,
-                                                        contentScale = ContentScale.Fit,
-                                                        modifier = Modifier.fillMaxWidth().height(125.dp)
-                                                    )
-                                            if (path.detectionError != null) {
-                                                Text(
-                                                    "检测异常：${path.detectionError}",
-                                                    color = MaterialTheme.colorScheme.error
-                                                )
-                                            } else {
-                                                Text("检测人脸：${path.faceCount}；符合宽度至少 5% 条件：${path.eligibleFaceCount}")
-                                                Text("左眼：${eyeStateText(path.observation.leftEye?.state)}（${path.observation.leftEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("右眼：${eyeStateText(path.observation.rightEye?.state)}（${path.observation.rightEye?.openProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无概率"}）")
-                                                Text("人工标注准确性：左眼 ${accuracyText(path.leftEyeCorrect)}；右眼 ${accuracyText(path.rightEyeCorrect)}")
-                                            }
-                                            Text("平均亮度：${String.format(Locale.US, "%.1f", path.meanLuma)}；标准差：${String.format(Locale.US, "%.1f", path.standardDeviation)}")
-                                            Text("高光裁切比例（像素值≥250）：${String.format(Locale.US, "%.2f%%", path.highlightClipRatio * 100f)}")
-                                                    Text("增强处理：${path.enhancementNanos / 1_000_000} ms；ML Kit：${path.inferenceNanos / 1_000_000} ms")
-                                                }
-                                            }
-                                        }
-                                        if (rowPaths.size == 1) {
-                                            Spacer(Modifier.weight(1f))
-                                        }
-                                    }
-                                }
-                                Text(
-                                    "C/D 的 +1 EV 是软件亮度模拟，不是真实摄像头曝光补偿。识别异常和无法判断不计作闭眼或错误；UNKNOWN 不计为正确或错误。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-                if (samples.size > 1) {
-                    samples.forEach { sample ->
-                        TextButton(
-                            onClick = { selectedId = sample.id },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                "${if (sample.id == selectedSample?.id) "● " else ""}${sample.id}  ·  ${if (sample.annotated) "已标注" else "待标注"}"
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Text(
-            "当前对照仅在本机运行：同一张原始彩色样本生成 A 原始彩色图、B Gamma + CLAHE、C 软件 EV +1、D 软件 EV +1 后 Gamma + CLAHE 四路彩色图像，使用相同 ML Kit 参数独立检测。它只用于实验分析，不会进入正式睡眠判断。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 
-    if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("清空全部实验样本？") },
-            text = { Text("将删除应用内部保存的全部实验照片和标注，无法恢复。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    store.deleteAll()
-                    samples = emptyList()
-                    selectedId = null
-                    confirmClear = false
-                    status = "本机实验样本已清空。"
-                }) { Text("删除全部") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("取消") }
-            }
-        )
-    }
 }
-
-@Composable
-private fun LightingConditionPicker(
-    selected: SampleLightingCondition,
-    onSelect: (SampleLightingCondition) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("光照环境", style = MaterialTheme.typography.labelLarge)
-        SampleLightingCondition.entries.chunked(3).forEach { rowConditions ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                rowConditions.forEach { condition ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(
-                            selected = selected == condition,
-                            onClick = { onSelect(condition) }
-                        )
-                        Text(condition.displayName, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EyeLabelPicker(
-    title: String,
-    selected: SampleEyeLabel,
-    onSelect: (SampleEyeLabel) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            SampleEyeLabel.entries.forEach { label ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = selected == label,
-                        onClick = { onSelect(label) }
-                    )
-                    Text(label.displayName, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-    }
-}
-
-private fun eyeStateText(value: PairedEyeState?): String = when (value) {
-    PairedEyeState.OPEN -> "睁开"
-    PairedEyeState.CLOSED -> "闭合"
-    PairedEyeState.UNKNOWN, null -> "无法判断"
-}
-
-private fun accuracyText(value: Boolean?): String = when (value) {
-    true -> "正确"
-    false -> "错误"
-    null -> "未判定"
-}
-
-
 
 @Composable
 private fun LiveFaceOverlayCanvas(
@@ -815,38 +492,6 @@ private fun LiveFaceOverlayCanvas(
             face.rightEye?.let { drawContour(it, android.graphics.Color.MAGENTA, alpha) }
         }
         canvas.restoreToCount(save)
-    }
-}
-
-private fun scaleExperimentPreview(source: Bitmap, maxDimension: Int): Bitmap {
-    val largest = maxOf(source.width, source.height)
-    if (largest <= maxDimension) return source
-    val scale = maxDimension.toFloat() / largest
-    val width = (source.width * scale).toInt().coerceAtLeast(1)
-    val height = (source.height * scale).toInt().coerceAtLeast(1)
-    return Bitmap.createScaledBitmap(source, width, height, true)
-}
-
-private fun decodeExperimentPreview(path: String?): Bitmap? {
-    if (path.isNullOrBlank()) return null
-    return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > 1200 || bounds.outHeight / sampleSize > 1200) {
-            sampleSize *= 2
-        }
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        BitmapFactory.decodeFile(path, options)
-    } catch (_: OutOfMemoryError) {
-        null
-    } catch (_: Exception) {
-        null
     }
 }
 
