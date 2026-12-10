@@ -11,6 +11,7 @@ on:
       - fix/build817-pose-adaptive-boxes
       - fix/build823-live-roll-recovery
       - fix/build1023-independent-eye-pose-roi
+      - fix/build1034-port-776-mlkit-full-pipeline
 
 permissions:
   contents: write
