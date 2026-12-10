@@ -28,6 +28,22 @@ internal class SharedExposureFeedbackCore {
     private var stableBrightnessSamples = 0
     private var aeLockActiveState = false
     private var manualModeActiveState = false
+    private var hardwareRequestPendingState = false
+
+    @get:Synchronized
+    val isHardwareRequestPending: Boolean get() = hardwareRequestPendingState
+
+    @Synchronized
+    fun tryBeginHardwareRequest(): Boolean {
+        if (hardwareRequestPendingState) return false
+        hardwareRequestPendingState = true
+        return true
+    }
+
+    @Synchronized
+    fun finishHardwareRequest() {
+        hardwareRequestPendingState = false
+    }
 
     @get:Synchronized
     val aeLockActive: Boolean get() = aeLockActiveState
