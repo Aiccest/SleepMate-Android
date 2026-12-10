@@ -174,7 +174,13 @@ internal fun RecognitionExperimentScreen(
                                 // The detector first tries the normalized source frame,
                                 // conditionally probes +/-90, then uses fallback angles
                                 // only if a complete upright bilateral pair is not found.
-                                val orientedFrame = activeDetector.detectUpright(cameraOrientedBitmap)
+                                // Use the exact same asynchronous recovery/detection entry point as formal monitoring.
+                                // Await only on this dedicated experiment analysis executor; never on the UI thread.
+                                val orientedFrame = com.google.android.gms.tasks.Tasks.await(
+                                    activeDetector.detectUprightAsync(cameraOrientedBitmap),
+                                    5,
+                                    java.util.concurrent.TimeUnit.SECONDS
+                                )
                                 val uprightBitmap = orientedFrame.bitmap
                                 if (uprightBitmap !== cameraOrientedBitmap &&
                                     !cameraOrientedBitmap.isRecycled
@@ -274,7 +280,7 @@ internal fun RecognitionExperimentScreen(
                                     else name + "：未通过（" + (candidate.rejectionReason ?: "未知原因") + "）"
                                 }
                                 val diagnostic =
-                                    "实验页输入：ImageProxy.toBitmap() → CameraX rotationDegrees 手机方向校正 → 人脸姿态条件恢复" +
+                                    "共同检测核心输入：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
                                     "\n手机方向：屏幕配置 ${deviceOrientation}；传感器角度 ${sensorOrientation}°；targetRotation ${targetRotation}" +
                                     "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${cameraOrientedBitmap.width}×${cameraOrientedBitmap.height}" +
                                     "\nML Kit 检测：${detection.faceCount}；合格人脸：${validation.acceptedIndexes.size}；未通过：${rejectedCount}" +
@@ -291,7 +297,7 @@ internal fun RecognitionExperimentScreen(
                                     "\n恢复规则：原图优先；先试 ±90°；仍不可靠才试斜角/180°；成功后锁定；失效后至少 700ms 才重搜" +
                                     "\n检测耗时：${String.format(Locale.US, "%.2f ms", detection.elapsedNanos / 1_000_000.0)}" +
                                     (detection.errorMessage?.let { "\n检测异常：${it}" } ?: "") +
-                                    "\n本流程仅属于 Build 645 图像识别实验页；正式睡眠监测流程未修改"
+                                    "\n实验页与正式监测共用 MlKitFaceDetector 异步检测入口；本页仅展示结果，睡眠判定规则不变"
 
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 if (now - lastPreviewUpdate.get() >= 250L) {
@@ -344,7 +350,7 @@ internal fun RecognitionExperimentScreen(
                         provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
                         boundAnalysis = analysis
                         cameraReady = true
-                        status = "实验摄像头已就绪：先校正手机方向，再独立判断人脸 roll；恢复角度锁定仅作用于实验页"
+                        status = "实验摄像头已就绪：调用正式监测共用的异步检测核心"
                     } catch (error: Exception) {
                         status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
                         liveDiagnostic = status
