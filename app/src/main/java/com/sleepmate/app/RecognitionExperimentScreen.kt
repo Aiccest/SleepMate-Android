@@ -224,6 +224,9 @@ internal fun RecognitionExperimentScreen(
                                 // Resolve the person's in-frame roll once. The selected upright
                                 // bitmap becomes the sole source for ML Kit, validation, eye
                                 // geometry, preview and saved samples for this camera frame.
+                                // Transfer ownership before detector work so an unexpected
+                                // exception cannot leak this frame's Bitmap.
+                                ownedBitmap = cameraOrientedBitmap
                                 val uprightFrame = activeDetector.detectUpright(cameraOrientedBitmap)
                                 val uprightBitmap = uprightFrame.bitmap
                                 if (uprightBitmap !== cameraOrientedBitmap &&
@@ -361,8 +364,8 @@ internal fun RecognitionExperimentScreen(
                                     displayOverlays.isNotEmpty() -> "当前帧未检出人脸；灰色框为上一目标脸暂留（仅显示，不代表本帧检测成功）"
                                     else -> "当前帧未检出可显示的目标脸"
                                 }
-                                val diagnostic = "实际检测器：MlKitFaceDetector.detect(Bitmap)；实时框数据直接来自该检测结果" +
-                                    "\\n实验页实时 ML Kit 输入：ImageProxy.toBitmap() → 物理旋转 Bitmap（与 776 一致）" +
+                                val diagnostic = "实际检测器：MlKitFaceDetector.detectUpright(Bitmap)；实时框数据来自最终转正帧的检测结果" +
+                                    "\\n实验页实时 ML Kit 输入：ImageProxy.toBitmap() → CameraX rotationDegrees 校正 → 人脸 roll 自动转正（同一转正 Bitmap 供后续流程使用）" +
                                     "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation +
                                     "°；CameraX targetRotation：" + targetRotation +
                                     "\n原始帧：" + proxy.width + "×" + proxy.height +
@@ -378,8 +381,20 @@ internal fun RecognitionExperimentScreen(
                                     "\n目标左眼 ML Kit 睁眼概率：" + targetLeftEyeProbability +
                                     "；目标右眼 ML Kit 睁眼概率：" + targetRightEyeProbability +
                                     "\n概率来自当前帧最终选定的 ML Kit 检测结果；未锁定目标时不借用其他人脸概率" +
-                                    "\n人脸自动转正探测：" + detection.recoveryAttempts + " 次；最终采用旋转：" +
-                                    detection.recoveryRotationDegrees + "°；检测耗时：" +
+                                    "\n人脸自动转正探测：" + detection.recoveryAttempts + " 次；最终采用人脸旋转：" +
+                                    detection.recoveryRotationDegrees + "°；当前目标双眼轮廓完整：" +
+                                    (targetIndex?.let { idx ->
+                                        val pose = detection.poseData.getOrNull(idx)
+                                        pose != null &&
+                                            pose.leftEyeContour.size >= 6 &&
+                                            pose.rightEyeContour.size >= 6
+                                    } == true) +
+                                    "；目标 roll：" +
+                                    (targetIndex?.let { idx ->
+                                        detection.poseData.getOrNull(idx)?.eulerZDegrees
+                                            ?.let { String.format(Locale.US, "%.1f°", it) }
+                                    } ?: "无") +
+                                    "；检测耗时："
                                     String.format(Locale.US, "%.2f ms", detection.elapsedNanos / 1_000_000.0) +
                                     (detection.errorMessage?.let { "\n检测异常：" + it } ?: "") +
                                     "\n相机曝光：使用手机原生自动曝光；正式保护监测路径未作修改"
