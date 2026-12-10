@@ -163,7 +163,7 @@ internal fun RecognitionExperimentScreen(
                                 // Stage 1: normalize the phone/camera orientation.
                                 val rawBitmap = proxy.toBitmap()
                                 ownedBitmap = rawBitmap
-                                val cameraOrientedBitmap = rotateAnalysisFrame(
+                                val cameraOrientedBitmap = normalizeCameraFrame(
                                     rawBitmap, proxy.imageInfo.rotationDegrees
                                 )
                                 if (cameraOrientedBitmap !== rawBitmap) rawBitmap.recycle()
@@ -486,9 +486,3 @@ private fun scaleLivePreview(source: Bitmap, maxDimension: Int): Bitmap {
     return Bitmap.createScaledBitmap(source, width, height, true)
 }
 
-private fun rotateAnalysisFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
-    val normalized = ((rotationDegrees % 360) + 360) % 360
-    if (normalized == 0) return source
-    val matrix = Matrix().apply { postRotate(normalized.toFloat()) }
-    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-}
