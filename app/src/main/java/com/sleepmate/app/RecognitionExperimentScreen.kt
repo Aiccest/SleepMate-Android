@@ -65,14 +65,24 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 
+private data class LiveEyeOverlay(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val contour: List<Pair<Float, Float>>
+)
+
 private data class LiveFaceOverlay(
     val left: Float,
     val top: Float,
     val right: Float,
     val bottom: Float,
     val accepted: Boolean,
-    val leftEye: List<Pair<Float, Float>>,
-    val rightEye: List<Pair<Float, Float>>
+    val eyeRegion: LiveEyeOverlay?,
+    val leftEye: LiveEyeOverlay?,
+    val rightEye: LiveEyeOverlay?,
+    val stale: Boolean = false
 )
 
 @Composable
@@ -172,6 +182,8 @@ internal fun RecognitionExperimentScreen(
         // Orientation probing itself is isolated inside MlKitFaceDetector.
         val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
         val lastPreviewUpdate = AtomicLong(0L)
+        var lastStableOverlays = emptyList<LiveFaceOverlay>()
+        var lastStableOverlayAtNanos = 0L
         captureRequested.set(false)
         cameraReady = false
 
@@ -245,19 +257,58 @@ internal fun RecognitionExperimentScreen(
 
                                 val overlays = faces.mapIndexed { index, face ->
                                     val pose = detection.poseData.getOrNull(index)
+                                    fun eyeOverlay(points: List<MlKitFacePoint>): LiveEyeOverlay? {
+                                        if (points.size < 4 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
+                                        val minX = points.minOf { it.x }.coerceIn(0f, uprightBitmap.width.toFloat())
+                                        val maxX = points.maxOf { it.x }.coerceIn(0f, uprightBitmap.width.toFloat())
+                                        val minY = points.minOf { it.y }.coerceIn(0f, uprightBitmap.height.toFloat())
+                                        val maxY = points.maxOf { it.y }.coerceIn(0f, uprightBitmap.height.toFloat())
+                                        if (maxX - minX < 2f || maxY - minY < 2f) return null
+                                        return LiveEyeOverlay(
+                                            minX / uprightBitmap.width, minY / uprightBitmap.height,
+                                            maxX / uprightBitmap.width, maxY / uprightBitmap.height,
+                                            points.map { (it.x / uprightBitmap.width) to (it.y / uprightBitmap.height) }
+                                        )
+                                    }
+                                    val leftEye = eyeOverlay(pose?.leftEyeContour.orEmpty())
+                                    val rightEye = eyeOverlay(pose?.rightEyeContour.orEmpty())
+                                    val allEyePoints = pose?.let { it.leftEyeContour + it.rightEyeContour }.orEmpty()
+                                    val eyeRegion = if (leftEye != null && rightEye != null && allEyePoints.isNotEmpty()) {
+                                        val corners = listOf(
+                                            allEyePoints.minOf { it.x } to allEyePoints.minOf { it.y },
+                                            allEyePoints.maxOf { it.x } to allEyePoints.minOf { it.y },
+                                            allEyePoints.maxOf { it.x } to allEyePoints.maxOf { it.y },
+                                            allEyePoints.minOf { it.x } to allEyePoints.maxOf { it.y }
+                                        ).map { (x, y) -> (x / uprightBitmap.width) to (y / uprightBitmap.height) }
+                                        LiveEyeOverlay(
+                                            corners.minOf { it.first }, corners.minOf { it.second },
+                                            corners.maxOf { it.first }, corners.maxOf { it.second }, corners
+                                        )
+                                    } else null
                                     LiveFaceOverlay(
-                                        left = face.left / uprightBitmap.width,
-                                        top = face.top / uprightBitmap.height,
-                                        right = face.right / uprightBitmap.width,
-                                        bottom = face.bottom / uprightBitmap.height,
-                                        accepted = index in validation.acceptedIndexes,
-                                        leftEye = pose?.leftEyeContour.orEmpty().map {
-                                            (it.x / uprightBitmap.width) to (it.y / uprightBitmap.height)
-                                        },
-                                        rightEye = pose?.rightEyeContour.orEmpty().map {
-                                            (it.x / uprightBitmap.width) to (it.y / uprightBitmap.height)
-                                        }
+                                        face.left / uprightBitmap.width,
+                                        face.top / uprightBitmap.height,
+                                        face.right / uprightBitmap.width,
+                                        face.bottom / uprightBitmap.height,
+                                        index in validation.acceptedIndexes,
+                                        eyeRegion, leftEye, rightEye
                                     )
+                                }
+                                // Keep the overlay tied to the same uniquely selected, complete-eye target.
+                                val targetOverlay = targetIndex?.let { overlays.getOrNull(it) }
+                                    ?.takeIf { it.accepted }
+                                val nowNanos = System.nanoTime()
+                                val currentValidOverlays = targetOverlay?.let { listOf(it) }.orEmpty()
+                                if (currentValidOverlays.isNotEmpty()) {
+                                    lastStableOverlays = currentValidOverlays
+                                    lastStableOverlayAtNanos = nowNanos
+                                }
+                                val displayOverlays = when {
+                                    targetOverlay != null -> listOf(targetOverlay)
+                                    overlays.isEmpty() && lastStableOverlays.isNotEmpty() &&
+                                        nowNanos - lastStableOverlayAtNanos <= 300_000_000L ->
+                                        lastStableOverlays.map { it.copy(stale = true) }
+                                    else -> emptyList()
                                 }
 
                                 val completePair = targetIndex?.let { index ->
@@ -312,7 +363,7 @@ internal fun RecognitionExperimentScreen(
                                         liveFrame = preview
                                         liveFrameWidth = preview.width
                                         liveFrameHeight = preview.height
-                                        liveOverlays = overlays
+                                        liveOverlays = displayOverlays
                                         liveDiagnostic = diagnostic
                                         savedSample?.let { sample ->
                                             scope.launch {
@@ -720,33 +771,35 @@ private fun LiveFaceOverlayCanvas(
             style = android.graphics.Paint.Style.STROKE
             strokeWidth = 1.5f
         }
-        val eyePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        val contourPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
             strokeWidth = 1.2f
         }
-        faces.forEach { face ->
-            facePaint.color = if (face.accepted) android.graphics.Color.GREEN else android.graphics.Color.RED
-            canvas.drawRect(
-                face.left * frameWidth,
-                face.top * frameHeight,
-                face.right * frameWidth,
-                face.bottom * frameHeight,
-                facePaint
-            )
-            fun drawEye(points: List<Pair<Float, Float>>, color: Int) {
-                if (points.size < 3) return
-                eyePaint.color = color
-                val path = android.graphics.Path().apply {
-                    moveTo(points.first().first * frameWidth, points.first().second * frameHeight)
-                    points.drop(1).forEach { point ->
-                        lineTo(point.first * frameWidth, point.second * frameHeight)
-                    }
-                    close()
+        fun drawContour(roi: LiveEyeOverlay, color: Int, alpha: Int) {
+            if (roi.contour.size < 3) return
+            contourPaint.color = color
+            contourPaint.alpha = alpha
+            val path = android.graphics.Path().apply {
+                moveTo(roi.contour.first().first * frameWidth, roi.contour.first().second * frameHeight)
+                roi.contour.drop(1).forEach { point ->
+                    lineTo(point.first * frameWidth, point.second * frameHeight)
                 }
-                canvas.drawPath(path, eyePaint)
+                close()
             }
-            drawEye(face.leftEye, android.graphics.Color.YELLOW)
-            drawEye(face.rightEye, android.graphics.Color.CYAN)
+            canvas.drawPath(path, contourPaint)
+        }
+        faces.forEach { face ->
+            val alpha = if (face.stale) 115 else 255
+            facePaint.color = if (face.stale) android.graphics.Color.LTGRAY
+                else if (face.accepted) android.graphics.Color.GREEN else android.graphics.Color.RED
+            facePaint.alpha = alpha
+            canvas.drawRect(
+                face.left * frameWidth, face.top * frameHeight,
+                face.right * frameWidth, face.bottom * frameHeight, facePaint
+            )
+            face.eyeRegion?.let { drawContour(it, android.graphics.Color.CYAN, alpha) }
+            face.leftEye?.let { drawContour(it, android.graphics.Color.YELLOW, alpha) }
+            face.rightEye?.let { drawContour(it, android.graphics.Color.MAGENTA, alpha) }
         }
         canvas.restoreToCount(save)
     }
