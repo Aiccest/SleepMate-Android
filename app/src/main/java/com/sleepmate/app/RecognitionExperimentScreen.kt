@@ -128,6 +128,7 @@ internal fun RecognitionExperimentScreen(
         var rawDetector: SharedMlKitDetectionCore? = null
         var enhancedDetector: SharedMlKitDetectionCore? = null
         val pairedFrames = AtomicLong(0L)
+        val failedPairs = AtomicLong(0L)
         val rawFaceFrames = AtomicLong(0L)
         val enhancedFaceFrames = AtomicLong(0L)
         val rawCompleteEyeFrames = AtomicLong(0L)
@@ -266,7 +267,10 @@ internal fun RecognitionExperimentScreen(
                                                 "\n累计双眼轮廓完整率：A " + rawCompleteEyeFrames.get() + "/" + pairCount +
                                                 "；B " + enhancedCompleteEyeFrames.get() + "/" + pairCount +
                                                 "\n累计稳定目标锁定率：A " + rawTargetFrames.get() + "/" + pairCount +
-                                                "；B " + enhancedTargetFrames.get() + "/" + pairCount
+                                                "；B " + enhancedTargetFrames.get() + "/" + pairCount +
+                                                "\n双路失败配对数：" + failedPairs.get() +
+                                                "\n旋转恢复：A " + rawRecognizedFrame.detection.recoveryRotationDegrees + "°/" + rawRecognizedFrame.detection.recoveryAttempts +
+                                                " 次；B " + recognizedFrame.detection.recoveryRotationDegrees + "°/" + recognizedFrame.detection.recoveryAttempts + " 次
                                             ContextCompat.getMainExecutor(activity).execute {
                                                 if (!disposed.get()) comparisonDiagnostic = stats
                                             }
@@ -413,10 +417,11 @@ internal fun RecognitionExperimentScreen(
                                             }
             
                                         } catch (error: Exception) {
-                                            val message = "实验页图像识别失败：" + error.javaClass.simpleName +
+                                            val message = "A/B 同帧检测失败：" + error.javaClass.simpleName +
                                                 "：" + (error.message ?: "未知错误")
+                                            failedPairs.incrementAndGet()
                                             ContextCompat.getMainExecutor(activity).execute {
-                                                if (!disposed.get()) exposureDiagnostic = message
+                                                if (!disposed.get()) comparisonDiagnostic = message
                                             }
                                         } catch (error: OutOfMemoryError) {
                                             val message = "实验页图像内存不足：" + (error.message ?: "OutOfMemoryError")
@@ -428,10 +433,11 @@ internal fun RecognitionExperimentScreen(
                                         }
                                     }
                             } catch (error: Exception) {
-                                val message = "实验页图像识别失败：" + error.javaClass.simpleName +
+                                val message = "A/B 同帧图像准备失败：" + error.javaClass.simpleName +
                                     "：" + (error.message ?: "未知错误")
+                                failedPairs.incrementAndGet()
                                 ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = message
+                                    if (!disposed.get()) comparisonDiagnostic = message
                                 }
                                 finishFrame()
                             } catch (error: OutOfMemoryError) {
