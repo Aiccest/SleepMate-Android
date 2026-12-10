@@ -320,12 +320,12 @@ internal fun RecognitionExperimentScreen(
                                     else -> emptyList()
                                 }
 
-                                val completePair = targetIndex?.let { index ->
+                                val completePair = orientationDiagnosticIndex?.let { index ->
                                     val pose = detection.poseData.getOrNull(index)
                                     pose != null && pose.leftEyeContour.size >= 6 &&
                                         pose.rightEyeContour.size >= 6
                                 } == true
-                                val targetRoll = targetIndex?.let { detection.poseData.getOrNull(it)?.eulerZDegrees }
+                                val targetRoll = orientationDiagnosticIndex?.let { detection.poseData.getOrNull(it)?.eulerZDegrees }
                                 val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
                                 val validationDetails = if (validation.candidates.isEmpty()) {
                                     "无检测人脸"
@@ -346,7 +346,7 @@ internal fun RecognitionExperimentScreen(
                                     "\n双眼连线倾角：${orientationDiagnosticIndex?.let { detection.poseData[it].eyeLineAngleDegrees }?.let { String.format(Locale.US, "%.1f°", it) } ?: "无"}" +
                                     "；鼻部中心：${orientationDiagnosticIndex?.let { detection.poseData[it].noseCenter }?.let { "(${it.x.toInt()},${it.y.toInt()})" } ?: "无"}" +
                                     "；嘴部中心：${orientationDiagnosticIndex?.let { detection.poseData[it].mouthCenter }?.let { "(${it.x.toInt()},${it.y.toInt()})" } ?: "无"}" +
-                                    "\n稳定目标脸：${if (target != null) "已锁定（Face ${targetIndex!! + 1}）" else "尚未锁定：需要合格完整双眼轮廓"}" +
+                                    "\n稳定目标脸：${if (target != null) "已锁定（Face ${targetIndex!! + 1}）" else "尚未锁定：人脸框/双眼完整不代表五官方向正确"}" +
                                     "\n目标左眼概率：${target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"}" +
                                     "；右眼概率：${target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"}" +
                                     "\n恢复规则：原图优先；先试 ±90°；仍不可靠才试斜角/180°；成功后锁定；失效后至少 700ms 才重搜" +
