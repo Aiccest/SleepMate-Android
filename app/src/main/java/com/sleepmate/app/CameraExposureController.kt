@@ -16,7 +16,6 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
  * Fully automatic front-camera exposure adaptation.
@@ -234,7 +233,7 @@ internal class CameraExposureController(
 
     private fun requestEvIndex(targetIndex: Int, now: Long) {
         if (!requestPending.compareAndSet(false, true)) return
-        lastAdjustmentAtElapsedMs = now
+        exposureDecisionCore.markAdjustmentRequested(now)
         val future = runCatching { camera.cameraControl.setExposureCompensationIndex(targetIndex) }
             .getOrElse {
                 requestPending.set(false)
@@ -293,7 +292,7 @@ internal class CameraExposureController(
     private fun applyManualRequest(exposureNs: Long, iso: Int, now: Long) {
         val control = camera2Control ?: return
         if (!requestPending.compareAndSet(false, true)) return
-        lastAdjustmentAtElapsedMs = now
+        exposureDecisionCore.markAdjustmentRequested(now)
         val options = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
             .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureNs)
