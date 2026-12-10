@@ -298,17 +298,18 @@ internal class CameraExposureController(
         val control = camera2Control ?: return
         if (!exposureDecisionCore.tryBeginHardwareRequest()) return
         exposureDecisionCore.expectManualExposureFeedback()
-        val options = CaptureRequestOptions.Builder()
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-            .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureNs)
-            .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
-            .setCaptureRequestOption(
-                CaptureRequest.SENSOR_FRAME_DURATION,
-                max(exposureNs, (latestFrameDurationNs ?: exposureNs).coerceAtMost(maxFrameDurationNs ?: Long.MAX_VALUE))
-            )
-            .build()
-        val future = runCatching { control.setCaptureRequestOptions(options) }
-            .getOrElse {
+        val future = runCatching {
+            val options = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureNs)
+                .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
+                .setCaptureRequestOption(
+                    CaptureRequest.SENSOR_FRAME_DURATION,
+                    max(exposureNs, (latestFrameDurationNs ?: exposureNs).coerceAtMost(maxFrameDurationNs ?: Long.MAX_VALUE))
+                )
+                .build()
+            control.setCaptureRequestOptions(options)
+        }.getOrElse {
                 exposureDecisionCore.finishHardwareRequest()
                 lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
                 diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
