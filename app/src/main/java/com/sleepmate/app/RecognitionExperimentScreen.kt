@@ -307,7 +307,6 @@ internal fun RecognitionExperimentScreen(
                                 base.uprightErrorDegrees > 35f ||
                                 base.completeEyes == 0 ||
                                 committedExtraRotation != null && committedExtraRotation != 0
-                            val rotationCandidates = if (shouldTryQuarterTurns) listOf(0, -90, 90) else listOf(0)
                             val evaluated = if (shouldTryQuarterTurns) {
                                 listOf(base, evaluateRotation(-90), evaluateRotation(90))
                             } else listOf(base)
@@ -762,7 +761,8 @@ private fun faceEyeLineTiltDegrees(face: Face): Float? {
 
 /** Combines ML Kit's in-plane head roll with the independently measured eye-line tilt. */
 private fun faceUprightErrorDegrees(face: Face): Float? {
-    val roll = abs(face.headEulerAngleZ).let { min(it, 180f - it) }
+    // Keep 180° distinct from 0°: an upside-down face is not upright.
+    val roll = abs(face.headEulerAngleZ).coerceIn(0f, 180f)
     val eyeTilt = faceEyeLineTiltDegrees(face)
     return if (eyeTilt == null) roll else (roll + eyeTilt) / 2f
 }
