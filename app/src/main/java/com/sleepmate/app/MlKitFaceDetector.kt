@@ -398,7 +398,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
         }
         .map { index ->
-            val roll = result.poseData[index].eulerZDegrees
+            val pose = result.poseData[index]
+            // Use the measured eye-contour axis for residual in-frame roll;
+            // Euler Z is only a fallback when contour geometry is unavailable.
+            val roll = pose.eyeLineAngleDegrees?.takeIf { it.isFinite() }
+                ?: pose.eulerZDegrees
             if (roll.isFinite()) abs(roll) else 180f
         }
         .minOrNull() ?: 180f
