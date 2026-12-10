@@ -427,7 +427,7 @@ internal class CameraExposureController(
         private const val REQUIRED_DARK_SAMPLES = 2
         private const val REQUIRED_BRIGHT_SAMPLES = 2
         private const val REQUIRED_STABLE_SAMPLES = 2
-        private const val DARK_LUMA_THRESHOLD = 72.0
+        private const val DARK_LUMA_THRESHOLD = 88.0
         private const val BRIGHT_LUMA_THRESHOLD = 138.0
         private const val TARGET_LUMA = 96.0
         private const val MAX_MANUAL_EXPOSURE_NS = 33_333_333L // 1/30 s blur guard
