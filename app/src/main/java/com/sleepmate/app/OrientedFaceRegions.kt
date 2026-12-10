@@ -57,7 +57,9 @@ internal fun bilateralEyePoseRegion(
     val delta = if (poseRoll.isFinite()) {
         kotlin.math.abs((contourDegrees - poseRoll + 540f) % 360f - 180f)
     } else Float.POSITIVE_INFINITY
-    val angle = if (delta <= 30f) Math.toRadians(poseRoll.toDouble()).toFloat() else contourAngle
+    val sharedAngle = sharedBilateralAngleDegrees?.takeIf { it.isFinite() }
+    val angle = if (sharedAngle != null) Math.toRadians(sharedAngle.toDouble()).toFloat()
+        else if (delta <= 30f) Math.toRadians(poseRoll.toDouble()).toFloat() else contourAngle
     val ux = cos(angle)
     val uy = sin(angle)
     val vx = -uy
@@ -101,7 +103,8 @@ internal fun eyeContourRegion(
     contour: List<MlKitFacePoint>,
     eulerXDegrees: Float,
     eulerYDegrees: Float,
-    eulerZDegrees: Float
+    eulerZDegrees: Float,
+    sharedBilateralAngleDegrees: Float? = null
 ): OrientedRegion? {
     if (sourceWidth <= 0 || sourceHeight <= 0 || contour.size < 6 ||
         contour.any { !it.x.isFinite() || !it.y.isFinite() }
