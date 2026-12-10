@@ -247,12 +247,17 @@ internal fun RecognitionExperimentScreen(
                                 val validation = faceValidationEngine.validateMlKitFrameDetailed(
                                     faces, uprightBitmap.width, uprightBitmap.height
                                 )
-                                val targetIndex = faceValidationEngine.targetMlKitIndexForFrame(
+                                val contourTargetIndex = faceValidationEngine.targetMlKitIndexForFrame(
                                     faces,
                                     validation.acceptedIndexes,
                                     detection.poseData,
                                     requireCompleteContours = true
                                 )
+                                // A face can pass box/eye validation while upside down.
+                                // Only expose a stable target after eyes -> nose -> mouth validation.
+                                val targetIndex = contourTargetIndex?.takeIf { index ->
+                                    detection.poseData.getOrNull(index)?.uprightOrderValid == true
+                                }
                                 val target = targetIndex?.let { faces.getOrNull(it) }
 
                                 val overlays = faces.mapIndexed { index, face ->
@@ -333,6 +338,10 @@ internal fun RecognitionExperimentScreen(
                                     "\n人脸校验：\n${validationDetails}" +
                                     "\n人脸方向恢复：额外旋转 ${detection.recoveryRotationDegrees}°；本次探测 ${detection.recoveryAttempts} 次" +
                                     "；双眼完整：${completePair}；残余 roll：${targetRoll?.let { String.format(Locale.US, "%.1f°", it) } ?: "无"}" +
+                                    "\n五官方向：${targetIndex?.let { "通过" } ?: detection.poseData.indices.firstOrNull { index -> detection.poseData[index].leftEyeContour.size >= 6 && detection.poseData[index].rightEyeContour.size >= 6 }?.let { detection.poseData[it].uprightOrderReason + "（拒绝锁定）" } ?: "无法验证：缺少完整双眼或关键点"}" +
+                                    "\n双眼连线倾角：${targetIndex?.let { detection.poseData[it].eyeLineAngleDegrees }?.let { String.format(Locale.US, "%.1f°", it) } ?: "无"}" +
+                                    "；鼻部中心：${targetIndex?.let { detection.poseData[it].noseCenter }?.let { "(${it.x.toInt()},${it.y.toInt()})" } ?: "无"}" +
+                                    "；嘴部中心：${targetIndex?.let { detection.poseData[it].mouthCenter }?.let { "(${it.x.toInt()},${it.y.toInt()})" } ?: "无"}" +
                                     "\n稳定目标脸：${if (target != null) "已锁定（Face ${targetIndex!! + 1}）" else "尚未锁定：需要合格完整双眼轮廓"}" +
                                     "\n目标左眼概率：${target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"}" +
                                     "；右眼概率：${target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"}" +
