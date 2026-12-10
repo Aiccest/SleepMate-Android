@@ -30,6 +30,13 @@ private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
 private const val MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
 private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
 private const val LOCKED_MISSING_ORDER_GRACE_FRAMES = 3
+/** CameraX frame normalization shared by the experiment and formal monitoring. */
+internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
+    val normalized = ((rotationDegrees % 360) + 360) % 360
+    if (normalized == 0) return source
+    val matrix = Matrix().apply { postRotate(normalized.toFloat()) }
+    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+}
 
 /** Apply CameraX's frame rotation before face-roll recovery, identically in both callers. */
 internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
