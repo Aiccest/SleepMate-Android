@@ -150,7 +150,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 } catch (error: Exception) {
                     completion.setException(error)
                 } catch (error: OutOfMemoryError) {
-                    completion.setException(error)
+                    completion.setException(RuntimeException("ML Kit orientation recovery ran out of memory", error))
                 }
             }
         } catch (error: Exception) {
