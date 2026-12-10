@@ -284,6 +284,10 @@ internal fun RecognitionExperimentScreen(
                                     faces, validation.acceptedIndexes, detection.poseData,
                                     requireCompleteContours = true
                                 )
+                                // The live overlay must follow the same uniquely selected target
+                                // as the diagnostics and eye probabilities. Never draw every face.
+                                val targetOverlay = targetIndex?.let { overlays.getOrNull(it) }
+                                    ?.takeIf { it.accepted }
                                 val validationDetails = if (validation.candidates.isEmpty()) {
                                     "无检测人脸"
                                 } else {
@@ -329,22 +333,23 @@ internal fun RecognitionExperimentScreen(
                                 val targetLeftEyeProbability = probabilityText(target?.leftEyeOpenProbability)
                                 val targetRightEyeProbability = probabilityText(target?.rightEyeOpenProbability)
                                 val nowNanos = System.nanoTime()
-                                val currentValidOverlays = overlays.filter { it.accepted }
+                                val currentValidOverlays = targetOverlay?.let { listOf(it) }.orEmpty()
                                 if (currentValidOverlays.isNotEmpty()) {
                                     lastStableOverlays = currentValidOverlays
                                     lastStableOverlayAtNanos = nowNanos
                                 }
                                 val displayOverlays = when {
-                                    overlays.isNotEmpty() -> overlays
-                                    lastStableOverlays.isNotEmpty() &&
+                                    targetOverlay != null -> listOf(targetOverlay)
+                                    overlays.isEmpty() && lastStableOverlays.isNotEmpty() &&
                                         nowNanos - lastStableOverlayAtNanos <= 300_000_000L ->
                                         lastStableOverlays.map { it.copy(stale = true) }
                                     else -> emptyList()
                                 }
                                 val overlayDisplayNote = when {
-                                    overlays.isNotEmpty() -> "当前帧实时框"
-                                    displayOverlays.isNotEmpty() -> "当前帧未检出人脸；灰色框为上一有效帧暂留（仅显示，不代表本帧检测成功）"
-                                    else -> "当前帧未检出人脸"
+                                    targetOverlay != null -> "当前帧唯一目标脸实时框"
+                                    overlays.isNotEmpty() -> "检测到人脸，但当前帧未能唯一锁定合格目标；不显示其他人脸框"
+                                    displayOverlays.isNotEmpty() -> "当前帧未检出人脸；灰色框为上一目标脸暂留（仅显示，不代表本帧检测成功）"
+                                    else -> "当前帧未检出可显示的目标脸"
                                 }
                                 val diagnostic = "实际检测器：MlKitFaceDetector.detect(Bitmap)；实时框数据直接来自该检测结果" +
                                     "\\n实验页实时 ML Kit 输入：ImageProxy.toBitmap() → 物理旋转 Bitmap（与 776 一致）" +
