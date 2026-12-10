@@ -340,7 +340,8 @@ internal fun RecognitionExperimentScreen(
                                     displayOverlays.isNotEmpty() -> "当前帧未检出人脸；灰色框为上一有效帧暂留（仅显示，不代表本帧检测成功）"
                                     else -> "当前帧未检出人脸"
                                 }
-                                val diagnostic = "实验页实时 ML Kit 输入：ImageProxy.toBitmap() → 物理旋转 Bitmap（与 776 一致）" +
+                                val diagnostic = "实际检测器：MlKitFaceDetector.detect(Bitmap)；实时框数据直接来自该检测结果" +
+                                    "\\n实验页实时 ML Kit 输入：ImageProxy.toBitmap() → 物理旋转 Bitmap（与 776 一致）" +
                                     "\n屏幕方向配置值：" + deviceOrientation + "；方向传感器角度：" + sensorOrientation +
                                     "°；CameraX targetRotation：" + targetRotation +
                                     "\n原始帧：" + proxy.width + "×" + proxy.height +
@@ -755,44 +756,100 @@ private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, frameWidth: Int,
         val viewportSave = canvas.save()
         canvas.translate(offsetX, offsetY)
         canvas.scale(fitScale, fitScale)
-        val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f }
-        val eyeBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f }
-        val contourPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.2f }
+
+        val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        val eyeBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+        }
+        val contourPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+        }
+        val pointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            textSize = 25f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+        }
+        val labelBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+        fun drawLabel(label: String, x: Float, y: Float, color: Int, alpha: Int) {
+            labelPaint.color = color
+            labelPaint.alpha = alpha
+            labelBackgroundPaint.color = android.graphics.Color.BLACK
+            labelBackgroundPaint.alpha = (alpha * 0.72f).toInt()
+            val baseline = (y - 8f).coerceAtLeast(27f)
+            val textWidth = labelPaint.measureText(label)
+            canvas.drawRoundRect(
+                x, baseline - 25f, x + textWidth + 14f, baseline + 5f,
+                5f, 5f, labelBackgroundPaint
+            )
+            canvas.drawText(label, x + 7f, baseline, labelPaint)
+        }
+
+        fun drawContour(roi: LiveEyeOverlay, color: Int, alpha: Int, label: String) {
+            val left = roi.left * frameWidth
+            val top = roi.top * frameHeight
+            val right = roi.right * frameWidth
+            val bottom = roi.bottom * frameHeight
+
+            eyeBoxPaint.color = color
+            eyeBoxPaint.alpha = alpha
+            canvas.drawRect(left, top, right, bottom, eyeBoxPaint)
+
+            if (roi.contour.size >= 3) {
+                contourPaint.color = color
+                contourPaint.alpha = alpha
+                val path = android.graphics.Path().apply {
+                    moveTo(roi.contour.first().first * frameWidth, roi.contour.first().second * frameHeight)
+                    roi.contour.drop(1).forEach { point ->
+                        lineTo(point.first * frameWidth, point.second * frameHeight)
+                    }
+                    close()
+                }
+                canvas.drawPath(path, contourPaint)
+
+                // Mark the actual ML Kit contour vertices so the eye shape is visible,
+                // not merely the axis-aligned rectangle around it.
+                pointPaint.color = color
+                pointPaint.alpha = alpha
+                roi.contour.forEach { point ->
+                    canvas.drawCircle(point.first * frameWidth, point.second * frameHeight, 3.5f, pointPaint)
+                }
+            }
+            drawLabel(label, left, top, color, alpha)
+        }
+
         faces.forEach { face ->
             val alpha = if (face.stale) 115 else 255
-            val rect = RectF(face.left * frameWidth, face.top * frameHeight, face.right * frameWidth, face.bottom * frameHeight)
-            // ML Kit boundingBox and contour points are already in the oriented Bitmap's
-            // coordinate system. Do not rotate these image-space coordinates again by Euler Z.
+            val faceRect = RectF(
+                face.left * frameWidth, face.top * frameHeight,
+                face.right * frameWidth, face.bottom * frameHeight
+            )
             facePaint.color = if (face.stale) android.graphics.Color.LTGRAY
                 else if (face.accepted) android.graphics.Color.GREEN else android.graphics.Color.RED
             facePaint.alpha = alpha
-            canvas.drawRect(rect, facePaint)
+            canvas.drawRect(faceRect, facePaint)
+            drawLabel(
+                if (face.stale) "头部框（暂留）" else if (face.accepted) "头部框（通过）" else "头部框（未通过）",
+                faceRect.left, faceRect.top, facePaint.color, alpha
+            )
 
-            fun drawEyeRegion(roi: LiveEyeOverlay?, color: Int) {
-                if (roi == null) return
-                eyeBoxPaint.color = color
-                eyeBoxPaint.alpha = alpha
-                val eyeRect = RectF(
-                    roi.left * frameWidth, roi.top * frameHeight,
-                    roi.right * frameWidth, roi.bottom * frameHeight
-                )
-                canvas.drawRect(eyeRect, eyeBoxPaint)
-                if (roi.contour.size >= 3) {
-                    contourPaint.color = color
-                    contourPaint.alpha = alpha
-                    val path = android.graphics.Path().apply {
-                        moveTo(roi.contour.first().first * frameWidth, roi.contour.first().second * frameHeight)
-                        roi.contour.drop(1).forEach { point ->
-                            lineTo(point.first * frameWidth, point.second * frameHeight)
-                        }
-                        close()
-                    }
-                    canvas.drawPath(path, contourPaint)
-                }
+            // Cyan quadrilateral is the complete bilateral eye-contour region,
+            // aligned to the measured eye-axis angle (including large roll).
+            face.eyeRegion?.let {
+                drawContour(it, android.graphics.Color.CYAN, alpha, "双眼整轮廓框")
             }
-            drawEyeRegion(face.eyeRegion, android.graphics.Color.CYAN)
-            drawEyeRegion(face.leftEye, android.graphics.Color.YELLOW)
-            drawEyeRegion(face.rightEye, android.graphics.Color.MAGENTA)
+            face.leftEye?.let {
+                drawContour(it, android.graphics.Color.YELLOW, alpha, "左眼轮廓")
+            }
+            face.rightEye?.let {
+                drawContour(it, android.graphics.Color.MAGENTA, alpha, "右眼轮廓")
+            }
         }
         canvas.restoreToCount(viewportSave)
     }
