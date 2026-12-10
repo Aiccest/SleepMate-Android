@@ -743,6 +743,7 @@ private fun accuracyText(value: Boolean?): String = when (value) {
 
 
 
+@Composable
 private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, frameWidth: Int, frameHeight: Int, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         if (faces.isEmpty() || size.width <= 0f || size.height <= 0f) return@Canvas
@@ -795,15 +796,6 @@ private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, frameWidth: Int,
         }
         canvas.restoreToCount(viewportSave)
     }
-}
-
-private fun scaleExperimentPreview(source: Bitmap, maxDimension: Int): Bitmap {
-    val largest = maxOf(source.width, source.height)
-    if (largest <= maxDimension) return source
-    val scale = maxDimension.toFloat() / largest
-    val width = (source.width * scale).toInt().coerceAtLeast(1)
-    val height = (source.height * scale).toInt().coerceAtLeast(1)
-    return Bitmap.createScaledBitmap(source, width, height, true)
 }
 
 private fun scaleExperimentPreview(source: Bitmap, maxDimension: Int): Bitmap {
