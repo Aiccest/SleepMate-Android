@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
 private const val MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
@@ -127,7 +128,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         var best = first
         var bestScore = detectionQuality(first, bitmap.width, bitmap.height)
         var attempts = 0
-        for (degrees in intArrayOf(90, 270, 180)) {
+        // First use the face's measured roll to try a small, targeted set of
+        // non-cardinal rotations. The camera frame has already been physically
+        // oriented with ImageProxy.rotationDegrees; phone/gravity orientation
+        // must not be applied again here or the image and mapped coordinates
+        // would be rotated twice. Euler Z describes the face within that frame.
+        val recoveryAngles = adaptiveRecoveryRotationCandidates(first, bitmap.width, bitmap.height)
+        for (degrees in recoveryAngles) {
             var rotated: Bitmap? = null
             try {
                 val matrix = Matrix().apply { setRotate(degrees.toFloat()) }
@@ -215,6 +222,54 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             if (roll.isFinite()) abs(roll) else 180f
         }
         .minOrNull() ?: 180f
+
+    /**
+     * Build a bounded recovery search from ML Kit's face roll. A 10-degree
+     * quantized estimate plus nearby offsets handles oblique side-lying poses
+     * without exhaustively rotating every frame. The established cardinal
+     * retries remain as fallback when the face is missing or its pose is invalid.
+     */
+    private fun adaptiveRecoveryRotationCandidates(
+        result: MlKitFaceDetectionResult,
+        frameWidth: Int,
+        frameHeight: Int
+    ): List<Int> {
+        val angles = linkedSetOf<Int>()
+        val largestEligibleIndex = result.faces.indices
+            .filter { index ->
+                val face = result.faces[index]
+                (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+                    faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
+                    result.poseData.getOrNull(index)?.eulerZDegrees?.isFinite() == true
+            }
+            .maxByOrNull { index ->
+                val face = result.faces[index]
+                (face.right - face.left) * (face.bottom - face.top)
+            }
+
+        if (largestEligibleIndex != null) {
+            val roll = result.poseData[largestEligibleIndex].eulerZDegrees
+            if (abs(roll) >= 15f) {
+                // Rotating the bitmap by the negative measured face roll should
+                // bring its eye axis closer to horizontal. Try neighboring
+                // angles because Euler Z is an estimate, not a pixel-perfect axis.
+                val correction = -roll
+                val quantized = (correction / 10f).roundToInt() * 10
+                for (offset in intArrayOf(0, -10, 10, -20, 20)) {
+                    val normalized = ((quantized + offset) % 360 + 360) % 360
+                    if (normalized != 0 && normalized != 90 &&
+                        normalized != 180 && normalized != 270
+                    ) {
+                        angles += normalized
+                    }
+                }
+            }
+        }
+
+        // Keep Build 776's proven 90/270/180 recovery path as the fallback.
+        angles += listOf(90, 270, 180)
+        return angles.toList()
+    }
 
     private fun detectionQuality(
         result: MlKitFaceDetectionResult,
