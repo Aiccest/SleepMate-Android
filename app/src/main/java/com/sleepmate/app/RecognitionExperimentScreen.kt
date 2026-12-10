@@ -394,7 +394,7 @@ internal fun RecognitionExperimentScreen(
                                         detection.poseData.getOrNull(idx)?.eulerZDegrees
                                             ?.let { String.format(Locale.US, "%.1f°", it) }
                                     } ?: "无") +
-                                    "；检测耗时："
+                                    "；检测耗时：" +
                                     String.format(Locale.US, "%.2f ms", detection.elapsedNanos / 1_000_000.0) +
                                     (detection.errorMessage?.let { "\n检测异常：" + it } ?: "") +
                                     "\n相机曝光：使用手机原生自动曝光；正式保护监测路径未作修改"
