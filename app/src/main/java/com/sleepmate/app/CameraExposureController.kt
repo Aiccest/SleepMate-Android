@@ -186,7 +186,6 @@ internal class CameraExposureController(
             diagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
             return
         }
-        exposureDecisionCore.markAdjustmentRequested(now)
         interopOptionsApplied = true
         future.addListener({
             runCatching { future.get() }
@@ -216,6 +215,7 @@ internal class CameraExposureController(
             diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
             return
         }
+        exposureDecisionCore.markAdjustmentRequested(now)
         interopOptionsApplied = true
         future.addListener({
             try {
