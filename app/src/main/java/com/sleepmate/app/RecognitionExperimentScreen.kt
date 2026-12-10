@@ -170,109 +170,6 @@ private class ContourBoundEyeTracker {
 }
 
 
-private const val LIVE_ROLL_RECOVERY_THRESHOLD_DEGREES = 35f
-private const val LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
-
-private data class LiveDetectionCandidate(
-    val faces: List<Face>,
-    val rotationDegrees: Int,
-    val sourceWidth: Int,
-    val sourceHeight: Int,
-    val validation: FaceFrameValidation,
-    val mappedBoxes: List<Rect>,
-    val eligibleCompletePairCount: Int,
-    val minimumEligibleRoll: Float,
-    val qualityScore: Long
-) {
-    val hasEligibleCompletePair: Boolean get() = eligibleCompletePairCount > 0
-    val isRecovered: Boolean get() =
-        hasEligibleCompletePair && minimumEligibleRoll < LIVE_ROLL_RECOVERY_THRESHOLD_DEGREES
-}
-
-private fun normalizeLiveRoll(degrees: Float): Float {
-    val normalized = ((degrees % 360f) + 540f) % 360f - 180f
-    return normalized
-}
-
-private fun mapLivePointToOriginal(
-    x: Float,
-    y: Float,
-    rotationDegrees: Int,
-    sourceWidth: Int,
-    sourceHeight: Int
-): Pair<Float, Float> = when (((rotationDegrees % 360) + 360) % 360) {
-    90 -> y to (sourceHeight - x)
-    180 -> (sourceWidth - x) to (sourceHeight - y)
-    270 -> (sourceWidth - y) to x
-    else -> x to y
-}
-
-private fun mapLiveRectToOriginal(
-    rect: android.graphics.Rect,
-    rotationDegrees: Int,
-    sourceWidth: Int,
-    sourceHeight: Int
-): Rect {
-    val corners = listOf(
-        rect.left.toFloat() to rect.top.toFloat(),
-        rect.right.toFloat() to rect.top.toFloat(),
-        rect.left.toFloat() to rect.bottom.toFloat(),
-        rect.right.toFloat() to rect.bottom.toFloat()
-    ).map { mapLivePointToOriginal(it.first, it.second, rotationDegrees, sourceWidth, sourceHeight) }
-    return Rect(
-        corners.minOf { it.first }.toInt().coerceIn(0, sourceWidth),
-        corners.minOf { it.second }.toInt().coerceIn(0, sourceHeight),
-        corners.maxOf { it.first }.toInt().coerceIn(0, sourceWidth),
-        corners.maxOf { it.second }.toInt().coerceIn(0, sourceHeight)
-    )
-}
-
-private fun createLiveDetectionCandidate(
-    faces: List<Face>,
-    rotationDegrees: Int,
-    sourceWidth: Int,
-    sourceHeight: Int,
-    validationEngine: FaceValidationEngine
-): LiveDetectionCandidate {
-    val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
-    val frameWidth = if (normalizedRotation == 90 || normalizedRotation == 270) sourceHeight else sourceWidth
-    val frameHeight = if (normalizedRotation == 90 || normalizedRotation == 270) sourceWidth else sourceHeight
-    val validation = validationEngine.validateFrameDetailed(faces, frameWidth, frameHeight)
-    val eligibleComplete = validation.acceptedIndexes.count { index ->
-        val face = faces[index]
-        face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-            face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS
-    }
-    val completePairCount = faces.count { face ->
-        face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-            face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS
-    }
-    val eligibleRolls = validation.acceptedIndexes.mapNotNull { index ->
-        val face = faces[index]
-        val hasPair =
-            face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-            face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)?.points.orEmpty().size >= LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS
-        if (hasPair) kotlin.math.abs(normalizeLiveRoll(face.headEulerAngleZ)) else null
-    }
-    val minimumRoll = eligibleRolls.minOrNull() ?: Float.POSITIVE_INFINITY
-    val contourPoints = faces.sumOf { face ->
-        face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)?.points.orEmpty().size +
-            face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)?.points.orEmpty().size
-    }
-    val uprightScore = if (minimumRoll.isFinite()) ((180f - minimumRoll).coerceAtLeast(0f) * 1000f).toLong() else 0L
-    val score = eligibleComplete * 1_000_000L +
-        validation.acceptedIndexes.size * 100_000L +
-        completePairCount * 10_000L +
-        faces.size * 1_000L + uprightScore + contourPoints
-    val mappedBoxes = faces.map { face ->
-        mapLiveRectToOriginal(face.boundingBox, normalizedRotation, sourceWidth, sourceHeight)
-    }
-    return LiveDetectionCandidate(
-        faces, normalizedRotation, sourceWidth, sourceHeight, validation,
-        mappedBoxes, eligibleComplete, minimumRoll, score
-    )
-}
-
 @Composable
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
@@ -368,7 +265,7 @@ internal fun RecognitionExperimentScreen(
         val inFlight = AtomicInteger(0)
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
-        var detector: FaceDetector? = null
+        var detector: MlKitFaceDetector? = null
         // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
         val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
         // Separate temporal tracks; each is re-anchored only by its own ML Kit eye contour.
@@ -392,14 +289,7 @@ internal fun RecognitionExperimentScreen(
             // Only initialize ML Kit when camera use is actually permitted.
             // A detector initialization failure must be shown in the page, not crash navigation.
             detector = try {
-                FaceDetection.getClient(
-                    FaceDetectorOptions.Builder()
-                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-                        .build()
-                )
+                MlKitFaceDetector(activity.applicationContext)
             } catch (error: Exception) {
                 status = "人脸识别器初始化失败：" + error.javaClass.simpleName + "：" +
                     (error.message ?: "未知错误")
@@ -474,7 +364,6 @@ internal fun RecognitionExperimentScreen(
 
                         inFlight.incrementAndGet()
                         try {
-                            val task = activeDetector.process(InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees))
                             val frameFinished = AtomicBoolean(false)
                             fun finishFrame() {
                                 if (frameFinished.compareAndSet(false, true)) {
@@ -676,51 +565,23 @@ internal fun RecognitionExperimentScreen(
                                 finishFrame()
                             }
 
-                            task.addOnSuccessListener(analysisExecutor!!) { faces ->
-                                val rotation = proxy.imageInfo.rotationDegrees
-                                val sourceWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
-                                val sourceHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
-                                try {
-                                    val first = createLiveDetectionCandidate(
-                                        faces, 0, sourceWidth, sourceHeight, faceValidationEngine
-                                    )
-                                    val needsRecovery = !first.hasEligibleCompletePair ||
-                                        first.minimumEligibleRoll >= LIVE_ROLL_RECOVERY_THRESHOLD_DEGREES
-                                    if (!needsRecovery) {
-                                        publishCandidate(first, "首轮已有合格双眼轮廓且 roll < 35°，不启动旋转恢复")
-                                    } else {
-                                        val rawBitmap = proxy.toBitmap()
-                                        val uprightBitmap = rotateAnalysisFrame(rawBitmap, rotation)
-                                        if (uprightBitmap !== rawBitmap) rawBitmap.recycle()
-                                        val rotations = listOf(90, 270, 180)
-                                        var best = first
-                                        var rotationIndex = 0
-                                        val recoveryErrors = mutableListOf<String>()
-                                        lateinit var tryNextRotation: () -> Unit
-                                        tryNextRotation = {
-                                            if (rotationIndex >= rotations.size || best.isRecovered) {
-                                                val reason = if (best.isRecovered) {
-                                                    "首轮未满足双眼/姿态条件；旋转尝试后找到合格双眼且 roll < 35°"
-                                                } else {
-                                                    "已尝试90°/270°/180°；未找到 roll < 35° 的合格完整双眼结果，采用质量评分最高候选"
-                                                }
-                                                val details = reason + "；恢复异常：" +
-                                                    if (recoveryErrors.isEmpty()) "无" else recoveryErrors.joinToString()
-                                                if (!uprightBitmap.isRecycled) uprightBitmap.recycle()
-                                                publishCandidate(best, details)
-                                            } else {
-                                                val degrees = rotations[rotationIndex++]
-                                                val rotatedBitmap = rotateAnalysisFrame(uprightBitmap, degrees)
-                                                val rotatedTask = activeDetector.process(InputImage.fromBitmap(rotatedBitmap, 0))
-                                                rotatedTask.addOnSuccessListener(analysisExecutor!!) { rotatedFaces ->
-                                                    try {
-                                                        val candidate = createLiveDetectionCandidate(
-                                                            rotatedFaces, degrees, sourceWidth, sourceHeight,
-                                                            faceValidationEngine
-                                                        )
-                                                        if (candidate.qualityScore > best.qualityScore) best = candidate
-                                                        if (candidate.isRecovered) best = candidate
-                                                    } catch (error: Exception) {
+                            val rotation = proxy.imageInfo.rotationDegrees
+                            val sourceWidth = if (rotation == 90 || rotation == 270) proxy.height else proxy.width
+                            val sourceHeight = if (rotation == 90 || rotation == 270) proxy.width else proxy.height
+                            val detectionRun = activeDetector.detect(
+                                mediaImage,
+                                rotation,
+                                sourceWidth,
+                                sourceHeight,
+                                faceValidationEngine
+                            ) {
+                                val rawBitmap = proxy.toBitmap()
+                                val uprightBitmap = rotateAnalysisFrame(rawBitmap, rotation)
+                                if (uprightBitmap !== rawBitmap) rawBitmap.recycle()
+                                uprightBitmap
+                            }
+                            publishCandidate(detectionRun.candidate, detectionRun.recoveryInfo)
+                        } catch (error: Exception) {
                                                         recoveryErrors += "${degrees}°评分失败：${error.javaClass.simpleName}"
                                                     } finally {
                                                         if (rotatedBitmap !== uprightBitmap && !rotatedBitmap.isRecycled) {
