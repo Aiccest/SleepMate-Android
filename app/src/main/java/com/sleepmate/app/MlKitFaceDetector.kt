@@ -23,7 +23,8 @@ import kotlin.math.roundToInt
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
 private const val MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
-private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 15f
+private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
+private const val LOCKED_MISSING_ORDER_GRACE_FRAMES = 3
 
 private fun faceVisibleAreaRatio(face: MlKitFaceBox, frameWidth: Int, frameHeight: Int): Float {
     val boxWidth = face.right - face.left
@@ -99,6 +100,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
     private val lastRecoveryNanos = AtomicLong(0L)
     private val lockedUprightRotationDegrees = AtomicInteger(0)
+    private val lockedMissingOrderFrames = AtomicInteger(0)
 
     init {
         val options = FaceDetectorOptions.Builder()
@@ -141,10 +143,21 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val lockedHasUprightOrder = hasEligibleUprightFacialOrder(
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
-                // Keep a lock only while the same rotated frame still contains
-                // a validated face with BOTH complete eye contours and a
-                // sufficiently upright residual roll.
-                if (lockedHasCompletePair && lockedHasUprightOrder && lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES) {
+                val missingOrderOnly = hasEligibleCompletePairWithMissingOrderData(
+                    lockedDetection, rotatedFrame.width, rotatedFrame.height
+                )
+                val hasExplicitlyReversedOrder = hasEligibleCompletePairWithReversedOrder(
+                    lockedDetection, rotatedFrame.width, rotatedFrame.height
+                )
+                val tolerateMissingOrder = lockedHasCompletePair && missingOrderOnly &&
+                    !hasExplicitlyReversedOrder &&
+                    lockedMissingOrderFrames.incrementAndGet() <= LOCKED_MISSING_ORDER_GRACE_FRAMES
+                if (lockedHasUprightOrder) lockedMissingOrderFrames.set(0)
+                // Once upright orientation has been confirmed, tolerate only a
+                // few consecutive frames where ML Kit temporarily omits nose/mouth
+                // landmarks. A measured reversed facial order is never tolerated.
+                if (lockedHasCompletePair && (lockedHasUprightOrder || tolerateMissingOrder) &&
+                    !hasExplicitlyReversedOrder && lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES) {
                     return MlKitOrientedFrame(
                         rotatedFrame,
                         lockedDetection.copy(
@@ -155,12 +168,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     )
                 }
 
+                lockedMissingOrderFrames.set(0)
                 // Missing faces, incomplete bilateral contours, or renewed
-                // roll invalidate the lock. Throttle expensive rediscovery,
-                // but never turn a failed orientation into a permanent lock.
+                // roll invalidate the lock. Strong sideways-eye evidence bypasses
+                // the throttle below so a new sideways pose is not delayed.
                 val now = System.nanoTime()
                 val previous = lastRecoveryNanos.get()
-                if (!forceRecovery && (now - previous < 700_000_000L ||
+                if (!forceRecovery && !lockedHasCompletePair &&
+                    (now - previous < 700_000_000L ||
                     !lastRecoveryNanos.compareAndSet(previous, now))
                 ) {
                     return MlKitOrientedFrame(
@@ -210,7 +225,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         val now = System.nanoTime()
         val previous = lastRecoveryNanos.get()
-        if (!forceRecovery && (now - previous < 700_000_000L ||
+        // A complete bilateral eye pair with a clearly excessive roll is a
+        // strong recovery signal; do not make it wait behind the generic throttle.
+        if (!forceRecovery && !firstNeedsRollRecovery &&
+            (now - previous < 700_000_000L ||
             !lastRecoveryNanos.compareAndSet(previous, now))
         ) {
             return MlKitOrientedFrame(
@@ -298,8 +316,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 ROLL_RECOVERY_THRESHOLD_DEGREES
         ) {
             lockedUprightRotationDegrees.set(bestRotation)
+            lockedMissingOrderFrames.set(0)
         } else {
             lockedUprightRotationDegrees.set(0)
+            lockedMissingOrderFrames.set(0)
         }
         return MlKitOrientedFrame(
             bestBitmap,
@@ -379,6 +399,40 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             pose.eyeLineAngleDegrees?.isFinite() == true
     }
 
+    private fun hasEligibleCompletePairWithMissingOrderData(
+        result: MlKitFaceDetectionResult,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Boolean = result.faces.indices.any { index ->
+        val face = result.faces[index]
+        val pose = result.poseData.getOrNull(index) ?: return@any false
+        val eligible = (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
+            pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+            pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+            pose.eyeLineAngleDegrees?.isFinite() == true
+        eligible && (pose.noseCenter == null || pose.mouthCenter == null)
+    }
+
+    private fun hasEligibleCompletePairWithReversedOrder(
+        result: MlKitFaceDetectionResult,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Boolean = result.faces.indices.any { index ->
+        val face = result.faces[index]
+        val pose = result.poseData.getOrNull(index) ?: return@any false
+        val faceHeight = face.bottom - face.top
+        val nose = pose.noseCenter
+        val mouth = pose.mouthCenter
+        val eligible = (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
+            pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+            pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
+        eligible && faceHeight > 0f && nose != null && mouth != null &&
+            ((nose.y - eyeCenterY(pose)) / faceHeight < 0.025f ||
+                (mouth.y - nose.y) / faceHeight < 0.015f)
+    }
+
     private fun eyeCenterY(pose: MlKitFacePose): Float =
         ((pose.leftEyeContour.sumOf { it.y.toDouble() } / pose.leftEyeContour.size) +
             (pose.rightEyeContour.sumOf { it.y.toDouble() } / pose.rightEyeContour.size)).toFloat() / 2f
@@ -448,7 +502,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             if (measuredRoll.isFinite() && abs(measuredRoll) >= ROLL_RECOVERY_THRESHOLD_DEGREES) {
                 // Probe around the measured correction in 5-degree increments.
                 // A candidate is accepted only after re-detection confirms the
-                // facial order and a residual eye-line angle within 15 degrees.
+                // facial order and a residual eye-line angle within the configured 25-degree threshold.
                 val correction = -measuredRoll
                 val quantized = (correction / 5f).roundToInt() * 5
                 for (offset in intArrayOf(0, -5, 5, -10, 10)) {
