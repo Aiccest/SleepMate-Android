@@ -78,9 +78,95 @@ private data class LiveFaceOverlay(
     val left: Float, val top: Float, val right: Float, val bottom: Float,
     val rotationDegrees: Float, val accepted: Boolean,
     val leftEye: LiveEyeOverlay?, val rightEye: LiveEyeOverlay?,
+    val leftEyeTrackedBox: LiveEyeOverlay? = null,
+    val rightEyeTrackedBox: LiveEyeOverlay? = null,
     val leftEyePoseRegion: LiveEyeOverlay? = null,
     val rightEyePoseRegion: LiveEyeOverlay? = null
 )
+private data class TrackedEyeBox(
+    val centerX: Float,
+    val centerY: Float,
+    val halfWidth: Float,
+    val halfHeight: Float
+)
+
+/**
+ * Temporal eye-center stabilizer. The ML Kit contour is the hard tracking boundary:
+ * every accepted center and all four display-box corners must remain inside it.
+ * A missing/incomplete contour or implausible jump drops the track instead of searching elsewhere.
+ */
+private class ContourBoundEyeTracker {
+    private var previousCenter: Pair<Float, Float>? = null
+
+    fun update(points: List<MlKitFacePoint>): TrackedEyeBox? {
+        if (points.size < LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS ||
+            points.any { !it.x.isFinite() || !it.y.isFinite() }
+        ) {
+            previousCenter = null
+            return null
+        }
+        val minX = points.minOf { it.x }
+        val maxX = points.maxOf { it.x }
+        val minY = points.minOf { it.y }
+        val maxY = points.maxOf { it.y }
+        val width = maxX - minX
+        val height = maxY - minY
+        if (width < 4f || height < 2f) {
+            previousCenter = null
+            return null
+        }
+        fun inside(x: Float, y: Float): Boolean {
+            var inside = false
+            var j = points.lastIndex
+            for (i in points.indices) {
+                val a = points[i]
+                val b = points[j]
+                if ((a.y > y) != (b.y > y) &&
+                    x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x
+                ) inside = !inside
+                j = i
+            }
+            return inside
+        }
+        val rawX = points.map { it.x }.average().toFloat()
+        val rawY = points.map { it.y }.average().toFloat()
+        val previous = previousCenter
+        if (previous != null) {
+            val dx = rawX - previous.first
+            val dy = rawY - previous.second
+            if (kotlin.math.sqrt(dx * dx + dy * dy) > maxOf(width, height) * 0.45f) {
+                previousCenter = null
+                return null
+            }
+        }
+        var centerX = if (previous == null) rawX else previous.first * 0.65f + rawX * 0.35f
+        var centerY = if (previous == null) rawY else previous.second * 0.65f + rawY * 0.35f
+        if (!inside(centerX, centerY)) {
+            centerX = rawX
+            centerY = rawY
+        }
+        if (!inside(centerX, centerY)) {
+            previousCenter = null
+            return null
+        }
+        val halfWidth = width * 0.22f
+        val halfHeight = height * 0.22f
+        val corners = listOf(
+            centerX - halfWidth to centerY - halfHeight,
+            centerX + halfWidth to centerY - halfHeight,
+            centerX + halfWidth to centerY + halfHeight,
+            centerX - halfWidth to centerY + halfHeight
+        )
+        if (corners.any { !inside(it.first, it.second) }) {
+            previousCenter = null
+            return null
+        }
+        previousCenter = centerX to centerY
+        return TrackedEyeBox(centerX, centerY, halfWidth, halfHeight)
+    }
+
+    fun reset() { previousCenter = null }
+}
 
 
 private const val LIVE_ROLL_RECOVERY_THRESHOLD_DEGREES = 35f
@@ -284,6 +370,10 @@ internal fun RecognitionExperimentScreen(
         var detector: FaceDetector? = null
         // Slight edge tolerance is limited to the experiment page; production keeps the default strict validation.
         val faceValidationEngine = FaceValidationEngine(minimumVisibleAreaRatio = 0.45f)
+        // Separate temporal tracks; each is re-anchored only by its own ML Kit eye contour.
+        val leftEyeTracker = ContourBoundEyeTracker()
+        val rightEyeTracker = ContourBoundEyeTracker()
+        var previousTargetIndex: Int? = null
         val lastPreviewUpdate = AtomicLong(0L)
         captureRequested.set(false)
         cameraReady = false
@@ -411,6 +501,11 @@ internal fun RecognitionExperimentScreen(
                                     mappedBoxes, validation.acceptedIndexes
                                 )
                                 val target = targetIndex?.let { candidate.faces.getOrNull(it) }
+                                if (targetIndex != previousTargetIndex) {
+                                    leftEyeTracker.reset()
+                                    rightEyeTracker.reset()
+                                    previousTargetIndex = targetIndex
+                                }
                                 val overlayFaces = candidate.faces.mapIndexedNotNull { index, face ->
                                     if (index != targetIndex) return@mapIndexedNotNull null
                                     fun mapPointsToOverlay(points: List<Pair<Float, Float>>): LiveEyeOverlay? {
@@ -434,6 +529,16 @@ internal fun RecognitionExperimentScreen(
                                         if (points.size < LIVE_MIN_COMPLETE_EYE_CONTOUR_POINTS) return null
                                         return mapPointsToOverlay(points.map { it.x to it.y })
                                     }
+                                    fun trackedEyeBox(points: List<android.graphics.PointF>, tracker: ContourBoundEyeTracker): LiveEyeOverlay? {
+                                        val tracked = tracker.update(points.map { MlKitFacePoint(it.x, it.y) }) ?: return null
+                                        val corners = listOf(
+                                            tracked.centerX - tracked.halfWidth to tracked.centerY - tracked.halfHeight,
+                                            tracked.centerX + tracked.halfWidth to tracked.centerY - tracked.halfHeight,
+                                            tracked.centerX + tracked.halfWidth to tracked.centerY + tracked.halfHeight,
+                                            tracked.centerX - tracked.halfWidth to tracked.centerY + tracked.halfHeight
+                                        )
+                                        return mapPointsToOverlay(corners)
+                                    }
                                     fun poseEyeRegion(region: OrientedRegion?): LiveEyeOverlay? =
                                         region?.let { mapPointsToOverlay(it.corners.map { p -> p.x to p.y }) }
                                     val box = mappedBoxes[index]
@@ -446,6 +551,14 @@ internal fun RecognitionExperimentScreen(
                                         index in validation.acceptedIndexes,
                                         eyeBounds(com.google.mlkit.vision.face.FaceContour.LEFT_EYE),
                                         eyeBounds(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE),
+                                        if (index == targetIndex) trackedEyeBox(
+                                            face.getContour(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)?.points.orEmpty(),
+                                            leftEyeTracker
+                                        ) else null,
+                                        if (index == targetIndex) trackedEyeBox(
+                                            face.getContour(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)?.points.orEmpty(),
+                                            rightEyeTracker
+                                        ) else null,
                                         poseEyeRegion(eyeRegions[index].first),
                                         poseEyeRegion(eyeRegions[index].second)
                                     )
@@ -1091,9 +1204,10 @@ private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, frameWidth: Int,
             }
             eye(face.leftEye, android.graphics.Color.CYAN)
             eye(face.rightEye, android.graphics.Color.YELLOW)
-            fun poseRegion(roi: LiveEyeOverlay?, color: Int) {
+            fun poseRegion(roi: LiveEyeOverlay?, color: Int, width: Float = 2f) {
                 if (roi == null || roi.contour.size != 4) return
                 eyePaint.color = color
+                eyePaint.strokeWidth = width
                 val path = android.graphics.Path().apply {
                     moveTo(roi.contour.first().first * frameWidth, roi.contour.first().second * frameHeight)
                     roi.contour.drop(1).forEach { point -> lineTo(point.first * frameWidth, point.second * frameHeight) }
@@ -1101,8 +1215,11 @@ private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, frameWidth: Int,
                 }
                 canvas.drawPath(path, eyePaint)
             }
+            // Inner magenta boxes visualize the independently tracked eye areas, strictly inside contours.
             poseRegion(face.leftEyePoseRegion, android.graphics.Color.GREEN)
             poseRegion(face.rightEyePoseRegion, android.graphics.Color.RED)
+            poseRegion(face.leftEyeTrackedBox, android.graphics.Color.MAGENTA, 3f)
+            poseRegion(face.rightEyeTrackedBox, android.graphics.Color.MAGENTA, 3f)
         }
         canvas.restoreToCount(viewportSave)
     }
