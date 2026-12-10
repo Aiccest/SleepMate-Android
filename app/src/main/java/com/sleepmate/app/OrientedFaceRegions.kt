@@ -89,6 +89,29 @@ internal fun bilateralEyePoseRegion(
 }
 
 /**
+ * A local eye ROI is usable only when its center remains inside the shared
+ * bilateral pose envelope. The local ROI keeps its own center and axis;
+ * this check only rejects geometrically inconsistent eye/pose combinations.
+ */
+internal fun isEyeRegionConsistentWithBilateralPose(
+    eyeRegion: OrientedRegion?,
+    bilateralRegion: OrientedRegion?
+): Boolean {
+    if (eyeRegion == null || bilateralRegion == null) return false
+    val angle = Math.toRadians(bilateralRegion.angleDegrees.toDouble())
+    val ux = kotlin.math.cos(angle).toFloat()
+    val uy = kotlin.math.sin(angle).toFloat()
+    val vx = -uy
+    val vy = ux
+    val dx = eyeRegion.centerX - bilateralRegion.centerX
+    val dy = eyeRegion.centerY - bilateralRegion.centerY
+    val along = dx * ux + dy * uy
+    val across = dx * vx + dy * vy
+    return kotlin.math.abs(along) <= bilateralRegion.width * 0.5f &&
+        kotlin.math.abs(across) <= bilateralRegion.height * 0.5f
+}
+
+/**
  * Build 776/1002 single-eye ROI geometry:
  * - PCA of each eye contour determines its own axis.
  * - Euler Z is used only when it agrees with that measured axis.
