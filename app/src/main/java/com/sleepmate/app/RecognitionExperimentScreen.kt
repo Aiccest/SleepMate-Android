@@ -77,6 +77,7 @@ private data class LiveFaceOverlay(
     val stale: Boolean = false
 )
 
+@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
