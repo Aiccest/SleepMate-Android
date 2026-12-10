@@ -123,16 +123,17 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         if (lockedRotation != 0) {
             var lockedBitmap: Bitmap? = null
             try {
-                lockedBitmap = rotateFrame(bitmap, lockedRotation)
-                val lockedDetection = detectOnce(lockedBitmap)
+                val rotatedFrame = rotateFrame(bitmap, lockedRotation)
+                lockedBitmap = rotatedFrame
+                val lockedDetection = detectOnce(rotatedFrame)
                 val faceStillUpright = hasEligibleUprightFace(
-                    lockedDetection, lockedBitmap.width, lockedBitmap.height
+                    lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
                 // No face in this frame is not evidence that the camera/face
                 // orientation changed. Keep the established orientation.
                 if (lockedDetection.faces.isEmpty() || faceStillUpright) {
                     return MlKitOrientedFrame(
-                        lockedBitmap,
+                        rotatedFrame,
                         lockedDetection.copy(
                             elapsedNanos = System.nanoTime() - started,
                             recoveryRotationDegrees = lockedRotation,
@@ -147,7 +148,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     !lastRecoveryNanos.compareAndSet(previous, now))
                 ) {
                     return MlKitOrientedFrame(
-                        lockedBitmap,
+                        rotatedFrame,
                         lockedDetection.copy(
                             elapsedNanos = System.nanoTime() - started,
                             recoveryRotationDegrees = lockedRotation,
@@ -157,7 +158,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 }
                 if (forceRecovery) lastRecoveryNanos.set(now)
 
-                lockedBitmap.recycle()
+                rotatedFrame.recycle()
                 lockedBitmap = null
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
             } catch (_: Exception) {
