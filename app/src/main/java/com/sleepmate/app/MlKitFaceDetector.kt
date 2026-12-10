@@ -5,6 +5,11 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.RectF
 import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.mlkit.vision.face.Face
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetection
@@ -77,7 +82,8 @@ internal data class MlKitFaceDetectionResult(
     val poseData: List<MlKitFacePose>,
     val errorMessage: String? = null,
     val recoveryRotationDegrees: Int = 0,
-    val recoveryAttempts: Int = 0
+    val recoveryAttempts: Int = 0,
+    val rawFaces: List<Face> = emptyList()
 )
 
 /**
@@ -98,6 +104,7 @@ internal data class MlKitOrientedFrame(
  */
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
+    private val recoveryExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val lastRecoveryNanos = AtomicLong(0L)
     private val lockedUprightRotationDegrees = AtomicInteger(0)
     private val lockedMissingOrderFrames = AtomicInteger(0)
@@ -121,6 +128,24 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
      * use that same bitmap. Detection coordinates remain in its coordinates;
      * they are not mapped back and then re-rotated by later stages.
      */
+    fun detectUprightAsync(bitmap: Bitmap, forceRecovery: Boolean = false): Task<MlKitOrientedFrame> {
+        val completion = TaskCompletionSource<MlKitOrientedFrame>()
+        try {
+            recoveryExecutor.execute {
+                try {
+                    completion.setResult(detectUpright(bitmap, forceRecovery))
+                } catch (error: Exception) {
+                    completion.setException(error)
+                } catch (error: OutOfMemoryError) {
+                    completion.setException(error)
+                }
+            }
+        } catch (error: Exception) {
+            completion.setException(error)
+        }
+        return completion.task
+    }
+
     fun detectUpright(bitmap: Bitmap, forceRecovery: Boolean = false): MlKitOrientedFrame {
         val started = System.nanoTime()
 
@@ -684,11 +709,12 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     uprightOrderValid = uprightOrderValid,
                     uprightOrderReason = orderReason
                 )
-                box to pose
+                Triple(face, box, pose)
             }
 
-            val faces = mapped.map { it.first }
-            val poseData = mapped.map { it.second }
+            val rawFaces = mapped.map { it.first }
+            val faces = mapped.map { it.second }
+            val poseData = mapped.map { it.third }
             MlKitFaceDetectionResult(
                 faceCount = faces.size,
                 eligibleFaceCount = faces.count {
@@ -697,7 +723,8 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 },
                 elapsedNanos = System.nanoTime() - started,
                 faces = faces,
-                poseData = poseData
+                poseData = poseData,
+                rawFaces = rawFaces
             )
         } catch (error: Exception) {
             MlKitFaceDetectionResult(
@@ -713,6 +740,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     }
 
     override fun close() {
+        recoveryExecutor.shutdown()
         detector.close()
     }
 }
