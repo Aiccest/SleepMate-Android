@@ -103,13 +103,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     }
 
     /**
-     * Independent recovery path: if the first ML Kit pass misses the face, or
-     * detects a face without usable eye contours, retry rotated copies of the
-     * same source frame. All recovered coordinates are mapped back to the
-     * original frame so overlays and crops still reference the exact camera pixels.
-     * Recovery is throttled to avoid multiplying work on every failed video frame.
-     */
-    /**
      * Resolve the face's in-frame roll once, then return the selected upright
      * bitmap together with the detection already performed on that exact bitmap.
      *
@@ -323,8 +316,8 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         // If a face is diagonal rather than exactly sideways, test the
         // quarter-turn midpoints as a bounded second discovery tier. 180
-        // remains the final cardinal fallback. Every candidate is detected
-        // in its rotated (upright-oriented) bitmap and mapped back afterwards.
+        // remains the final cardinal fallback. The winning candidate bitmap
+        // and its native detection coordinates are retained together.
         angles += listOf(-45, 45, 135, -135, 180)
         return angles.toList()
     }
