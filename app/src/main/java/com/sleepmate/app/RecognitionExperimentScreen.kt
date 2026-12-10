@@ -87,7 +87,9 @@ internal fun RecognitionExperimentScreen(
     onBack: () -> Unit
 ) {
     val deviceOrientation = LocalConfiguration.current.orientation
-    var displayRotation by remember(activity) { mutableStateOf(activity.windowManager.defaultDisplay.rotation) }
+    // Match ProtectionService's fixed CameraX target rotation so both callers
+    // receive the same ImageProxy.rotationDegrees for the same sensor frame.
+    val displayRotation = Surface.ROTATION_0
     var sensorOrientation by remember(activity) { mutableStateOf(OrientationEventListener.ORIENTATION_UNKNOWN) }
 
     // Use the phone's physical orientation sensor to choose CameraX's target rotation.
@@ -97,13 +99,8 @@ internal fun RecognitionExperimentScreen(
             override fun onOrientationChanged(orientation: Int) {
                 if (orientation == ORIENTATION_UNKNOWN) return
                 sensorOrientation = orientation
-                val rotation = when {
-                    orientation >= 315 || orientation < 45 -> Surface.ROTATION_0
-                    orientation >= 45 && orientation < 135 -> Surface.ROTATION_270
-                    orientation >= 135 && orientation < 225 -> Surface.ROTATION_180
-                    else -> Surface.ROTATION_90
-                }
-                if (displayRotation != rotation) displayRotation = rotation
+                // Sensor orientation is diagnostic only; targetRotation stays fixed
+                // to match the formal monitoring camera pipeline.
             }
         }
         if (listener.canDetectOrientation()) listener.enable()
