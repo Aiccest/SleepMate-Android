@@ -508,8 +508,11 @@ internal fun RecognitionExperimentScreen(
                                             face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ
                                         )
                                     }
-                                    region(com.google.mlkit.vision.face.FaceContour.LEFT_EYE) to
-                                        region(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
+                                    val bilateral = bilateralRegions[index]
+                                    val left = region(com.google.mlkit.vision.face.FaceContour.LEFT_EYE)
+                                    val right = region(com.google.mlkit.vision.face.FaceContour.RIGHT_EYE)
+                                    (left.takeIf { isEyeRegionConsistentWithBilateralPose(it, bilateral) }) to
+                                        (right.takeIf { isEyeRegionConsistentWithBilateralPose(it, bilateral) })
                                 }
                                 // Show only the selected, validated face and that face's two eye contours.
                                 val targetIndex = faceValidationEngine.targetIndexForFrameBoxes(
