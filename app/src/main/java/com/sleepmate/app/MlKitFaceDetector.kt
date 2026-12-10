@@ -174,7 +174,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 // the throttle below so a new sideways pose is not delayed.
                 val now = System.nanoTime()
                 val previous = lastRecoveryNanos.get()
-                if (!forceRecovery && !lockedHasCompletePair &&
+                if (!forceRecovery && !(lockedHasCompletePair && lockedRoll >= ROLL_RECOVERY_THRESHOLD_DEGREES) &&
                     (now - previous < 700_000_000L ||
                     !lastRecoveryNanos.compareAndSet(previous, now))
                 ) {
