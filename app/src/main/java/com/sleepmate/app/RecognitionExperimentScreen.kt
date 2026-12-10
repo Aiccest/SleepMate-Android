@@ -278,11 +278,11 @@ internal fun RecognitionExperimentScreen(
                                         rightEye
                                     )
                                 }
-                                // Discovery/diagnostics remain frame-independent; stable
-                                // tracking begins only after an eligible face has both eye contours.
+                                // Match Build 776: prefer candidates with complete bilateral
+                                // contours, but retain the accepted-face fallback when no face
+                                // has a complete pair so side-lying frames remain trackable and diagnosable.
                                 val targetIndex = faceValidationEngine.targetMlKitIndexForFrame(
-                                    faces, validation.acceptedIndexes, detection.poseData,
-                                    requireCompleteContours = true
+                                    faces, validation.acceptedIndexes, detection.poseData
                                 )
                                 // The live overlay must follow the same uniquely selected target
                                 // as the diagnostics and eye probabilities. Never draw every face.
