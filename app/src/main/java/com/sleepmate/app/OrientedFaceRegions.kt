@@ -23,6 +23,71 @@ internal data class OrientedRegion(
 internal data class MlKitFacePoint(val x: Float, val y: Float)
 
 /**
+ * Shared pose geometry from both complete ML Kit eye contours.
+ * The contours remain individually identifiable; their combined point cloud
+ * supplies one common center and principal axis for both downstream eye ROIs.
+ */
+internal fun bilateralEyePoseRegion(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    leftContour: List<MlKitFacePoint>,
+    rightContour: List<MlKitFacePoint>,
+    eulerZDegrees: Float,
+    sharedBilateralAngleDegrees: Float? = null
+): OrientedRegion? {
+    val points = leftContour + rightContour
+    if (sourceWidth <= 0 || sourceHeight <= 0 || leftContour.size < 6 ||
+        rightContour.size < 6 || points.any { !it.x.isFinite() || !it.y.isFinite() }
+    ) return null
+    val centerX = points.map { it.x }.average().toFloat()
+    val centerY = points.map { it.y }.average().toFloat()
+    var xx = 0.0
+    var yy = 0.0
+    var xy = 0.0
+    points.forEach {
+        val dx = (it.x - centerX).toDouble()
+        val dy = (it.y - centerY).toDouble()
+        xx += dx * dx
+        yy += dy * dy
+        xy += dx * dy
+    }
+    val contourAngle = (0.5 * atan2(2.0 * xy, xx - yy)).toFloat()
+    val contourDegrees = Math.toDegrees(contourAngle.toDouble()).toFloat()
+    val poseRoll = -eulerZDegrees
+    val delta = if (poseRoll.isFinite()) {
+        kotlin.math.abs((contourDegrees - poseRoll + 540f) % 360f - 180f)
+    } else Float.POSITIVE_INFINITY
+    val angle = if (delta <= 30f) Math.toRadians(poseRoll.toDouble()).toFloat() else contourAngle
+    val ux = cos(angle)
+    val uy = sin(angle)
+    val vx = -uy
+    val vy = ux
+    val projected = points.map {
+        val dx = it.x - centerX
+        val dy = it.y - centerY
+        (dx * ux + dy * uy) to (dx * vx + dy * vy)
+    }
+    val width = (projected.maxOf { it.first } - projected.minOf { it.first }).coerceAtLeast(1f) * 1.25f
+    val height = (projected.maxOf { it.second } - projected.minOf { it.second }).coerceAtLeast(1f) * 1.65f
+    if (width < 6f || height < 4f || width > sourceWidth * 0.80f ||
+        height > sourceHeight * 0.45f
+    ) return null
+    val halfW = width / 2f
+    val halfH = height / 2f
+    fun point(u: Float, v: Float) = PointF(
+        centerX + ux * u + vx * v,
+        centerY + uy * u + vy * v
+    )
+    val corners = listOf(
+        point(-halfW, -halfH), point(halfW, -halfH),
+        point(halfW, halfH), point(-halfW, halfH)
+    )
+    if (corners.any { it.x < 0f || it.y < 0f || it.x > sourceWidth || it.y > sourceHeight }) return null
+    return OrientedRegion(centerX, centerY, width, height,
+        Math.toDegrees(angle.toDouble()).toFloat(), corners)
+}
+
+/**
  * Build 776/1002 single-eye ROI geometry:
  * - PCA of each eye contour determines its own axis.
  * - Euler Z is used only when it agrees with that measured axis.
@@ -60,7 +125,10 @@ internal fun eyeContourRegion(
     val delta = if (poseRoll.isFinite()) {
         kotlin.math.abs((contourDegrees - poseRoll + 540f) % 360f - 180f)
     } else Float.POSITIVE_INFINITY
-    val angle = if (delta <= 30f) {
+    val sharedAngle = sharedBilateralAngleDegrees?.takeIf { it.isFinite() }
+    val angle = if (sharedAngle != null) {
+        Math.toRadians(sharedAngle.toDouble()).toFloat()
+    } else if (delta <= 30f) {
         Math.toRadians(poseRoll.toDouble()).toFloat()
     } else contourAngle
 
