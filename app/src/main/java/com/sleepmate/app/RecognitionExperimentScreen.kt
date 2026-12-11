@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import java.util.Locale
@@ -673,11 +675,27 @@ internal fun RecognitionExperimentScreen(
                         Column(
                             Modifier.fillMaxWidth().height(220.dp)
                                 .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState())
                         ) {
                             Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text("曝光反馈：$exposureDiagnostic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(status, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "曝光反馈：$exposureDiagnostic",
+                            modifier = Modifier.fillMaxWidth().height(20.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            status,
+                            modifier = Modifier.fillMaxWidth().height(20.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
             }
