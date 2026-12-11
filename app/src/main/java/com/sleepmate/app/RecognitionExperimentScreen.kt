@@ -697,15 +697,19 @@ internal fun RecognitionExperimentScreen(
                             )
                         }
                         Row(
-                            Modifier.fillMaxWidth().height(24.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                            verticalAlignment = Alignment.Top
                         ) {
-                            Text("曝光反馈：", modifier = Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "曝光反馈：",
+                                modifier = Modifier.width(72.dp),
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             Text(
                                 exposureDiagnostic,
                                 modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                softWrap = false,
+                                maxLines = 3,
+                                softWrap = true,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
