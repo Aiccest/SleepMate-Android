@@ -96,6 +96,9 @@ internal fun RecognitionExperimentScreen(
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             // Preserve aspect ratio rather than stretching/cropping the camera frame.
             scaleType = PreviewView.ScaleType.FIT_CENTER
+            isClickable = false
+            isFocusable = false
+            isFocusableInTouchMode = false
         }
     }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
@@ -300,8 +303,8 @@ internal fun RecognitionExperimentScreen(
                                             }
                                             val displayOverlays = when {
                                                 targetOverlay != null -> listOf(targetOverlay)
-                                                overlays.isEmpty() && lastStableOverlays.isNotEmpty() &&
-                                                    nowNanos - lastStableOverlayAtNanos <= 300_000_000L ->
+                                                lastStableOverlays.isNotEmpty() &&
+                                                    nowNanos - lastStableOverlayAtNanos <= 400_000_000L ->
                                                     lastStableOverlays.map { it.copy(stale = true) }
                                                 else -> emptyList()
                                             }
@@ -320,7 +323,26 @@ internal fun RecognitionExperimentScreen(
                                                 if (candidate.accepted) name + "：通过"
                                                 else name + "：未通过（" + (candidate.rejectionReason ?: "未知原因") + "）"
                                             }
+                                            val leftProbabilityText = recognizedFrame.quality.leftEyeProbability
+                                                ?.let { String.format(Locale.US, "%4.2f", it) } ?: "  --"
+                                            val rightProbabilityText = recognizedFrame.quality.rightEyeProbability
+                                                ?.let { String.format(Locale.US, "%4.2f", it) } ?: "  --"
+                                            val diagnosticSummary = String.format(
+                                                Locale.US,
+                                                "人脸 %2d  合格 %2d  目标 %-3s\\nL/R %5s / %5s\\n旋转 %+4d°  探测 %2d  耗时 %6.1f ms\\n状态 %-12s / %s",
+                                                recognizedFrame.quality.faceCount,
+                                                recognizedFrame.quality.acceptedFaceCount,
+                                                targetIndex?.let { "F${it + 1}" } ?: "--",
+                                                leftProbabilityText,
+                                                rightProbabilityText,
+                                                detection.recoveryRotationDegrees,
+                                                detection.recoveryAttempts,
+                                                detection.elapsedNanos / 1_000_000.0,
+                                                recognizedFrame.quality.frameState,
+                                                if (target != null) "已锁定" else "未锁定"
+                                            )
                                             val diagnostic =
+                                                diagnosticSummary + "\\n" +
                                                 "共同检测核心输入：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
                                                 "\nCameraX targetRotation ${targetRotation}" +
                                                 "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${cameraOrientedBitmap.width}×${cameraOrientedBitmap.height}" +
@@ -492,7 +514,7 @@ internal fun RecognitionExperimentScreen(
                         // The large view therefore stays live even while detection is busy.
                         AndroidView(
                             factory = { cameraPreviewView },
-                            modifier = Modifier.fillMaxWidth().height(300.dp)
+                            modifier = Modifier.fillMaxWidth().height(220.dp)
                         )
                         Text("独立摄像头预览（不等待 ML Kit）", style = MaterialTheme.typography.labelMedium)
                         Button(
