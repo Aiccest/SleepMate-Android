@@ -201,6 +201,7 @@ internal fun RecognitionExperimentScreen(
                             var ownedEnhancedSnapshot: Bitmap? = null
                             var rawComparisonTask: Task<MlKitRecognizedFrame>? = null
                             val frameFinished = AtomicBoolean(false)
+                            var snapshotWasRequested = false
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
                                 ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
@@ -213,17 +214,17 @@ internal fun RecognitionExperimentScreen(
                                 detectInFlight.set(false)
                                 inFlight.decrementAndGet()
                                 finishIfDrained()
+                                if (snapshotWasRequested) {
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) snapshotPending = snapshotRequest.get()
+                                    }
+                                }
                             }
                             try {
                                 // Submit one prepared frame at a time. Frames arriving while
                                 // ML Kit is active are closed instead of building a stale queue.
                                 val includeRawSnapshot = snapshotRequest.getAndSet(false)
-                                if (includeRawSnapshot) {
-                                    ContextCompat.getMainExecutor(activity).execute {
-                                        // A newer request may have arrived before this UI update runs.
-                                        snapshotPending = snapshotRequest.get()
-                                    }
-                                }
+                                snapshotWasRequested = includeRawSnapshot
                                 val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
                                     proxy,
                                     includeRawSnapshot = includeRawSnapshot
@@ -262,7 +263,7 @@ internal fun RecognitionExperimentScreen(
                                             val recognizedFrame = completed.result
                                             val rawComparisonResult = rawComparisonTask?.let { task ->
                                                 try {
-                                                    Tasks.await(task, 20, TimeUnit.SECONDS)
+                                                    Tasks.await(task, 35, TimeUnit.SECONDS)
                                                 } catch (error: Exception) {
                                                     null
                                                 }
@@ -561,11 +562,11 @@ internal fun RecognitionExperimentScreen(
                             onClick = {
                                 if (snapshotRequest.compareAndSet(false, true)) {
                                     snapshotPending = true
-                                    liveDiagnostic = "已请求同帧 A/B 快照；等待下一张分析帧……"
+                                    liveDiagnostic = "已请求同帧 A/B 检测；等待下一张分析帧……"
                                 }
                             },
                             enabled = cameraReady && !snapshotPending
-                        ) { Text(if (snapshotPending) "正在等待同帧快照……" else "抓取下一帧原始图 / 增强图") }
+                        ) { Text(if (snapshotPending) "正在执行 A/B 检测对照……" else "同帧原图 / 增强图 A/B 检测") }
                         val rawPairFrame = rawSnapshotFrame
                         val enhancedPairFrame = enhancedSnapshotFrame
                         if (rawPairFrame != null && enhancedPairFrame != null) {
