@@ -24,7 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal data class PreparedMlKitCameraFrame(
     val bitmap: Bitmap,
-    val enhancementDiagnostic: String?
+    val enhancementDiagnostic: String?,
+    val rawSnapshotBitmap: Bitmap? = null
 )
 
 internal data class MlKitFrameQuality(
@@ -207,21 +208,45 @@ internal class SharedMlKitDetectionCore(
          * Callers must perform any raw ImageProxy exposure/luma feedback
          * before invoking this method because enhancement is a separate path.
          */
-        fun prepareCameraFrame(proxy: ImageProxy): PreparedMlKitCameraFrame {
+        fun prepareCameraFrame(
+            proxy: ImageProxy,
+            includeRawSnapshot: Boolean = false
+        ): PreparedMlKitCameraFrame {
             val enhancement = AdaptiveFrameEnhancer.enhance(proxy)
             val source = enhancement?.bitmap ?: proxy.toBitmap()
-            return try {
+            var rawSnapshot: Bitmap? = null
+            try {
                 val normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
                 if (normalized !== source && !source.isRecycled) source.recycle()
+
+                // Only allocate the raw comparison image after an explicit user request.
+                // Match the enhanced image's orientation and dimensions for a fair A/B view.
+                if (includeRawSnapshot && enhancement != null) {
+                    val rawSource = proxy.toBitmap()
+                    val rawOriented = normalizeCameraFrame(rawSource, proxy.imageInfo.rotationDegrees)
+                    if (rawOriented !== rawSource && !rawSource.isRecycled) rawSource.recycle()
+                    rawSnapshot = if (rawOriented.width == normalized.width &&
+                        rawOriented.height == normalized.height
+                    ) {
+                        rawOriented
+                    } else {
+                        Bitmap.createScaledBitmap(
+                            rawOriented, normalized.width, normalized.height, true
+                        ).also { if (it !== rawOriented && !rawOriented.isRecycled) rawOriented.recycle() }
+                    }
+                }
                 PreparedMlKitCameraFrame(
                     bitmap = normalized,
-                    enhancementDiagnostic = enhancement?.diagnostic()
+                    enhancementDiagnostic = enhancement?.diagnostic(),
+                    rawSnapshotBitmap = rawSnapshot
                 )
             } catch (error: Exception) {
                 if (!source.isRecycled) source.recycle()
+                rawSnapshot?.takeIf { !it.isRecycled }?.recycle()
                 throw error
             } catch (error: OutOfMemoryError) {
                 if (!source.isRecycled) source.recycle()
+                rawSnapshot?.takeIf { !it.isRecycled }?.recycle()
                 throw error
             }
         }
