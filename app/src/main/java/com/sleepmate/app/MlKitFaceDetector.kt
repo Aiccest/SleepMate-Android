@@ -175,20 +175,22 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val lockedHasUprightOrder = hasEligibleUprightFacialOrder(
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
-                val missingOrderOnly = hasEligibleCompletePairWithMissingOrderData(
-                    lockedDetection, rotatedFrame.width, rotatedFrame.height
-                )
                 val hasExplicitlyReversedOrder = hasEligibleCompletePairWithReversedOrder(
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
-                val tolerateMissingOrder = lockedHasCompletePair && missingOrderOnly &&
+                // Keep an established orientation briefly when ML Kit returns a
+                // complete bilateral eye pair and low residual roll but temporarily
+                // cannot prove facial order. Only an explicitly reversed order
+                // invalidates the lock immediately; the grace remains bounded.
+                val tolerateUnconfirmedOrder = lockedHasCompletePair && !lockedHasUprightOrder &&
                     !hasExplicitlyReversedOrder &&
+                    lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES &&
                     lockedMissingOrderFrames.incrementAndGet() <= LOCKED_MISSING_ORDER_GRACE_FRAMES
                 if (lockedHasUprightOrder) lockedMissingOrderFrames.set(0)
-                // Once upright orientation has been confirmed, tolerate only a
-                // few consecutive frames where ML Kit temporarily omits nose/mouth
-                // landmarks. A measured reversed facial order is never tolerated.
-                if (lockedHasCompletePair && (lockedHasUprightOrder || tolerateMissingOrder) &&
+                // Once upright orientation has been confirmed, tolerate a few
+                // consecutive uncertain-order frames. A measured reversed facial
+                // order is never tolerated.
+                if (lockedHasCompletePair && (lockedHasUprightOrder || tolerateUnconfirmedOrder) &&
                     !hasExplicitlyReversedOrder && lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES) {
                     return MlKitOrientedFrame(
                         rotatedFrame,
