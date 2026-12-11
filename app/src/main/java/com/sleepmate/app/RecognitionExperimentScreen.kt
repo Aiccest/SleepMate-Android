@@ -2,7 +2,6 @@ package com.sleepmate.app
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
-import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -89,30 +88,14 @@ internal fun RecognitionExperimentScreen(
     onRequestCamera: () -> Unit,
     onBack: () -> Unit
 ) {
-    val deviceOrientation = LocalConfiguration.current.orientation
-    // Match ProtectionService's fixed CameraX target rotation so both callers
-    // receive the same ImageProxy.rotationDegrees for the same sensor frame.
+    // Keep the experiment target rotation identical to formal monitoring.
     val displayRotation = Surface.ROTATION_0
-    var sensorOrientation by remember(activity) { mutableStateOf(OrientationEventListener.ORIENTATION_UNKNOWN) }
-
-    // Use the phone's physical orientation sensor to choose CameraX's target rotation.
-    // CameraX then combines this target rotation with the front camera's sensor mounting angle.
-    DisposableEffect(activity) {
-        val listener = object : OrientationEventListener(activity) {
-            override fun onOrientationChanged(orientation: Int) {
-                if (orientation == ORIENTATION_UNKNOWN) return
-                sensorOrientation = orientation
-                // Sensor orientation is diagnostic only; targetRotation stays fixed
-                // to match the formal monitoring camera pipeline.
-            }
-        }
-        if (listener.canDetectOrientation()) listener.enable()
-        onDispose { listener.disable() }
-    }
     val cameraPreviewView = remember(activity) {
         PreviewView(activity).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
-            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+            // TextureView avoids SurfaceView overlay/clipping glitches in a scrolling Compose page.
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            // Preserve aspect ratio rather than stretching/cropping the camera frame.
+            scaleType = PreviewView.ScaleType.FIT_CENTER
         }
     }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
@@ -127,7 +110,7 @@ internal fun RecognitionExperimentScreen(
     var exposureDiagnostic by remember { mutableStateOf("曝光反馈初始化中……") }
     var cameraReady by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    DisposableEffect(activity, cameraGranted, protectionRunning, deviceOrientation, displayRotation) {
+    DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
         var boundPreview: Preview? = null
