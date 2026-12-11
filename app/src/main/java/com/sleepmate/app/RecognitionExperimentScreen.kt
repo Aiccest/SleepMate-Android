@@ -119,6 +119,7 @@ internal fun RecognitionExperimentScreen(
     var rawSnapshotFrame by remember { mutableStateOf<Bitmap?>(null) }
     var enhancedSnapshotFrame by remember { mutableStateOf<Bitmap?>(null) }
     val snapshotRequest = remember(activity) { AtomicBoolean(false) }
+    var snapshotPending by remember(activity) { mutableStateOf(false) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
     var liveFrameWidth by remember { mutableStateOf(1) }
     var liveFrameHeight by remember { mutableStateOf(1) }
@@ -225,9 +226,15 @@ internal fun RecognitionExperimentScreen(
                             try {
                                 // Submit one prepared frame at a time. Frames arriving while
                                 // ML Kit is active are closed instead of building a stale queue.
+                                val includeRawSnapshot = snapshotRequest.getAndSet(false)
+                                if (includeRawSnapshot) {
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        snapshotPending = false
+                                    }
+                                }
                                 val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
                                     proxy,
-                                    includeRawSnapshot = snapshotRequest.getAndSet(false)
+                                    includeRawSnapshot = includeRawSnapshot
                                 )
                                 val cameraOrientedBitmap = preparedFrame.bitmap
                                 ownedBitmap = cameraOrientedBitmap
@@ -365,8 +372,8 @@ internal fun RecognitionExperimentScreen(
                                                         val oldEnhanced = enhancedSnapshotFrame
                                                         rawSnapshotFrame = rawPair
                                                         enhancedSnapshotFrame = enhancedPair
-                                                        if (oldRaw != null && !oldRaw.isRecycled) oldRaw.recycle()
-                                                        if (oldEnhanced != null && !oldEnhanced.isRecycled) oldEnhanced.recycle()
+                                                        // Drop the previous UI references without recycling: Compose may
+                                                        // still be drawing the old ImageBitmap in the current frame.
                                                         liveDiagnostic = "同帧 A/B 快照已更新；两张图使用相同方向与尺寸。"
                                                     }
                                                 }
@@ -379,14 +386,12 @@ internal fun RecognitionExperimentScreen(
                                                 ownedBitmap = null
                                                 ContextCompat.getMainExecutor(activity).execute {
                                                     if (disposed.get()) {
+                                                        // This bitmap was never published to Compose, so it is safe to recycle.
                                                         preview.recycle()
                                                         return@execute
                                                     }
-                                                    val previousFrame = liveFrame
-                                                    liveFrame = preview
-                                                    if (previousFrame !== preview && previousFrame?.isRecycled == false) {
-                                                        previousFrame.recycle()
-                                                    }
+                                                    // Replacing the state drops the previous UI reference. Do not
+                                                    // recycle it here because Compose may still be rendering it.
                                                     liveFrameWidth = preview.width
                                                     liveFrameHeight = preview.height
                                                     liveOverlays = displayOverlays
@@ -465,16 +470,13 @@ internal fun RecognitionExperimentScreen(
             }
             boundPreview = null
             boundAnalysis = null
-            val previousFrame = liveFrame
+            // Clear Compose references on disposal; do not recycle bitmaps that may
+            // still be referenced by an in-progress Compose draw pass.
             liveFrame = null
-            if (previousFrame != null && !previousFrame.isRecycled) previousFrame.recycle()
-            val previousRawSnapshot = rawSnapshotFrame
-            val previousEnhancedSnapshot = enhancedSnapshotFrame
             rawSnapshotFrame = null
             enhancedSnapshotFrame = null
-            if (previousRawSnapshot != null && !previousRawSnapshot.isRecycled) previousRawSnapshot.recycle()
-            if (previousEnhancedSnapshot != null && !previousEnhancedSnapshot.isRecycled) previousEnhancedSnapshot.recycle()
             snapshotRequest.set(false)
+            snapshotPending = false
             liveOverlays = emptyList()
             cameraReady = false
             finishIfDrained()
@@ -512,11 +514,13 @@ internal fun RecognitionExperimentScreen(
                         Text("独立摄像头预览（不等待 ML Kit）", style = MaterialTheme.typography.labelMedium)
                         Button(
                             onClick = {
-                                snapshotRequest.set(true)
-                                liveDiagnostic = "已请求同帧 A/B 快照；等待下一张分析帧……"
+                                if (snapshotRequest.compareAndSet(false, true)) {
+                                    snapshotPending = true
+                                    liveDiagnostic = "已请求同帧 A/B 快照；等待下一张分析帧……"
+                                }
                             },
-                            enabled = cameraReady && !snapshotRequest.get()
-                        ) { Text(if (snapshotRequest.get()) "正在等待同帧快照……" else "抓取下一帧原始图 / 增强图") }
+                            enabled = cameraReady && !snapshotPending
+                        ) { Text(if (snapshotPending) "正在等待同帧快照……" else "抓取下一帧原始图 / 增强图") }
                         val rawPairFrame = rawSnapshotFrame
                         val enhancedPairFrame = enhancedSnapshotFrame
                         if (rawPairFrame != null && enhancedPairFrame != null) {
