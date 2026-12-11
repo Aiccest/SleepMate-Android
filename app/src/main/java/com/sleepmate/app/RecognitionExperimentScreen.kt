@@ -153,8 +153,10 @@ internal fun RecognitionExperimentScreen(
     var exposureDiagnostic by remember { mutableStateOf("曝光反馈初始化中……") }
     var cameraReady by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    // Keep the page scroll position stable while camera diagnostics update every frame.
+    // Keep page and diagnostic viewport scroll states stable across per-frame updates.
     val experimentPageScrollState = rememberScrollState()
+    val liveDiagnosticVerticalScrollState = rememberScrollState()
+    val liveDiagnosticHorizontalScrollState = rememberScrollState()
     DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
@@ -680,23 +682,35 @@ internal fun RecognitionExperimentScreen(
                         // pull the outer parameter/page scroll position upward on every camera update.
                         Column(
                             Modifier.fillMaxWidth().height(220.dp)
-                                .verticalScroll(rememberScrollState())
-                                .horizontalScroll(rememberScrollState())
+                                .verticalScroll(liveDiagnosticVerticalScrollState)
+                                .horizontalScroll(liveDiagnosticHorizontalScrollState)
                         ) {
-                            Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                liveDiagnostic,
+                                softWrap = false,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().height(24.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("曝光反馈：", modifier = Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                exposureDiagnostic,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Text(
-                            "曝光反馈：$exposureDiagnostic",
-                            modifier = Modifier.fillMaxWidth().height(20.dp),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
                             status,
-                            modifier = Modifier.fillMaxWidth().height(20.dp),
+                            modifier = Modifier.fillMaxWidth().height(24.dp),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
