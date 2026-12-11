@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import java.util.Locale
@@ -329,7 +330,7 @@ internal fun RecognitionExperimentScreen(
                                                 ?.let { String.format(Locale.US, "%4.2f", it) } ?: "  --"
                                             val diagnosticSummary = String.format(
                                                 Locale.US,
-                                                "人脸 %2d  合格 %2d  目标 %-3s\\nL/R %5s / %5s\\n旋转 %+4d°  探测 %2d  耗时 %6.1f ms\\n状态 %-12s / %s",
+                                                "人脸 %2d  合格 %2d  目标 %-3s\nL/R %5s / %5s\n旋转 %+4d°  探测 %2d  耗时 %6.1f ms\n状态 %-12s / %s",
                                                 recognizedFrame.quality.faceCount,
                                                 recognizedFrame.quality.acceptedFaceCount,
                                                 targetIndex?.let { "F${it + 1}" } ?: "--",
@@ -342,7 +343,7 @@ internal fun RecognitionExperimentScreen(
                                                 if (target != null) "已锁定" else "未锁定"
                                             )
                                             val diagnostic =
-                                                diagnosticSummary + "\\n" +
+                                                diagnosticSummary + "\n" +
                                                 "共同检测核心输入：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
                                                 "\nCameraX targetRotation ${targetRotation}" +
                                                 "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${cameraOrientedBitmap.width}×${cameraOrientedBitmap.height}" +
@@ -571,7 +572,7 @@ internal fun RecognitionExperimentScreen(
                         } else {
                             Text("等待首个识别结果；上方摄像头预览不受检测等待影响。")
                         }
-                        Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("曝光反馈：$exposureDiagnostic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(status, style = MaterialTheme.typography.bodySmall)
                     }
