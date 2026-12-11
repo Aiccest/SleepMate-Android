@@ -108,6 +108,7 @@ internal fun RecognitionExperimentScreen(
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
     var rawSnapshotFrame by remember { mutableStateOf<Bitmap?>(null) }
     var enhancedSnapshotFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var snapshotComparisonReport by remember { mutableStateOf<String?>(null) }
     val snapshotRequest = remember(activity) { AtomicBoolean(false) }
     var snapshotPending by remember(activity) { mutableStateOf(false) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
@@ -268,8 +269,10 @@ internal fun RecognitionExperimentScreen(
                                                     null
                                                 }
                                             }
-                                            val comparisonReport = if (rawComparisonTask == null) {
+                                            val comparisonReport = if (!includeRawSnapshot) {
                                                 ""
+                                            } else if (rawComparisonTask == null) {
+                                                "\n未取得原图 A 输入，本次未执行 A/B 检测。"
                                             } else if (rawComparisonResult == null) {
                                                 "\n原图 A 路检测失败或超时；增强 B 路结果仍保留。"
                                             } else {
@@ -277,6 +280,14 @@ internal fun RecognitionExperimentScreen(
                                                 val enhancedQuality = recognizedFrame.quality
                                                 val rawDetection = rawComparisonResult.detection
                                                 "\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${recognizedFrame.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", recognizedFrame.detection.elapsedNanos / 1_000_000.0)}ms"
+                                            }
+                                            if (includeRawSnapshot) {
+                                                val persistentReport = comparisonReport.removePrefix("\n")
+                                                ContextCompat.getMainExecutor(activity).execute {
+                                                    if (!disposed.get()) {
+                                                        snapshotComparisonReport = persistentReport
+                                                    }
+                                                }
                                             }
                                             val uprightBitmap = recognizedFrame.bitmap
                                             if (uprightBitmap !== cameraOrientedBitmap &&
@@ -521,6 +532,7 @@ internal fun RecognitionExperimentScreen(
             liveFrame = null
             rawSnapshotFrame = null
             enhancedSnapshotFrame = null
+            snapshotComparisonReport = null
             snapshotRequest.set(false)
             snapshotPending = false
             liveOverlays = emptyList()
@@ -562,6 +574,7 @@ internal fun RecognitionExperimentScreen(
                             onClick = {
                                 if (snapshotRequest.compareAndSet(false, true)) {
                                     snapshotPending = true
+                                    snapshotComparisonReport = "等待下一帧：将对同一帧原图 A 与增强图 B 分别执行检测。"
                                     liveDiagnostic = "已请求同帧 A/B 检测；等待下一张分析帧……"
                                 }
                             },
@@ -591,6 +604,9 @@ internal fun RecognitionExperimentScreen(
                                     )
                                 }
                             }
+                        }
+                        snapshotComparisonReport?.let { report ->
+                            Text(report, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
