@@ -351,6 +351,26 @@ internal fun RecognitionExperimentScreen(
                                     (recognizedFrame.validationErrorMessage?.let { "\n校验异常：${it}" } ?: "") +
                                                 "\n实验页与正式监测共用 SharedMlKitDetectionCore；本页仅展示结果，睡眠判定规则不变"
             
+                                            if (ownedRawSnapshot != null && ownedEnhancedSnapshot != null) {
+                                                val rawPair = ownedRawSnapshot
+                                                val enhancedPair = ownedEnhancedSnapshot
+                                                ownedRawSnapshot = null
+                                                ownedEnhancedSnapshot = null
+                                                ContextCompat.getMainExecutor(activity).execute {
+                                                    if (disposed.get()) {
+                                                        rawPair?.takeIf { !it.isRecycled }?.recycle()
+                                                        enhancedPair?.takeIf { !it.isRecycled }?.recycle()
+                                                    } else if (rawPair != null && enhancedPair != null) {
+                                                        val oldRaw = rawSnapshotFrame
+                                                        val oldEnhanced = enhancedSnapshotFrame
+                                                        rawSnapshotFrame = rawPair
+                                                        enhancedSnapshotFrame = enhancedPair
+                                                        if (oldRaw != null && !oldRaw.isRecycled) oldRaw.recycle()
+                                                        if (oldEnhanced != null && !oldEnhanced.isRecycled) oldEnhanced.recycle()
+                                                        liveDiagnostic = "同帧 A/B 快照已更新；两张图使用相同方向与尺寸。"
+                                                    }
+                                                }
+                                            }
                                             val now = android.os.SystemClock.elapsedRealtime()
                                             if (now - lastPreviewUpdate.get() >= 250L) {
                                                 lastPreviewUpdate.set(now)
@@ -366,18 +386,6 @@ internal fun RecognitionExperimentScreen(
                                                     liveFrame = preview
                                                     if (previousFrame !== preview && previousFrame?.isRecycled == false) {
                                                         previousFrame.recycle()
-                                                    }
-                                                    val rawPair = ownedRawSnapshot
-                                                    val enhancedPair = ownedEnhancedSnapshot
-                                                    if (rawPair != null && enhancedPair != null) {
-                                                        val oldRaw = rawSnapshotFrame
-                                                        val oldEnhanced = enhancedSnapshotFrame
-                                                        rawSnapshotFrame = rawPair
-                                                        enhancedSnapshotFrame = enhancedPair
-                                                        ownedRawSnapshot = null
-                                                        ownedEnhancedSnapshot = null
-                                                        if (oldRaw != null && !oldRaw.isRecycled) oldRaw.recycle()
-                                                        if (oldEnhanced != null && !oldEnhanced.isRecycled) oldEnhanced.recycle()
                                                     }
                                                     liveFrameWidth = preview.width
                                                     liveFrameHeight = preview.height
