@@ -64,6 +64,38 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 
+
+private fun formatAbEyeDiagnostics(frame: MlKitRecognizedFrame): String {
+    val detection = frame.detection
+    val quality = frame.quality
+    val accepted = frame.validation.acceptedIndexes.sorted()
+    val candidates = accepted.ifEmpty { detection.rawFaces.indices.toList() }
+    val details = candidates.joinToString("; ") { index ->
+        val pose = detection.poseData.getOrNull(index)
+        val face = detection.rawFaces.getOrNull(index)
+        val leftContour = pose?.leftEyeContour?.size ?: 0
+        val rightContour = pose?.rightEyeContour?.size ?: 0
+        val leftProbability = face?.leftEyeOpenProbability
+        val rightProbability = face?.rightEyeOpenProbability
+        val probabilityText = "${leftProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/" +
+            "${rightProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}"
+        "#${index + 1} 轮廓L/R=${leftContour}/${rightContour}点，" +
+            "方向=${pose?.uprightOrderReason ?: "无姿态数据"}(${if (pose?.uprightOrderValid == true) "通过" else "未通过"})，" +
+            "MLKit原始概率=$probabilityText"
+    }.ifEmpty { "无可诊断人脸" }
+    val targetText = quality.targetIndex?.let { "#${it + 1}" } ?: "未锁定"
+    val cause = when (quality.unknownCause) {
+        "TRACKING_NO_TARGET" -> "完整眼轮廓/方向校验后未锁定目标"
+        "EYE_PROBABILITY_INVALID" -> "已锁定目标，但ML Kit概率缺失或无效"
+        "FACE_REJECTED" -> "人脸未通过框校验"
+        "NO_FACE" -> "未检测到人脸"
+        "VALIDATION_ERROR" -> "人脸校验异常"
+        null -> "概率有效"
+        else -> quality.unknownCause
+    }
+    return "目标=$targetText；原因=$cause；候选：$details"
+}
+
 private data class LiveEyeOverlay(
     val left: Float,
     val top: Float,
@@ -286,7 +318,7 @@ internal fun RecognitionExperimentScreen(
                                                 val rawQuality = rawComparisonResult.quality
                                                 val enhancedQuality = recognizedFrame.quality
                                                 val rawDetection = rawComparisonResult.detection
-                                                "\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${recognizedFrame.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", recognizedFrame.detection.elapsedNanos / 1_000_000.0)}ms"
+                                                "\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(rawComparisonResult)}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(recognizedFrame)}、旋转 ${recognizedFrame.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", recognizedFrame.detection.elapsedNanos / 1_000_000.0)}ms"
                                             }
                                             if (includeRawSnapshot) {
                                                 val persistentReport = comparisonReport.removePrefix("\n")
