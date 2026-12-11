@@ -229,7 +229,8 @@ internal fun RecognitionExperimentScreen(
                                 val includeRawSnapshot = snapshotRequest.getAndSet(false)
                                 if (includeRawSnapshot) {
                                     ContextCompat.getMainExecutor(activity).execute {
-                                        snapshotPending = false
+                                        // A newer request may have arrived before this UI update runs.
+                                        snapshotPending = snapshotRequest.get()
                                     }
                                 }
                                 val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
