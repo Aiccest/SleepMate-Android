@@ -368,8 +368,6 @@ internal fun RecognitionExperimentScreen(
                                                         rawPair?.takeIf { !it.isRecycled }?.recycle()
                                                         enhancedPair?.takeIf { !it.isRecycled }?.recycle()
                                                     } else if (rawPair != null && enhancedPair != null) {
-                                                        val oldRaw = rawSnapshotFrame
-                                                        val oldEnhanced = enhancedSnapshotFrame
                                                         rawSnapshotFrame = rawPair
                                                         enhancedSnapshotFrame = enhancedPair
                                                         // Drop the previous UI references without recycling: Compose may
