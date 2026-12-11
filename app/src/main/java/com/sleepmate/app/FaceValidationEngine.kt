@@ -43,11 +43,15 @@ internal class FaceValidationEngine(
     private val tracks = mutableListOf<Track>()
     private var nextTrackId = 1
     private var targetTrackId: Int? = null
+    private var lastTrackingDiagnostic: String = "尚无跟踪帧"
+
+    fun trackingDiagnostic(): String = lastTrackingDiagnostic
 
     fun resetTracking() {
         tracks.clear()
         nextTrackId = 1
         targetTrackId = null
+        lastTrackingDiagnostic = "跟踪状态已重置"
     }
 
     fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? =
@@ -91,6 +95,10 @@ internal class FaceValidationEngine(
                 (if (it.bottom.isFinite()) it.bottom else 0f).roundToInt()
             )
         }
+        if (preferredIndexes.isEmpty()) {
+            lastTrackingDiagnostic = if (acceptedIndexes.isEmpty()) "无合格人脸" else "无完整双眼轮廓"
+            return null
+        }
         return targetIndexForBoxes(boxes, preferredIndexes)
     }
 
@@ -129,19 +137,34 @@ internal class FaceValidationEngine(
             val target = tracks.firstOrNull { it.id == lockedId } ?: return null.also {
                 targetTrackId = null
             }
-            if (target.missed != 0 || target.lastIndex < 0) return null
+            if (target.missed != 0 || target.lastIndex < 0) {
+                lastTrackingDiagnostic = "已锁定轨迹本帧未匹配（missed=${target.missed}）"
+                return null
+            }
             val competitors = eligible.filter { it.first != target.lastIndex }
                 .map { overlap(target.box, it.second) }
                 .filter { it >= COMPETING_IOU }
-            if (competitors.isNotEmpty()) return null
+            if (competitors.isNotEmpty()) {
+                lastTrackingDiagnostic = "目标框存在竞争候选（IoU≥${COMPETING_IOU}）"
+                return null
+            }
+            lastTrackingDiagnostic = "已锁定轨迹命中（Face ${target.lastIndex + 1}，hits=${target.hits}）"
             return target.lastIndex
         }
 
         val stable = tracks.filter { it.hits >= REQUIRED_STABLE_HITS && it.missed == 0 }
             .sortedByDescending { it.hits }
-        if (stable.isEmpty()) return null
-        if (stable.size > 1 && stable[0].hits - stable[1].hits < STABLE_TRACK_MARGIN) return null
+        if (stable.isEmpty()) {
+            val best = tracks.filter { it.missed == 0 }.maxOfOrNull { it.hits } ?: 0
+            lastTrackingDiagnostic = "连续命中不足：当前最高 $best/$REQUIRED_STABLE_HITS；需连续稳定命中"
+            return null
+        }
+        if (stable.size > 1 && stable[0].hits - stable[1].hits < STABLE_TRACK_MARGIN) {
+            lastTrackingDiagnostic = "多个稳定轨迹竞争：第一/第二命中差=${stable[0].hits - stable[1].hits}，要求≥$STABLE_TRACK_MARGIN"
+            return null
+        }
         targetTrackId = stable[0].id
+        lastTrackingDiagnostic = "达到稳定锁定条件（hits=${stable[0].hits}）"
         return stable[0].lastIndex.takeIf { it >= 0 }
     }
 
