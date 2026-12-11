@@ -448,20 +448,17 @@ internal fun RecognitionExperimentScreen(
                                                 "共同检测核心输入：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
                                                 "\nCameraX targetRotation ${targetRotation}" +
                                                 "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${cameraOrientedBitmap.width}×${cameraOrientedBitmap.height}" +
-                                                "\n统一质量统计：人脸 ${recognizedFrame.quality.faceCount}；合格 ${recognizedFrame.quality.acceptedFaceCount}；拒绝 ${recognizedFrame.quality.rejectedFaceCount}；逐帧状态 ${recognizedFrame.quality.frameState}" +
-                                                "；未知原因 ${recognizedFrame.quality.unknownCause ?: "无"}；双眼概率 ${recognizedFrame.quality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}/${recognizedFrame.quality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无"}" +
+                                                "\n统一质量统计：拒绝人脸 ${recognizedFrame.quality.rejectedFaceCount}" +
+                                                "；未知原因 ${recognizedFrame.quality.unknownCause ?: "无"}" +
                                                 "\n人脸校验：\n${validationDetails}" +
-                                                "\n人脸方向恢复：额外旋转 ${detection.recoveryRotationDegrees}°；本次探测 ${detection.recoveryAttempts} 次" +
-                                                "；双眼完整：${completePair}；残余 roll：${targetRoll?.let { String.format(Locale.US, "%.1f°", it) } ?: "无"}" +
+                                                "\n人脸方向恢复：双眼完整：${completePair}；残余 roll：${targetRoll?.let { String.format(Locale.US, "%.1f°", it) } ?: "无"}" +
                                                 "\n五官方向：${targetIndex?.let { "通过" } ?: detection.poseData.indices.firstOrNull { index -> detection.poseData[index].leftEyeContour.size >= 6 && detection.poseData[index].rightEyeContour.size >= 6 }?.let { detection.poseData[it].uprightOrderReason + "（拒绝锁定）" } ?: "无法验证：缺少完整双眼或关键点"}" +
                                                 "\n双眼连线倾角：${orientationDiagnosticIndex?.let { detection.poseData[it].eyeLineAngleDegrees }?.let { String.format(Locale.US, "%.1f°", it) } ?: "无"}" +
                                                 "；鼻部中心：${orientationDiagnosticIndex?.let { detection.poseData[it].noseCenter }?.let { "(${it.x.toInt()},${it.y.toInt()})" } ?: "无"}" +
                                                 "；嘴部中心：${orientationDiagnosticIndex?.let { detection.poseData[it].mouthCenter }?.let { "(${it.x.toInt()},${it.y.toInt()})" } ?: "无"}" +
-                                                "\n稳定目标脸：${if (target != null) "已锁定（Face ${targetIndex!! + 1}）" else "尚未锁定：人脸框/双眼完整不代表五官方向正确"}" +
-                                                "\n目标左眼概率：${target?.leftEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"}" +
-                                                "；右眼概率：${target?.rightEyeOpenProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "无法判断"}" +
+                                                "\n稳定目标脸：${if (target != null) "Face ${targetIndex!! + 1} 已通过五官方向校验" else "尚未锁定：人脸框/双眼完整不代表五官方向正确"}" +
                                                 "\n恢复规则：原图优先；先试 ±90°；仍不可靠才试斜角/180°；成功后锁定；失效后至少 700ms 才重搜" +
-                                                "\n检测耗时：${String.format(Locale.US, "%.2f ms", detection.elapsedNanos / 1_000_000.0)}" +
+                                                "" +
                                                 (detection.errorMessage?.let { "\n检测异常：${it}" } ?: "") +
                                     (recognizedFrame.validationErrorMessage?.let { "\n校验异常：${it}" } ?: "") +
                                                 "\n实验页与正式监测共用 SharedMlKitDetectionCore；本页仅展示结果，睡眠判定规则不变"
