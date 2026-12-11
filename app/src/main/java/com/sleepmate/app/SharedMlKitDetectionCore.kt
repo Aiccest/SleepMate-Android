@@ -214,38 +214,47 @@ internal class SharedMlKitDetectionCore(
         ): PreparedMlKitCameraFrame {
             val enhancement = AdaptiveFrameEnhancer.enhance(proxy)
             val source = enhancement?.bitmap ?: proxy.toBitmap()
+            var normalized: Bitmap? = null
             var rawSnapshot: Bitmap? = null
+            var rawWorking: Bitmap? = null
             try {
-                val normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
+                normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
                 if (normalized !== source && !source.isRecycled) source.recycle()
 
                 // Only allocate the raw comparison image after an explicit user request.
                 // Match the enhanced image's orientation and dimensions for a fair A/B view.
                 if (includeRawSnapshot && enhancement != null) {
                     val rawSource = proxy.toBitmap()
-                    val rawOriented = normalizeCameraFrame(rawSource, proxy.imageInfo.rotationDegrees)
-                    if (rawOriented !== rawSource && !rawSource.isRecycled) rawSource.recycle()
-                    rawSnapshot = if (rawOriented.width == normalized.width &&
-                        rawOriented.height == normalized.height
+                    rawWorking = normalizeCameraFrame(rawSource, proxy.imageInfo.rotationDegrees)
+                    if (rawWorking !== rawSource && !rawSource.isRecycled) rawSource.recycle()
+                    rawSnapshot = if (rawWorking!!.width == normalized!!.width &&
+                        rawWorking!!.height == normalized!!.height
                     ) {
-                        rawOriented
+                        rawWorking
                     } else {
                         Bitmap.createScaledBitmap(
-                            rawOriented, normalized.width, normalized.height, true
-                        ).also { if (it !== rawOriented && !rawOriented.isRecycled) rawOriented.recycle() }
+                            rawWorking!!, normalized!!.width, normalized!!.height, true
+                        ).also {
+                            if (it !== rawWorking && !rawWorking!!.isRecycled) rawWorking!!.recycle()
+                        }
                     }
+                    rawWorking = null
                 }
                 PreparedMlKitCameraFrame(
-                    bitmap = normalized,
+                    bitmap = normalized!!,
                     enhancementDiagnostic = enhancement?.diagnostic(),
                     rawSnapshotBitmap = rawSnapshot
-                )
+                ).also { rawSnapshot = null; normalized = null }
             } catch (error: Exception) {
                 if (!source.isRecycled) source.recycle()
+                normalized?.takeIf { it !== source && !it.isRecycled }?.recycle()
+                rawWorking?.takeIf { !it.isRecycled }?.recycle()
                 rawSnapshot?.takeIf { !it.isRecycled }?.recycle()
                 throw error
             } catch (error: OutOfMemoryError) {
                 if (!source.isRecycled) source.recycle()
+                normalized?.takeIf { it !== source && !it.isRecycled }?.recycle()
+                rawWorking?.takeIf { !it.isRecycled }?.recycle()
                 rawSnapshot?.takeIf { !it.isRecycled }?.recycle()
                 throw error
             }
