@@ -116,6 +116,9 @@ internal fun RecognitionExperimentScreen(
         }
     }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var rawSnapshotFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var enhancedSnapshotFrame by remember { mutableStateOf<Bitmap?>(null) }
+    val snapshotRequest = remember(activity) { AtomicBoolean(false) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
     var liveFrameWidth by remember { mutableStateOf(1) }
     var liveFrameHeight by remember { mutableStateOf(1) }
@@ -203,11 +206,17 @@ internal fun RecognitionExperimentScreen(
                             }
                             inFlight.incrementAndGet()
                             var ownedBitmap: Bitmap? = null
+                            var ownedRawSnapshot: Bitmap? = null
+                            var ownedEnhancedSnapshot: Bitmap? = null
                             val frameFinished = AtomicBoolean(false)
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
                                 ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
                                 ownedBitmap = null
+                                ownedRawSnapshot?.takeIf { !it.isRecycled }?.recycle()
+                                ownedRawSnapshot = null
+                                ownedEnhancedSnapshot?.takeIf { !it.isRecycled }?.recycle()
+                                ownedEnhancedSnapshot = null
                                 runCatching { proxy.close() }
                                 detectInFlight.set(false)
                                 inFlight.decrementAndGet()
@@ -216,9 +225,16 @@ internal fun RecognitionExperimentScreen(
                             try {
                                 // Submit one prepared frame at a time. Frames arriving while
                                 // ML Kit is active are closed instead of building a stale queue.
-                                val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(proxy)
+                                val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
+                                    proxy,
+                                    includeRawSnapshot = snapshotRequest.getAndSet(false)
+                                )
                                 val cameraOrientedBitmap = preparedFrame.bitmap
                                 ownedBitmap = cameraOrientedBitmap
+                                preparedFrame.rawSnapshotBitmap?.let { raw ->
+                                    ownedRawSnapshot = raw
+                                    ownedEnhancedSnapshot = cameraOrientedBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                }
                                 activeCore.detectAndValidateAsync(cameraOrientedBitmap)
                                     .addOnCompleteListener(analysisExecutor) { completed ->
                                         try {
@@ -351,6 +367,18 @@ internal fun RecognitionExperimentScreen(
                                                     if (previousFrame !== preview && previousFrame?.isRecycled == false) {
                                                         previousFrame.recycle()
                                                     }
+                                                    val rawPair = ownedRawSnapshot
+                                                    val enhancedPair = ownedEnhancedSnapshot
+                                                    if (rawPair != null && enhancedPair != null) {
+                                                        val oldRaw = rawSnapshotFrame
+                                                        val oldEnhanced = enhancedSnapshotFrame
+                                                        rawSnapshotFrame = rawPair
+                                                        enhancedSnapshotFrame = enhancedPair
+                                                        ownedRawSnapshot = null
+                                                        ownedEnhancedSnapshot = null
+                                                        if (oldRaw != null && !oldRaw.isRecycled) oldRaw.recycle()
+                                                        if (oldEnhanced != null && !oldEnhanced.isRecycled) oldEnhanced.recycle()
+                                                    }
                                                     liveFrameWidth = preview.width
                                                     liveFrameHeight = preview.height
                                                     liveOverlays = displayOverlays
@@ -431,9 +459,14 @@ internal fun RecognitionExperimentScreen(
             boundAnalysis = null
             val previousFrame = liveFrame
             liveFrame = null
-            if (previousFrame != null && !previousFrame.isRecycled) {
-                previousFrame.recycle()
-            }
+            if (previousFrame != null && !previousFrame.isRecycled) previousFrame.recycle()
+            val previousRawSnapshot = rawSnapshotFrame
+            val previousEnhancedSnapshot = enhancedSnapshotFrame
+            rawSnapshotFrame = null
+            enhancedSnapshotFrame = null
+            if (previousRawSnapshot != null && !previousRawSnapshot.isRecycled) previousRawSnapshot.recycle()
+            if (previousEnhancedSnapshot != null && !previousEnhancedSnapshot.isRecycled) previousEnhancedSnapshot.recycle()
+            snapshotRequest.set(false)
             liveOverlays = emptyList()
             cameraReady = false
             finishIfDrained()
@@ -469,6 +502,38 @@ internal fun RecognitionExperimentScreen(
                             modifier = Modifier.fillMaxWidth().height(300.dp)
                         )
                         Text("独立摄像头预览（不等待 ML Kit）", style = MaterialTheme.typography.labelMedium)
+                        Button(
+                            onClick = {
+                                snapshotRequest.set(true)
+                                liveDiagnostic = "已请求同帧 A/B 快照；等待下一张分析帧……"
+                            },
+                            enabled = cameraReady && !snapshotRequest.get()
+                        ) { Text(if (snapshotRequest.get()) "正在等待同帧快照……" else "抓取下一帧原始图 / 增强图") }
+                        val rawPairFrame = rawSnapshotFrame
+                        val enhancedPairFrame = enhancedSnapshotFrame
+                        if (rawPairFrame != null && enhancedPairFrame != null) {
+                            Text("同一帧 A/B 对照（已统一方向与尺寸）", style = MaterialTheme.typography.labelMedium)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("原始 YUV 转 Bitmap", style = MaterialTheme.typography.labelSmall)
+                                    Image(
+                                        bitmap = rawPairFrame.asImageBitmap(),
+                                        contentDescription = "同帧原始图像",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxWidth().height(120.dp)
+                                    )
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text("Gamma + CLAHE 增强", style = MaterialTheme.typography.labelSmall)
+                                    Image(
+                                        bitmap = enhancedPairFrame.asImageBitmap(),
+                                        contentDescription = "同帧增强图像",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxWidth().height(120.dp)
+                                    )
+                                }
+                            }
+                        }
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
                             Text("最近一次识别分析帧（含检测轮廓）", style = MaterialTheme.typography.labelMedium)
