@@ -270,12 +270,12 @@ internal fun RecognitionExperimentScreen(
                                             val comparisonReport = if (rawComparisonTask == null) {
                                                 ""
                                             } else if (rawComparisonResult == null) {
-                                                "\\n原图 A 路检测失败或超时；增强 B 路结果仍保留。"
+                                                "\n原图 A 路检测失败或超时；增强 B 路结果仍保留。"
                                             } else {
                                                 val rawQuality = rawComparisonResult.quality
                                                 val enhancedQuality = recognizedFrame.quality
                                                 val rawDetection = rawComparisonResult.detection
-                                                "\\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${recognizedFrame.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", recognizedFrame.detection.elapsedNanos / 1_000_000.0)}ms"
+                                                "\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${recognizedFrame.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", recognizedFrame.detection.elapsedNanos / 1_000_000.0)}ms"
                                             }
                                             val uprightBitmap = recognizedFrame.bitmap
                                             if (uprightBitmap !== cameraOrientedBitmap &&
