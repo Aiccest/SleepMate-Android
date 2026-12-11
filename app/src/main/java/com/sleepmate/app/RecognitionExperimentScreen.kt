@@ -120,6 +120,8 @@ internal fun RecognitionExperimentScreen(
         var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
         val inFlight = AtomicInteger(0)
+        // Permit at most one asynchronous ML Kit frame per experiment session.
+        val detectInFlight = AtomicBoolean(false)
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: SharedMlKitDetectionCore? = null
@@ -170,6 +172,18 @@ internal fun RecognitionExperimentScreen(
                         )
                         val analysis = analysisBuilder.build()
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
+                            // Keep raw-frame exposure feedback current even when this frame
+                            // is skipped because the previous ML Kit request is still active.
+                            try {
+                                exposureController?.onImageFrame(proxy)
+                            } catch (error: Exception) {
+                                runCatching { proxy.close() }
+                                return@setAnalyzer
+                            }
+                            if (!detectInFlight.compareAndSet(false, true)) {
+                                runCatching { proxy.close() }
+                                return@setAnalyzer
+                            }
                             inFlight.incrementAndGet()
                             var ownedBitmap: Bitmap? = null
                             val frameFinished = AtomicBoolean(false)
@@ -178,16 +192,13 @@ internal fun RecognitionExperimentScreen(
                                 ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
                                 ownedBitmap = null
                                 runCatching { proxy.close() }
+                                detectInFlight.set(false)
                                 inFlight.decrementAndGet()
                                 finishIfDrained()
                             }
                             try {
-                                // Match formal monitoring: feed untouched Y-plane luma into
-                                // the same automatic exposure controller before enhancement.
-                                exposureController?.onImageFrame(proxy)
-                                // Both pages submit the same prepared frame to the same
-                                // asynchronous recognition core. The analyzer thread is
-                                // released immediately; it does not wait for ML Kit.
+                                // Submit one prepared frame at a time. Frames arriving while
+                                // ML Kit is active are closed instead of building a stale queue.
                                 val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(proxy)
                                 val cameraOrientedBitmap = preparedFrame.bitmap
                                 ownedBitmap = cameraOrientedBitmap
