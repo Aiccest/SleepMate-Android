@@ -87,7 +87,7 @@ private fun formatAbEyeDiagnostics(frame: MlKitRecognizedFrame): String {
     }.ifEmpty { "无可诊断人脸" }
     val targetText = quality.targetIndex?.let { "#${it + 1}" } ?: "未锁定"
     val cause = when (quality.unknownCause) {
-        "TRACKING_NO_TARGET" -> "完整眼轮廓/方向校验后未锁定目标"
+        "TRACKING_NO_TARGET" -> frame.targetSelectionDiagnostic
         "EYE_PROBABILITY_INVALID" -> "已锁定目标，但ML Kit概率缺失或无效"
         "FACE_REJECTED" -> "人脸未通过框校验"
         "NO_FACE" -> "未检测到人脸"
@@ -95,7 +95,7 @@ private fun formatAbEyeDiagnostics(frame: MlKitRecognizedFrame): String {
         null -> "概率有效"
         else -> quality.unknownCause
     }
-    return "目标=$targetText；原因=$cause；候选：$details"
+    return "目标=$targetText；原因=$cause；跟踪=${frame.targetSelectionDiagnostic}；候选：$details"
 }
 
 private data class LiveEyeOverlay(
@@ -292,10 +292,6 @@ internal fun RecognitionExperimentScreen(
                                         }
                                         comparisonCore.close()
                                     }
-                                }
-                                if (includeRawSnapshot) {
-                                    // Both A and B start without a previously learned upright lock.
-                                    activeCore.resetForIndependentComparison()
                                 }
                                 activeCore.detectAndValidateAsync(cameraOrientedBitmap)
                                     .addOnCompleteListener(analysisExecutor) { completed ->
