@@ -62,6 +62,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private val detectorLock = Any()
     private val detectorClosing = AtomicBoolean(false)
     private val inFlightDetectorTasks = AtomicInteger(0)
+    @Volatile private var maxInFlightDetectorTasksInWindow = 0
+    @Volatile private var totalRecoveryAttemptsInWindow = 0L
+    @Volatile private var recoveryFramesInWindow = 0
     @Volatile private var activeImageAnalysis: ImageAnalysis? = null
     @Volatile private var activeExposureController: CameraExposureController? = null
     private lateinit var sensorManager: SensorManager
@@ -787,6 +790,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             detectorUnavailableCountInWindow = 0
             imageNullCountInWindow = 0
             mlKitSubmittedCountInWindow = 0
+            maxInFlightDetectorTasksInWindow = inFlightDetectorTasks.get()
+            totalRecoveryAttemptsInWindow = 0L
+            recoveryFramesInWindow = 0
             mlKitSuccessCountInWindow = 0
             mlKitFailureCountInWindow = 0
             mlKitCompleteCountInWindow = 0
@@ -958,6 +964,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "drops(stale=$staleWindowDropCountInWindow,triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                     "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
                     "mlKit(submitted=$mlKitSubmittedCountInWindow,success=$mlKitSuccessCountInWindow,failed=$mlKitFailureCountInWindow,complete=$mlKitCompleteCountInWindow) " +
+                    "performance(maxInFlight=$maxInFlightDetectorTasksInWindow,recoveryFrames=$recoveryFramesInWindow,totalRecoveryAttempts=$totalRecoveryAttemptsInWindow) " +
                     "framesWithFace=$framesWithFaceInWindow " +
                     "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs drainTimeout=$cameraTaskDrainTimedOutInWindow " +
                     "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
@@ -1011,7 +1018,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private fun beginDetectorTask(): SharedMlKitDetectionCore? = synchronized(detectorLock) {
         if (detectorClosing.get()) return@synchronized null
         val activeDetector = detector ?: SharedMlKitDetectionCore(applicationContext).also { detector = it }
-        inFlightDetectorTasks.incrementAndGet()
+        val inFlight = inFlightDetectorTasks.incrementAndGet()
+        if (inFlight > maxInFlightDetectorTasksInWindow) maxInFlightDetectorTasksInWindow = inFlight
         activeDetector
     }
 
@@ -1204,7 +1212,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.addCameraVerbose(
                     this@ProtectionService,
                     "FRAME_ENHANCEMENT window=$windowId frame=${mlKitSubmittedCountInWindow + 1} " +
-                        "${preparedFrame.enhancementDiagnostic} mode=Y_PLANE_GAMMA_CLAHE"
+                        "${preparedFrame.enhancementDiagnostic} mode=Y_PLANE_GAMMA_CLAHE " +
+                        "prepareMs=${preparedFrame.preparationNanos / 1_000_000.0} " +
+                        "sampleMs=${preparedFrame.samplingNanos / 1_000_000.0} " +
+                        "gammaClaheMs=${preparedFrame.enhancementNanos / 1_000_000.0} " +
+                        "bitmapMs=${preparedFrame.bitmapNanos / 1_000_000.0} " +
+                        "normalizeMs=${preparedFrame.normalizationNanos / 1_000_000.0}"
                 )
             }
             val mlKitTask = activeDetector.detectAndValidateAsync(cameraOrientedBitmap!!)
@@ -1214,6 +1227,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     recoveredBitmap = recognizedFrame.bitmap
                     trackBitmap(recognizedFrame.bitmap)
                     val detection = recognizedFrame.detection
+                    if (detection.recoveryAttempts > 0) {
+                        recoveryFramesInWindow++
+                        totalRecoveryAttemptsInWindow += detection.recoveryAttempts.toLong()
+                    }
                     val orientedWidth = recognizedFrame.bitmap.width
                     val orientedHeight = recognizedFrame.bitmap.height
                     val faces = detection.rawFaces
