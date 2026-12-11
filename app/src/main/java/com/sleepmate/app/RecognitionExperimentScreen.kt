@@ -540,7 +540,7 @@ internal fun RecognitionExperimentScreen(
                         boundAnalysis = analysis
                         exposureController = CameraExposureController(boundCamera, analysisExecutor) { message ->
                             ContextCompat.getMainExecutor(activity).execute {
-                                if (!disposed.get()) liveDiagnostic = message
+                                if (!disposed.get()) exposureDiagnostic = message
                             }
                         }
                         cameraReady = true
@@ -671,7 +671,7 @@ internal fun RecognitionExperimentScreen(
                         // bounded, independently scrollable viewport so they cannot resize the page and
                         // pull the outer parameter/page scroll position upward on every camera update.
                         Column(
-                            Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 220.dp)
+                            Modifier.fillMaxWidth().height(220.dp)
                                 .verticalScroll(rememberScrollState())
                         ) {
                             Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
