@@ -185,6 +185,16 @@ internal class SharedMlKitDetectionCore(
 
     fun resetTracking() = validationEngine.resetTracking()
 
+    /**
+     * Start an explicit A/B frame from a clean detector/target state so the
+     * enhanced result is not advantaged by an orientation lock from prior frames.
+     */
+    fun resetForIndependentComparison() {
+        if (closed.get()) return
+        validationEngine.resetTracking()
+        detector.resetOrientationRecovery()
+    }
+
     fun diagnosticSnapshot(faces: List<Face>, frameWidth: Int, frameHeight: Int): String =
         validationEngine.diagnosticSnapshot(faces, frameWidth, frameHeight)
 
