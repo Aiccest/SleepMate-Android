@@ -346,7 +346,11 @@ internal fun RecognitionExperimentScreen(
                                                         preview.recycle()
                                                         return@execute
                                                     }
+                                                    val previousFrame = liveFrame
                                                     liveFrame = preview
+                                                    if (previousFrame !== preview && previousFrame?.isRecycled == false) {
+                                                        previousFrame.recycle()
+                                                    }
                                                     liveFrameWidth = preview.width
                                                     liveFrameHeight = preview.height
                                                     liveOverlays = displayOverlays
@@ -425,7 +429,11 @@ internal fun RecognitionExperimentScreen(
             }
             boundPreview = null
             boundAnalysis = null
+            val previousFrame = liveFrame
             liveFrame = null
+            if (previousFrame != null && !previousFrame.isRecycled) {
+                previousFrame.recycle()
+            }
             liveOverlays = emptyList()
             cameraReady = false
             finishIfDrained()
