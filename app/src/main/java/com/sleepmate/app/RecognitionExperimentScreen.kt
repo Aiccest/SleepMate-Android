@@ -240,6 +240,7 @@ internal fun RecognitionExperimentScreen(
                             var ownedRawSnapshot: Bitmap? = null
                             var ownedEnhancedSnapshot: Bitmap? = null
                             var rawComparisonTask: Task<MlKitRecognizedFrame>? = null
+                            var enhancedComparisonTask: Task<MlKitRecognizedFrame>? = null
                             val frameFinished = AtomicBoolean(false)
                             var snapshotWasRequested = false
                             fun finishFrame() {
@@ -275,22 +276,28 @@ internal fun RecognitionExperimentScreen(
                                     ownedRawSnapshot = raw
                                     ownedEnhancedSnapshot = cameraOrientedBitmap.copy(Bitmap.Config.ARGB_8888, false)
 
-                                    // A second, isolated core exists only for this explicit
-                                    // snapshot request. It detects the raw image from the same
-                                    // ImageProxy while the normal core detects the enhanced image.
-                                    val comparisonCore = SharedMlKitDetectionCore(activity.applicationContext)
-                                    val comparisonTask = comparisonCore.detectAndValidateAsync(raw)
-                                    rawComparisonTask = comparisonTask
-                                    comparisonTask.addOnCompleteListener(ContextCompat.getMainExecutor(activity)) { result ->
+                                    // Independent A/B cores keep comparison tracking isolated from each other and live monitoring.
+                                    val rawComparisonCore = SharedMlKitDetectionCore(activity.applicationContext)
+                                    val rawTask = rawComparisonCore.detectAndValidateAsync(raw)
+                                    rawComparisonTask = rawTask
+                                    rawTask.addOnCompleteListener(ContextCompat.getMainExecutor(activity)) { result ->
                                         if (result.isSuccessful) {
                                             val orientedRaw = result.result.bitmap
-                                            // Keep the original raw snapshot for the UI; only
-                                            // release a separately rotated detector-owned bitmap.
-                                            if (orientedRaw !== raw && !orientedRaw.isRecycled) {
-                                                orientedRaw.recycle()
-                                            }
+                                            if (orientedRaw !== raw && !orientedRaw.isRecycled) orientedRaw.recycle()
                                         }
-                                        comparisonCore.close()
+                                        rawComparisonCore.close()
+                                    }
+                                    val enhancedComparisonCore = SharedMlKitDetectionCore(activity.applicationContext)
+                                    val enhancedSnapshot = ownedEnhancedSnapshot
+                                        ?: throw IllegalStateException("增强图快照不可用")
+                                    val enhancedTask = enhancedComparisonCore.detectAndValidateAsync(enhancedSnapshot)
+                                    enhancedComparisonTask = enhancedTask
+                                    enhancedTask.addOnCompleteListener(ContextCompat.getMainExecutor(activity)) { result ->
+                                        if (result.isSuccessful) {
+                                            val orientedEnhanced = result.result.bitmap
+                                            if (orientedEnhanced !== enhancedSnapshot && !orientedEnhanced.isRecycled) orientedEnhanced.recycle()
+                                        }
+                                        enhancedComparisonCore.close()
                                     }
                                 }
                                 activeCore.detectAndValidateAsync(cameraOrientedBitmap)
@@ -302,11 +309,10 @@ internal fun RecognitionExperimentScreen(
                                             }
                                             val recognizedFrame = completed.result
                                             val rawComparisonResult = rawComparisonTask?.let { task ->
-                                                try {
-                                                    Tasks.await(task, 35, TimeUnit.SECONDS)
-                                                } catch (error: Exception) {
-                                                    null
-                                                }
+                                                try { Tasks.await(task, 35, TimeUnit.SECONDS) } catch (error: Exception) { null }
+                                            }
+                                            val enhancedComparisonResult = enhancedComparisonTask?.let { task ->
+                                                try { Tasks.await(task, 35, TimeUnit.SECONDS) } catch (error: Exception) { null }
                                             }
                                             val comparisonReport = if (!includeRawSnapshot) {
                                                 ""
@@ -316,16 +322,16 @@ internal fun RecognitionExperimentScreen(
                                                 "\n原图 A 路检测失败或超时；增强 B 路结果仍保留。"
                                             } else {
                                                 val rawQuality = rawComparisonResult.quality
-                                                val enhancedQuality = recognizedFrame.quality
+                                                val enhancedQuality = enhancedComparisonResult?.quality ?: recognizedFrame.quality
                                                 val rawDetection = rawComparisonResult.detection
-                                                "\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(rawComparisonResult)}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(recognizedFrame)}、旋转 ${recognizedFrame.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", recognizedFrame.detection.elapsedNanos / 1_000_000.0)}ms"
+                                                "\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(rawComparisonResult)}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(enhancedComparisonResult ?: recognizedFrame)}、旋转 ${recognizedFrame.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", recognizedFrame.detection.elapsedNanos / 1_000_000.0)}ms"
                                             }
                                             if (includeRawSnapshot) {
                                                 val persistentReport = comparisonReport.removePrefix("\n").let { report ->
                                                     val aLeft = rawComparisonResult?.quality?.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
                                                     val aRight = rawComparisonResult?.quality?.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                                                    val bLeft = recognizedFrame.quality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                                                    val bRight = recognizedFrame.quality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                                                    val bLeft = (enhancedComparisonResult?.quality?.leftEyeProbability ?: recognizedFrame.quality.leftEyeProbability)?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                                                    val bRight = (enhancedComparisonResult?.quality?.rightEyeProbability ?: recognizedFrame.quality.rightEyeProbability)?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
                                                     "A/B 双眼概率：A L/R $aLeft/$aRight；B L/R $bLeft/$bRight\n" + report
                                                 }
                                                 ContextCompat.getMainExecutor(activity).execute {
