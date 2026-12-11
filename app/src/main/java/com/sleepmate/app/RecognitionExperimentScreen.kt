@@ -749,7 +749,9 @@ internal fun RecognitionExperimentScreen(
                         ) {
                             Text(
                                 "曝光反馈：",
-                                modifier = Modifier.width(72.dp),
+                                modifier = Modifier.width(96.dp),
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Text(
