@@ -10,6 +10,8 @@ import kotlin.math.ln
  * RecognitionExperimentRunner. Reads only the Y plane and never mutates ImageProxy.
  */
 internal object AdaptiveFrameEnhancer {
+    private const val MAX_DETECTION_DIMENSION = 640
+
     data class Result(
         val bitmap: Bitmap,
         val rawMeanLuma: Double,
@@ -26,18 +28,31 @@ internal object AdaptiveFrameEnhancer {
     fun enhance(proxy: ImageProxy): Result? {
         if (proxy.format != ImageFormat.YUV_420_888) return null
         val plane = proxy.planes.firstOrNull() ?: return null
-        val width = proxy.width
-        val height = proxy.height
-        if (width <= 0 || height <= 0) return null
+        val sourceWidth = proxy.width
+        val sourceHeight = proxy.height
+        if (sourceWidth <= 0 || sourceHeight <= 0) return null
+
+        // Downsample the Y plane before Gamma/CLAHE so the expensive CPU work
+        // scales with the detector input, not the camera's full sensor frame.
+        // Coordinates remain internally consistent because ML Kit, validation
+        // and overlays all consume this same prepared bitmap.
+        val scale = minOf(1.0, MAX_DETECTION_DIMENSION.toDouble() /
+            maxOf(sourceWidth, sourceHeight).toDouble())
+        val width = (sourceWidth * scale).toInt().coerceAtLeast(1)
+        val height = (sourceHeight * scale).toInt().coerceAtLeast(1)
 
         val buffer = plane.buffer.duplicate()
         val luma = ByteArray(width * height)
         var sum = 0.0
         var count = 0
         for (y in 0 until height) {
-            val rowOffset = y * plane.rowStride
+            val sourceY = (((y + 0.5) * sourceHeight / height).toInt())
+                .coerceIn(0, sourceHeight - 1)
+            val rowOffset = sourceY * plane.rowStride
             for (x in 0 until width) {
-                val offset = rowOffset + x * plane.pixelStride
+                val sourceX = (((x + 0.5) * sourceWidth / width).toInt())
+                    .coerceIn(0, sourceWidth - 1)
+                val offset = rowOffset + sourceX * plane.pixelStride
                 if (offset !in 0 until buffer.limit()) continue
                 val value = buffer.get(offset)
                 luma[y * width + x] = value
