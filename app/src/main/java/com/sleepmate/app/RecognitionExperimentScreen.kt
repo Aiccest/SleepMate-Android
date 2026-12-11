@@ -2,6 +2,8 @@ package com.sleepmate.app
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -56,6 +58,7 @@ import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
@@ -196,6 +199,7 @@ internal fun RecognitionExperimentScreen(
                             var ownedBitmap: Bitmap? = null
                             var ownedRawSnapshot: Bitmap? = null
                             var ownedEnhancedSnapshot: Bitmap? = null
+                            var rawComparisonTask: Task<MlKitRecognizedFrame>? = null
                             val frameFinished = AtomicBoolean(false)
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
@@ -229,6 +233,24 @@ internal fun RecognitionExperimentScreen(
                                 preparedFrame.rawSnapshotBitmap?.let { raw ->
                                     ownedRawSnapshot = raw
                                     ownedEnhancedSnapshot = cameraOrientedBitmap.copy(Bitmap.Config.ARGB_8888, false)
+
+                                    // A second, isolated core exists only for this explicit
+                                    // snapshot request. It detects the raw image from the same
+                                    // ImageProxy while the normal core detects the enhanced image.
+                                    val comparisonCore = SharedMlKitDetectionCore(activity.applicationContext)
+                                    val comparisonTask = comparisonCore.detectAndValidateAsync(raw)
+                                    rawComparisonTask = comparisonTask
+                                    comparisonTask.addOnCompleteListener(ContextCompat.getMainExecutor(activity)) { result ->
+                                        if (result.isSuccessful) {
+                                            val orientedRaw = result.result.bitmap
+                                            // Keep the original raw snapshot for the UI; only
+                                            // release a separately rotated detector-owned bitmap.
+                                            if (orientedRaw !== raw && !orientedRaw.isRecycled) {
+                                                orientedRaw.recycle()
+                                            }
+                                        }
+                                        comparisonCore.close()
+                                    }
                                 }
                                 activeCore.detectAndValidateAsync(cameraOrientedBitmap)
                                     .addOnCompleteListener(analysisExecutor) { completed ->
@@ -238,6 +260,23 @@ internal fun RecognitionExperimentScreen(
                                                     ?: IllegalStateException("Shared ML Kit detection failed")
                                             }
                                             val recognizedFrame = completed.result
+                                            val rawComparisonResult = rawComparisonTask?.let { task ->
+                                                try {
+                                                    Tasks.await(task, 20, TimeUnit.SECONDS)
+                                                } catch (error: Exception) {
+                                                    null
+                                                }
+                                            }
+                                            val comparisonReport = if (rawComparisonTask == null) {
+                                                ""
+                                            } else if (rawComparisonResult == null) {
+                                                "\\n原图 A 路检测失败或超时；增强 B 路结果仍保留。"
+                                            } else {
+                                                val rawQuality = rawComparisonResult.quality
+                                                val enhancedQuality = recognizedFrame.quality
+                                                val rawDetection = rawComparisonResult.detection
+                                                "\\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、旋转 ${recognizedFrame.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", recognizedFrame.detection.elapsedNanos / 1_000_000.0)}ms"
+                                            }
                                             val uprightBitmap = recognizedFrame.bitmap
                                             if (uprightBitmap !== cameraOrientedBitmap &&
                                                 !cameraOrientedBitmap.isRecycled
@@ -343,7 +382,7 @@ internal fun RecognitionExperimentScreen(
                                                 if (target != null) "已锁定" else "未锁定"
                                             )
                                             val diagnostic =
-                                                diagnosticSummary + "\n" +
+                                                diagnosticSummary + comparisonReport + "\n" +
                                                 "共同检测核心输入：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
                                                 "\nCameraX targetRotation ${targetRotation}" +
                                                 "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${cameraOrientedBitmap.width}×${cameraOrientedBitmap.height}" +
