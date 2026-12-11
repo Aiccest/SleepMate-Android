@@ -365,6 +365,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         )
     }
 
+    /** Reset only the posture-recovery state before an isolated A/B comparison. */
+    fun resetOrientationRecovery() {
+        lockedUprightRotationDegrees.set(0)
+        lockedMissingOrderFrames.set(0)
+        lastRecoveryNanos.set(0L)
+    }
+
     private fun rotateFrame(source: Bitmap, degrees: Int): Bitmap {
         val normalized = ((degrees % 360) + 360) % 360
         if (normalized == 0) return source
