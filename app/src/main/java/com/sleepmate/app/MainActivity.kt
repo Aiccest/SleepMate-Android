@@ -554,7 +554,7 @@ private fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SettingsEntry("监测应用管理", "选择需要纳入睡眠保护的应用", onMonitorApps)
-            SettingsEntry("低功耗监测策略", "摄像头、使用情况访问、通知、悬浮窗与设备管理员权限的用途及系统限制", onStrategy)
+            SettingsEntry("低功耗监测策略", "了解监测工作流程、各项权限用途、隐私处理方式与系统限制", onStrategy)
             SettingsEntry("运行日志", "查看最近运行记录，方便排查问题", onLogs)
             SettingsEntry("图像识别实验", "实时查看 ML Kit 人脸、双眼概率、姿态恢复与同帧原图/增强图 A/B 结果", onRecognitionExperiment)
             SettingsEntry("外观主题", "跟随系统或手动选择浅色、深色", onTheme)
