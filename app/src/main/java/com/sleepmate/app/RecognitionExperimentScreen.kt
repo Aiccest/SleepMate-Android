@@ -431,12 +431,12 @@ internal fun RecognitionExperimentScreen(
                                                 ?.let { String.format(Locale.US, "%4.2f", it) } ?: "  --"
                                             val diagnosticSummary = String.format(
                                                 Locale.US,
-                                                "人脸 %2d  合格 %2d  目标 %-3s\nL/R %5s / %5s\n旋转 %+4d°  探测 %2d  耗时 %6.1f ms\n状态 %-12s / %s",
+                                                "人脸数量：%d\n合格人脸：%d\n目标编号：%s\n左眼概率：%s\n右眼概率：%s\n恢复旋转：%+d°\n探测次数：%d\n检测耗时：%.1f ms\n帧状态：%s\n目标状态：%s",
                                                 recognizedFrame.quality.faceCount,
                                                 recognizedFrame.quality.acceptedFaceCount,
                                                 targetIndex?.let { "F${it + 1}" } ?: "--",
-                                                leftProbabilityText,
-                                                rightProbabilityText,
+                                                leftProbabilityText.trim(),
+                                                rightProbabilityText.trim(),
                                                 detection.recoveryRotationDegrees,
                                                 detection.recoveryAttempts,
                                                 detection.elapsedNanos / 1_000_000.0,
