@@ -217,7 +217,7 @@ internal class SharedMlKitDetectionCore(
             var normalized: Bitmap? = null
             var rawSnapshot: Bitmap? = null
             var rawWorking: Bitmap? = null
-            try {
+            return try {
                 normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
                 if (normalized !== source && !source.isRecycled) source.recycle()
 
