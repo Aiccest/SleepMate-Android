@@ -6,6 +6,8 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.view.PreviewView
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import android.hardware.camera2.CameraCaptureSession
@@ -39,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,6 +109,12 @@ internal fun RecognitionExperimentScreen(
         if (listener.canDetectOrientation()) listener.enable()
         onDispose { listener.disable() }
     }
+    val cameraPreviewView = remember(activity) {
+        PreviewView(activity).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+        }
+    }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
     var liveFrameWidth by remember { mutableStateOf(1) }
@@ -117,6 +126,7 @@ internal fun RecognitionExperimentScreen(
     DisposableEffect(activity, cameraGranted, protectionRunning, deviceOrientation, displayRotation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
+        var boundPreview: Preview? = null
         var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
         val inFlight = AtomicInteger(0)
@@ -171,6 +181,10 @@ internal fun RecognitionExperimentScreen(
                             }
                         )
                         val analysis = analysisBuilder.build()
+                        val preview = Preview.Builder()
+                            .setTargetRotation(targetRotation)
+                            .build()
+                        preview.setSurfaceProvider(cameraPreviewView.surfaceProvider)
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
                             // Keep raw-frame exposure feedback current even when this frame
                             // is skipped because the previous ML Kit request is still active.
@@ -379,8 +393,9 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         val boundCamera = provider!!.bindToLifecycle(
-                            activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis
+                            activity, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis
                         )
+                        boundPreview = preview
                         boundAnalysis = analysis
                         exposureController = CameraExposureController(boundCamera, analysisExecutor) { message ->
                             ContextCompat.getMainExecutor(activity).execute {
@@ -403,8 +418,13 @@ internal fun RecognitionExperimentScreen(
             exposureController = null
             boundAnalysis?.let { analysis ->
                 analysis.clearAnalyzer()
-                runCatching { provider?.unbind(analysis) }
             }
+            runCatching {
+                val useCases = listOfNotNull(boundPreview, boundAnalysis)
+                if (useCases.isNotEmpty()) provider?.unbind(*useCases.toTypedArray())
+            }
+            boundPreview = null
+            boundAnalysis = null
             liveFrame = null
             liveOverlays = emptyList()
             cameraReady = false
@@ -434,12 +454,20 @@ internal fun RecognitionExperimentScreen(
                         Button(onClick = onRequestCamera) { Text("授权摄像头") }
                     }
                     else -> {
+                        // CameraX Preview runs independently of ImageAnalysis/ML Kit.
+                        // The large view therefore stays live even while detection is busy.
+                        AndroidView(
+                            factory = { cameraPreviewView },
+                            modifier = Modifier.fillMaxWidth().height(300.dp)
+                        )
+                        Text("独立摄像头预览（不等待 ML Kit）", style = MaterialTheme.typography.labelMedium)
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
-                            Box(Modifier.fillMaxWidth().height(300.dp)) {
+                            Text("最近一次识别分析帧（含检测轮廓）", style = MaterialTheme.typography.labelMedium)
+                            Box(Modifier.fillMaxWidth().height(180.dp)) {
                                 Image(
                                     bitmap = currentFrame.asImageBitmap(),
-                                    contentDescription = "摄像头实时分析帧预览",
+                                    contentDescription = "最近一次摄像头分析帧及识别轮廓",
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -451,10 +479,7 @@ internal fun RecognitionExperimentScreen(
                                 )
                             }
                         } else {
-                            Box(
-                                Modifier.fillMaxWidth().height(300.dp),
-                                contentAlignment = Alignment.Center
-                            ) { Text("正在获取摄像头分析帧……") }
+                            Text("等待首个识别结果；上方摄像头预览不受检测等待影响。")
                         }
                         Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("曝光反馈：$exposureDiagnostic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
