@@ -217,6 +217,7 @@ internal class SharedMlKitDetectionCore(
             var normalized: Bitmap? = null
             var rawSnapshot: Bitmap? = null
             var rawWorking: Bitmap? = null
+            var rawSource: Bitmap? = null
             return try {
                 normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
                 if (normalized !== source && !source.isRecycled) source.recycle()
@@ -224,9 +225,10 @@ internal class SharedMlKitDetectionCore(
                 // Only allocate the raw comparison image after an explicit user request.
                 // Match the enhanced image's orientation and dimensions for a fair A/B view.
                 if (includeRawSnapshot && enhancement != null) {
-                    val rawSource = proxy.toBitmap()
-                    rawWorking = normalizeCameraFrame(rawSource, proxy.imageInfo.rotationDegrees)
-                    if (rawWorking !== rawSource && !rawSource.isRecycled) rawSource.recycle()
+                    rawSource = proxy.toBitmap()
+                    rawWorking = normalizeCameraFrame(rawSource!!, proxy.imageInfo.rotationDegrees)
+                    if (rawWorking !== rawSource && !rawSource!!.isRecycled) rawSource!!.recycle()
+                    rawSource = null
                     rawSnapshot = if (rawWorking!!.width == normalized!!.width &&
                         rawWorking!!.height == normalized!!.height
                     ) {
@@ -248,12 +250,14 @@ internal class SharedMlKitDetectionCore(
             } catch (error: Exception) {
                 if (!source.isRecycled) source.recycle()
                 normalized?.takeIf { it !== source && !it.isRecycled }?.recycle()
+                rawSource?.takeIf { !it.isRecycled }?.recycle()
                 rawWorking?.takeIf { !it.isRecycled }?.recycle()
                 rawSnapshot?.takeIf { !it.isRecycled }?.recycle()
                 throw error
             } catch (error: OutOfMemoryError) {
                 if (!source.isRecycled) source.recycle()
                 normalized?.takeIf { it !== source && !it.isRecycled }?.recycle()
+                rawSource?.takeIf { !it.isRecycled }?.recycle()
                 rawWorking?.takeIf { !it.isRecycled }?.recycle()
                 rawSnapshot?.takeIf { !it.isRecycled }?.recycle()
                 throw error
