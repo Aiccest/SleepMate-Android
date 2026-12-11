@@ -391,6 +391,7 @@ internal fun RecognitionExperimentScreen(
                                                     }
                                                     // Replacing the state drops the previous UI reference. Do not
                                                     // recycle it here because Compose may still be rendering it.
+                                                    liveFrame = preview
                                                     liveFrameWidth = preview.width
                                                     liveFrameHeight = preview.height
                                                     liveOverlays = displayOverlays
