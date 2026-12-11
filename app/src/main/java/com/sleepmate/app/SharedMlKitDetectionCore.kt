@@ -25,7 +25,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal data class PreparedMlKitCameraFrame(
     val bitmap: Bitmap,
     val enhancementDiagnostic: String?,
-    val rawSnapshotBitmap: Bitmap? = null
+    val rawSnapshotBitmap: Bitmap? = null,
+    val preparationNanos: Long = 0L,
+    val normalizationNanos: Long = 0L,
+    val samplingNanos: Long = 0L,
+    val enhancementNanos: Long = 0L,
+    val bitmapNanos: Long = 0L
 )
 
 internal data class MlKitFrameQuality(
@@ -222,6 +227,7 @@ internal class SharedMlKitDetectionCore(
             proxy: ImageProxy,
             includeRawSnapshot: Boolean = false
         ): PreparedMlKitCameraFrame {
+            val preparationStarted = System.nanoTime()
             val enhancement = AdaptiveFrameEnhancer.enhance(proxy)
             val source = enhancement?.bitmap ?: proxy.toBitmap()
             var normalized: Bitmap? = null
@@ -229,7 +235,9 @@ internal class SharedMlKitDetectionCore(
             var rawWorking: Bitmap? = null
             var rawSource: Bitmap? = null
             return try {
+                val normalizationStarted = System.nanoTime()
                 normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
+                val normalizationNanos = System.nanoTime() - normalizationStarted
                 if (normalized !== source && !source.isRecycled) source.recycle()
 
                 // Only allocate the raw comparison image after an explicit user request.
@@ -255,7 +263,12 @@ internal class SharedMlKitDetectionCore(
                 PreparedMlKitCameraFrame(
                     bitmap = normalized!!,
                     enhancementDiagnostic = enhancement?.diagnostic(),
-                    rawSnapshotBitmap = rawSnapshot
+                    rawSnapshotBitmap = rawSnapshot,
+                    preparationNanos = System.nanoTime() - preparationStarted,
+                    normalizationNanos = normalizationNanos,
+                    samplingNanos = enhancement?.samplingNanos ?: 0L,
+                    enhancementNanos = enhancement?.enhancementNanos ?: 0L,
+                    bitmapNanos = enhancement?.bitmapNanos ?: 0L
                 ).also { rawSnapshot = null; normalized = null }
             } catch (error: Exception) {
                 if (!source.isRecycled) source.recycle()
