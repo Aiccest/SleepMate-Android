@@ -394,7 +394,7 @@ internal fun RecognitionExperimentScreen(
                                                 if (target != null) "已锁定" else "未锁定"
                                             )
                                             val diagnostic =
-                                                diagnosticSummary + comparisonReport + "\n" +
+                                                diagnosticSummary + "\n" +
                                                 "共同检测核心输入：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
                                                 "\nCameraX targetRotation ${targetRotation}" +
                                                 "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${cameraOrientedBitmap.width}×${cameraOrientedBitmap.height}" +
