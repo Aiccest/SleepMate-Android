@@ -57,7 +57,8 @@ internal data class MlKitRecognizedFrame(
     val validation: FaceFrameValidation,
     val targetIndex: Int?,
     val targetFace: Face?,
-    val validationErrorMessage: String? = null
+    val validationErrorMessage: String? = null,
+    val targetSelectionDiagnostic: String = "未提供目标跟踪诊断"
 ) {
     val bitmap: Bitmap
         get() = orientedFrame.bitmap
@@ -164,7 +165,14 @@ internal class SharedMlKitDetectionCore(
                                 validation = validation,
                                 targetIndex = targetIndex,
                                 targetFace = targetFace,
-                                validationErrorMessage = validationErrorMessage
+                                validationErrorMessage = validationErrorMessage,
+                                targetSelectionDiagnostic = if (validationErrorMessage != null) {
+                                    "校验异常，跳过目标跟踪"
+                                } else if (contourTargetIndex != null && targetIndex == null) {
+                                    "跟踪器选中候选，但五官方向校验未通过"
+                                } else {
+                                    validationEngine.trackingDiagnostic()
+                                }
                             )
                         )
                     } catch (error: Exception) {
