@@ -179,6 +179,9 @@ internal fun RecognitionExperimentScreen(
                             } catch (error: Exception) {
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
+                            } catch (error: OutOfMemoryError) {
+                                runCatching { proxy.close() }
+                                return@setAnalyzer
                             }
                             if (!detectInFlight.compareAndSet(false, true)) {
                                 runCatching { proxy.close() }
