@@ -92,6 +92,12 @@ class MainActivity : ComponentActivity() {
     var installedMonitorApps by mutableStateOf<List<InstalledMonitorApp>>(emptyList())
     var appsLoading by mutableStateOf(false)
     private var appLoadJob: Job? = null
+    var onSystemHomePressed: (() -> Unit)? = null
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        onSystemHomePressed?.invoke()
+    }
 
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         cameraGranted = it
@@ -214,6 +220,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SleepMateApp(activity: MainActivity) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME.name) }
+    DisposableEffect(activity) {
+        activity.onSystemHomePressed = {
+            // Home/launcher navigation should leave the app on its root screen next time.
+            screen = Screen.HOME.name
+        }
+        onDispose { activity.onSystemHomePressed = null }
+    }
     BackHandler(enabled = Screen.valueOf(screen) != Screen.HOME) {
         screen = when (Screen.valueOf(screen)) {
             Screen.SETTINGS -> Screen.HOME.name
