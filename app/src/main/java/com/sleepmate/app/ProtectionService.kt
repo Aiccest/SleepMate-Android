@@ -65,6 +65,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var maxInFlightDetectorTasksInWindow = 0
     @Volatile private var totalRecoveryAttemptsInWindow = 0L
     @Volatile private var recoveryFramesInWindow = 0
+    @Volatile private var totalMlKitNanosInWindow = 0L
     @Volatile private var activeImageAnalysis: ImageAnalysis? = null
     @Volatile private var activeExposureController: CameraExposureController? = null
     private lateinit var sensorManager: SensorManager
@@ -793,6 +794,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             maxInFlightDetectorTasksInWindow = inFlightDetectorTasks.get()
             totalRecoveryAttemptsInWindow = 0L
             recoveryFramesInWindow = 0
+            totalMlKitNanosInWindow = 0L
             mlKitSuccessCountInWindow = 0
             mlKitFailureCountInWindow = 0
             mlKitCompleteCountInWindow = 0
@@ -964,7 +966,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "drops(stale=$staleWindowDropCountInWindow,triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                     "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
                     "mlKit(submitted=$mlKitSubmittedCountInWindow,success=$mlKitSuccessCountInWindow,failed=$mlKitFailureCountInWindow,complete=$mlKitCompleteCountInWindow) " +
-                    "performance(maxInFlight=$maxInFlightDetectorTasksInWindow,recoveryFrames=$recoveryFramesInWindow,totalRecoveryAttempts=$totalRecoveryAttemptsInWindow) " +
+                    "performance(maxInFlight=$maxInFlightDetectorTasksInWindow,recoveryFrames=$recoveryFramesInWindow,totalRecoveryAttempts=$totalRecoveryAttemptsInWindow,avgMlKitMs=${if (mlKitSuccessCountInWindow > 0) totalMlKitNanosInWindow / mlKitSuccessCountInWindow / 1_000_000.0 else 0.0}) " +
                     "framesWithFace=$framesWithFaceInWindow " +
                     "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs drainTimeout=$cameraTaskDrainTimedOutInWindow " +
                     "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
@@ -1227,6 +1229,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     recoveredBitmap = recognizedFrame.bitmap
                     trackBitmap(recognizedFrame.bitmap)
                     val detection = recognizedFrame.detection
+                    totalMlKitNanosInWindow += detection.elapsedNanos
                     if (detection.recoveryAttempts > 0) {
                         recoveryFramesInWindow++
                         totalRecoveryAttemptsInWindow += detection.recoveryAttempts.toLong()
