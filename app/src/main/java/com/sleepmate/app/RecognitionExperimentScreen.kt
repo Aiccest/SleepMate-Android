@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -118,6 +119,8 @@ internal fun RecognitionExperimentScreen(
     var exposureDiagnostic by remember { mutableStateOf("曝光反馈初始化中……") }
     var cameraReady by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    // Keep the page scroll position stable while camera diagnostics update every frame.
+    val experimentPageScrollState = rememberScrollState()
     DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
@@ -545,7 +548,7 @@ internal fun RecognitionExperimentScreen(
         }
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(experimentPageScrollState).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -632,7 +635,15 @@ internal fun RecognitionExperimentScreen(
                         } else {
                             Text("等待首个识别结果；上方摄像头预览不受检测等待影响。")
                         }
-                        Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // Frame diagnostics change frequently and can vary in line count. Keep them in a
+                        // bounded, independently scrollable viewport so they cannot resize the page and
+                        // pull the outer parameter/page scroll position upward on every camera update.
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 220.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(liveDiagnostic, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         Text("曝光反馈：$exposureDiagnostic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(status, style = MaterialTheme.typography.bodySmall)
                     }
