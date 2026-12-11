@@ -325,7 +325,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         // Tier 1: test both quarter-turns. Stop once a candidate has a validated
         // face, complete bilateral eye contours and sufficiently upright roll.
-        probeCandidates(listOf(-90, 90), stopAfterReliableUpright = false)
+        probeCandidates(listOf(-90, 90), stopAfterReliableUpright = true)
         val quarterTurnIsReliable = bestRotation != 0 &&
             hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
             hasEligibleUprightFacialOrder(best, bestBitmap.width, bestBitmap.height) &&
