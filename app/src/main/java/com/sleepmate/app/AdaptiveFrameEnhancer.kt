@@ -17,7 +17,10 @@ internal object AdaptiveFrameEnhancer {
         val rawMeanLuma: Double,
         val gamma: Double,
         val claheClipLimit: Double,
-        val methodsApplied: List<String>
+        val methodsApplied: List<String>,
+        val samplingNanos: Long,
+        val enhancementNanos: Long,
+        val bitmapNanos: Long
     ) {
         fun diagnostic(): String =
             "rawMean=${"%.1f".format(java.util.Locale.US, rawMeanLuma)} " +
@@ -26,6 +29,7 @@ internal object AdaptiveFrameEnhancer {
     }
 
     fun enhance(proxy: ImageProxy): Result? {
+        val samplingStarted = System.nanoTime()
         if (proxy.format != ImageFormat.YUV_420_888) return null
         val plane = proxy.planes.firstOrNull() ?: return null
         val sourceWidth = proxy.width
@@ -61,7 +65,9 @@ internal object AdaptiveFrameEnhancer {
             }
         }
         if (count == 0) return null
+        val samplingNanos = System.nanoTime() - samplingStarted
 
+        val enhancementStarted = System.nanoTime()
         val config = LowLightEnhancementConfig(
             enableClahe = true,
             enableBilateral = false,
@@ -78,6 +84,8 @@ internal object AdaptiveFrameEnhancer {
             ),
             config
         )
+        val enhancementNanos = System.nanoTime() - enhancementStarted
+        val bitmapStarted = System.nanoTime()
         val output = enhanced.frame.pixels
         val argb = IntArray(output.size) { index ->
             val value = output[index].toInt() and 0xff
@@ -85,6 +93,7 @@ internal object AdaptiveFrameEnhancer {
         }
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bitmap.setPixels(argb, 0, width, 0, 0, width, height)
+        val bitmapNanos = System.nanoTime() - bitmapStarted
 
         val mean = sum / count
         val normalizedMean = (mean / 255.0).coerceIn(0.02, 0.98)
@@ -94,7 +103,10 @@ internal object AdaptiveFrameEnhancer {
             rawMeanLuma = mean,
             gamma = gamma,
             claheClipLimit = config.claheClipLimit.toDouble(),
-            methodsApplied = enhanced.diagnostics.methodsApplied
+            methodsApplied = enhanced.diagnostics.methodsApplied,
+            samplingNanos = samplingNanos,
+            enhancementNanos = enhancementNanos,
+            bitmapNanos = bitmapNanos
         )
     }
 }
