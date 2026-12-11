@@ -24,6 +24,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -683,39 +685,61 @@ internal fun RecognitionExperimentScreen(
                                 .verticalScroll(liveDiagnosticVerticalScrollState),
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            liveDiagnostic.lineSequence().filter { it.isNotBlank() }.forEach { line ->
-                                val separator = line.indexOf('：')
-                                if (separator > 0) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                liveDiagnostic.lineSequence().filter { it.isNotBlank() }.forEach { line ->
+                                    val separator = line.indexOf('：')
+                                    val isCompactParameter = separator > 0 && line.length <= 34
+                                    if (isCompactParameter) {
+                                        Row(
+                                            modifier = Modifier.widthIn(max = 360.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                line.substring(0, separator + 1),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                line.substring(separator + 1).trimStart(),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontFamily = FontFamily.Monospace,
+                                                softWrap = true
+                                            )
+                                        }
+                                    } else if (separator > 0) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Text(
+                                                line.substring(0, separator + 1),
+                                                modifier = Modifier.width(120.dp),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                line.substring(separator + 1).trimStart(),
+                                                modifier = Modifier.weight(1f),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontFamily = FontFamily.Monospace,
+                                                softWrap = true
+                                            )
+                                        }
+                                    } else {
                                         Text(
-                                            line.substring(0, separator + 1),
-                                            modifier = Modifier.width(120.dp),
+                                            line,
+                                            modifier = Modifier.fillMaxWidth(),
                                             style = MaterialTheme.typography.bodySmall,
                                             fontFamily = FontFamily.Monospace,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            softWrap = false
-                                        )
-                                        Text(
-                                            line.substring(separator + 1).trimStart(),
-                                            modifier = Modifier.weight(1f),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             softWrap = true
                                         )
                                     }
-                                } else {
-                                    Text(
-                                        line,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        softWrap = true
-                                    )
                                 }
                             }
                         }
