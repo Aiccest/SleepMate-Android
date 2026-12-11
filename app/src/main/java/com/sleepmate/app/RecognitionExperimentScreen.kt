@@ -328,7 +328,7 @@ internal fun RecognitionExperimentScreen(
                                                     val aRight = rawComparisonResult?.quality?.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
                                                     val bLeft = recognizedFrame.quality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
                                                     val bRight = recognizedFrame.quality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                                                    "A/B 双眼概率：A L/R $aLeft/$aRight；B L/R $bLeft/$bRight\\n" + report
+                                                    "A/B 双眼概率：A L/R $aLeft/$aRight；B L/R $bLeft/$bRight\n" + report
                                                 }
                                                 ContextCompat.getMainExecutor(activity).execute {
                                                     if (!disposed.get()) {
