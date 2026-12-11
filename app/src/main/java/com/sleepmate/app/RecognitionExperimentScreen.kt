@@ -254,6 +254,10 @@ internal fun RecognitionExperimentScreen(
                                         comparisonCore.close()
                                     }
                                 }
+                                if (includeRawSnapshot) {
+                                    // Both A and B start without a previously learned upright lock.
+                                    activeCore.resetForIndependentComparison()
+                                }
                                 activeCore.detectAndValidateAsync(cameraOrientedBitmap)
                                     .addOnCompleteListener(analysisExecutor) { completed ->
                                         try {
