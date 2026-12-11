@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -157,7 +156,6 @@ internal fun RecognitionExperimentScreen(
     // Keep page and diagnostic viewport scroll states stable across per-frame updates.
     val experimentPageScrollState = rememberScrollState()
     val liveDiagnosticVerticalScrollState = rememberScrollState()
-    val liveDiagnosticHorizontalScrollState = rememberScrollState()
     DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
@@ -685,16 +683,44 @@ internal fun RecognitionExperimentScreen(
                         // pull the outer parameter/page scroll position upward on every camera update.
                         Column(
                             Modifier.fillMaxWidth().height(220.dp)
-                                .verticalScroll(liveDiagnosticVerticalScrollState)
-                                .horizontalScroll(liveDiagnosticHorizontalScrollState)
+                                .verticalScroll(liveDiagnosticVerticalScrollState),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Text(
-                                liveDiagnostic,
-                                softWrap = false,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            liveDiagnostic.lineSequence().filter { it.isNotBlank() }.forEach { line ->
+                                val separator = line.indexOf('：')
+                                if (separator > 0) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Text(
+                                            line.substring(0, separator + 1),
+                                            modifier = Modifier.width(120.dp),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            softWrap = false
+                                        )
+                                        Text(
+                                            line.substring(separator + 1).trimStart(),
+                                            modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            softWrap = true
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        line,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        softWrap = true
+                                    )
+                                }
+                            }
                         }
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 64.dp),
