@@ -8,6 +8,7 @@ on:
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
       - experiment/build645-locked-roll-recovery
+      - experiment/build1115-singleflight-early-stop
 
 permissions:
   contents: write
