@@ -364,7 +364,7 @@ private fun HomeScreen(
             Image(
                 painter = painterResource(R.drawable.ic_sleepmate_foreground),
                 contentDescription = "SleepMate 正式图标",
-                modifier = Modifier.size(62.dp),
+                modifier = Modifier.size(78.dp),
                 contentScale = ContentScale.Fit
             )
             Spacer(Modifier.width(12.dp))
@@ -1029,7 +1029,7 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                     Image(
                         painter = painterResource(R.drawable.ic_sleepmate_foreground),
                         contentDescription = "SleepMate 正式图标",
-                        modifier = Modifier.size(62.dp),
+                        modifier = Modifier.size(78.dp),
                         contentScale = ContentScale.Fit
                     )
                     Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
