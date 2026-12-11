@@ -323,7 +323,13 @@ internal fun RecognitionExperimentScreen(
                                                 "\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(rawComparisonResult)}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(recognizedFrame)}、旋转 ${recognizedFrame.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", recognizedFrame.detection.elapsedNanos / 1_000_000.0)}ms"
                                             }
                                             if (includeRawSnapshot) {
-                                                val persistentReport = comparisonReport.removePrefix("\n")
+                                                val persistentReport = comparisonReport.removePrefix("\n").let { report ->
+                                                    val aLeft = rawComparisonResult?.quality?.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                                                    val aRight = rawComparisonResult?.quality?.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                                                    val bLeft = recognizedFrame.quality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                                                    val bRight = recognizedFrame.quality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                                                    "A/B 双眼概率：A L/R $aLeft/$aRight；B L/R $bLeft/$bRight\\n" + report
+                                                }
                                                 ContextCompat.getMainExecutor(activity).execute {
                                                     if (!disposed.get()) {
                                                         snapshotComparisonReport = persistentReport
