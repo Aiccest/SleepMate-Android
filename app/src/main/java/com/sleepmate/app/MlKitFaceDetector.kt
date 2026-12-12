@@ -18,6 +18,7 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.face.FaceLandmark
 import java.io.Closeable
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -123,6 +124,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     private val maxPendingInferenceTasks = 3
     private var recoveryExecutorTerminated = false
     private var closeRequested = false
+    private var closeWaiterStarted = false
     private var detectorClosed = false
 
     init {
@@ -755,10 +757,25 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 throw error
             }
             // This listener follows the underlying Google Task, not the 3-second
-            // synchronous wait. It is the only owner allowed to recycle this copy.
-            inferenceTask.addOnCompleteListener {
-                inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
-                finishInferenceTask()
+            // synchronous wait. The atomic guard also covers listener-registration
+            // failure, so the bitmap and reserved capacity are released exactly once.
+            val inferenceOwnershipReleased = AtomicBoolean(false)
+            val releaseInferenceOwnership = {
+                if (inferenceOwnershipReleased.compareAndSet(false, true)) {
+                    try {
+                        if (!inferenceBitmap.isRecycled) inferenceBitmap.recycle()
+                    } finally {
+                        finishInferenceTask()
+                    }
+                }
+            }
+            try {
+                inferenceTask.addOnCompleteListener {
+                    releaseInferenceOwnership()
+                }
+            } catch (error: Throwable) {
+                releaseInferenceOwnership()
+                throw error
             }
             val detected = Tasks.await(inferenceTask, 3, TimeUnit.SECONDS)
             val mapped = detected.mapNotNull { face ->
@@ -914,9 +931,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     }
 
     override fun close() {
-        synchronized(inferenceLifecycleLock) {
+        val startCloseWaiter = synchronized(inferenceLifecycleLock) {
             closeRequested = true
+            if (closeWaiterStarted) false else {
+                closeWaiterStarted = true
+                true
+            }
         }
+        if (!startCloseWaiter) return
         recoveryExecutor.shutdown()
         // The executor may already contain orientation work which has not submitted
         // its ML Kit Task yet. Wait for that queue to drain before allowing detector.close().
