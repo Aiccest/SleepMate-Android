@@ -447,13 +447,19 @@ internal fun RecognitionExperimentScreen(
                                                     var enhancedReport = "未执行"
                                                     try {
                                                         val rawCore = SharedMlKitDetectionCore(activity.applicationContext)
-                                                        Tasks.await(rawCore.resetForIndependentComparison())
-                                                        try { rawReport = describe(Tasks.await(rawCore.detectAndValidateAsync(rawPair))) }
-                                                        finally { rawCore.close() }
+                                                        try {
+                                                            Tasks.await(rawCore.resetForIndependentComparison())
+                                                            rawReport = describe(Tasks.await(rawCore.detectAndValidateAsync(rawPair)))
+                                                        } finally {
+                                                            rawCore.close()
+                                                        }
                                                         val enhancedCore = SharedMlKitDetectionCore(activity.applicationContext)
-                                                        Tasks.await(enhancedCore.resetForIndependentComparison())
-                                                        try { enhancedReport = describe(Tasks.await(enhancedCore.detectAndValidateAsync(enhancedPair))) }
-                                                        finally { enhancedCore.close() }
+                                                        try {
+                                                            Tasks.await(enhancedCore.resetForIndependentComparison())
+                                                            enhancedReport = describe(Tasks.await(enhancedCore.detectAndValidateAsync(enhancedPair)))
+                                                        } finally {
+                                                            enhancedCore.close()
+                                                        }
                                                     } catch (error: Exception) {
                                                         val failure = "对照异常：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
                                                         if (rawReport == "未执行") rawReport = failure else enhancedReport = failure
