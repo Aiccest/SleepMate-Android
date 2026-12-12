@@ -91,22 +91,33 @@ internal object AdaptiveFrameEnhancer {
             val value = output[index].toInt() and 0xff
             (0xff shl 24) or (value shl 16) or (value shl 8) or value
         }
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        bitmap.setPixels(argb, 0, width, 0, 0, width, height)
-        val bitmapNanos = System.nanoTime() - bitmapStarted
-
         val mean = sum / count
         val normalizedMean = (mean / 255.0).coerceIn(0.02, 0.98)
         val gamma = (ln(0.46) / ln(normalizedMean)).coerceIn(0.55, 1.65)
-        return Result(
-            bitmap = bitmap,
-            rawMeanLuma = mean,
-            gamma = gamma,
-            claheClipLimit = config.claheClipLimit.toDouble(),
-            methodsApplied = enhanced.diagnostics.methodsApplied,
-            samplingNanos = samplingNanos,
-            enhancementNanos = enhancementNanos,
-            bitmapNanos = bitmapNanos
-        )
+
+        // Keep ownership local until the complete Result has been constructed.
+        // If setPixels() or any later result preparation fails, do not leak the
+        // newly allocated bitmap before it can be handed to the caller.
+        var ownedBitmap: Bitmap? = null
+        try {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            ownedBitmap = bitmap
+            bitmap.setPixels(argb, 0, width, 0, 0, width, height)
+            val bitmapNanos = System.nanoTime() - bitmapStarted
+            val result = Result(
+                bitmap = bitmap,
+                rawMeanLuma = mean,
+                gamma = gamma,
+                claheClipLimit = config.claheClipLimit.toDouble(),
+                methodsApplied = enhanced.diagnostics.methodsApplied,
+                samplingNanos = samplingNanos,
+                enhancementNanos = enhancementNanos,
+                bitmapNanos = bitmapNanos
+            )
+            ownedBitmap = null
+            return result
+        } finally {
+            ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
+        }
     }
 }
