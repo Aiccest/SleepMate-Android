@@ -253,8 +253,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
         SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
         if (intent?.action == ACTION_STOP) {
-            setProtectionDesired(this, false)
-            stopRequestPending.set(true)
+            synchronized(lifecycleRequestLock) {
+                setProtectionDesired(this, false)
+                stopRequestPending.set(true)
+            }
             // Do not let an older stop request cancel a newer start request
             // that Android has already queued for this service instance.
             stopSelf(startId)
@@ -1993,6 +1995,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // A stop may be in flight while running.value is still true. Permit a
         // subsequent explicit start to enqueue a fresh startService request.
         private val stopRequestPending = AtomicBoolean(false)
+        // Serialize the persisted desired state with start/stop queue operations.
+        private val lifecycleRequestLock = Any()
         private const val PREFERENCES_NAME = "sleepmate_protection_state"
         private const val KEY_PROTECTION_DESIRED = "protection_enabled"
 
@@ -2044,39 +2048,47 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val NOTIFICATION_ID = 1001
 
         private fun requestServiceStart(context: Context, action: String) {
-            if (action == ACTION_RECONCILE) {
-                if (!running.value) return
-            } else if (running.value && !stopRequestPending.get()) {
-                return
-            }
-            if (!startRequestPending.compareAndSet(false, true)) return
-            val intent = Intent(context, ProtectionService::class.java).setAction(action)
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
-                else context.startService(intent)
-            } catch (e: Exception) {
-                startRequestPending.set(false)
-                throw e
+            synchronized(lifecycleRequestLock) {
+                if (action == ACTION_RECONCILE) {
+                    if (!running.value) return
+                } else if (running.value && !stopRequestPending.get()) {
+                    return
+                }
+                if (!startRequestPending.compareAndSet(false, true)) return
+                val intent = Intent(context, ProtectionService::class.java).setAction(action)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+                    else context.startService(intent)
+                } catch (e: Exception) {
+                    startRequestPending.set(false)
+                    throw e
+                }
             }
         }
 
         // User-initiated start: persist the user's intent before starting protection.
         fun start(context: Context) {
-            setProtectionDesired(context, true)
-            requestServiceStart(context, ACTION_START)
+            synchronized(lifecycleRequestLock) {
+                setProtectionDesired(context, true)
+                requestServiceStart(context, ACTION_START)
+            }
         }
 
         // Recovery never changes the saved preference; it only reconciles a missing service.
         fun restoreIfEnabled(context: Context) {
-            if (!isProtectionDesired(context)) return
-            requestServiceStart(context, if (running.value) ACTION_RECONCILE else ACTION_RECOVER)
+            synchronized(lifecycleRequestLock) {
+                if (!isProtectionDesired(context)) return
+                requestServiceStart(context, if (running.value) ACTION_RECONCILE else ACTION_RECOVER)
+            }
         }
 
         fun stop(context: Context) {
-            setProtectionDesired(context, false)
-            stopRequestPending.set(true)
-            startRequestPending.set(false)
-            context.stopService(Intent(context, ProtectionService::class.java))
+            synchronized(lifecycleRequestLock) {
+                stopRequestPending.set(true)
+                setProtectionDesired(context, false)
+                startRequestPending.set(false)
+                context.stopService(Intent(context, ProtectionService::class.java))
+            }
         }
     }
 }
