@@ -449,9 +449,11 @@ internal fun RecognitionExperimentScreen(
                                                     var enhancedReport = "未执行"
                                                     try {
                                                         val rawCore = SharedMlKitDetectionCore(activity.applicationContext)
+                                                        rawCore.resetForIndependentComparison()
                                                         try { rawReport = describe(Tasks.await(rawCore.detectAndValidateAsync(rawPair))) }
                                                         finally { rawCore.close() }
                                                         val enhancedCore = SharedMlKitDetectionCore(activity.applicationContext)
+                                                        enhancedCore.resetForIndependentComparison()
                                                         try { enhancedReport = describe(Tasks.await(enhancedCore.detectAndValidateAsync(enhancedPair))) }
                                                         finally { enhancedCore.close() }
                                                     } catch (error: Exception) {
