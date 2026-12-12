@@ -1205,24 +1205,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // current, or be rejected as stale. This closes the check-then-submit
         // gap where an old analyzer callback could submit after session reset.
         val admission = synchronized(cameraWindowStateLock) {
-            analyzeFrameEntryCountInWindow++
-            val dropReason = when {
-                windowId != cameraWindowId -> "stale_window"
-                triggered.get() -> "protection_triggered"
-                !screenInteractive -> "screen_off"
-                !targetAppForeground -> "target_not_foreground"
-                else -> null
-            }
-            if (dropReason != null) {
-                when (dropReason) {
-                    "stale_window" -> staleWindowDropCountInWindow++
-                    "protection_triggered" -> triggeredDropCountInWindow++
-                    "screen_off" -> screenOffDropCountInWindow++
-                    "target_not_foreground" -> targetForegroundDropCountInWindow++
-                }
-                dropReason to null
+            if (windowId != cameraWindowId) {
+                // A stale callback may be counted as a stale drop, but must not
+                // increment the active window's analyzer-entry counter.
+                staleWindowDropCountInWindow++
+                "stale_window" to null
             } else {
-                null to beginDetectorTask()
+                analyzeFrameEntryCountInWindow++
+                val dropReason = when {
+                    triggered.get() -> "protection_triggered"
+                    !screenInteractive -> "screen_off"
+                    !targetAppForeground -> "target_not_foreground"
+                    else -> null
+                }
+                if (dropReason != null) {
+                    when (dropReason) {
+                        "protection_triggered" -> triggeredDropCountInWindow++
+                        "screen_off" -> screenOffDropCountInWindow++
+                        "target_not_foreground" -> targetForegroundDropCountInWindow++
+                    }
+                    dropReason to null
+                } else {
+                    null to beginDetectorTask()
+                }
             }
         }
         val dropReason = admission.first
@@ -1301,8 +1306,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             val mediaImage = proxy.image
             if (mediaImage == null) {
-                imageNullCountInWindow++
-                if (verboseCameraDiagnosticsInWindow &&
+                val belongsToCurrentWindow = synchronized(cameraWindowStateLock) {
+                    if (windowId == cameraWindowId) {
+                        imageNullCountInWindow++
+                        true
+                    } else false
+                }
+                if (belongsToCurrentWindow && verboseCameraDiagnosticsInWindow &&
                     cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)
                 ) {
                     SleepMateLog.addCameraVerbose(
