@@ -1237,13 +1237,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } catch (_: Throwable) {
                 // The close attempt is already marked exactly-once; continue.
             }
-            for (bitmap in ownedBitmaps) {
+            fun recycleIfOwned(bitmap: Bitmap?) {
                 try {
-                    if (!bitmap.isRecycled) bitmap.recycle()
+                    bitmap?.takeIf { !it.isRecycled }?.recycle()
                 } catch (_: Throwable) {
                     // Continue releasing every other owned bitmap.
                 }
             }
+            // Keep direct ownership references as a fallback if registering a
+            // bitmap in the diagnostic ownership list itself failed (notably OOM).
+            recycleIfOwned(enhancedBitmap)
+            recycleIfOwned(cameraOrientedBitmap)
+            recycleIfOwned(recoveredBitmap)
+            for (bitmap in ownedBitmaps) recycleIfOwned(bitmap)
             ownedBitmaps.clear()
             enhancedBitmap = null
             cameraOrientedBitmap = null
