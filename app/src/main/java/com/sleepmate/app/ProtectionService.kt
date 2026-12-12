@@ -587,10 +587,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (sensorRegisteredAtElapsedMs <= 0L || sampleAtElapsedMs < sensorRegisteredAtElapsedMs) {
             return
         }
+        // Never interpret malformed/non-finite sensor payloads as a still sample:
+        // NaN comparisons are false and could otherwise start the stillness timer.
+        val values = event.values
+        if (values.size < 3 || !values[0].isFinite() || !values[1].isFinite() || !values[2].isFinite()) {
+            SleepMateLog.record(this, "motion sensor sample invalid: expected 3 finite accelerometer axes")
+            return
+        }
         val magnitude = kotlin.math.sqrt(
-            event.values[0] * event.values[0] +
-            event.values[1] * event.values[1] +
-            event.values[2] * event.values[2]
+            values[0] * values[0] +
+            values[1] * values[1] +
+            values[2] * values[2]
         )
         val now = SystemClock.elapsedRealtime()
         val wasStill = stillSince > 0L
