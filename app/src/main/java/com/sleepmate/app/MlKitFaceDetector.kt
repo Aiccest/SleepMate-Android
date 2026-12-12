@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
 private const val MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
-private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
+private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 35f
 private const val LOCKED_MISSING_ORDER_GRACE_FRAMES = 3
 /** CameraX frame normalization shared by the experiment and formal monitoring. */
 internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
@@ -565,7 +565,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             if (measuredRoll.isFinite() && abs(measuredRoll) >= ROLL_RECOVERY_THRESHOLD_DEGREES) {
                 // Probe around the measured correction in 5-degree increments.
                 // A candidate is accepted only after re-detection confirms the
-                // facial order and a residual eye-line angle within the configured 25-degree threshold.
+                // facial order and a residual eye-line angle within the configured roll-recovery threshold.
                 val correction = -measuredRoll
                 val quantized = (correction / 5f).roundToInt() * 5
                 for (offset in intArrayOf(0, -5, 5, -10, 10)) {
