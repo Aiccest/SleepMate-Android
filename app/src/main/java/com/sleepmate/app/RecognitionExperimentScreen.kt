@@ -447,7 +447,8 @@ internal fun RecognitionExperimentScreen(
                                                         snapshotComparisonReport = "实时识别已完成；正在依次执行 A/B 诊断。"
                                                     }
                                                 }
-                                                comparisonExecutor?.execute {
+                                                try {
+                                                    comparisonExecutor?.execute {
                                                     fun describe(frame: MlKitRecognizedFrame): String {
                                                         val bitmap = frame.bitmap
                                                         if (bitmap !== rawPair && bitmap !== enhancedPair && !bitmap.isRecycled) bitmap.recycle()
@@ -486,10 +487,23 @@ internal fun RecognitionExperimentScreen(
                                                             }
                                                         }
                                                     }
-                                                } ?: run {
-                                                    rawPair.recycle()
-                                                    enhancedPair.recycle()
+                                                    } ?: run {
+                                                        rawPair.recycle()
+                                                        enhancedPair.recycle()
+                                                        comparisonInFlight.set(false)
+                                                    }
+                                                } catch (error: Exception) {
+                                                    if (!rawPair.isRecycled) rawPair.recycle()
+                                                    if (!enhancedPair.isRecycled) enhancedPair.recycle()
                                                     comparisonInFlight.set(false)
+                                                    val failure = "A/B 任务提交失败：" + error.javaClass.simpleName +
+                                                        "：" + (error.message ?: "未知错误")
+                                                    ContextCompat.getMainExecutor(activity).execute {
+                                                        if (!disposed.get()) {
+                                                            snapshotComparisonReport = failure
+                                                            snapshotPending = false
+                                                        }
+                                                    }
                                                 }
                                             }
                                             val now = android.os.SystemClock.elapsedRealtime()
