@@ -580,6 +580,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Ignore late callbacks after the accelerometer has been unregistered.
         if (!sensorRegistered || !screenInteractive || !targetAppForeground || triggered.get() ||
             event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
+        // SensorEvent.timestamp uses the elapsed-realtime time base. Ignore samples
+        // queued before this registration so an old callback cannot seed a new
+        // stillness interval or make a stale sensor stream look fresh.
+        val sampleAtElapsedMs = event.timestamp / 1_000_000L
+        if (sensorRegisteredAtElapsedMs <= 0L || sampleAtElapsedMs < sensorRegisteredAtElapsedMs) {
+            return
+        }
         val magnitude = kotlin.math.sqrt(
             event.values[0] * event.values[0] +
             event.values[1] * event.values[1] +
