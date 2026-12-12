@@ -122,6 +122,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+            // Match the downstream 5% face-width gate instead of ML Kit's
+            // larger default minimum, allowing smaller distant faces to be
+            // proposed without weakening contour or eye-probability validation.
+            .setMinFaceSize(0.05f)
             .build()
         detector = FaceDetection.getClient(options)
     }
