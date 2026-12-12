@@ -1496,7 +1496,33 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private fun launchProtectionExecution() {
         if (protectionJob?.isActive == true) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            performProtection()
+            try {
+                performProtection()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A failure anywhere in the committed protection sequence must not
+                // leave the service permanently latched in the triggered state.
+                // This is a protection-execution failure, not new sleep evidence:
+                // release the latch and resume only through the normal configured
+                // detection interval when monitoring is still eligible.
+                triggered.set(false)
+                val failure = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                try {
+                    SleepMateLog.addCritical(
+                        this@ProtectionService,
+                        "保护执行发生未处理异常；已解除睡眠候选锁定；failure=$failure"
+                    )
+                    Log.e(TAG, "保护流程发生未处理异常；将按正常检测间隔恢复", e)
+                } catch (_: Exception) {
+                    // Recovery must not depend on diagnostic logging succeeding.
+                }
+                if (screenInteractive && targetAppForeground && isProtectionDesired(this@ProtectionService)) {
+                    val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
+                    updateNotification("保护流程异常中断；按设定间隔恢复检测")
+                    scheduleDetection(retryIntervalMs)
+                }
+            }
         }
         // Publish the job before it can run so a foreground-state callback cannot
         // clear the trigger in the small launch/assignment race.
