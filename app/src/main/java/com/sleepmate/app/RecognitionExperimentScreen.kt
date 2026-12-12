@@ -166,6 +166,10 @@ internal fun RecognitionExperimentScreen(
         var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
         val inFlight = AtomicInteger(0)
+        // Admission and disposal must share one lock: otherwise onDispose can
+        // observe zero in-flight frames and close the detector just before an
+        // analyzer callback registers its frame.
+        val frameAdmissionLock = Any()
         // Permit at most one asynchronous ML Kit frame per experiment session.
         val detectInFlight = AtomicBoolean(false)
         val comparisonInFlight = AtomicBoolean(false)
@@ -179,12 +183,24 @@ internal fun RecognitionExperimentScreen(
         cameraReady = false
 
         fun finishIfDrained() {
-            if (disposed.get() && inFlight.get() == 0) {
-                if (detectorClosed.compareAndSet(false, true)) {
-                    detector?.let { activeCore -> runCatching { activeCore.close() } }
-                }
+            val shouldClose = synchronized(frameAdmissionLock) {
+                disposed.get() && inFlight.get() == 0 &&
+                    detectorClosed.compareAndSet(false, true)
+            }
+            if (shouldClose) {
+                detector?.let { activeCore -> runCatching { activeCore.close() } }
                 analysisExecutor?.shutdown()
                 comparisonExecutor?.shutdown()
+            }
+        }
+        fun tryBeginFrame(): Boolean = synchronized(frameAdmissionLock) {
+            if (disposed.get() || comparisonInFlight.get() ||
+                !detectInFlight.compareAndSet(false, true)
+            ) {
+                false
+            } else {
+                inFlight.incrementAndGet()
+                true
             }
         }
 
@@ -236,11 +252,10 @@ internal fun RecognitionExperimentScreen(
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
                             }
-                            if (comparisonInFlight.get() || !detectInFlight.compareAndSet(false, true)) {
+                            if (!tryBeginFrame()) {
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
                             }
-                            inFlight.incrementAndGet()
                             var ownedBitmap: Bitmap? = null
                             var ownedRawSnapshot: Bitmap? = null
                             var ownedEnhancedSnapshot: Bitmap? = null
@@ -600,7 +615,10 @@ internal fun RecognitionExperimentScreen(
         }
 
         onDispose {
-            disposed.set(true)
+            // Prevent any callback from registering new work after disposal
+            // has committed. Already admitted frames remain counted until their
+            // completion callbacks release their resources.
+            synchronized(frameAdmissionLock) { disposed.set(true) }
             exposureController?.close()
             exposureController = null
             boundAnalysis?.let { analysis ->
