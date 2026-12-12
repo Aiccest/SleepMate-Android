@@ -894,7 +894,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         request: CaptureRequest,
                         result: TotalCaptureResult
                     ) {
-                        exposureController?.onCaptureResult(result)
+                        try {
+                            exposureController?.onCaptureResult(result)
+                        } catch (exposureError: Exception) {
+                            try {
+                                SleepMateLog.addCameraVerbose(
+                                    this@ProtectionService,
+                                    "exposure capture feedback failed; continuing camera detection: ${exposureError.javaClass.simpleName}: ${exposureError.message}"
+                                )
+                            } catch (_: Exception) {
+                                // Exposure diagnostics must never interrupt camera capture.
+                            }
+                        }
                     }
                 }
             )
@@ -909,10 +920,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val boundCamera = withContext(Dispatchers.Main) {
                 resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
             }
-            exposureController = CameraExposureController(boundCamera, cameraExecutor) { message ->
-                if (verboseCameraDiagnosticsInWindow) {
-                    SleepMateLog.addCameraVerbose(this@ProtectionService, message)
+            exposureController = try {
+                CameraExposureController(boundCamera, cameraExecutor) { message ->
+                    if (verboseCameraDiagnosticsInWindow) {
+                        SleepMateLog.addCameraVerbose(this@ProtectionService, message)
+                    }
                 }
+            } catch (exposureError: Exception) {
+                try {
+                    SleepMateLog.add(
+                        this@ProtectionService,
+                        "曝光辅助初始化失败；降级使用 CameraX 默认自动曝光；正式 ML Kit 检测继续：${exposureError.javaClass.simpleName}: ${exposureError.message}"
+                    )
+                } catch (_: Exception) {
+                    // Exposure diagnostics must not block formal face detection.
+                }
+                null
             }
             activeExposureController = exposureController
             SleepMateLog.record(this, "front camera bound; exposure capability detection started; analysis started; 10-second maximum timer begins")
@@ -1214,7 +1237,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
             // Hardware exposure feedback always samples the untouched camera Y plane.
-            activeExposureController?.onImageFrame(proxy)
+            try {
+                activeExposureController?.onImageFrame(proxy)
+            } catch (exposureError: Exception) {
+                try {
+                    SleepMateLog.addCameraVerbose(
+                        this@ProtectionService,
+                        "曝光帧采样/反馈失败；本帧继续正式 ML Kit 检测：${exposureError.javaClass.simpleName}: ${exposureError.message}"
+                    )
+                } catch (_: Exception) {
+                    // Exposure diagnostics must not block formal face detection.
+                }
+            }
 
             // Raw ImageProxy exposure feedback above remains untouched. Both pages
             // use the same Gamma + CLAHE and CameraX rotation preparation path.
