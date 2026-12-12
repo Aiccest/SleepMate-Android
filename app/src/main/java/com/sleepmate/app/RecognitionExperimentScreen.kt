@@ -3,7 +3,6 @@ package com.sleepmate.app
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -63,7 +62,6 @@ import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import java.util.Locale
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
@@ -311,38 +309,13 @@ internal fun RecognitionExperimentScreen(
                                                     ?: IllegalStateException("Shared ML Kit detection failed")
                                             }
                                             val recognizedFrame = completed.result
-                                            val rawComparisonResult = rawComparisonTask?.let { task ->
-                                                try { Tasks.await(task, 35, TimeUnit.SECONDS) } catch (error: Exception) { null }
-                                            }
-                                            val enhancedComparisonResult = enhancedComparisonTask?.let { task ->
-                                                try { Tasks.await(task, 35, TimeUnit.SECONDS) } catch (error: Exception) { null }
-                                            }
-                                            val comparisonReport = if (!includeRawSnapshot) {
-                                                ""
-                                            } else if (rawComparisonTask == null) {
-                                                "\n未取得原图 A 输入，本次未执行 A/B 检测。"
-                                            } else if (rawComparisonResult == null || enhancedComparisonResult == null) {
-                                                "\n原图 A 路检测失败或超时；增强 B 路结果仍保留。"
-                                            } else {
-                                                val rawQuality = rawComparisonResult.quality
-                                                val enhancedQuality = enhancedComparisonResult!!.quality
-                                                val rawDetection = rawComparisonResult.detection
-                                                "\n同帧 A/B 检测：原图 A 人脸 ${rawQuality.faceCount}、合格 ${rawQuality.acceptedFaceCount}、L/R ${rawQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${rawQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(rawComparisonResult)}、旋转 ${rawDetection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", rawDetection.elapsedNanos / 1_000_000.0)}ms；增强 B 人脸 ${enhancedQuality.faceCount}、合格 ${enhancedQuality.acceptedFaceCount}、L/R ${enhancedQuality.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/${enhancedQuality.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}、${formatAbEyeDiagnostics(enhancedComparisonResult!!)}、旋转 ${enhancedComparisonResult!!.detection.recoveryRotationDegrees}°、耗时 ${String.format(Locale.US, "%.1f", enhancedComparisonResult!!.detection.elapsedNanos / 1_000_000.0)}ms"
-                                            }
-                                            if (includeRawSnapshot) {
-                                                val persistentReport = comparisonReport.removePrefix("\n").let { report ->
-                                                    val aLeft = rawComparisonResult?.quality?.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                                                    val aRight = rawComparisonResult?.quality?.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                                                    val bLeft = enhancedComparisonResult?.quality?.leftEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                                                    val bRight = enhancedComparisonResult?.quality?.rightEyeProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                                                    "A/B 双眼概率：A L/R $aLeft/$aRight；B L/R $bLeft/$bRight\n" + report
-                                                }
-                                                ContextCompat.getMainExecutor(activity).execute {
-                                                    if (!disposed.get()) {
-                                                        snapshotComparisonReport = persistentReport
-                                                    }
-                                                }
-                                            }
+                                            // Optional A/B diagnostics must never gate the live formal-equivalent
+                                            // recognition result. The comparison Tasks have their own completion
+                                            // listeners; do not wait here (the former await could stall this
+                                            // camera executor for up to 35 seconds).
+                                            val comparisonReport = if (includeRawSnapshot) {
+                                                "\n同帧 A/B 对照已独立提交；实时识别不等待对照结果。"
+                                            } else ""
                                             val uprightBitmap = recognizedFrame.bitmap
                                             if (uprightBitmap !== cameraOrientedBitmap &&
                                                 !cameraOrientedBitmap.isRecycled
