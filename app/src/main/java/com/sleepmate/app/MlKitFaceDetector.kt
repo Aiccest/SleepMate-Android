@@ -958,4 +958,5 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // ThreadPoolExecutor.terminated() performs the close handoff. This avoids
         // creating a separate waiter thread and still drains queued recovery work.
         recoveryExecutor.shutdown()
-    }}
+    }
+}
