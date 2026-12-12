@@ -71,7 +71,8 @@ internal class FaceValidationEngine(
     ): Int? {
         val completeContourIndexes = acceptedIndexes.filterTo(linkedSetOf()) { index ->
             val pose = poseData.getOrNull(index)
-            pose != null && pose.leftEyeContour.size >= 6 && pose.rightEyeContour.size >= 6
+            pose != null && pose.leftEyeContour.size >= 6 && pose.rightEyeContour.size >= 6 &&
+                pose.uprightOrderValid
         }
         // The experiment may display incomplete faces for diagnosis, but must
         // not create a stable tracking target until both eye contours are present.
