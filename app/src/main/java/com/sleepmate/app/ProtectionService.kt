@@ -1444,6 +1444,45 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } finally {
                 finishDetectorTaskOnce()
             }
+        } catch (e: OutOfMemoryError) {
+            // OOM is not an Exception. Keep this cleanup allocation-light and
+            // make it best-effort so the ImageProxy and in-flight accounting are
+            // still released even when diagnostics cannot allocate memory.
+            try {
+                try {
+                    closeProxyOnce()
+                } catch (_: Throwable) {
+                    // Continue releasing the remaining owned resources.
+                }
+                for (bitmap in ownedBitmaps) {
+                    try {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                    } catch (_: Throwable) {
+                        // A failed recycle must not block proxy/task cleanup.
+                    }
+                }
+                ownedBitmaps.clear()
+                enhancedBitmap = null
+                cameraOrientedBitmap = null
+                recoveredBitmap = null
+                try {
+                    synchronized(cameraWindowStateLock) {
+                        if (windowId == cameraWindowId) {
+                            detectorFailureFramesInWindow++
+                            resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Preserve the original OOM and finish resource accounting.
+                }
+                try {
+                    Log.e(TAG, "ML Kit frame preparation/submission ran out of memory", e)
+                } catch (_: Throwable) {
+                    // Logging must not prevent cleanup.
+                }
+            } finally {
+                finishDetectorTaskOnce()
+            }
         }
     }
 
