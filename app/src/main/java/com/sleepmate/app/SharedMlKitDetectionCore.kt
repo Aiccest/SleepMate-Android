@@ -243,25 +243,39 @@ internal class SharedMlKitDetectionCore(
             completion.setException(IllegalStateException("Shared ML Kit detection core is closed"))
             return completion.task
         }
+        // Register completion accounting before submitting work so every
+        // accepted reset releases its in-flight reference on success or failure.
         completion.task.addOnCompleteListener { finishInFlightTask() }
-        detector.resetOrientationRecoveryAsync()
-            // Run inline on the detector's serial executor. This enqueues the
-            // validation reset before that executor can start any later frame.
-            .addOnSuccessListener(Executor { command -> command.run() }) {
-                try {
-                    validationExecutor.execute {
-                        try {
-                            validationEngine.resetTracking()
-                            completion.setResult(null)
-                        } catch (error: Exception) {
-                            completion.setException(error)
+        try {
+            detector.resetOrientationRecoveryAsync()
+                // Run inline on the detector's serial executor. This enqueues the
+                // validation reset before that executor can start any later frame.
+                .addOnSuccessListener(Executor { command -> command.run() }) {
+                    try {
+                        validationExecutor.execute {
+                            try {
+                                validationEngine.resetTracking()
+                                completion.trySetResult(null)
+                            } catch (error: Exception) {
+                                completion.trySetException(error)
+                            } catch (error: OutOfMemoryError) {
+                                completion.trySetException(
+                                    RuntimeException("ML Kit tracking reset ran out of memory", error)
+                                )
+                            }
                         }
+                    } catch (error: Exception) {
+                        completion.trySetException(error)
                     }
-                } catch (error: Exception) {
-                    completion.setException(error)
                 }
-            }
-            .addOnFailureListener { completion.setException(it) }
+                .addOnFailureListener { completion.trySetException(it) }
+        } catch (error: Exception) {
+            completion.trySetException(error)
+        } catch (error: OutOfMemoryError) {
+            completion.trySetException(
+                RuntimeException("ML Kit session reset submission ran out of memory", error)
+            )
+        }
         return completion.task
     }
 
