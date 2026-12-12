@@ -32,6 +32,10 @@ internal class CameraExposureController(
     private val diagnostic: (String) -> Unit
 ) {
     private val closed = AtomicBoolean(false)
+    private val requestLifecycleLock = Any()
+    private var pendingControlRequests = 0
+    private var captureOptionsClearStarted = false
+    private val completionExecutor = Executor { command -> command.run() }
     private val exposureState = camera.cameraInfo.exposureState
     private val camera2Info = runCatching { Camera2CameraInfo.from(camera.cameraInfo) }.getOrNull()
     private val camera2Control = runCatching { Camera2CameraControl.from(camera.cameraControl) }.getOrNull()
@@ -91,6 +95,40 @@ internal class CameraExposureController(
 
     private fun <T> characteristic(key: CameraCharacteristics.Key<T>): T? =
         runCatching { camera2Info?.getCameraCharacteristic(key) }.getOrNull()
+
+    /** Reserve the request before dispatch so close cannot overtake submission. */
+    private fun beginControlRequest(): Boolean = synchronized(requestLifecycleLock) {
+        if (closed.get()) return@synchronized false
+        pendingControlRequests++
+        true
+    }
+
+    /**
+     * A request already handed to CameraX/Camera2 cannot be cancelled reliably.
+     * Defer clearing interop options until every accepted request has completed.
+     */
+    private fun finishControlRequest() {
+        val shouldClear = synchronized(requestLifecycleLock) {
+            if (pendingControlRequests > 0) pendingControlRequests--
+            if (closed.get() && pendingControlRequests == 0 &&
+                !captureOptionsClearStarted &&
+                (interopOptionsApplied || exposureDecisionCore.manualModeActive ||
+                    exposureDecisionCore.aeLockActive)
+            ) {
+                captureOptionsClearStarted = true
+                true
+            } else false
+        }
+        if (shouldClear) clearCaptureOptionsSafely()
+    }
+
+    private fun clearCaptureOptionsSafely() {
+        runCatching { camera2Control?.clearCaptureRequestOptions() }
+    }
+
+    private fun finishRequestAfterSynchronousFailure() {
+        finishControlRequest()
+    }
 
     fun onCaptureResult(result: CaptureResult) {
         latestExposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
@@ -177,6 +215,7 @@ internal class CameraExposureController(
     private fun applyAutomaticAntibandingHint() {
         if (!autoAntibandingSupported) return
         val control = camera2Control ?: return
+        if (!beginControlRequest()) return
         val options = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(
                 CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,
@@ -184,19 +223,30 @@ internal class CameraExposureController(
             )
             .build()
         val future = runCatching { control.setCaptureRequestOptions(options) }.getOrElse {
-            lastControlError = "antibanding request: ${it.javaClass.simpleName}: ${it.message}"
-            diagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
+            if (!closed.get()) {
+                lastControlError = "antibanding request: ${it.javaClass.simpleName}: ${it.message}"
+                diagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
+            }
+            finishRequestAfterSynchronousFailure()
             return
         }
         interopOptionsApplied = true
         future.addListener({
-            runCatching { future.get() }
-                .onSuccess { diagnostic("EXPOSURE_ANTIBANDING_APPLIED mode=AUTO") }
-                .onFailure {
-                    lastControlError = "antibanding result: ${it.javaClass.simpleName}: ${it.message}"
-                    diagnostic("EXPOSURE_ANTIBANDING_APPLY_FAILED error=$lastControlError")
+            try {
+                if (!closed.get()) {
+                    runCatching { future.get() }
+                        .onSuccess { if (!closed.get()) diagnostic("EXPOSURE_ANTIBANDING_APPLIED mode=AUTO") }
+                        .onFailure {
+                            if (!closed.get()) {
+                                lastControlError = "antibanding result: ${it.javaClass.simpleName}: ${it.message}"
+                                diagnostic("EXPOSURE_ANTIBANDING_APPLY_FAILED error=$lastControlError")
+                            }
+                        }
                 }
-        }, callbackExecutor)
+            } finally {
+                finishControlRequest()
+            }
+        }, completionExecutor)
     }
 
     private fun setAeLock(enabled: Boolean) {
@@ -212,55 +262,88 @@ internal class CameraExposureController(
                 CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO
             )
         }
+        if (!beginControlRequest()) {
+            exposureDecisionCore.cancelExpectedCaptureFeedback()
+            exposureDecisionCore.finishHardwareRequest()
+            return
+        }
         val future = runCatching { control.setCaptureRequestOptions(builder.build()) }.getOrElse {
             exposureDecisionCore.cancelExpectedCaptureFeedback()
             exposureDecisionCore.finishHardwareRequest()
-            lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
-            diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
+            if (!closed.get()) {
+                lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
+                diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
+            }
+            finishRequestAfterSynchronousFailure()
             return
         }
         interopOptionsApplied = true
         future.addListener({
             try {
-                future.get()
-                exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
-                exposureDecisionCore.onAeLockRequestApplied(enabled)
-                diagnostic("EXPOSURE_AE_LOCK_APPLIED enabled=$enabled")
-            } catch (error: Exception) {
-                exposureDecisionCore.cancelExpectedCaptureFeedback()
-                lastControlError = "AE lock result: ${error.javaClass.simpleName}: ${error.message}"
-                diagnostic("EXPOSURE_AE_LOCK_APPLY_FAILED enabled=$enabled error=$lastControlError")
+                if (!closed.get()) {
+                    try {
+                        future.get()
+                        if (!closed.get()) {
+                            exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
+                            exposureDecisionCore.onAeLockRequestApplied(enabled)
+                            diagnostic("EXPOSURE_AE_LOCK_APPLIED enabled=$enabled")
+                        }
+                    } catch (error: Exception) {
+                        if (!closed.get()) {
+                            exposureDecisionCore.cancelExpectedCaptureFeedback()
+                            lastControlError = "AE lock result: ${error.javaClass.simpleName}: ${error.message}"
+                            diagnostic("EXPOSURE_AE_LOCK_APPLY_FAILED enabled=$enabled error=$lastControlError")
+                        }
+                    }
+                }
             } finally {
                 exposureDecisionCore.finishHardwareRequest()
+                finishControlRequest()
             }
-        }, callbackExecutor)
+        }, completionExecutor)
     }
 
     private fun requestEvIndex(targetIndex: Int) {
         if (!exposureDecisionCore.tryBeginHardwareRequest()) return
+        if (!beginControlRequest()) {
+            exposureDecisionCore.finishHardwareRequest()
+            return
+        }
         val future = runCatching { camera.cameraControl.setExposureCompensationIndex(targetIndex) }
             .getOrElse {
                 exposureDecisionCore.finishHardwareRequest()
-                lastControlError = "EV request: ${it.javaClass.simpleName}: ${it.message}"
-                diagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
+                if (!closed.get()) {
+                    lastControlError = "EV request: ${it.javaClass.simpleName}: ${it.message}"
+                    diagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
+                }
+                finishRequestAfterSynchronousFailure()
                 return
             }
         future.addListener({
             try {
-                val applied = future.get()
-                exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
-                evAdjustmentCount++
-                diagnostic(
-                    "EXPOSURE_EV_APPLIED requestedIndex=$targetIndex appliedIndex=$applied " +
-                        "ev=${"%.2f".format(java.util.Locale.US, applied * compensationStepEv)}"
-                )
-            } catch (error: Exception) {
-                lastControlError = "EV result: ${error.javaClass.simpleName}: ${error.message}"
-                diagnostic("EXPOSURE_EV_APPLY_FAILED targetIndex=$targetIndex error=$lastControlError")
+                if (!closed.get()) {
+                    try {
+                        val applied = future.get()
+                        if (!closed.get()) {
+                            exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
+                            evAdjustmentCount++
+                            diagnostic(
+                                "EXPOSURE_EV_APPLIED requestedIndex=$targetIndex appliedIndex=$applied " +
+                                    "ev=${"%.2f".format(java.util.Locale.US, applied * compensationStepEv)}"
+                            )
+                        }
+                    } catch (error: Exception) {
+                        if (!closed.get()) {
+                            lastControlError = "EV result: ${error.javaClass.simpleName}: ${error.message}"
+                            diagnostic("EXPOSURE_EV_APPLY_FAILED targetIndex=$targetIndex error=$lastControlError")
+                        }
+                    }
+                }
             } finally {
                 exposureDecisionCore.finishHardwareRequest()
+                finishControlRequest()
             }
-        }, callbackExecutor)
+        }, completionExecutor)
     }
 
     private fun adjustManualExposure(mean: Double) {
@@ -297,6 +380,11 @@ internal class CameraExposureController(
     private fun applyManualRequest(exposureNs: Long, iso: Int) {
         val control = camera2Control ?: return
         if (!exposureDecisionCore.tryBeginHardwareRequest()) return
+        if (!beginControlRequest()) {
+            exposureDecisionCore.cancelExpectedCaptureFeedback()
+            exposureDecisionCore.finishHardwareRequest()
+            return
+        }
         exposureDecisionCore.expectManualExposureFeedback()
         val future = runCatching {
             val options = CaptureRequestOptions.Builder()
@@ -312,30 +400,43 @@ internal class CameraExposureController(
         }.getOrElse {
             exposureDecisionCore.cancelExpectedCaptureFeedback()
             exposureDecisionCore.finishHardwareRequest()
-            lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
-            diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
+            if (!closed.get()) {
+                lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
+                diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
+            }
+            finishRequestAfterSynchronousFailure()
             return
         }
+        interopOptionsApplied = true
         future.addListener({
             try {
-                future.get()
-                exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
-                exposureDecisionCore.onManualExposureRequestApplied()
-                manualExposureTimeNs = exposureNs
-                manualIso = iso
-                manualAdjustmentCount++
-                diagnostic(
-                    "EXPOSURE_MANUAL_APPLIED ae=OFF exposureNs=$exposureNs iso=$iso " +
-                        "requestCount=$manualAdjustmentCount"
-                )
-            } catch (error: Exception) {
-                exposureDecisionCore.cancelExpectedCaptureFeedback()
-                lastControlError = "manual result: ${error.javaClass.simpleName}: ${error.message}"
-                diagnostic("EXPOSURE_MANUAL_APPLY_FAILED error=$lastControlError")
+                if (!closed.get()) {
+                    try {
+                        future.get()
+                        if (!closed.get()) {
+                            exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
+                            exposureDecisionCore.onManualExposureRequestApplied()
+                            manualExposureTimeNs = exposureNs
+                            manualIso = iso
+                            manualAdjustmentCount++
+                            diagnostic(
+                                "EXPOSURE_MANUAL_APPLIED ae=OFF exposureNs=$exposureNs iso=$iso " +
+                                    "requestCount=$manualAdjustmentCount"
+                            )
+                        }
+                    } catch (error: Exception) {
+                        if (!closed.get()) {
+                            exposureDecisionCore.cancelExpectedCaptureFeedback()
+                            lastControlError = "manual result: ${error.javaClass.simpleName}: ${error.message}"
+                            diagnostic("EXPOSURE_MANUAL_APPLY_FAILED error=$lastControlError")
+                        }
+                    }
+                }
             } finally {
                 exposureDecisionCore.finishHardwareRequest()
+                finishControlRequest()
             }
-        }, callbackExecutor)
+        }, completionExecutor)
     }
 
     fun summary(): String =
@@ -349,10 +450,17 @@ internal class CameraExposureController(
             "lastControlError=$lastControlError"
 
     fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        if (interopOptionsApplied || exposureDecisionCore.manualModeActive || exposureDecisionCore.aeLockActive) {
-            runCatching { camera2Control?.clearCaptureRequestOptions() }
+        val shouldClear = synchronized(requestLifecycleLock) {
+            if (!closed.compareAndSet(false, true)) return
+            if (pendingControlRequests == 0 && !captureOptionsClearStarted &&
+                (interopOptionsApplied || exposureDecisionCore.manualModeActive ||
+                    exposureDecisionCore.aeLockActive)
+            ) {
+                captureOptionsClearStarted = true
+                true
+            } else false
         }
+        if (shouldClear) clearCaptureOptionsSafely()
     }
 
     private fun aeStateName(value: Int?): String = when (value) {
