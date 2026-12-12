@@ -7,6 +7,7 @@ import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.mlkit.vision.face.Face
 import java.io.Closeable
+import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -236,7 +237,9 @@ internal class SharedMlKitDetectionCore(
             return completion.task
         }
         detector.resetOrientationRecoveryAsync()
-            .addOnSuccessListener { 
+            // Run inline on the detector's serial executor. This enqueues the
+            // validation reset before that executor can start any later frame.
+            .addOnSuccessListener(Executor { command -> command.run() }) {
                 try {
                     validationExecutor.execute {
                         try {
