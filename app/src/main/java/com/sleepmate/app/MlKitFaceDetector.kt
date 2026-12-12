@@ -249,6 +249,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val firstNeedsRollRecovery = hasEligibleCompletePair &&
             minimumEligibleCompleteContourRoll(first, bitmap.width, bitmap.height) >=
                 ROLL_RECOVERY_THRESHOLD_DEGREES
+        // A face can be perfectly horizontal in image space while upside down.
+        // In that case roll alone is near zero, but the facial order is reversed;
+        // it must trigger orientation recovery just like a large-roll face.
+        val firstNeedsOrientationRecovery = hasEligibleCompletePair &&
+            (!firstHasUprightOrder || firstNeedsRollRecovery)
         if (hasEligibleCompletePair && firstHasUprightOrder && !firstNeedsRollRecovery) {
             lockedUprightRotationDegrees.set(0)
             return MlKitOrientedFrame(
@@ -261,7 +266,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val previous = lastRecoveryNanos.get()
         // A complete bilateral eye pair with a clearly excessive roll is a
         // strong recovery signal; do not make it wait behind the generic throttle.
-        if (!forceRecovery && !firstNeedsRollRecovery &&
+        if (!forceRecovery && !firstNeedsOrientationRecovery &&
             (now - previous < 700_000_000L ||
             !lastRecoveryNanos.compareAndSet(previous, now))
         ) {
