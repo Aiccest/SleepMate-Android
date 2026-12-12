@@ -1967,6 +1967,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
+        // Close exposure feedback synchronously before service teardown. An analyzer
+        // callback may already have passed frame admission and still be sampling luma;
+        // close() prevents it from submitting a control request to the dying camera.
+        activeExposureController?.close()
+        activeExposureController = null
         // Stop new frames before marking the detector as closing. In-flight ML Kit
         // Tasks retain ownership until their completion listener closes each proxy.
         activeImageAnalysis?.clearAnalyzer()
