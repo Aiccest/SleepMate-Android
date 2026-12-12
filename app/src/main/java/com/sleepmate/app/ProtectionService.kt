@@ -1536,7 +1536,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     }
                     try {
-                        cameraExecutor.execute(cleanup)
+                        cameraExecutor.execute { cleanup() }
                     } catch (_: Throwable) {
                         cleanup()
                     }
