@@ -1204,6 +1204,27 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         fun trackBitmap(bitmap: Bitmap) {
             if (ownedBitmaps.none { it === bitmap }) ownedBitmaps += bitmap
         }
+        // Resource cleanup must be independent: a failing ImageProxy.close()
+        // or one Bitmap.recycle() must never prevent release of the remaining
+        // frame resources or the in-flight detector reference.
+        val releaseFrameResources: () -> Unit = {
+            try {
+                closeProxyOnce()
+            } catch (_: Throwable) {
+                // The close attempt is already marked exactly-once; continue.
+            }
+            for (bitmap in ownedBitmaps) {
+                try {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                } catch (_: Throwable) {
+                    // Continue releasing every other owned bitmap.
+                }
+            }
+            ownedBitmaps.clear()
+            enhancedBitmap = null
+            cameraOrientedBitmap = null
+            recoveredBitmap = null
+        }
         try {
             val mediaImage = proxy.image
             if (mediaImage == null) {
@@ -1450,14 +1471,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (windowId == cameraWindowId) mlKitCompleteCountInWindow++
                     }
                     try {
-                        closeProxyOnce()
-                        ownedBitmaps.forEach { bitmap ->
-                            if (!bitmap.isRecycled) bitmap.recycle()
-                        }
-                        ownedBitmaps.clear()
-                        enhancedBitmap = null
-                        cameraOrientedBitmap = null
-                        recoveredBitmap = null
+                        releaseFrameResources()
                     } finally {
                         finishDetectorTaskOnce()
                     }
@@ -1470,17 +1484,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                 }
             }
-            SleepMateLog.record(this@ProtectionService, "ML Kit task submission failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
+            try {
+                SleepMateLog.record(this@ProtectionService, "ML Kit task submission failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
+            } catch (_: Throwable) {
+                // Diagnostics must not prevent release of the frame resources.
+            }
             // Submission can fail before a Task is returned; release both resources.
             try {
-                closeProxyOnce()
-                ownedBitmaps.forEach { bitmap ->
-                    if (!bitmap.isRecycled) bitmap.recycle()
-                }
-                ownedBitmaps.clear()
-                enhancedBitmap = null
-                cameraOrientedBitmap = null
-                recoveredBitmap = null
+                releaseFrameResources()
             } finally {
                 finishDetectorTaskOnce()
             }
@@ -1489,22 +1500,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // make it best-effort so the ImageProxy and in-flight accounting are
             // still released even when diagnostics cannot allocate memory.
             try {
-                try {
-                    closeProxyOnce()
-                } catch (_: Throwable) {
-                    // Continue releasing the remaining owned resources.
-                }
-                for (bitmap in ownedBitmaps) {
-                    try {
-                        if (!bitmap.isRecycled) bitmap.recycle()
-                    } catch (_: Throwable) {
-                        // A failed recycle must not block proxy/task cleanup.
-                    }
-                }
-                ownedBitmaps.clear()
-                enhancedBitmap = null
-                cameraOrientedBitmap = null
-                recoveredBitmap = null
+                releaseFrameResources()
                 try {
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
