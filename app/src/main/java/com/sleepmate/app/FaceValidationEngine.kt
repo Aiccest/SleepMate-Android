@@ -85,6 +85,19 @@ internal class FaceValidationEngine(
 
         val lockedTrack = targetTrackId?.let { id -> tracks.firstOrNull { it.id == id } }
         if (lockedTrack != null && lockedTrack.lastIndex !in preferredIndexes) {
+            val lockedIndex = lockedTrack.lastIndex
+            val lockedPose = poseData.getOrNull(lockedIndex)
+            val lockedFaceStillAccepted = lockedIndex in acceptedIndexes
+            val lockedContoursIncomplete = lockedFaceStillAccepted &&
+                (lockedPose == null || lockedPose.leftEyeContour.size < 6 ||
+                    lockedPose.rightEyeContour.size < 6)
+            if (requireCompleteContours && lockedContoursIncomplete) {
+                // An incomplete-contour frame is not evidence that the locked
+                // person disappeared. Preserve the existing track and its age;
+                // do not let another face steal the target during this frame.
+                lastTrackingDiagnostic = "已锁定目标双眼轮廓暂不完整；保留原轨迹，本帧不推进跟踪"
+                return null
+            }
             targetTrackId = null
         }
 
