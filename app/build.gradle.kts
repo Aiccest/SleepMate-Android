@@ -1,4 +1,3 @@
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -11,7 +10,7 @@ android {
     compileSdk = 37
     defaultConfig {
         applicationId = "com.sleepmate.app"
-        minSdk = 28
+        minSdk = 23
         targetSdk = 33
         ndk {
             // Release targets 64-bit ARM phones only.
