@@ -9,6 +9,7 @@ on:
       - fix/build617-restore-mlkit-r8-rules
       - experiment/build645-locked-roll-recovery
       - experiment/build1115-singleflight-early-stop
+      - fix/android6-signing-adaptive-icon
 
 permissions:
   contents: write
