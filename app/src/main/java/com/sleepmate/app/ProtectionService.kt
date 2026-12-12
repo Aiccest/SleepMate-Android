@@ -1237,6 +1237,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var releaseFrameResources: (() -> Unit)? = null
         var finishDetectorTaskOnce: (() -> Unit)? = null
         var closeProxyOnce: (() -> Unit)? = null
+        var submittedMlKitTask: com.google.android.gms.tasks.Task<MlKitRecognizedFrame>? = null
         try {
             // Everything allocated after task admission belongs inside this
             // try: an OOM here must not strand the in-flight reference.
@@ -1340,6 +1341,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
             }
             val mlKitTask = activeDetector.detectAndValidateAsync(cameraOrientedBitmap!!)
+            submittedMlKitTask = mlKitTask
             synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) mlKitSubmittedCountInWindow++
             }
@@ -1525,6 +1527,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
         } catch (e: Exception) {
+            val submittedTask = submittedMlKitTask
+            if (submittedTask != null) {
+                // Inference is already running. Never recycle its input or close
+                // the proxy from this catch: a listener-registration failure is
+                // not proof that the underlying Task has stopped using them.
+                try {
+                    submittedTask.addOnCompleteListener(cameraExecutor) {
+                        try {
+                            releaseFrameResources?.invoke()
+                        } finally {
+                            finishDetectorTaskOnce?.invoke() ?: run {
+                                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Keep ownership rather than risk use-after-recycle. The
+                    // in-flight reference intentionally remains as a safety barrier.
+                }
+                try {
+                    SleepMateLog.record(this@ProtectionService, "ML Kit callback registration failed after task submission: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
+                } catch (_: Throwable) {}
+                return
+            }
             synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) {
                     mlKitFailureCountInWindow++
@@ -1552,6 +1578,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
         } catch (e: OutOfMemoryError) {
+            val submittedTask = submittedMlKitTask
+            if (submittedTask != null) {
+                // An OOM after Task submission cannot authorize early release.
+                // Attach a minimal completion cleanup; otherwise retain ownership.
+                try {
+                    submittedTask.addOnCompleteListener(cameraExecutor) {
+                        try {
+                            releaseFrameResources?.invoke()
+                        } finally {
+                            finishDetectorTaskOnce?.invoke() ?: run {
+                                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Prefer a retained in-flight reference to use-after-recycle.
+                }
+                try { Log.e(TAG, "OOM while registering ML Kit callbacks after submission", e) } catch (_: Throwable) {}
+                return
+            }
             // OOM is not an Exception. Keep this cleanup allocation-light and
             // make it best-effort so the ImageProxy and in-flight accounting are
             // still released even when diagnostics cannot allocate memory.
