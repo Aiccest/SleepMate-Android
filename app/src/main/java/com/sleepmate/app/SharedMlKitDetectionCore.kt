@@ -110,6 +110,23 @@ internal class SharedMlKitDetectionCore(
     )
     private val validationExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val closed = AtomicBoolean(false)
+    private val lifecycleLock = Any()
+    private var inFlightTasks = 0
+    private var detectorCloseStarted = false
+
+    private fun finishInFlightTask() {
+        val shouldCloseDetector = synchronized(lifecycleLock) {
+            inFlightTasks = (inFlightTasks - 1).coerceAtLeast(0)
+            if (closed.get() && inFlightTasks == 0 && !detectorCloseStarted) {
+                detectorCloseStarted = true
+                true
+            } else false
+        }
+        if (shouldCloseDetector) {
+            validationExecutor.shutdown()
+            detector.close()
+        }
+    }
 
     /**
      * Runs orientation recovery, ML Kit inference, face validation and stable
@@ -123,10 +140,19 @@ internal class SharedMlKitDetectionCore(
         forceRecovery: Boolean = false
     ): Task<MlKitRecognizedFrame> {
         val completion = TaskCompletionSource<MlKitRecognizedFrame>()
-        if (closed.get()) {
+        val accepted = synchronized(lifecycleLock) {
+            if (closed.get()) false else {
+                inFlightTasks++
+                true
+            }
+        }
+        if (!accepted) {
             completion.setException(IllegalStateException("Shared ML Kit detection core is closed"))
             return completion.task
         }
+        // Keep the ML Kit detector alive until both inference and the serialized
+        // validation callback have completed, even if the owning screen/service closes.
+        completion.task.addOnCompleteListener { finishInFlightTask() }
 
         try {
             detector.detectUprightAsync(bitmap, forceRecovery)
@@ -212,9 +238,17 @@ internal class SharedMlKitDetectionCore(
         validationEngine.diagnosticSnapshot(faces, frameWidth, frameHeight)
 
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        validationExecutor.shutdown()
-        detector.close()
+        val shouldCloseDetector = synchronized(lifecycleLock) {
+            if (!closed.compareAndSet(false, true)) return
+            if (inFlightTasks == 0 && !detectorCloseStarted) {
+                detectorCloseStarted = true
+                true
+            } else false
+        }
+        if (shouldCloseDetector) {
+            validationExecutor.shutdown()
+            detector.close()
+        }
     }
 
     companion object {
