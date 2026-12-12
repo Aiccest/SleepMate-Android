@@ -349,7 +349,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；本轮不更新前台状态，稍后重试"
             )
             Log.e(TAG, "前台应用事件查询失败", e)
-            setTargetAppForeground(false)
+            // A transient query failure is not evidence that the selected app left
+            // the foreground. Preserve the last known state and retry next poll.
             return false
         }
 
