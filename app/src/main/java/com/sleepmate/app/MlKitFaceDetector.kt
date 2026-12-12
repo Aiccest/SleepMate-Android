@@ -815,11 +815,25 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 }
             }
             try {
-                inferenceTask.addOnCompleteListener {
+                // Use a direct completion executor: releasing the inference copy
+                // must not depend on a UI/default executor remaining available.
+                inferenceTask.addOnCompleteListener(
+                    java.util.concurrent.Executor { command -> command.run() }
+                ) {
                     releaseInferenceOwnership()
                 }
             } catch (error: Throwable) {
-                releaseInferenceOwnership()
+                // Registration failure does not mean ML Kit stopped reading the
+                // bitmap. Wait for the underlying task itself before releasing
+                // its input and returning the reserved inference capacity.
+                try {
+                    Tasks.await(inferenceTask)
+                } catch (_: Throwable) {
+                    // A failed ML Kit task is still complete, so its input is safe
+                    // to release regardless of its result.
+                } finally {
+                    releaseInferenceOwnership()
+                }
                 throw error
             }
             val detected = Tasks.await(inferenceTask, 3, TimeUnit.SECONDS)
