@@ -707,8 +707,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 }
             }
             if (!reserved) {
+                val pendingCount = synchronized(inferenceLifecycleLock) {
+                    pendingInferenceTasks
+                }
                 throw IllegalStateException(
-                    "ML Kit inference capacity unavailable (pending=$pendingInferenceTasks)"
+                    "ML Kit inference capacity unavailable (pending=$pendingCount)"
                 )
             }
             // Do not lend caller-owned/candidate bitmaps to ML Kit: a timed-out
