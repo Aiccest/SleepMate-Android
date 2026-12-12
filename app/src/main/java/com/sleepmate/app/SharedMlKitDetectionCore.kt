@@ -177,26 +177,20 @@ internal class SharedMlKitDetectionCore(
                             validationEngine.resetTracking()
                             lastTrackingRotationDegrees = currentRotationDegrees
                         }
-                        var validationErrorMessage: String? = null
-                        val validation = try {
-                            validationEngine.validateMlKitFrameDetailed(
-                                detection.faces,
-                                orientedFrame.bitmap.width,
-                                orientedFrame.bitmap.height
-                            )
-                        } catch (error: Exception) {
-                            validationErrorMessage = error.javaClass.simpleName + ": " +
-                                (error.message ?: "face validation failed")
-                            FaceFrameValidation(emptySet(), emptyList())
-                        }
-                        val contourTargetIndex = if (validationErrorMessage == null) {
-                            validationEngine.targetMlKitIndexForFrame(
-                                detection.faces,
-                                validation.acceptedIndexes,
-                                detection.poseData,
-                                requireCompleteContours = true
-                            )
-                        } else null
+                        // Validation is part of the technical recognition pipeline.
+                        // Never turn a validation exception into a successful UNKNOWN frame:
+                        // callers must route it through their technical-failure handling.
+                        val validation = validationEngine.validateMlKitFrameDetailed(
+                            detection.faces,
+                            orientedFrame.bitmap.width,
+                            orientedFrame.bitmap.height
+                        )
+                        val contourTargetIndex = validationEngine.targetMlKitIndexForFrame(
+                            detection.faces,
+                            validation.acceptedIndexes,
+                            detection.poseData,
+                            requireCompleteContours = true
+                        )
                         // Complete eye contours and a stable box are not enough:
                         // the facial order must also be eyes -> nose -> mouth.
                         val targetIndex = contourTargetIndex?.takeIf { index ->
@@ -209,10 +203,7 @@ internal class SharedMlKitDetectionCore(
                                 validation = validation,
                                 targetIndex = targetIndex,
                                 targetFace = targetFace,
-                                validationErrorMessage = validationErrorMessage,
-                                targetSelectionDiagnostic = if (validationErrorMessage != null) {
-                                    "校验异常，跳过目标跟踪"
-                                } else if (contourTargetIndex != null && targetIndex == null) {
+                                targetSelectionDiagnostic = if (contourTargetIndex != null && targetIndex == null) {
                                     "跟踪器选中候选，但五官方向校验未通过"
                                 } else {
                                     validationEngine.trackingDiagnostic()
