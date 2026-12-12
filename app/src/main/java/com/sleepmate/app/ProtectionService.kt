@@ -1237,24 +1237,28 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
             }
             val mlKitTask = activeDetector.detectAndValidateAsync(cameraOrientedBitmap!!)
-            mlKitSubmittedCountInWindow++
+            synchronized(cameraWindowStateLock) {
+                if (windowId == cameraWindowId) mlKitSubmittedCountInWindow++
+            }
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
                     recoveredBitmap = recognizedFrame.bitmap
                     trackBitmap(recognizedFrame.bitmap)
                     val detection = recognizedFrame.detection
-                    totalMlKitNanosInWindow += detection.elapsedNanos
-                    if (detection.recoveryAttempts > 0) {
-                        recoveryFramesInWindow++
-                        totalRecoveryAttemptsInWindow += detection.recoveryAttempts.toLong()
-                    }
                     val orientedWidth = recognizedFrame.bitmap.width
                     val orientedHeight = recognizedFrame.bitmap.height
                     val faces = detection.rawFaces
-                    mlKitSuccessCountInWindow++
                     synchronized(cameraWindowStateLock) {
-                        if (windowId != cameraWindowId || !screenInteractive ||
-                            !targetAppForeground || triggered.get()) return@synchronized
+                        if (windowId != cameraWindowId) return@synchronized
+                        // All callback diagnostics are attributed to the window that
+                        // submitted this task, never whichever window is currently active.
+                        totalMlKitNanosInWindow += detection.elapsedNanos
+                        if (detection.recoveryAttempts > 0) {
+                            recoveryFramesInWindow++
+                            totalRecoveryAttemptsInWindow += detection.recoveryAttempts.toLong()
+                        }
+                        mlKitSuccessCountInWindow++
+                        if (!screenInteractive || !targetAppForeground || triggered.get()) return@synchronized
 
                         if (faces.isEmpty()) faceMissingFramesInWindow++
                         if (analyzedFrameCount == 0) {
@@ -1398,9 +1402,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
-                    mlKitFailureCountInWindow++
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
+                            mlKitFailureCountInWindow++
                             detectorFailureFramesInWindow++
                             resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         }
@@ -1408,7 +1412,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     SleepMateLog.record(this@ProtectionService, "ML Kit frame failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
                 }
                 .addOnCompleteListener(cameraExecutor) {
-                    mlKitCompleteCountInWindow++
+                    synchronized(cameraWindowStateLock) {
+                        if (windowId == cameraWindowId) mlKitCompleteCountInWindow++
+                    }
                     try {
                         closeProxyOnce()
                         ownedBitmaps.forEach { bitmap ->
@@ -1423,9 +1429,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
         } catch (e: Exception) {
-            mlKitFailureCountInWindow++
             synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) {
+                    mlKitFailureCountInWindow++
                     detectorFailureFramesInWindow++
                     resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                 }
@@ -1468,6 +1474,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 try {
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
+                            mlKitFailureCountInWindow++
                             detectorFailureFramesInWindow++
                             resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         }
