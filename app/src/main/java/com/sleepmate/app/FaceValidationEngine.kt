@@ -172,9 +172,20 @@ internal class FaceValidationEngine(
                 track.lastIndex = -1
             }
         }
+        // Do not seed a brand-new identity from a face that plausibly
+        // belongs to any existing track. This includes ambiguous and conflicted
+        // proposals: otherwise repeated ambiguity could age out the old tracks
+        // while a duplicate track quietly accumulates hits on the same person.
+        val claimedByExistingTrack = eligible
+            .filter { (index, box) ->
+                index !in used && tracks.any { track ->
+                    overlap(track.box, box) >= MIN_TRACK_IOU
+                }
+            }
+            .mapTo(mutableSetOf()) { it.first }
         tracks.removeAll { it.missed > MAX_MISSED_FRAMES }
         for ((index, box) in eligible) {
-            if (index in used) continue
+            if (index in used || index in claimedByExistingTrack) continue
             tracks += Track(nextTrackId++, Rect(box), 1, 0, index)
         }
 
