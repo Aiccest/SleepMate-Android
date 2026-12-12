@@ -407,7 +407,24 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         )
     }
 
-    /** Reset only the posture-recovery state before an isolated A/B comparison. */
+    /** Queue posture-state reset behind all previously submitted detector work. */
+    fun resetOrientationRecoveryAsync(): Task<Void> {
+        val completion = TaskCompletionSource<Void>()
+        try {
+            recoveryExecutor.execute {
+                lockedUprightRotationDegrees.set(0)
+                lockedMissingOrderFrames.set(0)
+                lockedMissingFaceFrames.set(0)
+                lastRecoveryNanos.set(0L)
+                completion.setResult(null)
+            }
+        } catch (error: Exception) {
+            completion.setException(error)
+        }
+        return completion.task
+    }
+
+    /** Retained for callers that only use a newly-created, idle detector. */
     fun resetOrientationRecovery() {
         lockedUprightRotationDegrees.set(0)
         lockedMissingOrderFrames.set(0)
