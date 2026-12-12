@@ -9,7 +9,8 @@ import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.mlkit.vision.face.Face
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetection
@@ -112,7 +113,17 @@ internal data class MlKitOrientedFrame(
  */
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
-    private val recoveryExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val recoveryExecutor: ExecutorService = object : ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue()
+    ) {
+        override fun terminated() {
+            try {
+                super.terminated()
+            } finally {
+                onRecoveryExecutorTerminated()
+            }
+        }
+    }
     private val lastRecoveryNanos = AtomicLong(0L)
     private val lockedUprightRotationDegrees = AtomicInteger(0)
     private val lockedMissingOrderFrames = AtomicInteger(0)
@@ -124,7 +135,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     private val maxPendingInferenceTasks = 3
     private var recoveryExecutorTerminated = false
     private var closeRequested = false
-    private var closeWaiterStarted = false
     private var detectorClosed = false
 
     init {
@@ -930,41 +940,22 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         if (shouldClose) detector.close()
     }
 
-    override fun close() {
-        val startCloseWaiter = synchronized(inferenceLifecycleLock) {
-            closeRequested = true
-            if (closeWaiterStarted) false else {
-                closeWaiterStarted = true
+    private fun onRecoveryExecutorTerminated() {
+        val shouldClose = synchronized(inferenceLifecycleLock) {
+            recoveryExecutorTerminated = true
+            if (closeRequested && pendingInferenceTasks == 0 && !detectorClosed) {
+                detectorClosed = true
                 true
-            }
+            } else false
         }
-        if (!startCloseWaiter) return
-        recoveryExecutor.shutdown()
-        // The executor may already contain orientation work which has not submitted
-        // its ML Kit Task yet. Wait for that queue to drain before allowing detector.close().
-        Thread({
-            var interrupted = false
-            try {
-                // Interruption must not be mistaken for executor termination: queued
-                // recovery work may still be about to submit a detector inference.
-                while (true) {
-                    try {
-                        if (recoveryExecutor.awaitTermination(1, TimeUnit.SECONDS)) break
-                    } catch (_: InterruptedException) {
-                        interrupted = true
-                    }
-                }
-            } finally {
-                val shouldClose = synchronized(inferenceLifecycleLock) {
-                    recoveryExecutorTerminated = true
-                    if (pendingInferenceTasks == 0 && !detectorClosed) {
-                        detectorClosed = true
-                        true
-                    } else false
-                }
-                if (shouldClose) detector.close()
-                if (interrupted) Thread.currentThread().interrupt()
-            }
-        }, "MlKitDetectorClose").apply { isDaemon = true }.start()
+        if (shouldClose) detector.close()
     }
-}
+
+    override fun close() {
+        synchronized(inferenceLifecycleLock) {
+            closeRequested = true
+        }
+        // ThreadPoolExecutor.terminated() performs the close handoff. This avoids
+        // creating a separate waiter thread and still drains queued recovery work.
+        recoveryExecutor.shutdown()
+    }}
