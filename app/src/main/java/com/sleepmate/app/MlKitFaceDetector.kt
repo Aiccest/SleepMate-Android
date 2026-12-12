@@ -336,6 +336,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         var bestRotation = 0
         var bestScore = detectionQuality(first, bitmap.width, bitmap.height)
         var attempts = 0
+        var probeFailure: MlKitFaceDetectionResult? = null
         fun probeCandidates(angles: List<Int>, stopAfterReliableUpright: Boolean) {
             for (degrees in angles) {
                 var candidateBitmap: Bitmap? = null
@@ -353,7 +354,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     candidateBitmap = rotatedCandidate
                     attempts++
                     val candidate = detectOnce(rotatedCandidate)
-                    if (candidate.errorMessage != null) return
+                    if (candidate.errorMessage != null) {
+                        probeFailure = candidate
+                        return
+                    }
                     val score = detectionQuality(
                         candidate, rotatedCandidate.width, rotatedCandidate.height
                     )
@@ -388,6 +392,16 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // Tier 1: test both quarter-turns. Stop once a candidate has a validated
         // face, complete bilateral eye contours and sufficiently upright roll.
         probeCandidates(listOf(-90, 90), stopAfterReliableUpright = true)
+        probeFailure?.let { failure ->
+            if (bestBitmap !== bitmap && !bestBitmap.isRecycled) bestBitmap.recycle()
+            return MlKitOrientedFrame(
+                bitmap,
+                failure.copy(
+                    elapsedNanos = System.nanoTime() - started,
+                    recoveryAttempts = attempts
+                )
+            )
+        }
         val quarterTurnIsReliable = bestRotation != 0 &&
             hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
             hasEligibleUprightFacialOrder(best, bestBitmap.width, bestBitmap.height) &&
@@ -407,6 +421,16 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     .filterNot { it == -90 || it == 90 }
             }
             probeCandidates(secondaryAngles, stopAfterReliableUpright = false)
+            probeFailure?.let { failure ->
+                if (bestBitmap !== bitmap && !bestBitmap.isRecycled) bestBitmap.recycle()
+                return MlKitOrientedFrame(
+                    bitmap,
+                    failure.copy(
+                        elapsedNanos = System.nanoTime() - started,
+                        recoveryAttempts = attempts
+                    )
+                )
+            }
         }
 
         if (bestRotation != 0 &&
