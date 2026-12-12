@@ -774,6 +774,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @OptIn(ExperimentalCamera2Interop::class)
     private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
         verboseCameraDiagnosticsInWindow = SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
+        // The previous window invalidates its ID before draining. Do not start
+        // a new session reset while any admitted old-window callback can still
+        // be preparing a bitmap or submitting its detector task.
+        val previousTasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
+            while (inFlightDetectorTasks.get() != 0) delay(25L)
+            true
+        } ?: false
+        if (!previousTasksDrained) {
+            throw IllegalStateException(
+                "Previous camera window detector tasks did not drain; refusing to start a new session"
+            )
+        }
         val sessionReset = synchronized(detectorLock) {
             detector?.resetSessionAsync()
         }
