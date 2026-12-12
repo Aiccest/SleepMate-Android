@@ -106,6 +106,13 @@ internal class FaceValidationEngine(
                 matchingAccepted.size == 1 ||
                     it.second - matchingAccepted[1].second >= AMBIGUITY_MARGIN
             }
+            if (matchingAccepted.size > 1 && lockedMatch == null) {
+                // Two current faces are similarly plausible continuations of the
+                // locked target. Do not pass this frame into general assignment:
+                // that could let a complete-contour competitor inherit the lock.
+                lastTrackingDiagnostic = "已锁定目标与多个候选人脸身份不明确；保留原轨迹，本帧拒绝匹配"
+                return null
+            }
             if (lockedMatch != null && lockedMatch.first !in preferredIndexes) {
                 val pose = poseData.getOrNull(lockedMatch.first)
                 val contoursIncomplete = pose == null ||
