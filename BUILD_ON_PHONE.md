@@ -20,7 +20,7 @@
 3. 选择 **Build and publish SleepMate ARM64 APK** 工作流。
 4. 点击 **Run workflow**，选择要验证的分支，再启动工作流。
 5. 打开新产生的运行记录，等待 **Run unit tests** 和 **Build signed arm64 release APK** 完成。
-6. 在运行记录的 **Artifacts** 区域下载 `SleepMate-arm64-release`，得到 `SleepMate-arm64-v8a.apk`。
+6. 如果 Artifact 上传步骤成功，在运行记录的 **Artifacts** 区域下载 `SleepMate-arm64-release`，得到 `SleepMate-arm64-v8a.apk`。上传步骤当前设置为允许失败，因此构建成功不保证 Artifact 一定存在。
 7. 在 Android 手机上安装 APK。系统若提示，允许当前浏览器或文件管理器安装未知应用。
 
 ## 自动触发范围
