@@ -422,16 +422,28 @@ internal fun RecognitionExperimentScreen(
                                                 val enhancedPair = ownedEnhancedSnapshot!!
                                                 ownedRawSnapshot = null
                                                 ownedEnhancedSnapshot = null
-                                                val rawDisplay = rawPair.copy(Bitmap.Config.ARGB_8888, false)
-                                                val enhancedDisplay = enhancedPair.copy(Bitmap.Config.ARGB_8888, false)
+                                                var rawDisplay: Bitmap? = null
+                                                var enhancedDisplay: Bitmap? = null
+                                                try {
+                                                    rawDisplay = rawPair.copy(Bitmap.Config.ARGB_8888, false)
+                                                    enhancedDisplay = enhancedPair.copy(Bitmap.Config.ARGB_8888, false)
+                                                } catch (error: Throwable) {
+                                                    rawDisplay?.takeIf { !it.isRecycled }?.recycle()
+                                                    enhancedDisplay?.takeIf { !it.isRecycled }?.recycle()
+                                                    if (!rawPair.isRecycled) rawPair.recycle()
+                                                    if (!enhancedPair.isRecycled) enhancedPair.recycle()
+                                                    throw error
+                                                }
+                                                val rawDisplayFrame = rawDisplay!!
+                                                val enhancedDisplayFrame = enhancedDisplay!!
                                                 comparisonInFlight.set(true)
                                                 ContextCompat.getMainExecutor(activity).execute {
                                                     if (disposed.get()) {
-                                                        rawDisplay.recycle()
-                                                        enhancedDisplay.recycle()
+                                                        rawDisplayFrame.recycle()
+                                                        enhancedDisplayFrame.recycle()
                                                     } else {
-                                                        rawSnapshotFrame = rawDisplay
-                                                        enhancedSnapshotFrame = enhancedDisplay
+                                                        rawSnapshotFrame = rawDisplayFrame
+                                                        enhancedSnapshotFrame = enhancedDisplayFrame
                                                         snapshotComparisonReport = "实时识别已完成；正在依次执行 A/B 诊断。"
                                                     }
                                                 }
