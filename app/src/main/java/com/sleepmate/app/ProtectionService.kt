@@ -1230,47 +1230,50 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             proxy.close()
             return
         }
-        val closeProxyOnce: () -> Unit = {
-            if (proxyClosed.compareAndSet(false, true)) proxy.close()
-        }
-        val finishDetectorTaskOnce: () -> Unit = {
-            if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
-        }
         var enhancedBitmap: Bitmap? = null
         var cameraOrientedBitmap: Bitmap? = null
         var recoveredBitmap: Bitmap? = null
-        val ownedBitmaps = mutableListOf<Bitmap>()
-        fun trackBitmap(bitmap: Bitmap) {
-            if (ownedBitmaps.none { it === bitmap }) ownedBitmaps += bitmap
-        }
-        // Resource cleanup must be independent: a failing ImageProxy.close()
-        // or one Bitmap.recycle() must never prevent release of the remaining
-        // frame resources or the in-flight detector reference.
-        val releaseFrameResources: () -> Unit = {
-            try {
-                closeProxyOnce()
-            } catch (_: Throwable) {
-                // The close attempt is already marked exactly-once; continue.
-            }
-            fun recycleIfOwned(bitmap: Bitmap?) {
-                try {
-                    bitmap?.takeIf { !it.isRecycled }?.recycle()
-                } catch (_: Throwable) {
-                    // Continue releasing every other owned bitmap.
-                }
-            }
-            // Keep direct ownership references as a fallback if registering a
-            // bitmap in the diagnostic ownership list itself failed (notably OOM).
-            recycleIfOwned(enhancedBitmap)
-            recycleIfOwned(cameraOrientedBitmap)
-            recycleIfOwned(recoveredBitmap)
-            for (bitmap in ownedBitmaps) recycleIfOwned(bitmap)
-            ownedBitmaps.clear()
-            enhancedBitmap = null
-            cameraOrientedBitmap = null
-            recoveredBitmap = null
-        }
+        var ownedBitmaps: MutableList<Bitmap>? = null
+        var releaseFrameResources: (() -> Unit)? = null
+        var finishDetectorTaskOnce: (() -> Unit)? = null
+        var closeProxyOnce: (() -> Unit)? = null
         try {
+            // Everything allocated after task admission belongs inside this
+            // try: an OOM here must not strand the in-flight reference.
+            closeProxyOnce = {
+                if (proxyClosed.compareAndSet(false, true)) proxy.close()
+            }
+            finishDetectorTaskOnce = {
+                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+            }
+            ownedBitmaps = mutableListOf()
+            fun trackBitmap(bitmap: Bitmap) {
+                val list = ownedBitmaps ?: return
+                if (list.none { it === bitmap }) list += bitmap
+            }
+            // Resource cleanup is independent for every owned resource.
+            releaseFrameResources = {
+                try {
+                    closeProxyOnce?.invoke()
+                } catch (_: Throwable) {
+                    // Continue releasing every other owned resource.
+                }
+                fun recycleIfOwned(bitmap: Bitmap?) {
+                    try {
+                        bitmap?.takeIf { !it.isRecycled }?.recycle()
+                    } catch (_: Throwable) {
+                        // Continue releasing every other owned bitmap.
+                    }
+                }
+                recycleIfOwned(enhancedBitmap)
+                recycleIfOwned(cameraOrientedBitmap)
+                recycleIfOwned(recoveredBitmap)
+                ownedBitmaps?.forEach { recycleIfOwned(it) }
+                ownedBitmaps?.clear()
+                enhancedBitmap = null
+                cameraOrientedBitmap = null
+                recoveredBitmap = null
+            }
             val mediaImage = proxy.image
             if (mediaImage == null) {
                 imageNullCountInWindow++
@@ -1286,8 +1289,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 synchronized(cameraWindowStateLock) {
                     if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                 }
-                closeProxyOnce()
-                finishDetectorTaskOnce()
+                closeProxyOnce?.invoke()
+                finishDetectorTaskOnce?.invoke()
                 return
             }
             if (verboseCameraDiagnosticsInWindow &&
@@ -1536,16 +1539,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             // Submission can fail before a Task is returned; release both resources.
             try {
-                releaseFrameResources()
+                releaseFrameResources?.invoke() ?: run {
+                    // Initialization itself may have failed; use allocation-free guards.
+                    try { if (proxyClosed.compareAndSet(false, true)) proxy.close() } catch (_: Throwable) {}
+                    fun recycle(bitmap: Bitmap?) { try { bitmap?.takeIf { !it.isRecycled }?.recycle() } catch (_: Throwable) {} }
+                    recycle(enhancedBitmap); recycle(cameraOrientedBitmap); recycle(recoveredBitmap)
+                    ownedBitmaps?.forEach { recycle(it) }
+                }
             } finally {
-                finishDetectorTaskOnce()
+                finishDetectorTaskOnce?.invoke() ?: run {
+                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                }
             }
         } catch (e: OutOfMemoryError) {
             // OOM is not an Exception. Keep this cleanup allocation-light and
             // make it best-effort so the ImageProxy and in-flight accounting are
             // still released even when diagnostics cannot allocate memory.
             try {
-                releaseFrameResources()
+                releaseFrameResources?.invoke() ?: run {
+                    try { if (proxyClosed.compareAndSet(false, true)) proxy.close() } catch (_: Throwable) {}
+                    fun recycle(bitmap: Bitmap?) { try { bitmap?.takeIf { !it.isRecycled }?.recycle() } catch (_: Throwable) {} }
+                    recycle(enhancedBitmap); recycle(cameraOrientedBitmap); recycle(recoveredBitmap)
+                    ownedBitmaps?.forEach { recycle(it) }
+                }
                 try {
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
@@ -1563,7 +1579,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Logging must not prevent cleanup.
                 }
             } finally {
-                finishDetectorTaskOnce()
+                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
             }
         }
     }
