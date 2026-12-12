@@ -1529,6 +1529,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } catch (e: Exception) {
             val submittedTask = submittedMlKitTask
             if (submittedTask != null) {
+                try {
+                    synchronized(cameraWindowStateLock) {
+                        if (windowId == cameraWindowId) {
+                            mlKitFailureCountInWindow++
+                            detectorFailureFramesInWindow++
+                            resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                        }
+                    }
+                } catch (_: Throwable) {}
                 // Inference is already running. Never recycle its input or close
                 // the proxy from this catch: a listener-registration failure is
                 // not proof that the underlying Task has stopped using them.
@@ -1580,6 +1589,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } catch (e: OutOfMemoryError) {
             val submittedTask = submittedMlKitTask
             if (submittedTask != null) {
+                try {
+                    synchronized(cameraWindowStateLock) {
+                        if (windowId == cameraWindowId) {
+                            mlKitFailureCountInWindow++
+                            detectorFailureFramesInWindow++
+                            resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                        }
+                    }
+                } catch (_: Throwable) {}
                 // An OOM after Task submission cannot authorize early release.
                 // Attach a minimal completion cleanup; otherwise retain ownership.
                 try {
