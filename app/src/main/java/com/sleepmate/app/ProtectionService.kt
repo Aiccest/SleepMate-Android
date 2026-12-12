@@ -774,10 +774,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @OptIn(ExperimentalCamera2Interop::class)
     private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
         verboseCameraDiagnosticsInWindow = SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
-        synchronized(detectorLock) {
-            // Tracking used to be recreated for every camera window. Keep that
-            // lifecycle while retaining the detector's orientation lock.
-            detector?.resetTracking()
+        val sessionReset = synchronized(detectorLock) {
+            detector?.resetSessionAsync()
+        }
+        sessionReset?.let { task ->
+            suspendCancellableCoroutine<Unit> { continuation ->
+                task.addOnCompleteListener { completed ->
+                    if (!continuation.isActive) return@addOnCompleteListener
+                    if (completed.isSuccessful) continuation.resume(Unit)
+                    else continuation.resumeWithException(
+                        completed.exception ?: IllegalStateException("Unable to reset ML Kit camera session")
+                    )
+                }
+            }
         }
         val windowId = synchronized(cameraWindowStateLock) {
             resetOpenEyeConfirmationLocked()
