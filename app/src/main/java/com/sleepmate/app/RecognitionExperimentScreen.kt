@@ -436,9 +436,7 @@ internal fun RecognitionExperimentScreen(
                                                     }
                                                 }
                                                 comparisonExecutor?.execute {
-                                                    fun describe(result: com.google.android.gms.tasks.Task<MlKitRecognizedFrame>): String {
-                                                        if (!result.isSuccessful) return "检测失败：${result.exception?.javaClass?.simpleName ?: "未知错误"}：${result.exception?.message ?: ""}"
-                                                        val frame = result.result
+                                                    fun describe(frame: MlKitRecognizedFrame): String {
                                                         val bitmap = frame.bitmap
                                                         if (bitmap !== rawPair && bitmap !== enhancedPair && !bitmap.isRecycled) bitmap.recycle()
                                                         return formatAbEyeDiagnostics(frame) +
