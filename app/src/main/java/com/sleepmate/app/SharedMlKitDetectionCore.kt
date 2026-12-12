@@ -114,6 +114,8 @@ internal class SharedMlKitDetectionCore(
     private val lifecycleLock = Any()
     private var inFlightTasks = 0
     private var detectorCloseStarted = false
+    // Tracking boxes are expressed in the oriented-frame coordinate space.
+    private var lastTrackingRotationDegrees: Int? = null
 
     private fun finishInFlightTask() {
         val shouldCloseDetector = synchronized(lifecycleLock) {
@@ -160,6 +162,14 @@ internal class SharedMlKitDetectionCore(
                 .addOnSuccessListener(validationExecutor) { orientedFrame ->
                     try {
                         val detection = orientedFrame.detection
+                        // Track boxes belong to the oriented bitmap's coordinate space.
+                        // When posture recovery changes that space, old IoU tracks and
+                        // the selected face index are no longer comparable.
+                        val currentRotationDegrees = detection.recoveryRotationDegrees
+                        if (lastTrackingRotationDegrees != currentRotationDegrees) {
+                            validationEngine.resetTracking()
+                            lastTrackingRotationDegrees = currentRotationDegrees
+                        }
                         // A detector capacity/timeout/resource error is not a
                         // successful empty-face frame. Propagate it through the
                         // Task failure path so callers mark this frame technically invalid.
@@ -270,6 +280,7 @@ internal class SharedMlKitDetectionCore(
                         validationExecutor.execute {
                             try {
                                 validationEngine.resetTracking()
+                                lastTrackingRotationDegrees = null
                                 completion.trySetResult(null)
                             } catch (error: Exception) {
                                 completion.trySetException(error)
