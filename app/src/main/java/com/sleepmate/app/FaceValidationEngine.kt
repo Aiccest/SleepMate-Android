@@ -43,6 +43,9 @@ internal class FaceValidationEngine(
     private val tracks = mutableListOf<Track>()
     private var nextTrackId = 1
     private var targetTrackId: Int? = null
+    // Once a target has been locked, loss of that track must not silently
+    // promote a different person during the same camera session.
+    private var targetLockLost = false
     private var lastTrackingDiagnostic: String = "尚无跟踪帧"
 
     fun trackingDiagnostic(): String = lastTrackingDiagnostic
@@ -51,6 +54,7 @@ internal class FaceValidationEngine(
         tracks.clear()
         nextTrackId = 1
         targetTrackId = null
+        targetLockLost = false
         lastTrackingDiagnostic = "跟踪状态已重置"
     }
 
@@ -171,6 +175,8 @@ internal class FaceValidationEngine(
         if (lockedId != null) {
             val target = tracks.firstOrNull { it.id == lockedId } ?: return null.also {
                 targetTrackId = null
+                targetLockLost = true
+                lastTrackingDiagnostic = "原锁定目标轨迹已丢失；等待当前监测窗口重置"
             }
             if (target.missed != 0 || target.lastIndex < 0) {
                 lastTrackingDiagnostic = "已锁定轨迹本帧未匹配（missed=${target.missed}）"
@@ -185,6 +191,11 @@ internal class FaceValidationEngine(
             }
             lastTrackingDiagnostic = "已锁定轨迹命中（Face ${target.lastIndex + 1}，hits=${target.hits}）"
             return target.lastIndex
+        }
+
+        if (targetLockLost) {
+            lastTrackingDiagnostic = "原锁定目标已丢失；禁止自动切换到其他人脸"
+            return null
         }
 
         val stable = tracks.filter { it.hits >= REQUIRED_STABLE_HITS && it.missed == 0 }
