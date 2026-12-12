@@ -220,18 +220,27 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SleepMateApp(activity: MainActivity) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME.name) }
-    DisposableEffect(activity) {
-        activity.onSystemHomePressed = {
-            // Home/launcher navigation should leave the app on its root screen next time.
-            screen = Screen.HOME.name
-        }
-        onDispose { activity.onSystemHomePressed = null }
-    }
-    BackHandler(enabled = Screen.valueOf(screen) != Screen.HOME) {
+    val currentScreen by rememberUpdatedState(screen)
+    fun navigateBackOneLevel() {
         screen = when (Screen.valueOf(screen)) {
             Screen.SETTINGS -> Screen.HOME.name
             else -> Screen.SETTINGS.name
         }
+    }
+    DisposableEffect(activity) {
+        activity.onSystemHomePressed = {
+            // Process the same back-stack steps before Android sends the activity to the launcher:
+            // tab pages -> Settings -> Home; Settings -> Home; Home -> launcher unchanged.
+            var destination = Screen.valueOf(currentScreen)
+            while (destination != Screen.HOME) {
+                destination = if (destination == Screen.SETTINGS) Screen.HOME else Screen.SETTINGS
+                screen = destination.name
+            }
+        }
+        onDispose { activity.onSystemHomePressed = null }
+    }
+    BackHandler(enabled = Screen.valueOf(screen) != Screen.HOME) {
+        navigateBackOneLevel()
     }
     var themeMode by remember { mutableStateOf(ThemePreferences.getMode(activity)) }
     val systemDark = isSystemInDarkTheme()
@@ -375,7 +384,7 @@ private fun HomeScreen(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Image(
-                painter = painterResource(R.drawable.ic_sleepmate_foreground),
+                painter = painterResource(R.drawable.ic_sleepmate_icon),
                 contentDescription = "SleepMate 正式图标",
                 modifier = Modifier.size(104.dp),
                 contentScale = ContentScale.Fit
@@ -1040,7 +1049,7 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Image(
-                        painter = painterResource(R.drawable.ic_sleepmate_foreground),
+                        painter = painterResource(R.drawable.ic_sleepmate_icon),
                         contentDescription = "SleepMate 正式图标",
                         modifier = Modifier.size(104.dp),
                         contentScale = ContentScale.Fit
