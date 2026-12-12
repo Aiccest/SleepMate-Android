@@ -120,6 +120,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     // receives an isolated input bitmap whose lifetime is tied to the real Task.
     private val inferenceLifecycleLock = Any()
     private var pendingInferenceTasks = 0
+    private val maxPendingInferenceTasks = 3
     private var recoveryExecutorTerminated = false
     private var closeRequested = false
     private var detectorClosed = false
@@ -178,6 +179,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val rotatedFrame = rotateFrame(bitmap, lockedRotation)
                 lockedBitmap = rotatedFrame
                 val lockedDetection = detectOnce(rotatedFrame)
+                if (lockedDetection.errorMessage != null) {
+                    return MlKitOrientedFrame(rotatedFrame, lockedDetection.copy(
+                        elapsedNanos = System.nanoTime() - started,
+                        recoveryRotationDegrees = lockedRotation,
+                        recoveryAttempts = 1
+                    ))
+                }
                 if (lockedDetection.faces.isEmpty()) {
                     val missingFrames = lockedMissingFaceFrames.incrementAndGet()
                     if (missingFrames < 3) {
@@ -278,6 +286,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         }
 
         val first = detectOnce(bitmap)
+        // A detector/resource failure is not evidence that the frame contains no face.
+        // Return it as a technical failure instead of launching orientation probes.
+        if (first.errorMessage != null) {
+            return MlKitOrientedFrame(
+                bitmap,
+                first.copy(elapsedNanos = System.nanoTime() - started)
+            )
+        }
         val hasEligibleCompletePair = hasEligibleCompleteBilateralContours(
             first, bitmap.width, bitmap.height
         )
@@ -337,6 +353,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     candidateBitmap = rotatedCandidate
                     attempts++
                     val candidate = detectOnce(rotatedCandidate)
+                    if (candidate.errorMessage != null) return
                     val score = detectionQuality(
                         candidate, rotatedCandidate.width, rotatedCandidate.height
                     )
@@ -678,16 +695,30 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
         val started = System.nanoTime()
         return try {
+            // Bound retained copies when ML Kit Tasks time out but keep running.
+            // Reserve capacity before allocating so concurrent callers cannot exceed
+            // the limit. A saturated detector is a technical failure, never NO_FACE.
+            val reserved = synchronized(inferenceLifecycleLock) {
+                if (closeRequested || detectorClosed ||
+                    pendingInferenceTasks >= maxPendingInferenceTasks
+                ) false else {
+                    pendingInferenceTasks++
+                    true
+                }
+            }
+            if (!reserved) {
+                throw IllegalStateException(
+                    "ML Kit inference capacity unavailable (pending=$pendingInferenceTasks)"
+                )
+            }
             // Do not lend caller-owned/candidate bitmaps to ML Kit: a timed-out
             // Task may continue reading its input after this method has returned.
-            val inferenceBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                ?: throw IllegalStateException("Unable to create ML Kit inference bitmap")
-            synchronized(inferenceLifecycleLock) {
-                if (closeRequested || detectorClosed) {
-                    inferenceBitmap.recycle()
-                    throw IllegalStateException("ML Kit detector is closing")
-                }
-                pendingInferenceTasks++
+            val inferenceBitmap = try {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    ?: throw IllegalStateException("Unable to create ML Kit inference bitmap")
+            } catch (error: Throwable) {
+                finishInferenceTask()
+                throw error
             }
             val inferenceTask = try {
                 detector.process(InputImage.fromBitmap(inferenceBitmap, 0))
