@@ -279,12 +279,15 @@ internal class SharedMlKitDetectionCore(
         return completion.task
     }
 
-    fun resetTracking() = validationEngine.resetTracking()
+    /**
+     * Compatibility entry point for callers that previously reset only the
+     * tracker. Route it through the full serialized session boundary so no
+     * caller can mutate validation state concurrently with frame processing.
+     */
+    fun resetTracking(): Task<Void> = resetSessionAsync()
 
     /** Start an isolated A/B run from clean detector and tracking state. */
-    fun resetForIndependentComparison() {
-        if (!closed.get()) resetSessionAsync()
-    }
+    fun resetForIndependentComparison(): Task<Void> = resetSessionAsync()
 
     fun diagnosticSnapshot(faces: List<Face>, frameWidth: Int, frameHeight: Int): String =
         validationEngine.diagnosticSnapshot(faces, frameWidth, frameHeight)
