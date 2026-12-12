@@ -131,6 +131,7 @@ internal class CameraExposureController(
     }
 
     fun onCaptureResult(result: CaptureResult) {
+        if (closed.get()) return
         latestExposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         latestSensitivityIso = result.get(CaptureResult.SENSOR_SENSITIVITY)
         latestAeState = result.get(CaptureResult.CONTROL_AE_STATE)
