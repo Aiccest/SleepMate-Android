@@ -115,6 +115,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     private val lastRecoveryNanos = AtomicLong(0L)
     private val lockedUprightRotationDegrees = AtomicInteger(0)
     private val lockedMissingOrderFrames = AtomicInteger(0)
+    private val lockedMissingFaceFrames = AtomicInteger(0)
 
     init {
         val options = FaceDetectorOptions.Builder()
@@ -170,6 +171,29 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val rotatedFrame = rotateFrame(bitmap, lockedRotation)
                 lockedBitmap = rotatedFrame
                 val lockedDetection = detectOnce(rotatedFrame)
+                if (lockedDetection.faces.isEmpty()) {
+                    val missingFrames = lockedMissingFaceFrames.incrementAndGet()
+                    if (missingFrames < 3) {
+                        return MlKitOrientedFrame(
+                            rotatedFrame,
+                            lockedDetection.copy(
+                                elapsedNanos = System.nanoTime() - started,
+                                recoveryRotationDegrees = lockedRotation,
+                                recoveryAttempts = 1
+                            )
+                        )
+                    }
+                    // Three consecutive no-face frames invalidate a stale posture lock.
+                    // The current frame immediately falls through to a fresh blind search.
+                    lockedMissingFaceFrames.set(-1)
+                    lockedMissingOrderFrames.set(0)
+                    lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                    rotatedFrame.recycle()
+                    lockedBitmap = null
+                } else {
+                    lockedMissingFaceFrames.set(0)
+                }
+                if (lockedDetection.faces.isNotEmpty()) {
                 val lockedHasCompletePair = hasEligibleCompleteBilateralContours(
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
@@ -230,6 +254,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 rotatedFrame.recycle()
                 lockedBitmap = null
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                }
             } catch (_: Exception) {
                 lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
@@ -268,18 +293,20 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         val now = System.nanoTime()
         val previous = lastRecoveryNanos.get()
-        // A complete bilateral eye pair with a clearly excessive roll is a
-        // strong recovery signal; do not make it wait behind the generic throttle.
-        if (!forceRecovery && !firstNeedsOrientationRecovery &&
-            (now - previous < 700_000_000L ||
-            !lastRecoveryNanos.compareAndSet(previous, now))
+        val lockWasClearedAfterMissingFaces = lockedMissingFaceFrames.compareAndSet(-1, 0)
+        val recoveryThrottleNanos = if (first.faces.isEmpty()) 500_000_000L else 700_000_000L
+        // A face that needs posture recovery, or a lock just invalidated by
+        // three no-face frames, bypasses the generic throttle. Blind searches
+        // without any face evidence are limited to one every 500 ms.
+        if (!forceRecovery && !lockWasClearedAfterMissingFaces &&
+            !firstNeedsOrientationRecovery && now - previous < recoveryThrottleNanos
         ) {
             return MlKitOrientedFrame(
                 bitmap,
                 first.copy(elapsedNanos = System.nanoTime() - started)
             )
         }
-        if (forceRecovery) lastRecoveryNanos.set(now)
+        lastRecoveryNanos.set(now)
 
         var bestBitmap = bitmap
         var best = first
@@ -346,9 +373,12 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // Tier 2: only when neither quarter-turn is reliable, try diagonal and
         // 180-degree fallbacks plus measured-roll corrections.
         if (!quarterTurnIsReliable) {
-            val secondaryAngles = adaptiveRecoveryRotationCandidates(
-                first, bitmap.width, bitmap.height
-            ).filterNot { it == -90 || it == 90 }
+            val secondaryAngles = if (first.faces.isEmpty() && best.faces.isEmpty()) {
+                listOf(180)
+            } else {
+                adaptiveRecoveryRotationCandidates(first, bitmap.width, bitmap.height)
+                    .filterNot { it == -90 || it == 90 }
+            }
             probeCandidates(secondaryAngles, stopAfterReliableUpright = false)
         }
 
@@ -378,6 +408,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     fun resetOrientationRecovery() {
         lockedUprightRotationDegrees.set(0)
         lockedMissingOrderFrames.set(0)
+        lockedMissingFaceFrames.set(0)
         lastRecoveryNanos.set(0L)
     }
 

@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
-import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -130,8 +129,10 @@ internal fun RecognitionExperimentScreen(
     onRequestCamera: () -> Unit,
     onBack: () -> Unit
 ) {
-    // Keep the experiment target rotation identical to formal monitoring.
-    val displayRotation = Surface.ROTATION_0
+    // Read configuration so a device rotation recomposes this screen and rebinds CameraX.
+    @Suppress("UNUSED_VARIABLE")
+    val currentConfiguration = LocalConfiguration.current
+    val displayRotation = activity.windowManager.defaultDisplay.rotation
     val cameraPreviewView = remember(activity) {
         PreviewView(activity).apply {
             // TextureView avoids SurfaceView overlay/clipping glitches in a scrolling Compose page.
