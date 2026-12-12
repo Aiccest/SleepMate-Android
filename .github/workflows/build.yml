@@ -1,5 +1,5 @@
 name: Build and publish SleepMate ARM64 APK
-# Camera exposure feature branch is built independently before merge; CI validates the current exposure controller revision.
+# Push builds are intentionally limited to the listed validation branches; other branches can be selected with workflow_dispatch.
 
 on:
   workflow_dispatch:
@@ -85,7 +85,7 @@ jobs:
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: SleepMate-MLKit-R8-fix-arm64
+          name: SleepMate-arm64-release
           path: SleepMate-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 30
