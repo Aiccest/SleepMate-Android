@@ -262,7 +262,7 @@ internal fun RecognitionExperimentScreen(
                                 finishIfDrained()
                                 if (snapshotWasRequested) {
                                     ContextCompat.getMainExecutor(activity).execute {
-                                        if (!disposed.get()) snapshotPending = snapshotRequest.get()
+                                        if (!disposed.get() && !comparisonInFlight.get()) snapshotPending = snapshotRequest.get()
                                     }
                                 }
                             }
