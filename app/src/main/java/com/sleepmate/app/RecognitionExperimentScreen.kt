@@ -3,6 +3,7 @@ package com.sleepmate.app
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -167,8 +168,10 @@ internal fun RecognitionExperimentScreen(
         val inFlight = AtomicInteger(0)
         // Permit at most one asynchronous ML Kit frame per experiment session.
         val detectInFlight = AtomicBoolean(false)
+        val comparisonInFlight = AtomicBoolean(false)
         val detectorClosed = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
+        val comparisonExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: SharedMlKitDetectionCore? = null
         val lastPreviewUpdate = AtomicLong(0L)
         var lastStableOverlays = emptyList<LiveFaceOverlay>()
@@ -181,6 +184,7 @@ internal fun RecognitionExperimentScreen(
                     detector?.let { activeCore -> runCatching { activeCore.close() } }
                 }
                 analysisExecutor?.shutdown()
+                comparisonExecutor?.shutdown()
             }
         }
 
@@ -232,7 +236,7 @@ internal fun RecognitionExperimentScreen(
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
                             }
-                            if (!detectInFlight.compareAndSet(false, true)) {
+                            if (comparisonInFlight.get() || !detectInFlight.compareAndSet(false, true)) {
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
                             }
@@ -277,28 +281,7 @@ internal fun RecognitionExperimentScreen(
                                     ownedRawSnapshot = raw
                                     ownedEnhancedSnapshot = cameraOrientedBitmap.copy(Bitmap.Config.ARGB_8888, false)
 
-                                    // Independent A/B cores keep comparison tracking isolated from each other and live monitoring.
-                                    val rawComparisonCore = SharedMlKitDetectionCore(activity.applicationContext)
-                                    val rawTask = rawComparisonCore.detectAndValidateAsync(raw)
-                                    rawComparisonTask = rawTask
-                                    rawTask.addOnCompleteListener(ContextCompat.getMainExecutor(activity)) { result ->
-                                        if (result.isSuccessful) {
-                                            val orientedRaw = result.result.bitmap
-                                            if (orientedRaw !== raw && !orientedRaw.isRecycled) orientedRaw.recycle()
-                                        }
-                                        rawComparisonCore.close()
-                                    }
-                                    val enhancedComparisonCore = SharedMlKitDetectionCore(activity.applicationContext)
-                                    val enhancedSnapshot = ownedEnhancedSnapshot
-                                        ?: throw IllegalStateException("增强图快照不可用")
-                                    val enhancedTask = enhancedComparisonCore.detectAndValidateAsync(enhancedSnapshot)
-                                    enhancedComparisonTask = enhancedTask
-                                    enhancedTask.addOnCompleteListener(ContextCompat.getMainExecutor(activity)) { result ->
-                                        if (result.isSuccessful) {
-                                            val orientedEnhanced = result.result.bitmap
-                                            if (orientedEnhanced !== enhancedSnapshot && !orientedEnhanced.isRecycled) orientedEnhanced.recycle()
-                                        }
-                                        enhancedComparisonCore.close()
+                                    // Preserve the same-frame inputs; do not launch extra inference before live recognition.
                                     }
                                 }
                                 activeCore.detectAndValidateAsync(cameraOrientedBitmap)
@@ -309,13 +292,8 @@ internal fun RecognitionExperimentScreen(
                                                     ?: IllegalStateException("Shared ML Kit detection failed")
                                             }
                                             val recognizedFrame = completed.result
-                                            // Optional A/B diagnostics must never gate the live formal-equivalent
-                                            // recognition result. The comparison Tasks have their own completion
-                                            // listeners; do not wait here (the former await could stall this
-                                            // camera executor for up to 35 seconds).
-                                            val comparisonReport = if (includeRawSnapshot) {
-                                                "\n同帧 A/B 对照已独立提交；实时识别不等待对照结果。"
-                                            } else ""
+                                            // A/B inference is deferred until the live result is complete.
+                                            val comparisonReport = ""
                                             val uprightBitmap = recognizedFrame.bitmap
                                             if (uprightBitmap !== cameraOrientedBitmap &&
                                                 !cameraOrientedBitmap.isRecycled
@@ -441,21 +419,60 @@ internal fun RecognitionExperimentScreen(
                                                 "\n实验页与正式监测共用 SharedMlKitDetectionCore；本页仅展示结果，睡眠判定规则不变"
             
                                             if (ownedRawSnapshot != null && ownedEnhancedSnapshot != null) {
-                                                val rawPair = ownedRawSnapshot
-                                                val enhancedPair = ownedEnhancedSnapshot
+                                                val rawPair = ownedRawSnapshot!!
+                                                val enhancedPair = ownedEnhancedSnapshot!!
                                                 ownedRawSnapshot = null
                                                 ownedEnhancedSnapshot = null
+                                                val rawDisplay = rawPair.copy(Bitmap.Config.ARGB_8888, false)
+                                                val enhancedDisplay = enhancedPair.copy(Bitmap.Config.ARGB_8888, false)
+                                                comparisonInFlight.set(true)
                                                 ContextCompat.getMainExecutor(activity).execute {
                                                     if (disposed.get()) {
-                                                        rawPair?.takeIf { !it.isRecycled }?.recycle()
-                                                        enhancedPair?.takeIf { !it.isRecycled }?.recycle()
-                                                    } else if (rawPair != null && enhancedPair != null) {
-                                                        rawSnapshotFrame = rawPair
-                                                        enhancedSnapshotFrame = enhancedPair
-                                                        // Drop the previous UI references without recycling: Compose may
-                                                        // still be drawing the old ImageBitmap in the current frame.
-                                                        liveDiagnostic = "同帧 A/B 快照已更新；两张图使用相同方向与尺寸。"
+                                                        rawDisplay.recycle()
+                                                        enhancedDisplay.recycle()
+                                                    } else {
+                                                        rawSnapshotFrame = rawDisplay
+                                                        enhancedSnapshotFrame = enhancedDisplay
+                                                        snapshotComparisonReport = "实时识别已完成；正在依次执行 A/B 诊断。"
                                                     }
+                                                }
+                                                comparisonExecutor?.execute {
+                                                    fun describe(result: com.google.android.gms.tasks.Task<MlKitRecognizedFrame>): String {
+                                                        if (!result.isSuccessful) return "检测失败：${result.exception?.javaClass?.simpleName ?: "未知错误"}：${result.exception?.message ?: ""}"
+                                                        val frame = result.result
+                                                        val bitmap = frame.bitmap
+                                                        if (bitmap !== rawPair && bitmap !== enhancedPair && !bitmap.isRecycled) bitmap.recycle()
+                                                        return formatAbEyeDiagnostics(frame) +
+                                                            "\n质量：人脸${frame.quality.faceCount}，合格${frame.quality.acceptedFaceCount}，拒绝${frame.quality.rejectedFaceCount}，未知=${frame.quality.unknownCause ?: "无"}" +
+                                                            "\n旋转恢复：${frame.detection.recoveryRotationDegrees}°；尝试${frame.detection.recoveryAttempts}次"
+                                                    }
+                                                    var rawReport = "未执行"
+                                                    var enhancedReport = "未执行"
+                                                    try {
+                                                        val rawCore = SharedMlKitDetectionCore(activity.applicationContext)
+                                                        try { rawReport = describe(Tasks.await(rawCore.detectAndValidateAsync(rawPair))) }
+                                                        finally { rawCore.close() }
+                                                        val enhancedCore = SharedMlKitDetectionCore(activity.applicationContext)
+                                                        try { enhancedReport = describe(Tasks.await(enhancedCore.detectAndValidateAsync(enhancedPair))) }
+                                                        finally { enhancedCore.close() }
+                                                    } catch (error: Exception) {
+                                                        val failure = "对照异常：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
+                                                        if (rawReport == "未执行") rawReport = failure else enhancedReport = failure
+                                                    } finally {
+                                                        if (!rawPair.isRecycled) rawPair.recycle()
+                                                        if (!enhancedPair.isRecycled) enhancedPair.recycle()
+                                                        comparisonInFlight.set(false)
+                                                        ContextCompat.getMainExecutor(activity).execute {
+                                                            if (!disposed.get()) {
+                                                                snapshotComparisonReport = "A 原始图：\n$rawReport\n\nB Gamma + CLAHE：\n$enhancedReport"
+                                                                snapshotPending = false
+                                                            }
+                                                        }
+                                                    }
+                                                } ?: run {
+                                                    rawPair.recycle()
+                                                    enhancedPair.recycle()
+                                                    comparisonInFlight.set(false)
                                                 }
                                             }
                                             val now = android.os.SystemClock.elapsedRealtime()
