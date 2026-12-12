@@ -565,7 +565,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             if (measuredRoll.isFinite() && abs(measuredRoll) >= ROLL_RECOVERY_THRESHOLD_DEGREES) {
                 // Probe around the measured correction in 5-degree increments.
                 // A candidate is accepted only after re-detection confirms the
-                // facial order and a residual eye-line angle within the configured 25-degree threshold.
+                // facial order and a residual eye-line angle within the configured roll-recovery threshold.
                 val correction = -measuredRoll
                 val quantized = (correction / 5f).roundToInt() * 5
                 for (offset in intArrayOf(0, -5, 5, -10, 10)) {
