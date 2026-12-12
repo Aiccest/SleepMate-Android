@@ -213,18 +213,30 @@ internal class SharedMlKitDetectionCore(
                     } catch (error: Exception) {
                         // A rotated frame is allocated and owned by the detector
                         // until this callback succeeds. If validation/post-processing
-                        // fails, ownership never reaches the caller.
-                        if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
-                            orientedFrame.bitmap.recycle()
+                        // fails, ownership never reaches the caller. Cleanup is best
+                        // effort: even a recycle failure must not strand the Task or
+                        // its in-flight lifecycle reference.
+                        try {
+                            if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
+                                orientedFrame.bitmap.recycle()
+                            }
+                        } catch (_: Throwable) {
+                            // Preserve the original validation failure.
+                        } finally {
+                            completion.trySetException(error)
                         }
-                        completion.setException(error)
                     } catch (error: OutOfMemoryError) {
-                        if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
-                            orientedFrame.bitmap.recycle()
+                        try {
+                            if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
+                                orientedFrame.bitmap.recycle()
+                            }
+                        } catch (_: Throwable) {
+                            // Preserve the original allocation failure.
+                        } finally {
+                            completion.trySetException(
+                                RuntimeException("Shared ML Kit validation ran out of memory", error)
+                            )
                         }
-                        completion.setException(
-                            RuntimeException("Shared ML Kit validation ran out of memory", error)
-                        )
                     }
                 }
                 .addOnFailureListener(validationExecutor) { error ->
