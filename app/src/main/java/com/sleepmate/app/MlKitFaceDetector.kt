@@ -863,12 +863,17 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // The executor may already contain orientation work which has not submitted
         // its ML Kit Task yet. Wait for that queue to drain before allowing detector.close().
         Thread({
+            var interrupted = false
             try {
-                while (!recoveryExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
-                    // Keep waiting; queued orientation work is finite and already accepted.
+                // Interruption must not be mistaken for executor termination: queued
+                // recovery work may still be about to submit a detector inference.
+                while (true) {
+                    try {
+                        if (recoveryExecutor.awaitTermination(1, TimeUnit.SECONDS)) break
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
                 }
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
             } finally {
                 val shouldClose = synchronized(inferenceLifecycleLock) {
                     recoveryExecutorTerminated = true
@@ -878,6 +883,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     } else false
                 }
                 if (shouldClose) detector.close()
+                if (interrupted) Thread.currentThread().interrupt()
             }
         }, "MlKitDetectorClose").apply { isDaemon = true }.start()
     }
