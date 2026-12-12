@@ -813,14 +813,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             detector?.resetSessionAsync()
         }
         sessionReset?.let { task ->
-            suspendCancellableCoroutine<Unit> { continuation ->
-                task.addOnCompleteListener { completed ->
-                    if (!continuation.isActive) return@addOnCompleteListener
-                    if (completed.isSuccessful) continuation.resume(Unit)
-                    else continuation.resumeWithException(
-                        completed.exception ?: IllegalStateException("Unable to reset ML Kit camera session")
-                    )
+            val resetCompleted = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Unit> { continuation ->
+                    task.addOnCompleteListener { completed ->
+                        if (!continuation.isActive) return@addOnCompleteListener
+                        if (completed.isSuccessful) continuation.resume(Unit)
+                        else continuation.resumeWithException(
+                            completed.exception ?: IllegalStateException("Unable to reset ML Kit camera session")
+                        )
+                    }
                 }
+                true
+            } ?: false
+            if (!resetCompleted) {
+                // The reset task remains owned by SharedMlKitDetectionCore and
+                // may complete later. Never bind a camera against uncertain
+                // orientation/tracking state after the bounded wait expires.
+                throw IllegalStateException(
+                    "ML Kit camera session reset did not complete within " +
+                        "${CAMERA_TASK_DRAIN_TIMEOUT_MS}ms; refusing to start this window"
+                )
             }
         }
         val windowId = synchronized(cameraWindowStateLock) {
