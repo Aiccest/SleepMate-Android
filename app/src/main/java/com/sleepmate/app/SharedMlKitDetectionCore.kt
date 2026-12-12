@@ -231,11 +231,19 @@ internal class SharedMlKitDetectionCore(
      */
     fun resetSessionAsync(): Task<Void> {
         val completion = TaskCompletionSource<Void>()
-        val accepted = synchronized(lifecycleLock) { !closed.get() }
+        val accepted = synchronized(lifecycleLock) {
+            if (closed.get()) false else {
+                // A reset uses both executors and the detector just like a frame
+                // task. Keep the core alive until the serialized reset completes.
+                inFlightTasks++
+                true
+            }
+        }
         if (!accepted) {
             completion.setException(IllegalStateException("Shared ML Kit detection core is closed"))
             return completion.task
         }
+        completion.task.addOnCompleteListener { finishInFlightTask() }
         detector.resetOrientationRecoveryAsync()
             // Run inline on the detector's serial executor. This enqueues the
             // validation reset before that executor can start any later frame.
