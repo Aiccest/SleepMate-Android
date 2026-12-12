@@ -1160,6 +1160,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun analyzeFrame(proxy: ImageProxy, windowId: Long) {
+        // Allocate the once-guards before reserving an in-flight detector task.
+        // If allocation fails, no task reference has been registered yet.
+        val proxyClosed: AtomicBoolean
+        val detectorTaskFinished: AtomicBoolean
+        try {
+            proxyClosed = AtomicBoolean(false)
+            detectorTaskFinished = AtomicBoolean(false)
+        } catch (error: OutOfMemoryError) {
+            try {
+                proxy.close()
+            } catch (_: Throwable) {
+                // Best-effort release when even the once-guards cannot be allocated.
+            }
+            Log.e(TAG, "Unable to allocate camera-frame lifecycle guards", error)
+            return
+        }
+
         // Admission and window invalidation share one lock. A callback must
         // either reserve its in-flight detector reference while its window is
         // current, or be rejected as stale. This closes the check-then-submit
@@ -1213,8 +1230,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             proxy.close()
             return
         }
-        val proxyClosed = AtomicBoolean(false)
-        val detectorTaskFinished = AtomicBoolean(false)
         val closeProxyOnce: () -> Unit = {
             if (proxyClosed.compareAndSet(false, true)) proxy.close()
         }
