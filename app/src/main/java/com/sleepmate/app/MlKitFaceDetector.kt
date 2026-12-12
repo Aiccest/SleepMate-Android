@@ -192,6 +192,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 lockedBitmap = rotatedFrame
                 val lockedDetection = detectOnce(rotatedFrame)
                 if (lockedDetection.errorMessage != null) {
+                    lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                     return MlKitOrientedFrame(rotatedFrame, lockedDetection.copy(
                         elapsedNanos = System.nanoTime() - started,
                         recoveryRotationDegrees = lockedRotation,
@@ -295,6 +296,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 )
             } catch (_: OutOfMemoryError) {
                 lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 return MlKitOrientedFrame(
                     bitmap,
                     MlKitFaceDetectionResult(
