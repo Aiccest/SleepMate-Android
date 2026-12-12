@@ -1148,21 +1148,33 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun analyzeFrame(proxy: ImageProxy, windowId: Long) {
-        analyzeFrameEntryCountInWindow++
-        val dropReason = when {
-            windowId != cameraWindowId -> "stale_window"
-            triggered.get() -> "protection_triggered"
-            !screenInteractive -> "screen_off"
-            !targetAppForeground -> "target_not_foreground"
-            else -> null
-        }
-        if (dropReason != null) {
-            when (dropReason) {
-                "stale_window" -> staleWindowDropCountInWindow++
-                "protection_triggered" -> triggeredDropCountInWindow++
-                "screen_off" -> screenOffDropCountInWindow++
-                "target_not_foreground" -> targetForegroundDropCountInWindow++
+        // Admission and window invalidation share one lock. A callback must
+        // either reserve its in-flight detector reference while its window is
+        // current, or be rejected as stale. This closes the check-then-submit
+        // gap where an old analyzer callback could submit after session reset.
+        val admission = synchronized(cameraWindowStateLock) {
+            analyzeFrameEntryCountInWindow++
+            val dropReason = when {
+                windowId != cameraWindowId -> "stale_window"
+                triggered.get() -> "protection_triggered"
+                !screenInteractive -> "screen_off"
+                !targetAppForeground -> "target_not_foreground"
+                else -> null
             }
+            if (dropReason != null) {
+                when (dropReason) {
+                    "stale_window" -> staleWindowDropCountInWindow++
+                    "protection_triggered" -> triggeredDropCountInWindow++
+                    "screen_off" -> screenOffDropCountInWindow++
+                    "target_not_foreground" -> targetForegroundDropCountInWindow++
+                }
+                dropReason to null
+            } else {
+                null to beginDetectorTask()
+            }
+        }
+        val dropReason = admission.first
+        if (dropReason != null) {
             if (verboseCameraDiagnosticsInWindow &&
                 analyzeFrameEntryCountInWindow <= 3
             ) {
@@ -1175,7 +1187,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return
         }
         val frameArrivalElapsedMs = SystemClock.elapsedRealtime()
-        val activeDetector = beginDetectorTask()
+        val activeDetector = admission.second
         if (activeDetector == null) {
             detectorUnavailableCountInWindow++
             if (verboseCameraDiagnosticsInWindow &&
