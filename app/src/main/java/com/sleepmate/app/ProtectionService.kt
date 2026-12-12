@@ -254,6 +254,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
         if (intent?.action == ACTION_STOP) {
             setProtectionDesired(this, false)
+            stopRequestPending.set(true)
             // Do not let an older stop request cancel a newer start request
             // that Android has already queued for this service instance.
             stopSelf(startId)
@@ -267,6 +268,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (intent == null) {
             SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
         }
+        stopRequestPending.set(false)
         SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
         val initialNotificationMessage = "睡眠保护已启动，正在等待监测条件"
         lastNotificationMessage = initialNotificationMessage
@@ -1915,6 +1917,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         SleepMateLog.addCritical(this, "保护服务 onDestroy；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；lastStartAction=$lastStartAction；lastStartId=$lastStartId；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}；说明=onDestroy本身无法区分系统回收、用户停止或其他销毁原因")
         running.value = false
         startRequestPending.set(false)
+        stopRequestPending.set(false)
         detectionJob?.cancel()
         cameraJob?.cancel()
         protectionJob?.cancel()
@@ -1987,6 +1990,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     companion object {
         val running = MutableStateFlow(false)
         private val startRequestPending = AtomicBoolean(false)
+        // A stop may be in flight while running.value is still true. Permit a
+        // subsequent explicit start to enqueue a fresh startService request.
+        private val stopRequestPending = AtomicBoolean(false)
         private const val PREFERENCES_NAME = "sleepmate_protection_state"
         private const val KEY_PROTECTION_DESIRED = "protection_enabled"
 
@@ -2040,7 +2046,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private fun requestServiceStart(context: Context, action: String) {
             if (action == ACTION_RECONCILE) {
                 if (!running.value) return
-            } else if (running.value) {
+            } else if (running.value && !stopRequestPending.get()) {
                 return
             }
             if (!startRequestPending.compareAndSet(false, true)) return
@@ -2068,6 +2074,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         fun stop(context: Context) {
             setProtectionDesired(context, false)
+            stopRequestPending.set(true)
             startRequestPending.set(false)
             context.stopService(Intent(context, ProtectionService::class.java))
         }
