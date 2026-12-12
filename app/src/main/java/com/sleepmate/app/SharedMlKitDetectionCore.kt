@@ -162,19 +162,20 @@ internal class SharedMlKitDetectionCore(
                 .addOnSuccessListener(validationExecutor) { orientedFrame ->
                     try {
                         val detection = orientedFrame.detection
-                        // Track boxes belong to the oriented bitmap's coordinate space.
-                        // When posture recovery changes that space, old IoU tracks and
-                        // the selected face index are no longer comparable.
-                        val currentRotationDegrees = detection.recoveryRotationDegrees
-                        if (lastTrackingRotationDegrees != currentRotationDegrees) {
-                            validationEngine.resetTracking()
-                            lastTrackingRotationDegrees = currentRotationDegrees
-                        }
                         // A detector capacity/timeout/resource error is not a
                         // successful empty-face frame. Propagate it through the
                         // Task failure path so callers mark this frame technically invalid.
                         detection.errorMessage?.let { message ->
                             throw IllegalStateException("ML Kit detection failed: $message")
+                        }
+                        // Track boxes belong to the oriented bitmap's coordinate space.
+                        // When posture recovery changes that space, old IoU tracks and
+                        // the selected face index are no longer comparable. Only a
+                        // successful detection may advance this coordinate-space state.
+                        val currentRotationDegrees = detection.recoveryRotationDegrees
+                        if (lastTrackingRotationDegrees != currentRotationDegrees) {
+                            validationEngine.resetTracking()
+                            lastTrackingRotationDegrees = currentRotationDegrees
                         }
                         var validationErrorMessage: String? = null
                         val validation = try {
