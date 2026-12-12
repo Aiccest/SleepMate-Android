@@ -116,6 +116,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     private val lockedUprightRotationDegrees = AtomicInteger(0)
     private val lockedMissingOrderFrames = AtomicInteger(0)
     private val lockedMissingFaceFrames = AtomicInteger(0)
+    // ML Kit Tasks cannot be cancelled by Tasks.await timeout. Each Task therefore
+    // receives an isolated input bitmap whose lifetime is tied to the real Task.
+    private val inferenceLifecycleLock = Any()
+    private var pendingInferenceTasks = 0
+    private var recoveryExecutorTerminated = false
+    private var closeRequested = false
+    private var detectorClosed = false
 
     init {
         val options = FaceDetectorOptions.Builder()
@@ -671,11 +678,31 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
         val started = System.nanoTime()
         return try {
-            val detected = Tasks.await(
-                detector.process(InputImage.fromBitmap(bitmap, 0)),
-                3,
-                TimeUnit.SECONDS
-            )
+            // Do not lend caller-owned/candidate bitmaps to ML Kit: a timed-out
+            // Task may continue reading its input after this method has returned.
+            val inferenceBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalStateException("Unable to create ML Kit inference bitmap")
+            synchronized(inferenceLifecycleLock) {
+                if (closeRequested || detectorClosed) {
+                    inferenceBitmap.recycle()
+                    throw IllegalStateException("ML Kit detector is closing")
+                }
+                pendingInferenceTasks++
+            }
+            val inferenceTask = try {
+                detector.process(InputImage.fromBitmap(inferenceBitmap, 0))
+            } catch (error: Throwable) {
+                inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
+                finishInferenceTask()
+                throw error
+            }
+            // This listener follows the underlying Google Task, not the 3-second
+            // synchronous wait. It is the only owner allowed to recycle this copy.
+            inferenceTask.addOnCompleteListener {
+                inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
+                finishInferenceTask()
+            }
+            val detected = Tasks.await(inferenceTask, 3, TimeUnit.SECONDS)
             val mapped = detected.mapNotNull { face ->
                 val bounds = face.boundingBox
                 if (bounds.width() <= 0 || bounds.height() <= 0) return@mapNotNull null
@@ -815,8 +842,43 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         }
     }
 
+    private fun finishInferenceTask() {
+        val shouldClose = synchronized(inferenceLifecycleLock) {
+            if (pendingInferenceTasks > 0) pendingInferenceTasks--
+            if (closeRequested && recoveryExecutorTerminated &&
+                pendingInferenceTasks == 0 && !detectorClosed
+            ) {
+                detectorClosed = true
+                true
+            } else false
+        }
+        if (shouldClose) detector.close()
+    }
+
     override fun close() {
+        synchronized(inferenceLifecycleLock) {
+            closeRequested = true
+        }
         recoveryExecutor.shutdown()
-        detector.close()
+        // The executor may already contain orientation work which has not submitted
+        // its ML Kit Task yet. Wait for that queue to drain before allowing detector.close().
+        Thread({
+            try {
+                while (!recoveryExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
+                    // Keep waiting; queued orientation work is finite and already accepted.
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                val shouldClose = synchronized(inferenceLifecycleLock) {
+                    recoveryExecutorTerminated = true
+                    if (pendingInferenceTasks == 0 && !detectorClosed) {
+                        detectorClosed = true
+                        true
+                    } else false
+                }
+                if (shouldClose) detector.close()
+            }
+        }, "MlKitDetectorClose").apply { isDaemon = true }.start()
     }
 }
