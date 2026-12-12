@@ -45,6 +45,7 @@ import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Locale
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -158,32 +159,39 @@ class MainActivity : ComponentActivity() {
         appLoadJob?.cancel()
         appLoadJob = lifecycleScope.launch {
             appsLoading = true
-            val apps = withContext(Dispatchers.IO) {
-                val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                packageManager.queryIntentActivities(launcherIntent, 0)
-                    .mapNotNull { info ->
-                        val appPackage = info.activityInfo?.packageName ?: return@mapNotNull null
-                        if (appPackage == packageName) return@mapNotNull null
-                        try {
-                            val drawable = info.loadIcon(packageManager)
-                            val width = 96
-                            val bitmap = Bitmap.createBitmap(width, width, Bitmap.Config.ARGB_8888)
-                            val canvas = Canvas(bitmap)
-                            drawable.setBounds(0, 0, width, width)
-                            drawable.draw(canvas)
-                            val appLabel = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage
-                            InstalledMonitorApp(
-                                packageName = appPackage,
-                                label = appLabel,
-                                icon = bitmap
-                            )
-                        } catch (_: Exception) { null }
-                    }
-                    .distinctBy { it.packageName }
-                    .sortedBy { it.label.lowercase() }
+            try {
+                val apps = withContext(Dispatchers.IO) {
+                    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    packageManager.queryIntentActivities(launcherIntent, 0)
+                        .mapNotNull { info ->
+                            val appPackage = info.activityInfo?.packageName ?: return@mapNotNull null
+                            if (appPackage == packageName) return@mapNotNull null
+                            try {
+                                val drawable = info.loadIcon(packageManager)
+                                val width = 96
+                                val bitmap = Bitmap.createBitmap(width, width, Bitmap.Config.ARGB_8888)
+                                val canvas = Canvas(bitmap)
+                                drawable.setBounds(0, 0, width, width)
+                                drawable.draw(canvas)
+                                val appLabel = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage
+                                InstalledMonitorApp(
+                                    packageName = appPackage,
+                                    label = appLabel,
+                                    icon = bitmap
+                                )
+                            } catch (_: Exception) { null }
+                        }
+                        .distinctBy { it.packageName }
+                        .sortedBy { it.label.lowercase() }
+                }
+                installedMonitorApps = apps
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SleepMateLog.record(this@MainActivity, "launchable app loading FAILED error=${e.javaClass.simpleName}:${e.message ?: "no_message"}")
+            } finally {
+                appsLoading = false
             }
-            installedMonitorApps = apps
-            appsLoading = false
         }
     }
 
