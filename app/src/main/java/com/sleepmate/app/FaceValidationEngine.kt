@@ -87,7 +87,16 @@ internal class FaceValidationEngine(
         if (lockedTrack != null && lockedTrack.lastIndex !in preferredIndexes) {
             val lockedIndex = lockedTrack.lastIndex
             val lockedPose = poseData.getOrNull(lockedIndex)
-            val lockedFaceStillAccepted = lockedIndex in acceptedIndexes
+            val lockedFaceStillAccepted = lockedIndex in acceptedIndexes &&
+                candidates.getOrNull(lockedIndex)?.let { face ->
+                    val currentBox = Rect(
+                        (if (face.left.isFinite()) face.left else 0f).roundToInt(),
+                        (if (face.top.isFinite()) face.top else 0f).roundToInt(),
+                        (if (face.right.isFinite()) face.right else 0f).roundToInt(),
+                        (if (face.bottom.isFinite()) face.bottom else 0f).roundToInt()
+                    )
+                    overlap(lockedTrack.box, currentBox) >= MIN_TRACK_IOU
+                } == true
             val lockedContoursIncomplete = lockedFaceStillAccepted &&
                 (lockedPose == null || lockedPose.leftEyeContour.size < 6 ||
                     lockedPose.rightEyeContour.size < 6)
