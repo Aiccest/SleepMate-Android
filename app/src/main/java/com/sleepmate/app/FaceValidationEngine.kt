@@ -129,16 +129,28 @@ internal class FaceValidationEngine(
         val eligible = acceptedIndexes.mapNotNull { index ->
             boxes.getOrNull(index)?.let { index to Rect(it) }
         }
-        val used = mutableSetOf<Int>()
-        for (track in tracks) {
-            val options = eligible.filter { it.first !in used }
+        // Build every track-to-face proposal before mutating any track. Matching
+        // tracks one by one makes the result depend on track insertion order:
+        // an early track can consume a face that is equally plausible for another.
+        val proposals = tracks.map { track ->
+            val options = eligible
                 .map { it.first to overlap(track.box, it.second) }
                 .filter { it.second >= MIN_TRACK_IOU }
                 .sortedByDescending { it.second }
-            if (options.isNotEmpty() &&
+            val unambiguous = options.isNotEmpty() &&
                 (options.size == 1 || options[0].second - options[1].second >= AMBIGUITY_MARGIN)
-            ) {
-                val index = options[0].first
+            track to options.takeIf { unambiguous }?.firstOrNull()?.first
+        }
+        // A face proposed by multiple tracks is a global identity conflict.
+        // Reject every claimant rather than allowing list order to decide.
+        val claimsByFace = proposals.mapNotNull { (track, index) ->
+            index?.let { it to track }
+        }.groupBy({ it.first }, { it.second })
+        val conflictedFaces = claimsByFace.filterValues { it.size > 1 }.keys
+        val used = mutableSetOf<Int>()
+        for ((track, proposedIndex) in proposals) {
+            val index = proposedIndex?.takeUnless { it in conflictedFaces }
+            if (index != null) {
                 track.box = Rect(boxes[index])
                 track.hits++
                 track.missed = 0
