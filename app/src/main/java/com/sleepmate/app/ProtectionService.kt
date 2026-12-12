@@ -33,6 +33,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.view.KeyEvent
 import android.view.Surface
+import android.view.WindowManager
 import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -868,10 +869,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "camera provider ready; frontCameraAvailable=$frontCameraAvailable")
 
             if (!frontCameraAvailable) throw IllegalStateException("Front camera is unavailable")
+            // Each protection camera window is bound afresh. Read the current display
+            // rotation at bind time so formal monitoring uses the same CameraX
+            // target-rotation convention as the experiment page.
+            @Suppress("DEPRECATION")
+            val cameraTargetRotation = (getSystemService(WINDOW_SERVICE) as WindowManager)
+                .defaultDisplay.rotation
             val imageAnalysisBuilder = ImageAnalysis.Builder()
-                // Match the experiment page: use one fixed target rotation for identical
-                // ImageProxy.rotationDegrees regardless of which UI owns the camera.
-                .setTargetRotation(Surface.ROTATION_0)
+                .setTargetRotation(cameraTargetRotation)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             Camera2Interop.Extender(imageAnalysisBuilder).setSessionCaptureCallback(
                 object : CameraCaptureSession.CaptureCallback() {
