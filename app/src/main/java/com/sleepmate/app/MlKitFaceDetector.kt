@@ -282,9 +282,17 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 lockedBitmap = null
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                return MlKitOrientedFrame(
+                    bitmap,
+                    MlKitFaceDetectionResult(
+                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                        "Locked orientation recovery failed: " +
+                            error.javaClass.simpleName + ": " + (error.message ?: "no message")
+                    )
+                )
             } catch (_: OutOfMemoryError) {
                 lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
                 return MlKitOrientedFrame(
@@ -389,10 +397,19 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                         minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
                             ROLL_RECOVERY_THRESHOLD_DEGREES
                     if (stopAfterReliableUpright && reliable) return
-                } catch (_: Exception) {
-                    // A failed probe must not invalidate the best frame found so far.
+                } catch (error: Exception) {
+                    probeFailure = MlKitFaceDetectionResult(
+                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                        "Orientation candidate $degrees failed: " +
+                            error.javaClass.simpleName + ": " + (error.message ?: "no message")
+                    )
+                    return
                 } catch (_: OutOfMemoryError) {
-                    break
+                    probeFailure = MlKitFaceDetectionResult(
+                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                        "OutOfMemoryError while creating or evaluating orientation candidate $degrees"
+                    )
+                    return
                 } finally {
                     candidateBitmap?.takeIf {
                         !keepCandidate && it !== bitmap && !it.isRecycled
