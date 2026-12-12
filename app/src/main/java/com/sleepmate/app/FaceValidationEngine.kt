@@ -140,27 +140,56 @@ internal class FaceValidationEngine(
         val eligible = acceptedIndexes.mapNotNull { index ->
             boxes.getOrNull(index)?.let { index to Rect(it) }
         }
-        // Build every track-to-face proposal before mutating any track. Matching
-        // tracks one by one makes the result depend on track insertion order:
-        // an early track can consume a face that is equally plausible for another.
+        // Snapshot every old box before changing tracks. All assignment and
+        // ambiguity decisions in this frame must use the same prior-frame state.
+        val previousBoxes = tracks.associate { it.id to Rect(it.box) }
+        val lockedIdBeforeFrame = targetTrackId
+        val previousLockedBox = lockedIdBeforeFrame?.let { previousBoxes[it] }
+
+        // Propose globally, without allowing an early track to consume a face.
         val proposals = tracks.map { track ->
             val options = eligible
-                .map { it.first to overlap(track.box, it.second) }
+                .map { it.first to overlap(previousBoxes.getValue(track.id), it.second) }
                 .filter { it.second >= MIN_TRACK_IOU }
                 .sortedByDescending { it.second }
             val unambiguous = options.isNotEmpty() &&
                 (options.size == 1 || options[0].second - options[1].second >= AMBIGUITY_MARGIN)
             track to options.takeIf { unambiguous }?.firstOrNull()?.first
         }
-        // A face proposed by multiple tracks is a global identity conflict.
-        // Reject every claimant rather than allowing list order to decide.
         val claimsByFace = proposals.mapNotNull { (track, index) ->
             index?.let { it to track }
         }.groupBy({ it.first }, { it.second })
         val conflictedFaces = claimsByFace.filterValues { it.size > 1 }.keys
+
+        // Also reject pairwise crossing/overlapping assignments: two tracks must
+        // not exchange identities merely because each independently prefers the
+        // other track's former location.
+        val proposedAssignments = proposals.mapNotNull { (track, index) ->
+            index?.takeUnless { it in conflictedFaces }?.let {
+                Triple(track, it, previousBoxes.getValue(track.id))
+            }
+        }
+        val crossingTrackIds = mutableSetOf<Int>()
+        for (i in proposedAssignments.indices) {
+            for (j in i + 1 until proposedAssignments.size) {
+                val first = proposedAssignments[i]
+                val second = proposedAssignments[j]
+                val oldOverlap = overlap(first.third, second.third)
+                val newOverlap = overlap(boxes[first.second], boxes[second.second])
+                val swapped = overlap(first.third, boxes[second.second]) >= MIN_TRACK_IOU &&
+                    overlap(second.third, boxes[first.second]) >= MIN_TRACK_IOU
+                if (swapped || (oldOverlap < COMPETING_IOU && newOverlap >= COMPETING_IOU)) {
+                    crossingTrackIds += first.first.id
+                    crossingTrackIds += second.first.id
+                }
+            }
+        }
+
         val used = mutableSetOf<Int>()
         for ((track, proposedIndex) in proposals) {
-            val index = proposedIndex?.takeUnless { it in conflictedFaces }
+            val index = proposedIndex?.takeUnless {
+                it in conflictedFaces || track.id in crossingTrackIds
+            }
             if (index != null) {
                 track.box = Rect(boxes[index])
                 track.hits++
@@ -172,14 +201,14 @@ internal class FaceValidationEngine(
                 track.lastIndex = -1
             }
         }
-        // Do not seed a brand-new identity from a face that plausibly
-        // belongs to any existing track. This includes ambiguous and conflicted
-        // proposals: otherwise repeated ambiguity could age out the old tracks
-        // while a duplicate track quietly accumulates hits on the same person.
+
+        // Unmatched candidates near any prior track remain ambiguous. Do not
+        // spawn duplicate identities from them, even if the old track is now
+        // one miss older or its current box has already moved.
         val claimedByExistingTrack = eligible
             .filter { (index, box) ->
-                index !in used && tracks.any { track ->
-                    overlap(track.box, box) >= MIN_TRACK_IOU
+                index !in used && previousBoxes.values.any { oldBox ->
+                    overlap(oldBox, box) >= MIN_TRACK_IOU
                 }
             }
             .mapTo(mutableSetOf()) { it.first }
@@ -200,8 +229,9 @@ internal class FaceValidationEngine(
                 lastTrackingDiagnostic = "已锁定轨迹本帧未匹配（missed=${target.missed}）"
                 return null
             }
+            val comparisonBox = previousLockedBox ?: target.box
             val competitors = eligible.filter { it.first != target.lastIndex }
-                .map { overlap(target.box, it.second) }
+                .map { overlap(comparisonBox, it.second) }
                 .filter { it >= COMPETING_IOU }
             if (competitors.isNotEmpty()) {
                 lastTrackingDiagnostic = "目标框存在竞争候选（IoU≥${COMPETING_IOU}）"
