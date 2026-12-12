@@ -1238,6 +1238,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var finishDetectorTaskOnce: (() -> Unit)? = null
         var closeProxyOnce: (() -> Unit)? = null
         var submittedMlKitTask: com.google.android.gms.tasks.Task<MlKitRecognizedFrame>? = null
+        var taskCompletionExecutor: java.util.concurrent.Executor? = null
         try {
             // Everything allocated after task admission belongs inside this
             // try: an OOM here must not strand the in-flight reference.
@@ -1342,6 +1343,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             val mlKitTask = activeDetector.detectAndValidateAsync(cameraOrientedBitmap!!)
             submittedMlKitTask = mlKitTask
+            taskCompletionExecutor = java.util.concurrent.Executor { command -> command.run() }
             synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) mlKitSubmittedCountInWindow++
             }
@@ -1516,14 +1518,27 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                     SleepMateLog.record(this@ProtectionService, "ML Kit frame failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
                 }
-                .addOnCompleteListener(cameraExecutor) {
-                    synchronized(cameraWindowStateLock) {
-                        if (windowId == cameraWindowId) mlKitCompleteCountInWindow++
+                // The completion signal itself must not depend on cameraExecutor:
+                // that executor may be shutting down while the ML Kit Task completes.
+                // Queue cleanup behind already-enqueued success/failure callbacks;
+                // if the executor rejects it, clean up on this completion thread.
+                .addOnCompleteListener(taskCompletionExecutor!!) {
+                    val cleanup = {
+                        synchronized(cameraWindowStateLock) {
+                            if (windowId == cameraWindowId) mlKitCompleteCountInWindow++
+                        }
+                        try {
+                            releaseFrameResources?.invoke()
+                        } finally {
+                            finishDetectorTaskOnce?.invoke() ?: run {
+                                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                            }
+                        }
                     }
                     try {
-                        releaseFrameResources?.invoke()
-                    } finally {
-                        finishDetectorTaskOnce?.invoke()
+                        cameraExecutor.execute(cleanup)
+                    } catch (_: Throwable) {
+                        cleanup()
                     }
                 }
         } catch (e: Exception) {
@@ -1542,13 +1557,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // the proxy from this catch: a listener-registration failure is
                 // not proof that the underlying Task has stopped using them.
                 try {
-                    submittedTask.addOnCompleteListener(cameraExecutor) {
-                        try {
-                            releaseFrameResources?.invoke()
-                        } finally {
-                            finishDetectorTaskOnce?.invoke() ?: run {
-                                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                    submittedTask.addOnCompleteListener(taskCompletionExecutor ?: java.util.concurrent.Executor { command -> command.run() }) {
+                        val cleanup = {
+                            try {
+                                releaseFrameResources?.invoke()
+                            } finally {
+                                finishDetectorTaskOnce?.invoke() ?: run {
+                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                                }
                             }
+                        }
+                        try {
+                            cameraExecutor.execute(cleanup)
+                        } catch (_: Throwable) {
+                            cleanup()
                         }
                     }
                 } catch (_: Throwable) {
@@ -1601,13 +1623,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // An OOM after Task submission cannot authorize early release.
                 // Attach a minimal completion cleanup; otherwise retain ownership.
                 try {
-                    submittedTask.addOnCompleteListener(cameraExecutor) {
-                        try {
-                            releaseFrameResources?.invoke()
-                        } finally {
-                            finishDetectorTaskOnce?.invoke() ?: run {
-                                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                    submittedTask.addOnCompleteListener(taskCompletionExecutor ?: java.util.concurrent.Executor { command -> command.run() }) {
+                        val cleanup = {
+                            try {
+                                releaseFrameResources?.invoke()
+                            } finally {
+                                finishDetectorTaskOnce?.invoke() ?: run {
+                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                                }
                             }
+                        }
+                        try {
+                            cameraExecutor.execute(cleanup)
+                        } catch (_: Throwable) {
+                            cleanup()
                         }
                     }
                 } catch (_: Throwable) {
