@@ -384,7 +384,7 @@ private fun HomeScreen(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Image(
-                painter = painterResource(R.drawable.ic_sleepmate_icon),
+                painter = painterResource(R.drawable.ic_sleepmate_vector),
                 contentDescription = "SleepMate 正式图标",
                 modifier = Modifier.size(104.dp),
                 contentScale = ContentScale.Fit
@@ -1049,7 +1049,7 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Image(
-                        painter = painterResource(R.drawable.ic_sleepmate_icon),
+                        painter = painterResource(R.drawable.ic_sleepmate_vector),
                         contentDescription = "SleepMate 正式图标",
                         modifier = Modifier.size(104.dp),
                         contentScale = ContentScale.Fit
