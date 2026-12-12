@@ -160,6 +160,12 @@ internal class SharedMlKitDetectionCore(
                 .addOnSuccessListener(validationExecutor) { orientedFrame ->
                     try {
                         val detection = orientedFrame.detection
+                        // A detector capacity/timeout/resource error is not a
+                        // successful empty-face frame. Propagate it through the
+                        // Task failure path so callers mark this frame technically invalid.
+                        detection.errorMessage?.let { message ->
+                            throw IllegalStateException("ML Kit detection failed: $message")
+                        }
                         var validationErrorMessage: String? = null
                         val validation = try {
                             validationEngine.validateMlKitFrameDetailed(
