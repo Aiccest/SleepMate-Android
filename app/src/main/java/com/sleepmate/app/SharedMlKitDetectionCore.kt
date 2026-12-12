@@ -203,8 +203,17 @@ internal class SharedMlKitDetectionCore(
                             )
                         )
                     } catch (error: Exception) {
+                        // A rotated frame is allocated and owned by the detector
+                        // until this callback succeeds. If validation/post-processing
+                        // fails, ownership never reaches the caller.
+                        if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
+                            orientedFrame.bitmap.recycle()
+                        }
                         completion.setException(error)
                     } catch (error: OutOfMemoryError) {
+                        if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
+                            orientedFrame.bitmap.recycle()
+                        }
                         completion.setException(
                             RuntimeException("Shared ML Kit validation ran out of memory", error)
                         )
