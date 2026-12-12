@@ -265,11 +265,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (intent == null) {
             SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
         }
-        running.value = true
         SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
         val initialNotificationMessage = "睡眠保护已启动，正在等待监测条件"
         lastNotificationMessage = initialNotificationMessage
         startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
+        // Publish running only after Android has accepted the foreground-service
+        // transition. If startForeground throws, callers must not see a live service.
+        running.value = true
         if (intent?.action == ACTION_SELECTION_CHANGED || intent?.action == ACTION_RECONCILE) {
             if (!hasUsageAccess()) {
                 updateNotification("请开启使用情况访问权限")
