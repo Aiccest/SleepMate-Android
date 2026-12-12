@@ -114,13 +114,16 @@ SleepMate 采用 **GNU General Public License v3.0 only（GPL-3.0-only）**。
 
 ## 构建环境
 
-- JDK 17
-- Android SDK 35
-- Android Gradle Plugin 8.7.3
-- Kotlin 2.0.21
-- Gradle 8.9
+当前仓库的 CI 使用以下工具链（以 `.github/workflows/build.yml` 为准）：
 
-构建命令：
+- JDK 17
+- Android SDK Platform 37.0（CI 同时创建 `android-37` 兼容目录）
+- Android Build Tools 36.0.0
+- Android Gradle Plugin 9.1.1
+- Kotlin Compose 插件 2.2.10
+- Gradle 9.3.1
+
+应用配置为 `compileSdk = 37`、`targetSdk = 33`，发布 ABI 默认是 `arm64-v8a`。本地构建命令：
 
 ```bash
 gradle --no-daemon assembleDebug
