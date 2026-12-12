@@ -222,16 +222,43 @@ internal class SharedMlKitDetectionCore(
         return completion.task
     }
 
+    /**
+     * Establish a clean session boundary without racing in-flight inference.
+     * Detector reset is queued behind earlier ML Kit work; validation reset is
+     * then queued on the single validation executor before later detector
+     * completions can enqueue their validation callbacks.
+     */
+    fun resetSessionAsync(): Task<Void> {
+        val completion = TaskCompletionSource<Void>()
+        val accepted = synchronized(lifecycleLock) { !closed.get() }
+        if (!accepted) {
+            completion.setException(IllegalStateException("Shared ML Kit detection core is closed"))
+            return completion.task
+        }
+        detector.resetOrientationRecoveryAsync()
+            .addOnSuccessListener { 
+                try {
+                    validationExecutor.execute {
+                        try {
+                            validationEngine.resetTracking()
+                            completion.setResult(null)
+                        } catch (error: Exception) {
+                            completion.setException(error)
+                        }
+                    }
+                } catch (error: Exception) {
+                    completion.setException(error)
+                }
+            }
+            .addOnFailureListener { completion.setException(it) }
+        return completion.task
+    }
+
     fun resetTracking() = validationEngine.resetTracking()
 
-    /**
-     * Start an explicit A/B frame from a clean detector/target state so the
-     * enhanced result is not advantaged by an orientation lock from prior frames.
-     */
+    /** Start an isolated A/B run from clean detector and tracking state. */
     fun resetForIndependentComparison() {
-        if (closed.get()) return
-        validationEngine.resetTracking()
-        detector.resetOrientationRecovery()
+        if (!closed.get()) resetSessionAsync()
     }
 
     fun diagnosticSnapshot(faces: List<Face>, frameWidth: Int, frameHeight: Int): String =
