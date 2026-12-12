@@ -282,7 +282,6 @@ internal fun RecognitionExperimentScreen(
                                     ownedEnhancedSnapshot = cameraOrientedBitmap.copy(Bitmap.Config.ARGB_8888, false)
 
                                     // Preserve the same-frame inputs; do not launch extra inference before live recognition.
-                                    }
                                 }
                                 activeCore.detectAndValidateAsync(cameraOrientedBitmap)
                                     .addOnCompleteListener(analysisExecutor) { completed ->
