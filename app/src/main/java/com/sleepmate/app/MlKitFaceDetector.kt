@@ -115,6 +115,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     private val lastRecoveryNanos = AtomicLong(0L)
     private val lockedUprightRotationDegrees = AtomicInteger(0)
     private val lockedMissingOrderFrames = AtomicInteger(0)
+    private val lockedTrackingMissFrames = AtomicInteger(0)
 
     init {
         val options = FaceDetectorOptions.Builder()
@@ -202,10 +203,30 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     )
                 }
 
+                // A short detector dropout or temporarily incomplete eye contours
+                // must not immediately discard a previously validated orientation.
+                // Keep using that same rotation for a few frames, but never mask an
+                // explicitly reversed facial order or a measured renewed large roll.
+                val canGraceLockedOrientation = !hasExplicitlyReversedOrder &&
+                    lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES &&
+                    (!lockedHasCompletePair || lockedDetection.eligibleFaceCount == 0)
+                if (canGraceLockedOrientation &&
+                    lockedTrackingMissFrames.incrementAndGet() <= LOCKED_MISSING_ORDER_GRACE_FRAMES
+                ) {
+                    return MlKitOrientedFrame(
+                        rotatedFrame,
+                        lockedDetection.copy(
+                            elapsedNanos = System.nanoTime() - started,
+                            recoveryRotationDegrees = lockedRotation,
+                            recoveryAttempts = 1
+                        )
+                    )
+                }
+                lockedTrackingMissFrames.set(0)
+                // After the bounded grace, release the lock and run the full
+                // multi-angle recovery search. A strong roll signal bypasses
+                // the throttle so a changed sideways pose is not delayed.
                 lockedMissingOrderFrames.set(0)
-                // Missing faces, incomplete bilateral contours, or renewed
-                // roll invalidate the lock. Strong sideways-eye evidence bypasses
-                // the throttle below so a new sideways pose is not delayed.
                 val now = System.nanoTime()
                 val previous = lastRecoveryNanos.get()
                 if (!forceRecovery && !(lockedHasCompletePair && lockedRoll >= ROLL_RECOVERY_THRESHOLD_DEGREES) &&
@@ -369,6 +390,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     fun resetOrientationRecovery() {
         lockedUprightRotationDegrees.set(0)
         lockedMissingOrderFrames.set(0)
+        lockedTrackingMissFrames.set(0)
         lastRecoveryNanos.set(0L)
     }
 
