@@ -960,7 +960,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             analysis = imageAnalysis
             activeImageAnalysis = imageAnalysis
             imageAnalysis.setAnalyzer(cameraExecutor) { proxy ->
-                analyzerCallbackCountInWindow++
                 analyzeFrame(proxy, windowId)
             }
             SleepMateLog.record(this, "binding front camera to service lifecycle")
@@ -1219,10 +1218,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val admission = synchronized(cameraWindowStateLock) {
             if (windowId != cameraWindowId) {
                 // A stale callback may be counted as a stale drop, but must not
-                // increment the active window's analyzer-entry counter.
+                // increment the active window's analyzer callback or entry counters.
                 staleWindowDropCountInWindow++
                 "stale_window" to null
             } else {
+                analyzerCallbackCountInWindow++
                 analyzeFrameEntryCountInWindow++
                 val dropReason = when {
                     triggered.get() -> "protection_triggered"
