@@ -1519,9 +1519,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (windowId == cameraWindowId) mlKitCompleteCountInWindow++
                     }
                     try {
-                        releaseFrameResources()
+                        releaseFrameResources?.invoke()
                     } finally {
-                        finishDetectorTaskOnce()
+                        finishDetectorTaskOnce?.invoke()
                     }
                 }
         } catch (e: Exception) {
