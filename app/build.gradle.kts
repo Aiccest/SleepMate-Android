@@ -26,6 +26,10 @@ android {
             storePassword = System.getenv("SLEEPMATE_STORE_PASSWORD")
             keyAlias = System.getenv("SLEEPMATE_KEY_ALIAS")
             keyPassword = System.getenv("SLEEPMATE_KEY_PASSWORD")
+            // Android 6 (API 23) requires the legacy v1/JAR signature scheme.
+            // Keep v2 enabled as well for newer Android versions.
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
     buildTypes {
