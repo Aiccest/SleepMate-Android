@@ -250,19 +250,32 @@ internal fun RecognitionExperimentScreen(
                             var snapshotWasRequested = false
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
-                                ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
-                                ownedBitmap = null
-                                ownedRawSnapshot?.takeIf { !it.isRecycled }?.recycle()
-                                ownedRawSnapshot = null
-                                ownedEnhancedSnapshot?.takeIf { !it.isRecycled }?.recycle()
-                                ownedEnhancedSnapshot = null
-                                runCatching { proxy.close() }
-                                detectInFlight.set(false)
-                                inFlight.decrementAndGet()
-                                finishIfDrained()
-                                if (snapshotWasRequested) {
-                                    ContextCompat.getMainExecutor(activity).execute {
-                                        if (!disposed.get() && !comparisonInFlight.get()) snapshotPending = snapshotRequest.get()
+                                // Cleanup each owned resource independently. A
+                                // failed recycle must not skip proxy closure or
+                                // leave the frame permanently counted in-flight.
+                                fun recycleOwned(bitmap: Bitmap?) {
+                                    try {
+                                        bitmap?.takeIf { !it.isRecycled }?.recycle()
+                                    } catch (_: Throwable) {
+                                        // Continue releasing the remaining frame resources.
+                                    }
+                                }
+                                try {
+                                    recycleOwned(ownedBitmap)
+                                    ownedBitmap = null
+                                    recycleOwned(ownedRawSnapshot)
+                                    ownedRawSnapshot = null
+                                    recycleOwned(ownedEnhancedSnapshot)
+                                    ownedEnhancedSnapshot = null
+                                } finally {
+                                    runCatching { proxy.close() }
+                                    detectInFlight.set(false)
+                                    inFlight.decrementAndGet()
+                                    finishIfDrained()
+                                    if (snapshotWasRequested) {
+                                        ContextCompat.getMainExecutor(activity).execute {
+                                            if (!disposed.get() && !comparisonInFlight.get()) snapshotPending = snapshotRequest.get()
+                                        }
                                     }
                                 }
                             }
