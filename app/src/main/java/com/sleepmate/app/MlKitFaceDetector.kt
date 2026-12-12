@@ -374,7 +374,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // 180-degree fallbacks plus measured-roll corrections.
         if (!quarterTurnIsReliable) {
             val secondaryAngles = if (first.faces.isEmpty() && best.faces.isEmpty()) {
-                listOf(180)
+                // A stale orientation lock may hide a face whose roll is diagonal.
+                // After the fast cardinal probes, retain a bounded blind fallback
+                // across the remaining diagonal orientations instead of stopping at 180°.
+                listOf(180, -45, 45, 135, -135)
             } else {
                 adaptiveRecoveryRotationCandidates(first, bitmap.width, bitmap.height)
                     .filterNot { it == -90 || it == 90 }
