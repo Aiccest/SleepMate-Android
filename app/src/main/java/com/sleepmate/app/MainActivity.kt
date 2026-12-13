@@ -261,7 +261,17 @@ private fun SleepMateApp(activity: MainActivity) {
     }
     val running by ProtectionService.running.collectAsState()
     var selectedPackages by remember {
-        mutableStateOf(MediaAppPreferences.getSelectedPackages(activity))
+        mutableStateOf(
+            try {
+                MediaAppPreferences.getSelectedPackages(activity)
+            } catch (error: Exception) {
+                SleepMateLog.add(
+                    activity,
+                    "监测应用选择配置无法读取；界面暂以空选择显示，正式检测保持暂停，等待用户重新保存选择：${error.javaClass.simpleName}: ${error.message}"
+                )
+                emptySet()
+            }
+        )
     }
 
     fun updateSelection(updated: Set<String>) {
