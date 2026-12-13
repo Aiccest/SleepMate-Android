@@ -442,15 +442,22 @@ object SleepMateLog {
         timestampFormatter.get()!!.format(Date(timestampMs))
 
     private fun trimPendingEntriesLocked() {
-        var excess = pendingEntries.size - MAX_ENTRIES
-        if (excess <= 0) return
-        // Under writer backpressure, discard verbose diagnostics before key records.
-        while (excess > 0) {
-            val discardIndex = pendingEntries.indexOfFirst { !it.critical }
-                .takeIf { it >= 0 } ?: 0
-            pendingEntries.removeAt(discardIndex)
-            excess--
+        var excessVerbose = pendingEntries.count { !it.critical } - MAX_VERBOSE_ENTRIES
+        var excessCritical = pendingEntries.count { it.critical } - MAX_CRITICAL_ENTRIES
+        if (excessVerbose <= 0 && excessCritical <= 0) return
+
+        // Enforce each retention budget independently, even while the writer is
+        // backlogged. A burst in either class cannot consume the other class's quota.
+        val retained = ArrayList<QueuedEntry>(pendingEntries.size)
+        pendingEntries.forEach { entry ->
+            if (entry.critical) {
+                if (excessCritical > 0) excessCritical-- else retained.add(entry)
+            } else {
+                if (excessVerbose > 0) excessVerbose-- else retained.add(entry)
+            }
         }
+        pendingEntries.clear()
+        pendingEntries.addAll(retained)
         val retainedIds = pendingEntries.mapTo(HashSet()) { it.id }
         pendingCameraEntries.removeAll { it.id !in retainedIds }
         val iterator = writeOperations.iterator()
@@ -658,9 +665,11 @@ object SleepMateLog {
             val message = entry.translatedMessage ?: entry.message
             "${formatTimestamp(entry.timestampMs)}  $message"
         }
+        // Persisted retention is already bounded to 200 verbose + 100 key
+        // records. Pending entries have the same independent class limits; do
+        // not apply a global last-300 slice that could hide older key records.
         return (snapshot.first + snapshot.second + visiblePending)
             .sortedBy { it.take(19) }
-            .takeLast(MAX_ENTRIES)
     }
 
     fun clear(context: Context) {
