@@ -12,14 +12,27 @@ class ProtectionStartRequestGateTest {
     fun duplicateRequestsRemainBlockedUntilDeliveryIsFinished() {
         val gate = ProtectionStartRequestGate()
 
-        assertTrue(gate.tryMarkPending())
+        assertTrue(gate.tryMarkPending("START"))
         assertTrue(gate.isPending())
-        assertFalse(gate.tryMarkPending())
+        assertFalse(gate.tryMarkPending("START"))
 
-        gate.clear()
+        gate.clearDelivered("START")
 
         assertFalse(gate.isPending())
-        assertTrue(gate.tryMarkPending())
+        assertTrue(gate.tryMarkPending("START"))
+    }
+
+    @Test
+    fun staleStopDeliveryCannotClearNewerStartRequest() {
+        val gate = ProtectionStartRequestGate()
+
+        assertTrue(gate.tryMarkPending("START"))
+        gate.clearDelivered("STOP")
+
+        assertTrue(gate.isPending())
+        assertFalse(gate.tryMarkPending("RECOVER"))
+        gate.clearDelivered("START")
+        assertFalse(gate.isPending())
     }
 
     @Test
@@ -32,7 +45,7 @@ class ProtectionStartRequestGateTest {
             Thread {
                 ready.countDown()
                 start.await()
-                if (gate.tryMarkPending()) admitted.incrementAndGet()
+                if (gate.tryMarkPending("START")) admitted.incrementAndGet()
             }.apply { start() }
         }
 
