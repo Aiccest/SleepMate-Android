@@ -489,7 +489,18 @@ object SleepMateLog {
     private fun scheduleWriterLocked(context: Context) {
         if (writerScheduled) return
         writerScheduled = true
-        writeExecutor.execute { drainWriteOperations(context.applicationContext) }
+        try {
+            writeExecutor.execute { drainWriteOperations(context.applicationContext) }
+        } catch (error: Throwable) {
+            // Thread creation/queue submission can fail under memory pressure.
+            // Keep the queued records and make a later enqueue able to retry.
+            writerScheduled = false
+            try {
+                android.util.Log.e("SleepMateLog", "Unable to schedule diagnostic log writer", error)
+            } catch (_: Throwable) {
+                // Logging failure must not escape into camera/service callbacks.
+            }
+        }
     }
 
     private fun drainWriteOperations(context: Context) {
@@ -521,7 +532,7 @@ object SleepMateLog {
                 } else {
                     persistBatch(context, operation.entries, operation.epoch)
                 }
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 synchronized(stateLock) {
                     // A clear may have advanced the epoch while this operation was
                     // in flight. Never put obsolete appends or clear barriers back
@@ -550,7 +561,12 @@ object SleepMateLog {
                         scheduleWriterLocked(context)
                     }
                 }
-                android.util.Log.e("SleepMateLog", "Diagnostic log persistence failed; queued data retained for retry", error)
+                try {
+                    android.util.Log.e("SleepMateLog", "Diagnostic log persistence failed; queued data retained for retry", error)
+                } catch (_: Throwable) {
+                    // Preserve the writer's queue/epoch recovery even if logging fails.
+                }
+                if (error is Error) throw error
                 return
             }
         }
