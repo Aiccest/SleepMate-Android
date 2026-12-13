@@ -2632,12 +2632,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
 
-        fun stop(context: Context) {
-            synchronized(lifecycleRequestLock) {
+        fun stop(context: Context): Boolean {
+            return synchronized(lifecycleRequestLock) {
                 stopRequestPending.set(true)
+                var desiredStatePersisted = true
                 try {
                     setProtectionDesired(context, false)
                 } catch (error: Exception) {
+                    desiredStatePersisted = false
                     Log.e(TAG, "Unable to persist protection-disabled state; stopping the current service anyway", error)
                 } finally {
                     startRequestPending.set(false)
@@ -2649,6 +2651,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         throw error
                     }
                 }
+                desiredStatePersisted
             }
         }
     }
