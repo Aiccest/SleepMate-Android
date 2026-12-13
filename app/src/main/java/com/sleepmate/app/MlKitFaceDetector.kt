@@ -511,9 +511,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         ) {
             lockedUprightRotationDegrees.set(bestRotation)
             lockedMissingOrderFrames.set(0)
+            lockedMissingFaceFrames.set(0)
         } else {
             lockedUprightRotationDegrees.set(0)
             lockedMissingOrderFrames.set(0)
+            lockedMissingFaceFrames.set(0)
         }
         val result = MlKitOrientedFrame(
             bestBitmap,
