@@ -2427,10 +2427,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Teardown must proceed even if critical diagnostics cannot be persisted.
         }
         running.value = false
-        // Do not clear a stop request here: a delayed onCreate recovery callback
-        // may still be queued. A subsequent explicit start clears the flag when its
-        // onStartCommand is delivered.
-        startRequestPending.set(false)
+        // Request markers are shared across service instances. Their request/delivery
+        // paths own the transitions; clearing them during this instance's teardown
+        // could erase a newer start already queued for its replacement.
         detectionJob?.cancel()
         cameraJob?.cancel()
         protectionJob?.cancel()
