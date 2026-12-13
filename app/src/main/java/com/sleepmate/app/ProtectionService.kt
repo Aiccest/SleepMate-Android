@@ -266,16 +266,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         createNotificationChannel()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        screenInteractive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
+        // Register before taking the initial snapshot. Reading first can miss a
+        // screen transition between the query and registration, leaving this
+        // service with a stale interactive state and starting monitoring while off.
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(screenReceiver, filter)
         }
+        screenInteractive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
         // A service can be recreated before its start request is redelivered on some
         // device builds. If no onStartCommand arrives, make one bounded recovery request
