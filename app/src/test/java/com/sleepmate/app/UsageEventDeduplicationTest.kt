@@ -83,12 +83,7 @@ class UsageEventDeduplicationTest {
                 Build.VERSION_CODES.P
             )
         )
-        assertFalse(
-            isUsageActivityResumedEvent(
-                UsageEvents.Event.ACTIVITY_RESUMED,
-                Build.VERSION_CODES.P
-            )
-        )
+        assertFalse(isUsageActivityResumedEvent(-1, Build.VERSION_CODES.P))
     }
 
     @Test
@@ -105,11 +100,6 @@ class UsageEventDeduplicationTest {
                 Build.VERSION_CODES.Q
             )
         )
-        assertFalse(
-            isUsageActivityResumedEvent(
-                UsageEvents.Event.MOVE_TO_FOREGROUND,
-                Build.VERSION_CODES.Q
-            )
-        )
+        assertFalse(isUsageActivityResumedEvent(-1, Build.VERSION_CODES.Q))
     }
 }
