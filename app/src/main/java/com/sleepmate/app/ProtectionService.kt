@@ -362,6 +362,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return false
         }
 
+        if (events == null) {
+            SleepMateLog.add(
+                this,
+                "UsageStats前台事件查询返回null；本轮不更新前台状态，保留最近一次可靠状态并稍后重试"
+            )
+            return false
+        }
+
         val event = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
@@ -384,7 +392,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
                 else -> null
             }
-            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
+            // Android 10+ exposes a per-Activity instance ID. Class names alone
+            // are not unique when the same Activity class has multiple instances.
+            // Older Android versions expose package-level foreground events, so
+            // retain the best available class-based key on those releases.
+            val activityInstanceId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.instanceId.takeIf { it > 0 }
+            } else null
+            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}\u0000${activityInstanceId ?: "legacy"}"
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     resumedActivities[activityKey] = event.timeStamp
@@ -417,7 +432,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     SleepMateLog.add(
                         this,
-                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；timestamp=${event.timeStamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
+                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；instanceId=${activityInstanceId ?: "unavailable"}；timestamp=${event.timeStamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
                     )
                 }
             }
@@ -1746,16 +1761,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } catch (_: Exception) {
                     // Recovery must not depend on diagnostic logging succeeding.
                 }
-                if (screenInteractive && targetAppForeground && isProtectionDesired(this@ProtectionService)) {
+                // The completion handler performs the retry after this job is no
+                // longer active, covering foreground re-entry during this failure.
+            }
+        }
+        // Publish the job before it can run so a foreground-state callback cannot
+        // clear the trigger in the small launch/assignment race. Reconcile only
+        // after completion: the selected app may return while this job is still
+        // active, in which case setTargetAppForeground() deliberately defers restart.
+        protectionJob = job
+        job.invokeOnCompletion {
+            scope.launch(Dispatchers.Main.immediate) {
+                if (!triggered.get() && screenInteractive && targetAppForeground &&
+                    isProtectionDesired(this@ProtectionService)
+                ) {
                     val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
-                    updateNotification("保护流程异常中断；按设定间隔恢复检测")
+                    updateNotification("保护流程未完成；按设定间隔恢复检测")
                     scheduleDetection(retryIntervalMs)
                 }
             }
         }
-        // Publish the job before it can run so a foreground-state callback cannot
-        // clear the trigger in the small launch/assignment race.
-        protectionJob = job
         job.start()
     }
 
@@ -1889,8 +1914,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.add(this, "设备管理员锁屏请求已调用")
             } catch (e: Exception) {
                 Log.e(TAG, "返回桌面诊断：设备管理员锁屏失败", e)
-                SleepMateLog.add(this, "设备管理员锁屏调用失败：${e.javaClass.simpleName}: ${e.message}")
-                updateNotification("自动锁屏失败；请检查设备管理员权限")
+                SleepMateLog.add(this, "设备管理员锁屏调用失败：${e.javaClass.simpleName}: ${e.message}；解除睡眠候选锁定，等待前台状态恢复后重试")
+                triggered.set(false)
+                updateNotification("自动锁屏失败；请检查设备管理员权限，返回应用后将恢复检测")
             }
         } else {
             updateNotification(if (returnedToLauncher)
@@ -1902,18 +1928,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             else
                 "未确认返回桌面；设备管理员未启用，本次无法自动锁屏")
 
-            // If HOME did not leave the selected app in the background, do not leave
-            // the service permanently triggered when device-admin lock is unavailable.
-            if (screenInteractive && targetAppForeground && !returnedToLauncher) {
-                triggered.set(false)
-                val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this)
-                SleepMateLog.add(
-                    this,
-                    "保护流程未能锁屏且目标应用仍在前台；按设定间隔恢复检测，delayMs=" + retryIntervalMs
-                )
-                updateNotification("无法自动锁屏；按设定间隔恢复检测")
-                scheduleDetection(retryIntervalMs)
-            }
+            // Locking was unavailable. Release the candidate latch whether HOME
+            // succeeded or not. If the selected app is currently foreground, the
+            // protection-job completion handler schedules the normal retry; if it
+            // is in the background, the next foreground transition will do so.
+            triggered.set(false)
         }
     }
 
