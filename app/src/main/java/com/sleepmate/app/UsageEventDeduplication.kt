@@ -45,3 +45,11 @@ internal fun isUsageActivityPausedEvent(eventType: Int, sdkInt: Int): Boolean =
     } else {
         eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
     }
+
+
+/** Returns true when a wall-clock rollback would make the next overlap query invalid. */
+internal fun hasUsageEventQueryClockRollback(
+    lastQueryAt: Long,
+    now: Long,
+    overlapMs: Long
+): Boolean = lastQueryAt > 0L && now < lastQueryAt - overlapMs
