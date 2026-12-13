@@ -204,7 +204,11 @@ internal class FaceValidationEngine(
                 track.lastIndex = index
                 used += index
             } else {
+                // Stable acquisition requires consecutive usable matches. Keep the
+                // geometric track briefly for identity continuity, but never let a
+                // pre-miss hit count combine with post-miss frames to acquire a lock.
                 track.missed++
+                track.hits = 0
                 track.lastIndex = -1
             }
         }
