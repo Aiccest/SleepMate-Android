@@ -818,7 +818,15 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
             .containsMatchIn(line)
         val errorValue = line.contains("错误：") || line.contains("错误=")
         val timeoutValue = line.contains("超时=是") || line.contains("超时：")
-        val isException = explicitFailure || failureCount || errorValue || timeoutValue
+        // The log translator deliberately preserves exception payloads and markers
+        // such as "exception", "error=", and Java/Kotlin exception class names.
+        // Keep those records in the failure category instead of misclassifying
+        // them as ordinary runtime messages.
+        val technicalFailureMarker = Regex(
+            """(?i)\\b(?:[A-Za-z0-9_]*(?:Exception|Error)|exception|error\\s*[:=]|failed|failure|timed\\s+out|timeout|OOM)\\b"""
+        ).containsMatchIn(line)
+        val isException = explicitFailure || failureCount || errorValue || timeoutValue ||
+            technicalFailureMarker
         val categoryMatches = when (category) {
             "运行" -> !isEyeDiagnostic && !isException
             "眼睛" -> isEyeDiagnostic
