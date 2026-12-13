@@ -79,4 +79,68 @@ class SharedExposureFeedbackCoreTest {
             evaluate(core, mean = 200.0, nowMs = 400L, currentEvIndex = 0)
         )
     }
+
+    @Test
+    fun lumaSamplingUsesTheSharedHalfSecondCadence() {
+        val core = SharedExposureFeedbackCore()
+
+        org.junit.Assert.assertFalse(core.shouldSample(499L))
+        org.junit.Assert.assertTrue(core.shouldSample(500L))
+        core.recordLumaSample(500L)
+        org.junit.Assert.assertFalse(core.shouldSample(999L))
+        org.junit.Assert.assertTrue(core.shouldSample(1_000L))
+    }
+
+    @Test
+    fun hardwareRequestsRemainSingleFlightUntilCompletion() {
+        val core = SharedExposureFeedbackCore()
+
+        org.junit.Assert.assertTrue(core.tryBeginHardwareRequest())
+        org.junit.Assert.assertFalse(core.tryBeginHardwareRequest())
+        core.finishHardwareRequest()
+        org.junit.Assert.assertFalse(core.isHardwareRequestPending)
+        org.junit.Assert.assertTrue(core.tryBeginHardwareRequest())
+    }
+
+    @Test
+    fun captureFeedbackMustMatchTheExpectedModeBeforeUpdatingState() {
+        val core = SharedExposureFeedbackCore()
+
+        core.expectAeLockFeedback(true)
+        core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = false)
+        org.junit.Assert.assertEquals(false, core.aeLockActive)
+        org.junit.Assert.assertEquals(false, core.manualModeActive)
+
+        core.onCaptureFeedback(aeLockEnabled = true, manualExposureEnabled = false)
+        org.junit.Assert.assertEquals(true, core.aeLockActive)
+
+        core.expectManualExposureFeedback()
+        core.onCaptureFeedback(aeLockEnabled = true, manualExposureEnabled = false)
+        org.junit.Assert.assertEquals(false, core.manualModeActive)
+        core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = true)
+        org.junit.Assert.assertEquals(true, core.manualModeActive)
+        org.junit.Assert.assertEquals(false, core.aeLockActive)
+    }
+
+    @Test
+    fun manualExposureTargetRespectsFrameAndCameraLimitsWithoutShorteningExistingLongExposure() {
+        val core = SharedExposureFeedbackCore()
+
+        val target = core.calculateManualExposureTarget(
+            mean = 40.0,
+            currentExposureNs = 40_000_000L,
+            currentIso = 200,
+            exposureLowerNs = 5_000_000L,
+            exposureUpperNs = 50_000_000L,
+            isoLower = 100,
+            isoUpper = 800,
+            maxFrameDurationNs = 20_000_000L
+        )
+
+        assertEquals(
+            SharedExposureFeedbackCore.ManualExposureTarget(40_000_000L, 200),
+            target
+        )
+    }
+
 }
