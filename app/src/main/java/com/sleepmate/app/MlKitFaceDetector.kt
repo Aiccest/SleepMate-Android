@@ -198,37 +198,35 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val rotatedFrame = rotateFrame(bitmap, lockedRotation)
                 lockedBitmap = rotatedFrame
                 val lockedDetection = detectOnce(rotatedFrame)
-                if (lockedDetection.errorMessage != null) {
-                    lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                    return MlKitOrientedFrame(rotatedFrame, lockedDetection.copy(
+                val frameResult = MlKitOrientedFrame(
+                    rotatedFrame,
+                    lockedDetection.copy(
                         elapsedNanos = System.nanoTime() - started,
                         recoveryRotationDegrees = lockedRotation,
                         recoveryAttempts = 1
-                    ))
+                    )
+                )
+
+                if (lockedDetection.errorMessage != null) {
+                    lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                    lockedMissingFaceFrames.set(0)
+                    lockedMissingOrderFrames.set(0)
+                    return frameResult
                 }
+
                 if (lockedDetection.faces.isEmpty()) {
                     val missingFrames = lockedMissingFaceFrames.incrementAndGet()
-                    if (missingFrames < 3) {
-                        return MlKitOrientedFrame(
-                            rotatedFrame,
-                            lockedDetection.copy(
-                                elapsedNanos = System.nanoTime() - started,
-                                recoveryRotationDegrees = lockedRotation,
-                                recoveryAttempts = 1
-                            )
-                        )
+                    if (missingFrames >= 3) {
+                        // Clear the stale lock for the next frame. This frame has
+                        // already used its one inference; never launch another scan.
+                        lockedMissingFaceFrames.set(0)
+                        lockedMissingOrderFrames.set(0)
+                        lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                     }
-                    // Three consecutive no-face frames invalidate a stale posture lock.
-                    // The current frame immediately falls through to a fresh blind search.
-                    lockedMissingFaceFrames.set(-1)
-                    lockedMissingOrderFrames.set(0)
-                    lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                    rotatedFrame.recycle()
-                    lockedBitmap = null
-                } else {
-                    lockedMissingFaceFrames.set(0)
+                    return frameResult
                 }
-                if (lockedDetection.faces.isNotEmpty()) {
+
+                lockedMissingFaceFrames.set(0)
                 val lockedHasCompletePair = hasEligibleCompleteBilateralContours(
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
@@ -241,58 +239,24 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val hasExplicitlyReversedOrder = hasEligibleCompletePairWithReversedOrder(
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
-                // Keep an established orientation briefly when ML Kit returns a
-                // complete bilateral eye pair and low residual roll but temporarily
-                // cannot prove facial order. Only an explicitly reversed order
-                // invalidates the lock immediately; the grace remains bounded.
                 val tolerateUnconfirmedOrder = lockedHasCompletePair && !lockedHasUprightOrder &&
                     !hasExplicitlyReversedOrder &&
                     lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES &&
                     lockedMissingOrderFrames.incrementAndGet() <= LOCKED_MISSING_ORDER_GRACE_FRAMES
                 if (lockedHasUprightOrder) lockedMissingOrderFrames.set(0)
-                // Once upright orientation has been confirmed, tolerate a few
-                // consecutive uncertain-order frames. A measured reversed facial
-                // order is never tolerated.
+
                 if (lockedHasCompletePair && (lockedHasUprightOrder || tolerateUnconfirmedOrder) &&
-                    !hasExplicitlyReversedOrder && lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES) {
-                    return MlKitOrientedFrame(
-                        rotatedFrame,
-                        lockedDetection.copy(
-                            elapsedNanos = System.nanoTime() - started,
-                            recoveryRotationDegrees = lockedRotation,
-                            recoveryAttempts = 1
-                        )
-                    )
-                }
-
-                lockedMissingOrderFrames.set(0)
-                // Missing faces, incomplete bilateral contours, or renewed
-                // roll invalidate the lock. Strong sideways-eye evidence bypasses
-                // the throttle below so a new sideways pose is not delayed.
-                val now = System.nanoTime()
-                val previous = lastRecoveryNanos.get()
-                // Explicitly reversed facial order is not granted the temporary
-                // missing-order grace period. A new search still follows the
-                // normal 700 ms recovery throttle to avoid repeated multi-face probes.
-                if (!forceRecovery && !(lockedHasCompletePair && lockedRoll >= ROLL_RECOVERY_THRESHOLD_DEGREES) &&
-                    (now - previous < 700_000_000L ||
-                    !lastRecoveryNanos.compareAndSet(previous, now))
+                    !hasExplicitlyReversedOrder && lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES
                 ) {
-                    return MlKitOrientedFrame(
-                        rotatedFrame,
-                        lockedDetection.copy(
-                            elapsedNanos = System.nanoTime() - started,
-                            recoveryRotationDegrees = lockedRotation,
-                            recoveryAttempts = 1
-                        )
-                    )
+                    return frameResult
                 }
-                if (forceRecovery) lastRecoveryNanos.set(now)
 
-                rotatedFrame.recycle()
-                lockedBitmap = null
+                // The lock is stale or posture changed. Keep this frame's one
+                // detection result and retry from the camera-normalized input
+                // on the next frame, where at most one evidence-based turn is allowed.
+                lockedMissingOrderFrames.set(0)
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                }
+                return frameResult
             } catch (error: Exception) {
                 lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
@@ -315,9 +279,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     )
                 )
             } catch (error: Throwable) {
-                // Fatal/unexpected failures must not strand the temporary locked
-                // rotation bitmap. The async boundary completes its Task then
-                // rethrows Error to preserve fatal failure semantics.
                 lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 throw error
