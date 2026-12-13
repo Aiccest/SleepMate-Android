@@ -710,8 +710,7 @@ internal fun RecognitionExperimentScreen(
                 // If CameraX rejects both detach attempts, the Activity lifecycle
                 // is the final ownership boundary. Keep the analyzer executor alive
                 // until DESTROYED so any late ImageProxy can still be closed.
-                lateinit var cleanupObserver: LifecycleEventObserver
-                cleanupObserver = LifecycleEventObserver { owner, event ->
+                val cleanupObserver = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_DESTROY) {
                         activityDestroyed.set(true)
                         if (provider != null) {
@@ -720,10 +719,9 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         finishIfDrained()
-                        owner.lifecycle.removeObserver(cleanupObserver)
                     }
                 }
-                activity.lifecycle.addObserver(cleanupObserver)
+                runCatching { activity.lifecycle.addObserver(cleanupObserver) }
                 if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
                     activityDestroyed.set(true)
                     if (provider != null && runCatching { provider?.unbindAll() }.isSuccess) {
