@@ -214,6 +214,27 @@ internal fun RecognitionExperimentScreen(
         var lastStableOverlayAtNanos = 0L
         cameraReady = false
 
+        fun finishIfDrained() {
+            val shouldClose = synchronized(frameAdmissionLock) {
+                disposed.get() && inFlight.get() == 0 &&
+                    detectorClosed.compareAndSet(false, true)
+            }
+            if (shouldClose) {
+                // A failure in one owned-resource shutdown must not prevent the
+                // remaining independent resources from being released.
+                runCatching { detector?.close() }
+                runCatching { comparisonExecutor?.shutdown() }
+            }
+            // Never stop the analyzer executor while a bound ImageAnalysis may
+            // still deliver frames. If both explicit detach paths fail, retain
+            // it until the Activity lifecycle reaches DESTROYED.
+            if (disposed.get() && inFlight.get() == 0 &&
+                (analyzerDetached.get() || activityDestroyed.get()) &&
+                analysisExecutorShutdown.compareAndSet(false, true)
+            ) {
+                runCatching { analysisExecutor?.shutdown() }
+            }
+        }
         fun handleActivityDestroyedAfterDispatch() {
             if (!activityDestroyCleanupScheduled.compareAndSet(false, true)) return
             // Wait until LifecycleRegistry has delivered ON_DESTROY to CameraX's
@@ -237,27 +258,6 @@ internal fun RecognitionExperimentScreen(
             if (!posted) activityDestroyCleanupScheduled.set(false)
         }
 
-        fun finishIfDrained() {
-            val shouldClose = synchronized(frameAdmissionLock) {
-                disposed.get() && inFlight.get() == 0 &&
-                    detectorClosed.compareAndSet(false, true)
-            }
-            if (shouldClose) {
-                // A failure in one owned-resource shutdown must not prevent the
-                // remaining independent resources from being released.
-                runCatching { detector?.close() }
-                runCatching { comparisonExecutor?.shutdown() }
-            }
-            // Never stop the analyzer executor while a bound ImageAnalysis may
-            // still deliver frames. If both explicit detach paths fail, retain
-            // it until the Activity lifecycle reaches DESTROYED.
-            if (disposed.get() && inFlight.get() == 0 &&
-                (analyzerDetached.get() || activityDestroyed.get()) &&
-                analysisExecutorShutdown.compareAndSet(false, true)
-            ) {
-                runCatching { analysisExecutor?.shutdown() }
-            }
-        }
         fun tryBeginFrame(): Boolean = synchronized(frameAdmissionLock) {
             if (disposed.get() || comparisonInFlight.get() ||
                 !detectInFlight.compareAndSet(false, true)
