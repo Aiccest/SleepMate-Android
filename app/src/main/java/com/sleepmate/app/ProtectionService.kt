@@ -179,6 +179,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var protectionJob: Job? = null
     private val cameraMutex = Mutex()
     @Volatile private var cameraWindowId = 0L
+    // Guarded by cameraWindowStateLock; closes admission at the window deadline
+    // while allowing callbacks admitted before that point to finish normally.
+    private var cameraWindowAcceptingFrames = false
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -210,6 +213,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraJob = null
                     stillSince = 0L
                     synchronized(cameraWindowStateLock) {
+                        cameraWindowAcceptingFrames = false
                         cameraWindowId++
                         resetOpenEyeConfirmationLocked()
                     }
@@ -614,7 +618,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         cameraJob = null
         unregisterMotionSensor("前台状态未知", "暂停检测")
         synchronized(cameraWindowStateLock) {
-            cameraWindowId++
+            cameraWindowAcceptingFrames = false
+                        cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
         updateNotification("无法确认所选应用是否在前台；请检查使用情况访问权限")
@@ -650,7 +655,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 triggered.set(false)
             }
             synchronized(cameraWindowStateLock) {
-                cameraWindowId++
+                cameraWindowAcceptingFrames = false
+                        cameraWindowId++
                 resetOpenEyeConfirmationLocked()
             }
             updateNotification("已离开所选应用，睡眠检测已暂停")
@@ -1059,6 +1065,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             maxSuccessfulFrameGapMs = 0L
             cameraTaskDrainTimedOutInWindow = false
             ++cameraWindowId
+            cameraWindowAcceptingFrames = true
         }
         var analysis: ImageAnalysis? = null
         var provider: ProcessCameraProvider? = null
@@ -1174,6 +1181,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 "camera analysis ended; reason=${if (endedEarlyForAwake) "awake_confirmed" else "10_second_timeout_or_protection"} " +
                     "elapsedMs=${windowEndedAtElapsedMs - windowStartedAtElapsedMs}; detaching analysis"
             )
+            // Atomically close admission at the window deadline. Frames already
+            // admitted retain their in-flight reference and may finish; callbacks
+            // arriving after this point are rejected even before CameraX detaches.
+            synchronized(cameraWindowStateLock) {
+                if (cameraWindowId == windowId) cameraWindowAcceptingFrames = false
+            }
             // Stop new frames first, then allow every already-submitted ML Kit task
             // to finish while this window is still current.
             withContext(NonCancellable + Dispatchers.Main) {
@@ -1200,7 +1213,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } ?: false
             if (!tasksDrained) cameraTaskDrainTimedOutInWindow = true
             synchronized(cameraWindowStateLock) {
-                if (cameraWindowId == windowId) cameraWindowId++
+                if (cameraWindowId == windowId) cameraWindowAcceptingFrames = false
+                        cameraWindowId++
             }
             val coverageMs = if (firstSuccessfulFrameArrivalElapsedMs > 0L) {
                 lastSuccessfulFrameArrivalElapsedMs - firstSuccessfulFrameArrivalElapsedMs
@@ -1258,7 +1272,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Normal completion invalidates before building the result. This guarded
             // fallback invalidates only when cancellation/exception bypassed that path.
             synchronized(cameraWindowStateLock) {
-                if (cameraWindowId == windowId) cameraWindowId++
+                if (cameraWindowId == windowId) cameraWindowAcceptingFrames = false
+                        cameraWindowId++
             }
             withContext(NonCancellable + Dispatchers.Main) {
                 runCameraCleanupStep("close window exposure controller in finally") {
@@ -1426,6 +1441,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         frameEntryCount = 0,
                         staleCallbackCount = staleAnalyzerCallbackCount.incrementAndGet(),
                         activeWindowId = cameraWindowId
+                    )
+                } else if (!cameraWindowAcceptingFrames) {
+                    CameraFrameAdmission(
+                        dropReason = "window_closed",
+                        detector = null,
+                        frameEntryCount = 0
                     )
                 } else {
                     analyzerCallbackCountInWindow++
@@ -2073,7 +2094,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val currentJob = currentCoroutineContext()[Job]
         cameraJob?.takeIf { it !== currentJob }?.cancel()
         synchronized(cameraWindowStateLock) {
-            cameraWindowId++
+            cameraWindowAcceptingFrames = false
+                        cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -2251,7 +2273,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         unregisterMotionSensor("保护服务销毁", "服务停止")
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
         synchronized(cameraWindowStateLock) {
-            cameraWindowId++
+            cameraWindowAcceptingFrames = false
+                        cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
         // Close exposure feedback synchronously before service teardown. An analyzer
