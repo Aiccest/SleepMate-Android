@@ -1,28 +1,35 @@
 package com.sleepmate.app
 
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Deduplicates service start requests until Android delivers the queued request
  * and the service has either accepted or rejected it.
  *
- * The delivered action is tracked so an older stop/recovery callback cannot
- * clear the pending marker belonging to a newer, different request.
+ * A delivery token prevents an older callback from clearing a newer request,
+ * even when both requests use the same action.
  */
 internal class ProtectionStartRequestGate {
-    private val pendingAction = AtomicReference<String?>(null)
+    private data class PendingRequest(val id: Long, val action: String)
 
-    fun tryMarkPending(action: String): Boolean =
-        pendingAction.compareAndSet(null, action)
+    private val nextId = AtomicLong(0L)
+    private val pending = AtomicReference<PendingRequest?>(null)
 
-    fun clearDelivered(action: String?) {
-        if (action == null) pendingAction.set(null)
-        else pendingAction.compareAndSet(action, null)
+    fun tryMarkPending(action: String): Long? {
+        val request = PendingRequest(nextId.incrementAndGet(), action)
+        return if (pending.compareAndSet(null, request)) request.id else null
+    }
+
+    fun clearDelivered(requestId: Long?) {
+        if (requestId == null) return
+        val current = pending.get()
+        if (current?.id == requestId) pending.compareAndSet(current, null)
     }
 
     fun clear() {
-        pendingAction.set(null)
+        pending.set(null)
     }
 
-    fun isPending(): Boolean = pendingAction.get() != null
+    fun isPending(): Boolean = pending.get() != null
 }
