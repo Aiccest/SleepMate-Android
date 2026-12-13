@@ -63,12 +63,8 @@ internal data class MlKitRecognizedFrame(
     val validationErrorMessage: String? = null,
     val targetSelectionDiagnostic: String = "未提供目标跟踪诊断"
 ) {
-    val bitmap: Bitmap
-        get() = requireNotNull(orientedFrame.bitmap) {
-            "This formal MediaImage frame has no materialized Bitmap"
-        }
-
-    val optionalBitmap: Bitmap?
+    /** Present for experiment/bitmap fallback frames; null on normal formal MediaImage frames. */
+    val bitmap: Bitmap?
         get() = orientedFrame.bitmap
 
     val frameWidth: Int
