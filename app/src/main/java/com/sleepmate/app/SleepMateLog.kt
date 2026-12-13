@@ -473,9 +473,14 @@ object SleepMateLog {
 
     @Synchronized
     fun read(context: Context): List<String> {
-        flushPendingCameraEntries(context)
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_ENTRIES, "").orEmpty().lines().filter { it.isNotBlank() }
+        // Reading the log screen must not force a persistence flush: this method
+        // is polled on the UI thread while the log screen is visible.
+        val entries = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_ENTRIES, "").orEmpty().lines().filter { it.isNotBlank() }.toMutableList()
+        pendingCameraEntries.forEach { (timestamp, message) ->
+            entries.add("$timestamp  ${translateDiagnosticMessage(message)}")
+        }
+        return entries.takeLast(MAX_ENTRIES)
     }
 
     @Synchronized
