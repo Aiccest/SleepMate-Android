@@ -666,14 +666,20 @@ internal fun RecognitionExperimentScreen(
                                                     var rawReport = "未执行"
                                                     var enhancedReport = "未执行"
                                                     try {
-                                                        val rawCore = SharedMlKitDetectionCore(activity.applicationContext)
+                                                        val rawCore = SharedMlKitDetectionCore(
+                                                            activity.applicationContext,
+                                                            detectionProfile = MlKitDetectionProfile.EXPERIMENT
+                                                        )
                                                         try {
                                                             awaitTaskBeforeReleasingBitmap(rawCore.resetForIndependentComparison())
                                                             rawReport = describe(awaitTaskBeforeReleasingBitmap(rawCore.detectAndValidateAsync(rawPair)))
                                                         } finally {
                                                             rawCore.close()
                                                         }
-                                                        val enhancedCore = SharedMlKitDetectionCore(activity.applicationContext)
+                                                        val enhancedCore = SharedMlKitDetectionCore(
+                                                            activity.applicationContext,
+                                                            detectionProfile = MlKitDetectionProfile.EXPERIMENT
+                                                        )
                                                         try {
                                                             awaitTaskBeforeReleasingBitmap(enhancedCore.resetForIndependentComparison())
                                                             enhancedReport = describe(awaitTaskBeforeReleasingBitmap(enhancedCore.detectAndValidateAsync(enhancedPair)))
