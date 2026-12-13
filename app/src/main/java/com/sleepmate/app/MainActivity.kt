@@ -106,6 +106,9 @@ class MainActivity : ComponentActivity() {
     var installedMonitorApps by mutableStateOf<List<InstalledMonitorApp>>(emptyList())
     var appsLoading by mutableStateOf(false)
     private var appLoadJob: Job? = null
+    // Icons removed from the published app list stay owned until Activity teardown,
+    // avoiding recycling a Bitmap that Compose may still be drawing from the previous frame.
+    private val retiredAppIconBitmaps = ArrayList<Bitmap>()
     var onSystemHomePressed: (() -> Unit)? = null
 
     override fun onUserLeaveHint() {
@@ -129,6 +132,26 @@ class MainActivity : ComponentActivity() {
         refreshPermissions()
         setContent { SleepMateApp(this) }
         ProtectionService.restoreIfEnabled(this)
+    }
+
+    override fun onDestroy() {
+        appLoadJob?.cancel()
+        appLoadJob = null
+        super.onDestroy()
+        // Compose has been disposed with the Activity. Release both currently
+        // published icons and icons retired by earlier app-list refreshes.
+        val iconsToRelease = ArrayList<Bitmap>(retiredAppIconBitmaps.size + installedMonitorApps.size)
+        iconsToRelease.addAll(retiredAppIconBitmaps)
+        iconsToRelease.addAll(installedMonitorApps.map { it.icon })
+        retiredAppIconBitmaps.clear()
+        installedMonitorApps = emptyList()
+        iconsToRelease.forEach { bitmap ->
+            try {
+                bitmap.takeIf { !it.isRecycled }?.recycle()
+            } catch (_: Throwable) {
+                // Continue releasing the remaining launcher icons.
+            }
+        }
     }
 
     override fun onResume() {
@@ -229,8 +252,31 @@ class MainActivity : ComponentActivity() {
                         throw error
                     }
                 }
-                installedMonitorApps = apps
+                // Reuse existing icons for packages that remain in the list. A refresh
+                // must not orphan the previous list's native Bitmaps or replace every
+                // icon with a second allocation for the same installed application.
+                val previousByPackage = installedMonitorApps.associateBy { it.packageName }.toMutableMap()
+                val publishedApps = ArrayList<InstalledMonitorApp>(apps.size)
+                apps.forEach { loadedApp ->
+                    val previousApp = previousByPackage.remove(loadedApp.packageName)
+                    if (previousApp != null) {
+                        try {
+                            loadedApp.icon.takeIf { !it.isRecycled }?.recycle()
+                        } catch (_: Throwable) {
+                            // Reusing the previous icon is still safe if this redundant
+                            // newly loaded bitmap cannot be recycled.
+                        }
+                        publishedApps += loadedApp.copy(icon = previousApp.icon)
+                    } else {
+                        publishedApps += loadedApp
+                    }
+                }
+                // Removed-package icons are no longer displayed, but retain ownership
+                // until Activity teardown so an already-recorded Compose draw cannot
+                // race with Bitmap.recycle().
+                previousByPackage.values.forEach { retiredAppIconBitmaps += it.icon }
                 pendingApps = null
+                installedMonitorApps = publishedApps
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
