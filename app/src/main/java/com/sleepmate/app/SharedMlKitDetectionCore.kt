@@ -18,7 +18,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * The detector owns image-space orientation recovery and ML Kit inference.
  * This class then applies the same visible-area/face-box validation and
- * stable complete-eye target selection for every caller.
+ * single-target bounding-box tracking for every caller. Eye probabilities
+ * are evaluated independently and missing probabilities remain UNKNOWN.
  *
  * Each camera session owns one instance so tracking state is isolated between
  * sessions, while both screens execute identical recognition logic.
