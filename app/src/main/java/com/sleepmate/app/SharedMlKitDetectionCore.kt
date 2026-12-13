@@ -161,8 +161,19 @@ internal class SharedMlKitDetectionCore(
         }
         // Keep the ML Kit detector alive until both inference and the serialized
         // validation callback have completed, even if the owning screen/service closes.
-        completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
-            finishInFlightTask()
+        try {
+            completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
+                finishInFlightTask()
+            }
+        } catch (error: Throwable) {
+            // Listener registration itself can fail (for example under memory
+            // pressure). Undo the reservation before returning or propagating.
+            try { finishInFlightTask() } catch (_: Throwable) {}
+            completion.trySetException(
+                error as? Exception ?: RuntimeException("Unable to register detection completion accounting", error)
+            )
+            if (error is Error) throw error
+            return completion.task
         }
 
         try {
@@ -298,8 +309,18 @@ internal class SharedMlKitDetectionCore(
         }
         // Register completion accounting before submitting work so every
         // accepted reset releases its in-flight reference on success or failure.
-        completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
-            finishInFlightTask()
+        try {
+            completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
+                finishInFlightTask()
+            }
+        } catch (error: Throwable) {
+            // Reset requests hold the same lifecycle reservation as frame work.
+            try { finishInFlightTask() } catch (_: Throwable) {}
+            completion.trySetException(
+                error as? Exception ?: RuntimeException("Unable to register reset completion accounting", error)
+            )
+            if (error is Error) throw error
+            return completion.task
         }
         try {
             detector.resetOrientationRecoveryAsync()
