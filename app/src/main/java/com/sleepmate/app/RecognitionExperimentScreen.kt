@@ -278,7 +278,7 @@ internal fun RecognitionExperimentScreen(
                                 if (error is Error) throw error
                                 return@setAnalyzer
                             }
-                            if (!tryBeginFrame())
+                            if (!tryBeginFrame()) {
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
                             }
