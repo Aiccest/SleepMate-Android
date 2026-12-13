@@ -255,6 +255,30 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun initialMultiFaceFrameDoesNotCreateCompetingTracksOrLockEitherFace() {
+        val engine = FaceValidationEngine()
+        val first = face(80f, 100f, 200f, 220f)
+        val second = face(360f, 100f, 480f, 220f)
+
+        repeat(3) {
+            assertEquals(
+                null,
+                engine.targetMlKitIndexForFrame(
+                    candidates = listOf(first, second),
+                    acceptedIndexes = setOf(0, 1),
+                    poseData = emptyList()
+                )
+            )
+        }
+
+        // Once the scene contains exactly one accepted face, acquisition starts
+        // from a clean sequence and still requires three consecutive frames.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
+    }
+
+    @Test
     fun mlKitValidationRejectsInvalidFrameDimensions() {
         val result = FaceValidationEngine().validateMlKitFrameDetailed(
             candidates = listOf(face(0f, 0f, 100f, 100f)),
