@@ -176,13 +176,17 @@ class MainActivity : ComponentActivity() {
                 val apps = withContext(Dispatchers.IO) {
                     val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                     packageManager.queryIntentActivities(launcherIntent, 0)
+                        // Keep one launcher Activity per package before allocating native icon bitmaps.
+                        .distinctBy { it.activityInfo?.packageName }
                         .mapNotNull { info ->
                             val appPackage = info.activityInfo?.packageName ?: return@mapNotNull null
                             if (appPackage == packageName) return@mapNotNull null
+                            var ownedBitmap: Bitmap? = null
                             try {
                                 val drawable = info.loadIcon(packageManager)
                                 val width = 96
                                 val bitmap = Bitmap.createBitmap(width, width, Bitmap.Config.ARGB_8888)
+                                ownedBitmap = bitmap
                                 val canvas = Canvas(bitmap)
                                 drawable.setBounds(0, 0, width, width)
                                 drawable.draw(canvas)
@@ -191,10 +195,14 @@ class MainActivity : ComponentActivity() {
                                     packageName = appPackage,
                                     label = appLabel,
                                     icon = bitmap
-                                )
-                            } catch (_: Exception) { null }
+                                ).also {
+                                    ownedBitmap = null
+                                }
+                            } catch (_: Exception) {
+                                ownedBitmap?.recycle()
+                                null
+                            }
                         }
-                        .distinctBy { it.packageName }
                         .sortedBy { it.label.lowercase() }
                 }
                 installedMonitorApps = apps
