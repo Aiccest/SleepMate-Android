@@ -2627,7 +2627,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Recovery never changes the saved preference; it only reconciles a missing service.
         fun restoreIfEnabled(context: Context) {
             synchronized(lifecycleRequestLock) {
-                if (!isProtectionDesired(context)) return
+                // A failed persistence write must not let Activity recreation undo
+                // an explicit stop request in the still-running process.
+                if (stopRequestPending.get() || !isProtectionDesired(context)) return
                 requestServiceStart(context, if (running.value) ACTION_RECONCILE else ACTION_RECOVER)
             }
         }
