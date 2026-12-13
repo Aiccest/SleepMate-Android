@@ -48,6 +48,19 @@ class SleepMateLogMergeTest {
         assertEquals((5 until 305).map { it % 2 == 0 }, retained.map { it.second })
     }
 
+
+    @Test
+    fun legacyEntriesWithoutMillisecondsKeepTheirOriginalOrderWithinTheSameSecond() {
+        val first = "2026-12-13 19:00:00  z-first legacy event" to false
+        val second = "2026-12-13 19:00:00  a-second legacy event" to true
+        val laterMillisecond = "2026-12-13 19:00:00.250  newer event" to false
+
+        assertEquals(
+            listOf(first, second, laterMillisecond),
+            SleepMateLog.sortDiagnosticLogEntries(listOf(first, second, laterMillisecond))
+        )
+    }
+
     @Test
     fun persistedIdentityIsRemovedFromVisibleLogText() {
         val persisted = entry("same event", "stable-id")
