@@ -201,6 +201,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // bounded history reconstruction when monitoring resumes.
                     lastUsageEventQueryAt = 0L
                     lastInitialUsageRecoveryAttemptElapsedMs = 0L
+                    lastForegroundEventTimestamp = 0L
                     resumedActivities.clear()
                     latestResumedActivityKey = null
                     processedUsageEvents.clear()
@@ -416,6 +417,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // postpone foreground-state recovery or trigger a rapid retry loop.
         val now = System.currentTimeMillis()
         val nowElapsedMs = SystemClock.elapsedRealtime()
+
+        // UsageEvents uses wall-clock timestamps. If the clock moved back far
+        // enough that the prior overlap query would start after its end, the
+        // empty/invalid query must not leave a stale foreground Activity active.
+        if (hasUsageEventQueryClockRollback(
+                lastUsageEventQueryAt,
+                now,
+                USAGE_EVENT_OVERLAP_MS
+            )
+        ) {
+            SleepMateLog.add(
+                this,
+                "检测到系统时间回拨导致UsageEvents查询窗口失效；前台状态转为未知并重新恢复历史"
+            )
+            markForegroundStateUnknown("系统时间回拨导致UsageEvents时间线中断")
+            return false
+        }
 
         data class UsageEventSnapshot(
             val timestamp: Long,
@@ -657,6 +675,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // The event stream can no longer be trusted as a continuous timeline.
         // Force a fresh bounded reconstruction on the next successful query.
         lastUsageEventQueryAt = 0L
+        lastForegroundEventTimestamp = 0L
         // Permission restoration should recover immediately. Query failures,
         // however, must retain the 15-second retry throttle instead of polling
         // the same failing UsageEvents range on every foreground-monitor tick.
