@@ -20,9 +20,13 @@ object SleepMateLog {
     private const val KEY_VERBOSE_CAMERA_DIAGNOSTICS = "verbose_camera_diagnostics"
     private const val KEY_VERBOSE_RUNTIME_DIAGNOSTICS = "verbose_runtime_diagnostics"
 
-    fun isLoggingEnabled(context: Context): Boolean =
+    fun isLoggingEnabled(context: Context): Boolean = try {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_LOGGING_ENABLED, false)
+    } catch (error: Exception) {
+        reportAppendFailure(error)
+        false
+    }
 
     fun setLoggingEnabled(context: Context, enabled: Boolean) {
         synchronized(stateLock) {
@@ -32,9 +36,13 @@ object SleepMateLog {
         }
     }
 
-    fun isKeyLogsEnabled(context: Context): Boolean =
+    fun isKeyLogsEnabled(context: Context): Boolean = try {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_KEY_LOGS_ENABLED, true)
+    } catch (error: Exception) {
+        reportAppendFailure(error)
+        false
+    }
 
     fun setKeyLogsEnabled(context: Context, enabled: Boolean) {
         synchronized(stateLock) {
@@ -629,9 +637,13 @@ object SleepMateLog {
         }
     }
 
-    fun isVerboseCameraDiagnosticsEnabled(context: Context): Boolean =
+    fun isVerboseCameraDiagnosticsEnabled(context: Context): Boolean = try {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, false)
+    } catch (error: Exception) {
+        reportAppendFailure(error)
+        false
+    }
 
     fun setVerboseCameraDiagnosticsEnabled(context: Context, enabled: Boolean) {
         synchronized(stateLock) {
@@ -667,9 +679,13 @@ object SleepMateLog {
         }
     }
 
-    fun isVerboseRuntimeDiagnosticsEnabled(context: Context): Boolean =
+    fun isVerboseRuntimeDiagnosticsEnabled(context: Context): Boolean = try {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, false)
+    } catch (error: Exception) {
+        reportAppendFailure(error)
+        false
+    }
 
     fun setVerboseRuntimeDiagnosticsEnabled(context: Context, enabled: Boolean) {
         synchronized(stateLock) {
