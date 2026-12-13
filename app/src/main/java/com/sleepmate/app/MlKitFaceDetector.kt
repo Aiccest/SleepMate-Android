@@ -234,7 +234,72 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
 
     private fun detectUpright(bitmap: Bitmap, mediaImage: Image, rotationDegrees: Int): MlKitOrientedFrame {
         val started = System.nanoTime()
-        if (lockedUprightRotationDegrees.get() != 0) return detectUpright(bitmap)
+        val lockedRotation = lockedUprightRotationDegrees.get()
+        if (lockedRotation != 0) {
+            var lockedBitmap: Bitmap? = null
+            try {
+                val rotatedFrame = rotateFrame(bitmap, lockedRotation)
+                lockedBitmap = rotatedFrame
+                val combinedRotation = ((rotationDegrees + lockedRotation) % 360 + 360) % 360
+                val lockedDetection = detectOnce(
+                    mediaImage,
+                    combinedRotation,
+                    rotatedFrame.width,
+                    rotatedFrame.height
+                )
+                val frameResult = MlKitOrientedFrame(
+                    rotatedFrame,
+                    lockedDetection.copy(
+                        elapsedNanos = System.nanoTime() - started,
+                        recoveryRotationDegrees = lockedRotation,
+                        recoveryAttempts = 1
+                    )
+                )
+                if (lockedDetection.errorMessage != null) {
+                    lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                    lockedMissingFaceFrames.set(0)
+                    return frameResult
+                }
+                if (lockedDetection.faces.isEmpty()) {
+                    val missingFrames = lockedMissingFaceFrames.incrementAndGet()
+                    if (missingFrames >= 3) {
+                        lockedMissingFaceFrames.set(0)
+                        lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                    }
+                    return frameResult
+                }
+                lockedMissingFaceFrames.set(0)
+                val lockedFaceCount = eligibleFaceCount(
+                    lockedDetection,
+                    rotatedFrame.width,
+                    rotatedFrame.height
+                )
+                if (lockedFaceCount == 1) return frameResult
+                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                return frameResult
+            } catch (error: Exception) {
+                lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                return MlKitOrientedFrame(
+                    bitmap,
+                    MlKitFaceDetectionResult(
+                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                        "Locked MediaImage orientation recovery failed: " +
+                            error.javaClass.simpleName + ": " + (error.message ?: "no message")
+                    )
+                )
+            } catch (_: OutOfMemoryError) {
+                lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                return MlKitOrientedFrame(
+                    bitmap,
+                    MlKitFaceDetectionResult(
+                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                        "OutOfMemoryError while applying locked MediaImage orientation"
+                    )
+                )
+            }
+        }
         if (!hasExpectedOrientedFrameDimensions(
                 mediaImage.width,
                 mediaImage.height,
