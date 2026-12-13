@@ -1134,6 +1134,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             cameraTaskDrainTimedOutInWindow = false
             ++cameraWindowId
             cameraWindowAcceptingFrames = true
+            cameraWindowId
         }
         var analysis: ImageAnalysis? = null
         var provider: ProcessCameraProvider? = null
@@ -1956,7 +1957,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // not proof that the underlying Task has stopped using them.
                 try {
                     submittedTask.addOnCompleteListener(taskCompletionExecutor ?: java.util.concurrent.Executor { command -> command.run() }) {
-                        val cleanup = {
+                        val cleanup: () -> Unit = {
                             try {
                                 releaseFrameResources?.invoke()
                             } finally {
@@ -1964,6 +1965,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
                                 }
                             }
+                            Unit
                         }
                         try {
                             cameraExecutor.execute(cleanup)
@@ -2022,7 +2024,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // Attach a minimal completion cleanup; otherwise retain ownership.
                 try {
                     submittedTask.addOnCompleteListener(taskCompletionExecutor ?: java.util.concurrent.Executor { command -> command.run() }) {
-                        val cleanup = {
+                        val cleanup: () -> Unit = {
                             try {
                                 releaseFrameResources?.invoke()
                             } finally {
@@ -2030,6 +2032,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
                                 }
                             }
+                            Unit
                         }
                         try {
                             cameraExecutor.execute(cleanup)
@@ -2081,7 +2084,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     submittedTask.addOnCompleteListener(
                         taskCompletionExecutor ?: java.util.concurrent.Executor { command -> command.run() }
                     ) {
-                        val cleanup = {
+                        val cleanup: () -> Unit = {
                             try {
                                 releaseFrameResources?.invoke()
                             } finally {
@@ -2089,6 +2092,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
                                 }
                             }
+                            Unit
                         }
                         try {
                             cameraExecutor.execute(cleanup)
