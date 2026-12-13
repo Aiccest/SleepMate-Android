@@ -492,8 +492,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         candidateResumed.clear()
                         candidateLatest = null
                     }
-                    when (item.eventType) {
-                        UsageEvents.Event.ACTIVITY_RESUMED -> {
+                    when {
+                        isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) -> {
                             // LinkedHashMap order tracks most-recently-resumed Activity.
                             // Remove/reinsert so repeated resumes of the same class move
                             // it to the newest position without losing its instance count.
@@ -501,7 +501,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             candidateResumed[activityKey] = count
                             candidateLatest = activityKey
                         }
-                        UsageEvents.Event.ACTIVITY_PAUSED -> {
+                        isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> {
                             val remaining = (candidateResumed[activityKey] ?: 0) - 1
                             if (remaining > 0) {
                                 candidateResumed[activityKey] = remaining
@@ -565,9 +565,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 !processedUsageEvents.add(eventKey)
             ) continue
 
-            val eventTypeName = when (item.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
-                UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
+            val eventTypeName = when {
+                isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) -> "RESUMED"
+                isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> "PAUSED"
                 else -> null
             }
             val activityKey = "${item.packageName}\u0000${className ?: "<unknown-activity>"}"
@@ -578,8 +578,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 resumedActivities.clear()
                 latestResumedActivityKey = null
             }
-            when (item.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> {
+            when {
+                isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) -> {
                     // Preserve per-class instance counts while ordering keys by their
                     // latest RESUMED event, allowing a still-resumed Activity to become
                     // the foreground fallback when the newest Activity pauses.
@@ -590,7 +590,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         lastForegroundEventTimestamp = item.timestamp
                     }
                 }
-                UsageEvents.Event.ACTIVITY_PAUSED -> {
+                isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> {
                     val remainingInstances = (resumedActivities[activityKey] ?: 0) - 1
                     if (remainingInstances > 0) {
                         resumedActivities[activityKey] = remainingInstances
