@@ -103,10 +103,11 @@ internal class FaceValidationEngine(
                 .filter { it.second >= MIN_TRACK_IOU }
                 .sortedByDescending { it.second }
 
+            // This is a single-subject sleep monitor, not a multi-person identity
+            // tracker. Keep the best spatial continuation; do not run competing-
+            // track IoU or cross/swap conflict logic on every frame.
             val best = matches.firstOrNull()
-            if (best == null ||
-                (matches.size > 1 && best.second - matches[1].second < AMBIGUITY_MARGIN)
-            ) {
+            if (best == null) {
                 lockedMisses++
                 if (lockedMisses > MAX_LOCKED_MISSES) {
                     lockedBox = null
@@ -114,21 +115,6 @@ internal class FaceValidationEngine(
                     lastTrackingDiagnostic = "原锁定目标连续丢失；等待监测窗口重置"
                 } else {
                     lastTrackingDiagnostic = "已锁定目标本帧未能唯一匹配（missed=$lockedMisses）"
-                }
-                return null
-            }
-
-            // If another face also occupies the old target region, identity is
-            // ambiguous. Do not silently jump to the competing face.
-            val competing = eligible.any { (index, box) ->
-                index != best.first && overlap(currentLockedBox, box) >= COMPETING_IOU
-            }
-            if (competing) {
-                lockedMisses++
-                lastTrackingDiagnostic = "锁定目标附近存在竞争候选；本帧拒绝匹配"
-                if (lockedMisses > MAX_LOCKED_MISSES) {
-                    lockedBox = null
-                    targetLockLost = true
                 }
                 return null
             }
@@ -277,8 +263,6 @@ internal class FaceValidationEngine(
     companion object {
         private const val MIN_FACE_WIDTH_RATIO = 0.05f
         private const val MIN_TRACK_IOU = 0.20f
-        private const val COMPETING_IOU = 0.35f
-        private const val AMBIGUITY_MARGIN = 0.10f
         private const val REQUIRED_STABLE_HITS = 3
         private const val MAX_LOCKED_MISSES = 1
     }
