@@ -823,7 +823,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         // Keep those records in the failure category instead of misclassifying
         // them as ordinary runtime messages.
         val technicalFailureMarker = Regex(
-            """(?i)\\b(?:[A-Za-z0-9_]*(?:Exception|Error)|exception|error\\s*[:=]|failed|failure|timed\\s+out|timeout|OOM)\\b"""
+            """(?i)\b(?:[A-Za-z0-9_]*(?:Exception|Error)|exception|error\s*[:=]|failed|failure|timed\s+out|timeout|OOM)\b"""
         ).containsMatchIn(line)
         val isException = explicitFailure || failureCount || errorValue || timeoutValue ||
             technicalFailureMarker
