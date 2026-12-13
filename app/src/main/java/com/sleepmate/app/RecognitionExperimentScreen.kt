@@ -614,19 +614,25 @@ internal fun RecognitionExperimentScreen(
                                                 val preview = scaleLivePreview(uprightBitmap, 960)
                                                 if (preview !== uprightBitmap) uprightBitmap.recycle()
                                                 ownedBitmap = null
-                                                ContextCompat.getMainExecutor(activity).execute {
-                                                    if (disposed.get()) {
-                                                        // This bitmap was never published to Compose, so it is safe to recycle.
-                                                        preview.recycle()
-                                                        return@execute
+                                                try {
+                                                    ContextCompat.getMainExecutor(activity).execute {
+                                                        if (disposed.get()) {
+                                                            // This bitmap was never published to Compose, so it is safe to recycle.
+                                                            preview.recycle()
+                                                            return@execute
+                                                        }
+                                                        // Replacing the state drops the previous UI reference. Do not
+                                                        // recycle it here because Compose may still be rendering it.
+                                                        liveFrame = preview
+                                                        liveFrameWidth = preview.width
+                                                        liveFrameHeight = preview.height
+                                                        liveOverlays = displayOverlays
+                                                        liveDiagnostic = diagnostic
                                                     }
-                                                    // Replacing the state drops the previous UI reference. Do not
-                                                    // recycle it here because Compose may still be rendering it.
-                                                    liveFrame = preview
-                                                    liveFrameWidth = preview.width
-                                                    liveFrameHeight = preview.height
-                                                    liveOverlays = displayOverlays
-                                                    liveDiagnostic = diagnostic
+                                                } catch (error: Throwable) {
+                                                    // Rejected main-thread dispatch means Compose never took ownership.
+                                                    runCatching { if (!preview.isRecycled) preview.recycle() }
+                                                    throw error
                                                 }
                                             } else {
                                                 uprightBitmap.recycle()
