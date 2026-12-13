@@ -74,15 +74,26 @@ private object ThemePreferences {
     private const val KEY_THEME_MODE = "theme_mode"
 
     fun getMode(context: Context): ThemeMode {
-        val value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
-        return runCatching { ThemeMode.valueOf(value ?: ThemeMode.SYSTEM.name) }
-            .getOrDefault(ThemeMode.SYSTEM)
+        return try {
+            val value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+            runCatching { ThemeMode.valueOf(value ?: ThemeMode.SYSTEM.name) }
+                .getOrDefault(ThemeMode.SYSTEM)
+        } catch (error: Exception) {
+            android.util.Log.e("SleepMate", "Unable to read theme preference; using system theme", error)
+            ThemeMode.SYSTEM
+        }
     }
 
-    fun saveMode(context: Context, mode: ThemeMode) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_THEME_MODE, mode.name).apply()
+    fun saveMode(context: Context, mode: ThemeMode): Boolean {
+        return try {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_THEME_MODE, mode.name).apply()
+            true
+        } catch (error: Exception) {
+            android.util.Log.e("SleepMate", "Unable to save theme preference", error)
+            false
+        }
     }
 }
 
