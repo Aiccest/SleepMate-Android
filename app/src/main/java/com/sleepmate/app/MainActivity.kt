@@ -137,20 +137,27 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         appLoadJob?.cancel()
         appLoadJob = null
-        super.onDestroy()
-        // Compose has been disposed with the Activity. Release both currently
-        // published icons and icons retired by earlier app-list refreshes.
-        val iconsToRelease = ArrayList<Bitmap>(retiredAppIconBitmaps.size + installedMonitorApps.size)
-        iconsToRelease.addAll(retiredAppIconBitmaps)
-        iconsToRelease.addAll(installedMonitorApps.map { it.icon })
-        retiredAppIconBitmaps.clear()
-        installedMonitorApps = emptyList()
-        iconsToRelease.forEach { bitmap ->
-            try {
-                bitmap.takeIf { !it.isRecycled }?.recycle()
-            } catch (_: Throwable) {
-                // Continue releasing the remaining launcher icons.
+        try {
+            super.onDestroy()
+        } finally {
+            // Compose has been disposed with the Activity. Release both currently
+            // published icons and icons retired by earlier app-list refreshes.
+            retiredAppIconBitmaps.forEach { bitmap ->
+                try {
+                    bitmap.takeIf { !it.isRecycled }?.recycle()
+                } catch (_: Throwable) {
+                    // Continue releasing the remaining launcher icons.
+                }
             }
+            installedMonitorApps.forEach { app ->
+                try {
+                    app.icon.takeIf { !it.isRecycled }?.recycle()
+                } catch (_: Throwable) {
+                    // Continue releasing the remaining launcher icons.
+                }
+            }
+            retiredAppIconBitmaps.clear()
+            installedMonitorApps = emptyList()
         }
     }
 
