@@ -28,9 +28,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
-private const val MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
 private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
-private const val LOCKED_MISSING_ORDER_GRACE_FRAMES = 3
 /** CameraX frame normalization shared by the experiment and formal monitoring. */
 internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
     val normalized = ((rotationDegrees % 360) + 360) % 360
@@ -405,20 +403,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         )
     }
 
-    private fun hasEligibleCompleteBilateralContours(
-        result: MlKitFaceDetectionResult,
-        frameWidth: Int,
-        frameHeight: Int
-    ): Boolean = result.faces.indices.any { index ->
-        val face = result.faces[index]
-        val pose = result.poseData.getOrNull(index) ?: return@any false
-        val widthRatio = (face.right - face.left) / frameWidth.toFloat()
-        widthRatio >= 0.05f &&
-            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
-            pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-            pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
-    }
-
     private fun eligibleFaceCount(
         result: MlKitFaceDetectionResult,
         frameWidth: Int,
@@ -459,66 +443,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
      * sequence eyes -> nose -> mouth to descend, and the eye axis to be near
      * horizontal. Distances are normalized by the detected face height.
      */
-    private fun hasEligibleUprightFacialOrder(
-        result: MlKitFaceDetectionResult,
-        frameWidth: Int,
-        frameHeight: Int
-    ): Boolean = result.faces.indices.any { index ->
-        val face = result.faces[index]
-        val pose = result.poseData.getOrNull(index) ?: return@any false
-        val faceHeight = face.bottom - face.top
-        val nose = pose.noseCenter
-        val mouth = pose.mouthCenter
-        (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
-            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
-            pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-            pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-            pose.uprightOrderValid &&
-            faceHeight > 0f &&
-            nose != null && mouth != null &&
-            (nose.y - eyeCenterY(pose)) / faceHeight >= 0.025f &&
-            (mouth.y - nose.y) / faceHeight >= 0.015f &&
-            // Initial roll is measured separately; it must not invalidate facial order.
-            pose.eyeLineAngleDegrees?.isFinite() == true
-    }
-
-    private fun hasEligibleCompletePairWithReversedOrder(
-        result: MlKitFaceDetectionResult,
-        frameWidth: Int,
-        frameHeight: Int
-    ): Boolean = result.faces.indices.any { index ->
-        val face = result.faces[index]
-        val pose = result.poseData.getOrNull(index) ?: return@any false
-        val faceHeight = face.bottom - face.top
-        val nose = pose.noseCenter
-        val mouth = pose.mouthCenter
-        val eligible = (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
-            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
-            pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-            pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
-        eligible && faceHeight > 0f && nose != null && mouth != null &&
-            ((nose.y - eyeCenterY(pose)) / faceHeight < 0.025f ||
-                (mouth.y - nose.y) / faceHeight < 0.015f)
-    }
-
-    private fun eyeCenterY(pose: MlKitFacePose): Float =
-        ((pose.leftEyeContour.sumOf { it.y.toDouble() } / pose.leftEyeContour.size) +
+ / pose.leftEyeContour.size) +
             (pose.rightEyeContour.sumOf { it.y.toDouble() } / pose.rightEyeContour.size)).toFloat() / 2f
 
-    private fun minimumEligibleCompleteContourRoll(
-        result: MlKitFaceDetectionResult,
-        frameWidth: Int,
-        frameHeight: Int
-    ): Float = result.faces.indices.asSequence()
-        .filter { index ->
-            val face = result.faces[index]
-            val pose = result.poseData.getOrNull(index)
-            (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
-                faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
-                pose != null &&
-                pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-                pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
-        }
         .map { index ->
             val pose = result.poseData[index]
             // Use the measured eye-contour axis for residual in-frame roll;
