@@ -106,6 +106,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var awakeConfirmedInWindow = false
     @Volatile private var firstEyeStateFrameAtElapsedMs = 0L
     @Volatile private var faceMissingFramesInWindow = 0
+    @Volatile private var consecutiveNoFaceFramesInWindow = 0
+    @Volatile private var lowLightEnhancementUsedInWindow = false
     @Volatile private var validationRejectedFramesInWindow = 0
     @Volatile private var faceCandidatesInWindow = 0
     @Volatile private var rejectedInvalidFrameDimensionsInWindow = 0
@@ -1192,6 +1194,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitCompleteCountInWindow = 0
             framesWithFaceInWindow = 0
             faceMissingFramesInWindow = 0
+            consecutiveNoFaceFramesInWindow = 0
+            lowLightEnhancementUsedInWindow = false
             validationRejectedFramesInWindow = 0
             faceCandidatesInWindow = 0
             rejectedInvalidFrameDimensionsInWindow = 0
@@ -1913,7 +1917,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Raw ImageProxy exposure feedback above remains untouched. Formal monitoring
             // uses the unenhanced frame; Gamma + CLAHE is opt-in for experiment or
             // a separately bounded low-light fallback, never a per-frame default.
-            val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(proxy)
+            // Only use Gamma + CLAHE after repeated no-face results in a genuinely
+            // dark raw Y-plane sample. Limit it to one fallback frame per camera
+            // window; the frame still follows the normal 1+1 inference budget.
+            val enableLowLightFallback = synchronized(cameraWindowStateLock) {
+                if (windowId == cameraWindowId &&
+                    consecutiveNoFaceFramesInWindow >= LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES &&
+                    !lowLightEnhancementUsedInWindow &&
+                    activeExposureController?.isLowLightForRecognitionFallback == true
+                ) {
+                    lowLightEnhancementUsedInWindow = true
+                    true
+                } else false
+            }
+            val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
+                proxy,
+                enableEnhancement = enableLowLightFallback
+            )
             cameraOrientedBitmap = preparedFrame.bitmap
             trackBitmap(preparedFrame.bitmap)
             if (shouldCollectVerboseCameraDiagnostics() &&
@@ -1959,7 +1979,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         mlKitSuccessCountInWindow++
                         if (!screenInteractive || !targetAppForeground || triggered.get()) return@synchronized
 
-                        if (faces.isEmpty()) faceMissingFramesInWindow++
+                        if (faces.isEmpty()) {
+                            faceMissingFramesInWindow++
+                            consecutiveNoFaceFramesInWindow++
+                        } else {
+                            consecutiveNoFaceFramesInWindow = 0
+                        }
                         if (analyzedFrameCount == 0) {
                             firstSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
                         } else {
@@ -2104,6 +2129,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (windowId == cameraWindowId) {
                             mlKitFailureCountInWindow++
                             detectorFailureFramesInWindow++
+                            consecutiveNoFaceFramesInWindow = 0
                             resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         }
                     }
@@ -2760,6 +2786,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MIN_VALID_ANALYSIS_COVERAGE_MS = 1000L
         private const val MAX_VALID_ANALYSIS_FRAME_GAP_MS = 1500L
 
+        private const val LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES = 3
         private const val MIN_VALID_EYE_FRAMES = 5
         private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
         private const val MIN_AWAKE_RATIO = 0.30f
