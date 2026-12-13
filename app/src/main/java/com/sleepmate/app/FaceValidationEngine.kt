@@ -63,9 +63,10 @@ internal class FaceValidationEngine(
 
     /**
      * Prefer a face with complete bilateral ML Kit eye contours. If the previously
-     * locked face loses its contours while another eligible face has both contours,
-     * release that lock so the complete-contour face can become the stable target.
-     * If no eligible face has a complete pair, retain the normal eligible-face fallback.
+     * locked face is still detected but temporarily loses complete contours or valid
+     * facial order, retain its identity and return no target for that frame. A
+     * different complete face must never inherit the existing target lock. When no
+     * target is locked, complete-contour candidates take priority over the fallback.
      */
     fun targetMlKitIndexForFrame(
         candidates: List<MlKitFaceBox>,
