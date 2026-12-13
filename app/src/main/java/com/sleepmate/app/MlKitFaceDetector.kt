@@ -137,7 +137,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
     init {
         val options = FaceDetectorOptions.Builder()
-            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
@@ -227,33 +227,19 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 }
 
                 lockedMissingFaceFrames.set(0)
-                val lockedHasCompletePair = hasEligibleCompleteBilateralContours(
+                // A detected, eligible face keeps the orientation lock. Missing
+                // contours/landmarks are not identity loss and must not trigger a
+                // second search path or make an otherwise usable eye-probability frame UNKNOWN.
+                val lockedFaceCount = eligibleFaceCount(
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
-                val lockedRoll = minimumEligibleCompleteContourRoll(
-                    lockedDetection, rotatedFrame.width, rotatedFrame.height
-                )
-                val lockedHasUprightOrder = hasEligibleUprightFacialOrder(
-                    lockedDetection, rotatedFrame.width, rotatedFrame.height
-                )
-                val hasExplicitlyReversedOrder = hasEligibleCompletePairWithReversedOrder(
-                    lockedDetection, rotatedFrame.width, rotatedFrame.height
-                )
-                val tolerateUnconfirmedOrder = lockedHasCompletePair && !lockedHasUprightOrder &&
-                    !hasExplicitlyReversedOrder &&
-                    lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES &&
-                    lockedMissingOrderFrames.incrementAndGet() <= LOCKED_MISSING_ORDER_GRACE_FRAMES
-                if (lockedHasUprightOrder) lockedMissingOrderFrames.set(0)
-
-                if (lockedHasCompletePair && (lockedHasUprightOrder || tolerateUnconfirmedOrder) &&
-                    !hasExplicitlyReversedOrder && lockedRoll < ROLL_RECOVERY_THRESHOLD_DEGREES
-                ) {
+                if (lockedFaceCount == 1) {
+                    lockedMissingOrderFrames.set(0)
                     return frameResult
                 }
 
-                // The lock is stale or posture changed. Keep this frame's one
-                // detection result and retry from the camera-normalized input
-                // on the next frame, where at most one evidence-based turn is allowed.
+                // Ambiguous/missing face: release the stale lock and let the next
+                // frame perform at most one evidence-based quarter-turn retry.
                 lockedMissingOrderFrames.set(0)
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 return frameResult
@@ -322,11 +308,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             val rotated = rotateFrame(bitmap, sidewaysCorrection)
             candidateBitmap = rotated
             val candidate = detectOnce(rotated)
+            // The retry only discovers and locks the upright face box. Eye
+            // contour completeness and facial landmark order are not discovery gates;
+            // eye probabilities are evaluated by the shared core independently.
             val reliableUprightCandidate = candidate.errorMessage == null &&
-                eligibleFaceCount(candidate, rotated.width, rotated.height) == 1 &&
-                hasEligibleUprightFacialOrder(candidate, rotated.width, rotated.height) &&
-                minimumEligibleCompleteContourRoll(candidate, rotated.width, rotated.height) <
-                    ROLL_RECOVERY_THRESHOLD_DEGREES
+                eligibleFaceCount(candidate, rotated.width, rotated.height) == 1
 
             if (reliableUprightCandidate) {
                 lockedUprightRotationDegrees.set(sidewaysCorrection)
@@ -457,12 +443,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // the frame ambiguous, even if that face has incomplete eye contours.
         if (eligibleIndexes.size != 1) return null
         val targetIndex = eligibleIndexes.single()
+        // Discovery is box-first: do not require complete eye contours, nose/mouth
+        // order, or bilateral geometry before allowing a sideways face to be recovered.
+        // Euler Z is available from ML Kit even when contour output is incomplete.
         val pose = result.poseData.getOrNull(targetIndex) ?: return null
-        if (pose.leftEyeContour.size < MIN_COMPLETE_EYE_CONTOUR_POINTS ||
-            pose.rightEyeContour.size < MIN_COMPLETE_EYE_CONTOUR_POINTS
-        ) return null
-
-        return FaceOrientationRecoveryPolicy.quarterTurnForSideLying(pose.eyeLineAngleDegrees)
+        val roll = pose.eyeLineAngleDegrees?.takeIf { it.isFinite() }
+            ?: pose.eulerZDegrees.takeIf { it.isFinite() }
+            ?: return null
+        return FaceOrientationRecoveryPolicy.quarterTurnForSideLying(roll)
     }
 
     /**
