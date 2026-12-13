@@ -1380,7 +1380,7 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                 HorizontalDivider()
                 AboutLine("项目用途", "适合看手机容易犯困的你。看视频、刷短视频、阅读时，不知不觉就容易睡着？SleepMate 帮助监测你的使用状态，在符合条件时自动采取保护措施，减少手机一直亮屏运行的情况。")
                 AboutLine("版本", versionName)
-                AboutLine("项目状态", "开发原型，自动睡眠检测链路尚未完成全面构建与真机验证。")
+                AboutLine("项目状态", "当前代码已通过自动化单元测试、Android Lint 与 ARM64 Release 构建；尚未完成全面真机验证。")
                 AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
                 TextButton(
                     onClick = {
