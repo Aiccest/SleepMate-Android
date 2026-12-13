@@ -168,7 +168,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         refreshPermissions()
         setContent { SleepMateApp(this) }
-        ProtectionService.restoreIfEnabled(this)
+        restoreProtectionSafely("Activity创建")
+    }
+
+    private fun restoreProtectionSafely(reason: String) {
+        try {
+            ProtectionService.restoreIfEnabled(this)
+        } catch (error: Exception) {
+            // Automatic recovery is best-effort. A platform/OEM rejection must
+            // not crash the UI or overwrite the user's persisted desired state.
+            SleepMateLog.add(
+                this,
+                "$reason时自动恢复保护失败；保留原保护开启状态，等待后续重试：" +
+                    "${error.javaClass.simpleName}: ${error.message ?: "no_message"}"
+            )
+            android.util.Log.w("SleepMate", "$reason automatic protection recovery failed", error)
+        }
     }
 
     override fun onDestroy() {
@@ -201,7 +216,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissions()
-        ProtectionService.restoreIfEnabled(this)
+        restoreProtectionSafely("Activity恢复前台")
     }
 
     fun refreshPermissions() {
