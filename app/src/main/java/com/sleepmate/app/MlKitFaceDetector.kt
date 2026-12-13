@@ -494,21 +494,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             pose.eyeLineAngleDegrees?.isFinite() == true
     }
 
-    private fun hasEligibleCompletePairWithMissingOrderData(
-        result: MlKitFaceDetectionResult,
-        frameWidth: Int,
-        frameHeight: Int
-    ): Boolean = result.faces.indices.any { index ->
-        val face = result.faces[index]
-        val pose = result.poseData.getOrNull(index) ?: return@any false
-        val eligible = (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
-            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
-            pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-            pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-            pose.eyeLineAngleDegrees?.isFinite() == true
-        eligible && (pose.noseCenter == null || pose.mouthCenter == null)
-    }
-
     private fun hasEligibleCompletePairWithReversedOrder(
         result: MlKitFaceDetectionResult,
         frameWidth: Int,
