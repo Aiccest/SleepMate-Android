@@ -1,6 +1,11 @@
 package com.sleepmate.app
 
+import android.app.usage.UsageEvents
+import android.os.Build
+
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UsageEventDeduplicationTest {
@@ -61,6 +66,50 @@ class UsageEventDeduplicationTest {
                 "1001:PAUSED:com.example:MainActivity:0"
             ),
             retained
+        )
+    }
+
+    @Test
+    fun legacyLifecycleEventsAreUsedBeforeAndroid10() {
+        assertTrue(
+            isUsageActivityResumedEvent(
+                UsageEvents.Event.MOVE_TO_FOREGROUND,
+                Build.VERSION_CODES.P
+            )
+        )
+        assertTrue(
+            isUsageActivityPausedEvent(
+                UsageEvents.Event.MOVE_TO_BACKGROUND,
+                Build.VERSION_CODES.P
+            )
+        )
+        assertFalse(
+            isUsageActivityResumedEvent(
+                UsageEvents.Event.ACTIVITY_RESUMED,
+                Build.VERSION_CODES.P
+            )
+        )
+    }
+
+    @Test
+    fun modernLifecycleEventsAreUsedOnAndroid10AndLater() {
+        assertTrue(
+            isUsageActivityResumedEvent(
+                UsageEvents.Event.ACTIVITY_RESUMED,
+                Build.VERSION_CODES.Q
+            )
+        )
+        assertTrue(
+            isUsageActivityPausedEvent(
+                UsageEvents.Event.ACTIVITY_PAUSED,
+                Build.VERSION_CODES.Q
+            )
+        )
+        assertFalse(
+            isUsageActivityResumedEvent(
+                UsageEvents.Event.MOVE_TO_FOREGROUND,
+                Build.VERSION_CODES.Q
+            )
         )
     }
 }
