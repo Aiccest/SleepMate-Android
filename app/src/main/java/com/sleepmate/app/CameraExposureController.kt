@@ -78,7 +78,7 @@ internal class CameraExposureController(
     @Volatile private var lastControlError: String? = null
 
     init {
-        diagnostic(
+        emitDiagnostic(
             "EXPOSURE_CAPABILITIES cameraId=${camera2Info?.cameraId ?: "unavailable"} " +
                 "aeModes=${aeModes?.contentToString() ?: "unavailable"} " +
                 "evSupported=$compensationSupported evIndexRange=$compensationRange " +
@@ -130,6 +130,16 @@ internal class CameraExposureController(
         finishControlRequest()
     }
 
+    // Logging is observational only; it must not abort camera/exposure callbacks
+    // or strand a pending control request when a diagnostic sink fails.
+    private fun emitDiagnostic(message: String) {
+        try {
+            diagnostic(message)
+        } catch (_: Throwable) {
+            // Preserve camera control and resource-drain behavior.
+        }
+    }
+
     fun onCaptureResult(result: CaptureResult) {
         if (closed.get()) return
         latestExposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
@@ -153,7 +163,7 @@ internal class CameraExposureController(
         lastLumaMean = sample.mean
         lastLumaMin = sample.minimum
         lastLumaMax = sample.maximum
-        diagnostic(
+        emitDiagnostic(
             "EXPOSURE_LUMA mean=${"%.1f".format(java.util.Locale.US, sample.mean)} " +
                 "min=${sample.minimum} max=${sample.maximum} " +
                 "aeState=${aeStateName(latestAeState)} " +
@@ -233,7 +243,7 @@ internal class CameraExposureController(
                 if (!closed.get()) {
                     lastControlError = "antibanding request: ${it.javaClass.simpleName}: ${it.message}"
                     runCatching {
-                        diagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
+                        emitDiagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
                     }
                 }
             } finally {
@@ -246,11 +256,11 @@ internal class CameraExposureController(
             try {
                 if (!closed.get()) {
                     runCatching { future.get() }
-                        .onSuccess { if (!closed.get()) diagnostic("EXPOSURE_ANTIBANDING_APPLIED mode=AUTO") }
+                        .onSuccess { if (!closed.get()) emitDiagnostic("EXPOSURE_ANTIBANDING_APPLIED mode=AUTO") }
                         .onFailure {
                             if (!closed.get()) {
                                 lastControlError = "antibanding result: ${it.javaClass.simpleName}: ${it.message}"
-                                diagnostic("EXPOSURE_ANTIBANDING_APPLY_FAILED error=$lastControlError")
+                                emitDiagnostic("EXPOSURE_ANTIBANDING_APPLY_FAILED error=$lastControlError")
                             }
                         }
                 }
@@ -288,7 +298,7 @@ internal class CameraExposureController(
                 if (!closed.get()) {
                     lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
                     runCatching {
-                        diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
+                        emitDiagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
                     }
                 }
             } finally {
@@ -305,13 +315,13 @@ internal class CameraExposureController(
                         if (!closed.get()) {
                             exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
                             exposureDecisionCore.onAeLockRequestApplied(enabled)
-                            diagnostic("EXPOSURE_AE_LOCK_APPLIED enabled=$enabled")
+                            emitDiagnostic("EXPOSURE_AE_LOCK_APPLIED enabled=$enabled")
                         }
                     } catch (error: Exception) {
                         if (!closed.get()) {
                             exposureDecisionCore.cancelExpectedCaptureFeedback()
                             lastControlError = "AE lock result: ${error.javaClass.simpleName}: ${error.message}"
-                            diagnostic("EXPOSURE_AE_LOCK_APPLY_FAILED enabled=$enabled error=$lastControlError")
+                            emitDiagnostic("EXPOSURE_AE_LOCK_APPLY_FAILED enabled=$enabled error=$lastControlError")
                         }
                     }
                 }
@@ -335,7 +345,7 @@ internal class CameraExposureController(
                     if (!closed.get()) {
                         lastControlError = "EV request: ${it.javaClass.simpleName}: ${it.message}"
                         runCatching {
-                            diagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
+                            emitDiagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
                         }
                     }
                 } finally {
@@ -351,7 +361,7 @@ internal class CameraExposureController(
                         if (!closed.get()) {
                             exposureDecisionCore.markAdjustmentRequested(SystemClock.elapsedRealtime())
                             evAdjustmentCount++
-                            diagnostic(
+                            emitDiagnostic(
                                 "EXPOSURE_EV_APPLIED requestedIndex=$targetIndex appliedIndex=$applied " +
                                     "ev=${"%.2f".format(java.util.Locale.US, applied * compensationStepEv)}"
                             )
@@ -359,7 +369,7 @@ internal class CameraExposureController(
                     } catch (error: Exception) {
                         if (!closed.get()) {
                             lastControlError = "EV result: ${error.javaClass.simpleName}: ${error.message}"
-                            diagnostic("EXPOSURE_EV_APPLY_FAILED targetIndex=$targetIndex error=$lastControlError")
+                            emitDiagnostic("EXPOSURE_EV_APPLY_FAILED targetIndex=$targetIndex error=$lastControlError")
                         }
                     }
                 }
@@ -391,7 +401,7 @@ internal class CameraExposureController(
         ) ?: return
 
         if (target.exposureTimeNs == currentTime && target.iso == currentIso) {
-            diagnostic(
+            emitDiagnostic(
                 "EXPOSURE_MANUAL_LIMIT reached exposureNs=$currentTime iso=$currentIso " +
                     "exposureRange=$timeRange isoRange=$isoRange"
             )
@@ -427,7 +437,7 @@ internal class CameraExposureController(
                 exposureDecisionCore.finishHardwareRequest()
                 if (!closed.get()) {
                     lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
-                    runCatching { diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError") }
+                    runCatching { emitDiagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError") }
                 }
             } finally {
                 finishRequestAfterSynchronousFailure()
@@ -446,7 +456,7 @@ internal class CameraExposureController(
                             manualExposureTimeNs = exposureNs
                             manualIso = iso
                             manualAdjustmentCount++
-                            diagnostic(
+                            emitDiagnostic(
                                 "EXPOSURE_MANUAL_APPLIED ae=OFF exposureNs=$exposureNs iso=$iso " +
                                     "requestCount=$manualAdjustmentCount"
                             )
@@ -455,7 +465,7 @@ internal class CameraExposureController(
                         if (!closed.get()) {
                             exposureDecisionCore.cancelExpectedCaptureFeedback()
                             lastControlError = "manual result: ${error.javaClass.simpleName}: ${error.message}"
-                            diagnostic("EXPOSURE_MANUAL_APPLY_FAILED error=$lastControlError")
+                            emitDiagnostic("EXPOSURE_MANUAL_APPLY_FAILED error=$lastControlError")
                         }
                     }
                 }
