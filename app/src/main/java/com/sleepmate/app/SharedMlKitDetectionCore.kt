@@ -3,6 +3,7 @@ package com.sleepmate.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.Image
+import android.media.Image
 import androidx.camera.core.ImageProxy
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
@@ -64,7 +65,18 @@ internal data class MlKitRecognizedFrame(
     val targetSelectionDiagnostic: String = "未提供目标跟踪诊断"
 ) {
     val bitmap: Bitmap
+        get() = requireNotNull(orientedFrame.bitmap) {
+            "This formal MediaImage frame has no materialized Bitmap"
+        }
+
+    val optionalBitmap: Bitmap?
         get() = orientedFrame.bitmap
+
+    val frameWidth: Int
+        get() = orientedFrame.frameWidth
+
+    val frameHeight: Int
+        get() = orientedFrame.frameHeight
 
     val detection: MlKitFaceDetectionResult
         get() = orientedFrame.detection
@@ -157,17 +169,21 @@ internal class SharedMlKitDetectionCore(
     fun detectAndValidateAsync(bitmap: Bitmap): Task<MlKitRecognizedFrame> =
         detectAndValidateAsync(bitmap) { detector.detectUprightAsync(bitmap) }
 
-    /** Formal monitoring feeds CameraX's YUV media image and rotation metadata directly to ML Kit. */
+    /** Formal path: no Bitmap is created unless side-lying evidence requests recovery. */
     fun detectAndValidateAsync(
-        bitmap: Bitmap,
         mediaImage: Image,
-        rotationDegrees: Int
-    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(bitmap) {
-        detector.detectUprightAsync(bitmap, mediaImage, rotationDegrees)
+        rotationDegrees: Int,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        bitmapForSidewaysRecovery: () -> Bitmap
+    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(null) {
+        detector.detectUprightAsync(
+            mediaImage, rotationDegrees, sourceWidth, sourceHeight, bitmapForSidewaysRecovery
+        )
     }
 
     private fun detectAndValidateAsync(
-        bitmap: Bitmap,
+        callerBitmap: Bitmap?,
         detectUpright: () -> Task<MlKitOrientedFrame>
     ): Task<MlKitRecognizedFrame> {
         val completion = TaskCompletionSource<MlKitRecognizedFrame>()
@@ -223,8 +239,8 @@ internal class SharedMlKitDetectionCore(
                         // callers must route it through their technical-failure handling.
                         val validation = validationEngine.validateMlKitFrameDetailed(
                             detection.faces,
-                            orientedFrame.bitmap.width,
-                            orientedFrame.bitmap.height
+                            orientedFrame.frameWidth,
+                            orientedFrame.frameHeight
                         )
                         // A validated face box is sufficient for identity tracking.
                         // Eye probabilities are evaluated independently below; missing
@@ -252,8 +268,8 @@ internal class SharedMlKitDetectionCore(
                         // effort: even a recycle failure must not strand the Task or
                         // its in-flight lifecycle reference.
                         try {
-                            if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
-                                orientedFrame.bitmap.recycle()
+                            orientedFrame.bitmap?.let { owned ->
+                                if (owned !== callerBitmap && !owned.isRecycled) owned.recycle()
                             }
                         } catch (_: Throwable) {
                             // Preserve the original validation failure.
