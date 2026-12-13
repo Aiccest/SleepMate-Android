@@ -63,6 +63,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var detector: SharedMlKitDetectionCore? = null
     private val detectorLock = Any()
     private val detectorClosing = AtomicBoolean(false)
+    private val cameraExecutorShutdown = AtomicBoolean(false)
     private val inFlightDetectorTasks = AtomicInteger(0)
     @Volatile private var maxInFlightDetectorTasksInWindow = 0
     @Volatile private var totalRecoveryAttemptsInWindow = 0L
@@ -1340,18 +1341,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun closeDetectorIfIdle() {
         synchronized(detectorLock) {
-            if (!detectorClosing.get() || inFlightDetectorTasks.get() != 0) return
+            if (!detectorClosing.get()) return
+            // The camera executor is no longer needed once Service teardown starts.
+            // Completion listeners have a direct-executor fallback, so late ML Kit
+            // completions can still release their resources after this shutdown.
+            if (cameraExecutorShutdown.compareAndSet(false, true)) {
+                runCameraCleanupStep("shutdown camera executor") {
+                    cameraExecutor.shutdown()
+                }
+            }
+            // Keep the ML Kit detector alive until every submitted inference has
+            // reached its terminal callback; only then is closing it safe.
+            if (inFlightDetectorTasks.get() != 0) return
             val detectorToClose = detector
             detector = null
-            // Detector close and executor shutdown are independent cleanup steps:
-            // a failure in the ML Kit wrapper must not leave the camera executor alive.
             runCameraCleanupStep("close idle ML Kit detector") {
                 detectorToClose?.close()
-            }
-            // shutdown() drains already queued analyzer/completion callbacks; it does
-            // not interrupt an ML Kit operation that is still running.
-            runCameraCleanupStep("shutdown camera executor") {
-                cameraExecutor.shutdown()
             }
         }
     }
