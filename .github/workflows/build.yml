@@ -12,13 +12,16 @@ on:
       - experiment/build1115-singleflight-early-stop
       - repair/build1216-resource-lifecycle
 
+# Builds and artifact uploads need no repository write access.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     name: Build arm64-v8a APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -82,6 +85,28 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk SleepMate-arm64-v8a.apk
           test -s SleepMate-arm64-v8a.apk
 
+      - name: Upload signed APK as a downloadable Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SleepMate-arm64-release
+          path: SleepMate-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish signed APK to GitHub Pre-release
+    needs: build
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/build617-restore-mlkit-r8-rules' || github.ref == 'refs/heads/experiment/four-path-exposure-enhancement'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: SleepMate-arm64-release
+          path: .
+
       - name: Publish signed APK directly to GitHub Pre-release
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/build617-restore-mlkit-r8-rules'
         env:
@@ -94,14 +119,6 @@ jobs:
             --title "SleepMate 1.3.1 - Build ${{ github.run_number }}" \
             --notes "Signed ARM64 APK. ML Kit R8 registrar keep-rule validation build. This is a prerelease build." \
             --prerelease
-
-      - name: Upload signed APK as a downloadable Actions artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SleepMate-arm64-release
-          path: SleepMate-arm64-v8a.apk
-          if-no-files-found: error
-          retention-days: 30
 
       - name: Publish experimental signed APK to GitHub Pre-release
         if: github.ref == 'refs/heads/experiment/four-path-exposure-enhancement'
