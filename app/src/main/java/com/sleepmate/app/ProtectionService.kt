@@ -288,7 +288,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // device builds. If no onStartCommand arrives, make one bounded recovery request
         // from this newly-created instance instead of waiting for MainActivity to open.
         android.os.Handler(mainLooper).postDelayed({
-            if (lastStartId == 0 && !startRequestPending.get() && !stopRequestPending.get() && isProtectionDesired(this) && !running.value) {
+            if (lastStartId == 0 && !startRequestGate.isPending() && !stopRequestPending.get() && isProtectionDesired(this) && !running.value) {
                 SleepMateLog.add(this, "服务恢复诊断：实例创建250毫秒后仍未收到onStartCommand；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；running=${running.value}；期望保持开启=true；动作=主动补发一次RECOVER启动请求")
                 try {
                     requestServiceStart(this, ACTION_RECOVER)
@@ -302,11 +302,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        super.onStartCommand(intent, flags, startId)
-        startRequestPending.set(false)
-        lastStartAction = intent?.action ?: "系统重建（intent=null）"
+        super.onStartCommand(intent, flags, startI        lastStartAction = intent?.action ?: "系统重建（intent=null）"
         lastStartId = startId
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
+        val deliveredStartRequestId = intent
+            ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
+            ?.takeIf { it >= 0L }
         SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
         if (intent?.action == ACTION_STOP) {
             synchronized(lifecycleRequestLock) {
@@ -316,6 +317,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     Log.e(TAG, "Unable to persist protection-disabled state for ACTION_STOP", error)
                 } finally {
                     stopRequestPending.set(true)
+                    startRequestGate.clearDelivered(deliveredStartRequestId)
                 }
             }
             // Do not let an older stop request cancel a newer start request
@@ -323,22 +325,40 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (!isProtectionDesired(this)) {
+
+        // Keep the request marked pending until the foreground transition has
+        // succeeded or the saved desired state has rejected this delivery.
+        // Serialize that decision with explicit start/stop calls so a stop
+        // cannot slip between the desired-state check and foreground startup.
+        val foregroundStarted = synchronized(lifecycleRequestLock) {
+            if (!isProtectionDesired(this)) {
+                startRequestGate.clearDelivered(deliveredStartRequestId)
+                false
+            } else {
+                stopRequestPending.set(false)
+                if (intent == null) {
+                    SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
+                }
+                SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
+                val initialNotificationMessage = "睡眠保护已启动，正在等待监测条件"
+                lastNotificationMessage = initialNotificationMessage
+                try {
+                    startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
+                    // Publish running only after Android has accepted the foreground-service
+                    // transition. If startForeground throws, callers must not see a live service.
+                    running.value = true
+                    true
+                } finally {
+                    startRequestGate.clearDelivered(deliveredStartRequestId)
+                }
+            }
+        }
+        if (!foregroundStarted) {
             SleepMateLog.add(this, "收到启动/恢复请求，但用户期望状态为关闭；拒绝启动服务；action=${intent?.action ?: "系统重建（intent=null）"}")
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (intent == null) {
-            SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
-        }
-        stopRequestPending.set(false)
-        SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
-        val initialNotificationMessage = "睡眠保护已启动，正在等待监测条件"
-        lastNotificationMessage = initialNotificationMessage
-        startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
-        // Publish running only after Android has accepted the foreground-service
-        // transition. If startForeground throws, callers must not see a live service.
-        running.value = true
+ue
         if (!hasUsageAccess()) {
             // Permission can be revoked while the service is already running.
             // Do not retain a previously-confirmed foreground boolean or leave
@@ -2588,7 +2608,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     companion object {
         val running = MutableStateFlow(false)
-        private val startRequestPending = AtomicBoolean(false)
+        private val startRequestGate = ProtectionStartRequestGate()
         // A stop may be in flight while running.value is still true. Permit a
         // subsequent explicit start to enqueue a fresh startService request.
         private val stopRequestPending = AtomicBoolean(false)
@@ -2692,13 +2712,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } else if (running.value && !stopRequestPending.get()) {
                     return
                 }
-                if (!startRequestPending.compareAndSet(false, true)) return
-                val intent = Intent(context, ProtectionService::class.java).setAction(action)
+                val requestId = startRequestGate.tryMarkPending(action) ?: return
+                val intent = Intent(context, ProtectionService::class.java)
+                    .setAction(action)
+                    .putExtra(EXTRA_START_REQUEST_ID, requestId)
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
                     else context.startService(intent)
                 } catch (e: Exception) {
-                    startRequestPending.set(false)
+                    startRequestGate.clearDelivered(requestId)
                     throw e
                 }
             }
@@ -2732,7 +2754,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     desiredStatePersisted = false
                     Log.e(TAG, "Unable to persist protection-disabled state; stopping the current service anyway", error)
                 } finally {
-                    startRequestPending.set(false)
+                    startRequestGate.clear()
                     try {
                         context.stopService(Intent(context, ProtectionService::class.java))
                     } catch (error: Exception) {
