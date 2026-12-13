@@ -126,8 +126,14 @@ internal class SharedMlKitDetectionCore(
             } else false
         }
         if (shouldCloseDetector) {
-            validationExecutor.shutdown()
-            detector.close()
+            // These are independent owned resources. A detector close failure
+            // must not prevent the validation executor from rejecting new work
+            // and draining its already-queued tasks.
+            try {
+                detector.close()
+            } finally {
+                validationExecutor.shutdown()
+            }
         }
     }
 
@@ -360,8 +366,14 @@ internal class SharedMlKitDetectionCore(
             } else false
         }
         if (shouldCloseDetector) {
-            validationExecutor.shutdown()
-            detector.close()
+            // These are independent owned resources. A detector close failure
+            // must not prevent the validation executor from rejecting new work
+            // and draining its already-queued tasks.
+            try {
+                detector.close()
+            } finally {
+                validationExecutor.shutdown()
+            }
         }
     }
 
