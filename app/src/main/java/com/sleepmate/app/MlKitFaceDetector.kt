@@ -963,7 +963,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     top = bounds.top.toFloat(),
                     right = bounds.right.toFloat(),
                     bottom = bounds.bottom.toFloat(),
-                    // Keep the same right-eye / left-eye ordering as the BlazeFace adapter.
+                    // Preserve the shared keypoint convention: right eye at index 0, left eye at index 1.
                     keypoints = listOf(rightCenter, leftCenter),
                     leftEyeOpenProbability = face.leftEyeOpenProbability,
                     rightEyeOpenProbability = face.rightEyeOpenProbability
