@@ -541,10 +541,23 @@ private fun SleepMateApp(activity: MainActivity) {
                     onTheme = { screen = Screen.THEME.name },
                     onRecognitionExperiment = { screen = Screen.RECOGNITION_EXPERIMENT.name },
                     onTestLock = {
-                        activity.refreshPermissions()
-                        if (activity.adminActive) {
-                            (activity.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager).lockNow()
-                        } else activity.openAdminActivation()
+                        try {
+                            activity.refreshPermissions()
+                            if (activity.adminActive) {
+                                val devicePolicyManager =
+                                    activity.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                                        ?: throw IllegalStateException("设备管理服务不可用")
+                                devicePolicyManager.lockNow()
+                            } else {
+                                activity.openAdminActivation()
+                            }
+                        } catch (error: Exception) {
+                            android.widget.Toast.makeText(
+                                activity,
+                                "无法执行锁屏测试：${error.javaClass.simpleName}：${error.message ?: "未知错误"}",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 )
                 Screen.MONITOR_APPS -> MonitorAppsScreen(
