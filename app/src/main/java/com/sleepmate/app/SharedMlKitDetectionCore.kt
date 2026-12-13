@@ -102,11 +102,19 @@ internal data class MlKitRecognizedFrame(
         }
 }
 
+internal enum class MlKitDetectionProfile {
+    /** Lightweight production detection: face boxes and eye probabilities only. */
+    FORMAL_MONITORING,
+    /** Full landmark and contour output for the recognition experiment. */
+    EXPERIMENT
+}
+
 internal class SharedMlKitDetectionCore(
     context: Context,
-    minimumVisibleAreaRatio: Float = DEFAULT_MINIMUM_VISIBLE_AREA_RATIO
+    minimumVisibleAreaRatio: Float = DEFAULT_MINIMUM_VISIBLE_AREA_RATIO,
+    private val detectionProfile: MlKitDetectionProfile = MlKitDetectionProfile.FORMAL_MONITORING
 ) : Closeable {
-    private val detector = MlKitFaceDetector(context.applicationContext)
+    private val detector = MlKitFaceDetector(context.applicationContext, detectionProfile)
     private val validationEngine = FaceValidationEngine(
         minimumVisibleAreaRatio = minimumVisibleAreaRatio
     )
