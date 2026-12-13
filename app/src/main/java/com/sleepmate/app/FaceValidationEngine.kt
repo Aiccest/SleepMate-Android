@@ -76,74 +76,20 @@ internal class FaceValidationEngine(
      * different complete face must never inherit the existing target lock. When no
      * target is locked, complete-contour candidates take priority over the fallback.
      */
+    /**
+     * Select and track a face by its validated bounding box only.
+     *
+     * Eye contours and facial landmark order are optional diagnostic signals;
+     * they must not decide whether a detected face is a tracking target. This
+     * keeps identity stable when ML Kit temporarily omits contour data and lets
+     * the shared core classify missing eye probabilities as UNKNOWN separately.
+     */
     fun targetMlKitIndexForFrame(
         candidates: List<MlKitFaceBox>,
         acceptedIndexes: Set<Int>,
         poseData: List<MlKitFacePose>,
         requireCompleteContours: Boolean = false
     ): Int? {
-        val completeContourIndexes = acceptedIndexes.filterTo(linkedSetOf()) { index ->
-            val pose = poseData.getOrNull(index)
-            pose != null && pose.leftEyeContour.size >= 6 && pose.rightEyeContour.size >= 6 &&
-                pose.uprightOrderValid
-        }
-        // The experiment may display incomplete faces for diagnosis, but must
-        // not create a stable tracking target until both eye contours are present.
-        // Keep the default fallback for any existing non-experiment caller.
-        val preferredIndexes = when {
-            completeContourIndexes.isNotEmpty() -> completeContourIndexes
-            requireCompleteContours -> emptySet()
-            else -> acceptedIndexes
-        }
-
-        val lockedTrack = targetTrackId?.let { id -> tracks.firstOrNull { it.id == id } }
-        var lockedTrackNotObserved = false
-        if (lockedTrack != null) {
-            // Candidate ordering is not identity. Find the locked face again by
-            // geometry instead of assuming its previous frame index is unchanged.
-            val matchingAccepted = acceptedIndexes.mapNotNull { index ->
-                candidates.getOrNull(index)?.let { face ->
-                    val box = TrackBox(
-                        (if (face.left.isFinite()) face.left else 0f).roundToInt(),
-                        (if (face.top.isFinite()) face.top else 0f).roundToInt(),
-                        (if (face.right.isFinite()) face.right else 0f).roundToInt(),
-                        (if (face.bottom.isFinite()) face.bottom else 0f).roundToInt()
-                    )
-                    index to overlap(lockedTrack.box, box)
-                }
-            }.filter { it.second >= MIN_TRACK_IOU }.sortedByDescending { it.second }
-            val lockedMatch = matchingAccepted.firstOrNull()?.takeIf {
-                matchingAccepted.size == 1 ||
-                    it.second - matchingAccepted[1].second >= AMBIGUITY_MARGIN
-            }
-            if (matchingAccepted.isEmpty()) {
-                // A genuinely absent/rejected target is a missed frame. Without
-                // advancing this state, an old lock could survive indefinitely and
-                // be inherited by a different face appearing later in the same box.
-                lockedTrackNotObserved = true
-            }
-            if (matchingAccepted.size > 1 && lockedMatch == null) {
-                // Two current faces are similarly plausible continuations of the
-                // locked target. Do not pass this frame into general assignment:
-                // that could let a complete-contour competitor inherit the lock.
-                lastTrackingDiagnostic = "已锁定目标与多个候选人脸身份不明确；保留原轨迹，本帧拒绝匹配"
-                return null
-            }
-            if (lockedMatch != null && lockedMatch.first !in preferredIndexes) {
-                val pose = poseData.getOrNull(lockedMatch.first)
-                val contoursIncomplete = pose == null ||
-                    pose.leftEyeContour.size < 6 || pose.rightEyeContour.size < 6
-                // The same accepted face is still present, but its eye geometry
-                // is temporarily unusable. Do not age the track or switch identity.
-                lastTrackingDiagnostic = if (contoursIncomplete) {
-                    "已锁定目标双眼轮廓暂不完整；保留原轨迹，本帧不推进跟踪"
-                } else {
-                    "已锁定目标五官方向暂不合格；保留原轨迹，本帧不推进跟踪"
-                }
-                return null
-            }
-        }
-
         val boxes = candidates.map {
             TrackBox(
                 (if (it.left.isFinite()) it.left else 0f).roundToInt(),
@@ -152,16 +98,37 @@ internal class FaceValidationEngine(
                 (if (it.bottom.isFinite()) it.bottom else 0f).roundToInt()
             )
         }
-        if (preferredIndexes.isEmpty()) {
-            if (lockedTrack != null && lockedTrackNotObserved) {
-                // Advance the locked track's miss counter. Two consecutive
-                // absent/rejected frames permanently invalidate this session lock.
-                return targetIndexForBoxes(boxes, emptySet())
+
+        val lockedTrack = targetTrackId?.let { id -> tracks.firstOrNull { it.id == id } }
+        if (lockedTrack != null) {
+            val matchingAccepted = acceptedIndexes.mapNotNull { index ->
+                boxes.getOrNull(index)?.let { box -> index to overlap(lockedTrack.box, box) }
+            }.filter { it.second >= MIN_TRACK_IOU }.sortedByDescending { it.second }
+
+            val lockedMatch = matchingAccepted.firstOrNull()?.takeIf {
+                matchingAccepted.size == 1 ||
+                    it.second - matchingAccepted[1].second >= AMBIGUITY_MARGIN
             }
-            lastTrackingDiagnostic = if (acceptedIndexes.isEmpty()) "无合格人脸" else "无完整双眼轮廓"
-            return null
+
+            if (matchingAccepted.size > 1 && lockedMatch == null) {
+                lastTrackingDiagnostic = "已锁定目标与多个候选人脸身份不明确；保留原轨迹，本帧拒绝匹配"
+                return null
+            }
+            if (lockedMatch != null) {
+                // Restrict this frame to the same geometric identity. A competitor
+                // with more contours or better landmarks cannot take over the lock.
+                return targetIndexForBoxes(boxes, setOf(lockedMatch.first))
+            }
+            // Advance the miss counter through the existing tracker. A different
+            // face must not inherit the previous identity after the lock is lost.
+            return targetIndexForBoxes(boxes, emptySet())
         }
-        return targetIndexForBoxes(boxes, preferredIndexes)
+
+        if (acceptedIndexes.isEmpty()) {
+            lastTrackingDiagnostic = "无合格人脸"
+            return targetIndexForBoxes(boxes, emptySet())
+        }
+        return targetIndexForBoxes(boxes, acceptedIndexes)
     }
 
     private fun targetIndexForBoxes(boxes: List<TrackBox>, acceptedIndexes: Set<Int>): Int? {
