@@ -171,8 +171,13 @@ internal class CameraExposureController(
                     }
                 }
             } finally {
-                if (interrupted) Thread.currentThread().interrupt()
-                callback.run()
+                try {
+                    // Let the completion handler read the now-terminal future before
+                    // restoring interruption to the thread that had to wait for it.
+                    callback.run()
+                } finally {
+                    if (interrupted) Thread.currentThread().interrupt()
+                }
             }
             if (registrationError is Error) throw registrationError
             emitDiagnostic(
