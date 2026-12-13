@@ -551,11 +551,14 @@ object SleepMateLog {
                 }
             } catch (error: Throwable) {
                 synchronized(stateLock) {
+                    var continueWithQueuedWrite = false
                     // A clear may have advanced the epoch while this operation was
                     // in flight. Never put obsolete appends or clear barriers back
                     // ahead of the newer clear operation.
                     if (operation.epoch == clearEpoch) {
                         if (operation.clear) {
+                            // Keep the clear barrier ahead of all later appends.
+                            // A later enqueue will retry it without reordering data.
                             writeOperations.addFirst(operation)
                         } else {
                             // Capacity trimming may also have removed entries while
@@ -563,7 +566,17 @@ object SleepMateLog {
                             // still present in the bounded pending snapshot.
                             val pendingIds = pendingEntries.mapTo(HashSet()) { it.id }
                             val retainedEntries = operation.entries.filter { it.id in pendingIds }
-                            if (operation.entries.isEmpty() || retainedEntries.isNotEmpty()) {
+                            val next = writeOperations.peekFirst()
+                            if (next != null && !next.clear && next.epoch == operation.epoch) {
+                                // A same-generation batch arrived while this write was
+                                // in flight. Merge the failed older entries before it,
+                                // then continue once; if that combined write also fails
+                                // with no newer work, it remains queued for the next retry.
+                                if (retainedEntries.isNotEmpty()) {
+                                    next.entries.addAll(0, retainedEntries)
+                                }
+                                continueWithQueuedWrite = true
+                            } else if (operation.entries.isEmpty() || retainedEntries.isNotEmpty()) {
                                 writeOperations.addFirst(
                                     operation.copy(entries = retainedEntries.toMutableList())
                                 )
@@ -571,10 +584,12 @@ object SleepMateLog {
                         }
                     }
                     writerScheduled = false
-                    // If a clear or newer-generation write was queued while the
-                    // failed operation was in flight, it must not depend on a
-                    // future UI read or log enqueue to restart the writer.
-                    if (operation.epoch != clearEpoch && writeOperations.isNotEmpty()) {
+                    // A newer clear generation supersedes this failed operation.
+                    // A same-generation append is also allowed to wake the writer,
+                    // but only after the failed batch has been merged into it.
+                    if (writeOperations.isNotEmpty() &&
+                        (operation.epoch != clearEpoch || continueWithQueuedWrite)
+                    ) {
                         scheduleWriterLocked(context)
                     }
                 }
