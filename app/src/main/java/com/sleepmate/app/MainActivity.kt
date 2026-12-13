@@ -370,7 +370,14 @@ private fun SleepMateApp(activity: MainActivity) {
                     },
                     onStop = {
                         try {
-                            ProtectionService.stop(activity)
+                            val desiredStatePersisted = ProtectionService.stop(activity)
+                            if (!desiredStatePersisted) {
+                                android.widget.Toast.makeText(
+                                    activity,
+                                    "当前服务已停止，但关闭状态未能保存；存储恢复前请留意可能自动恢复",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
                         } catch (error: Exception) {
                             SleepMateLog.add(
                                 activity,
