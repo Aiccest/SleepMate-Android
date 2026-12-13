@@ -167,7 +167,7 @@ class SharedExposureFeedbackCoreTest {
         assertEquals(listOf(legacy.first, modern.first), sorted.map { it.first })
 
         val entries = (0 until 301).map { index ->
-            ("2026-12-13 19:00:" + (index % 60).toString().padStart(2, '0') + ".000  " + index) to (index % 2 == 0)
+            ("2026-12-13 19:00:00." + index.toString().padStart(3, '0') + "  " + index) to (index % 2 == 0)
         }
         val retained = SleepMateLog.sortDiagnosticLogEntries(entries)
         assertEquals(300, retained.size)
