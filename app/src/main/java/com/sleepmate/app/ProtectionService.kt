@@ -2373,10 +2373,21 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         activeExposureController = null
         // Stop new frames before marking the detector as closing. Even if
         // CameraX rejects analyzer detachment, detector shutdown must continue.
-        runCameraCleanupStep("clear analyzer during service destroy") {
-            activeImageAnalysis?.clearAnalyzer()
+        val analysisAtDestroy = activeImageAnalysis
+        val providerAtDestroy = activeCameraProvider
+        val analyzerClearedAtDestroy = runCameraCleanupStep("clear analyzer during service destroy") {
+            analysisAtDestroy?.clearAnalyzer()
         }
-        activeImageAnalysis = null
+        val analysisUnboundAtDestroy = runCameraCleanupStep("unbind analysis during service destroy") {
+            if (analysisAtDestroy != null) {
+                providerAtDestroy?.unbind(analysisAtDestroy)
+                    ?: throw IllegalStateException("Active camera provider reference is unavailable during service destroy")
+            }
+        }
+        if (analyzerClearedAtDestroy && analysisUnboundAtDestroy) {
+            if (activeImageAnalysis === analysisAtDestroy) activeImageAnalysis = null
+            if (activeCameraProvider === providerAtDestroy) activeCameraProvider = null
+        }
         synchronized(detectorLock) {
             detectorClosing.set(true)
         }
