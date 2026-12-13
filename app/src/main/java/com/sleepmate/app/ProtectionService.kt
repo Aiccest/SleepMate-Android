@@ -227,7 +227,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 Intent.ACTION_SCREEN_ON -> {
                     screenInteractive = true
                     SleepMateLog.add(this@ProtectionService, "屏幕亮起广播；检查并恢复前台应用监测")
-                    if (hasUsageAccess()) startForegroundMonitor()
+                    // Keep permission reconciliation alive even when Usage
+                    // Access is currently revoked; refreshForegroundState will
+                    // remain unknown until a successful query becomes possible.
+                    startForegroundMonitor()
                     val foregroundStateRefreshed = refreshForegroundState()
                     // Only reconcile immediately from a successful UsageEvents
                     // snapshot. On query failure, keep monitoring for the next
