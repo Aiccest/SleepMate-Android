@@ -23,7 +23,7 @@ internal data class GrayFrame(
 ) {
     init {
         require(width > 0 && height > 0)
-        require(pixels.size == width * height)
+        require(width.toLong() * height.toLong() == pixels.size.toLong())
     }
 
     fun deepCopy(): GrayFrame = copy(pixels = pixels.copyOf())
@@ -164,8 +164,8 @@ internal object LowLightEnhancementLab {
         tileSize: Int,
         clipLimit: Float
     ): ByteArray {
-        val tilesX = (width + tileSize - 1) / tileSize
-        val tilesY = (height + tileSize - 1) / tileSize
+        val tilesX = (width - 1) / tileSize + 1
+        val tilesY = (height - 1) / tileSize + 1
         val maps = Array(tilesY) { Array(tilesX) { IntArray(256) } }
 
         for (ty in 0 until tilesY) {
