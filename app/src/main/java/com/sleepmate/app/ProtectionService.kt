@@ -2358,7 +2358,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         foregroundMonitorJob?.cancel()
         scope.cancel()
         unregisterMotionSensor("保护服务销毁", "服务停止")
-        try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
+        if (sensorRegistered) {
+            // One bounded retry for a transient platform unregister failure.
+            unregisterMotionSensor("保护服务销毁（二次清理）", "服务停止")
+        }
+        try { unregisterReceiver(screenReceiver) } catch (_: Throwable) { }
         synchronized(cameraWindowStateLock) {
             cameraWindowAcceptingFrames = false
             cameraWindowId++
