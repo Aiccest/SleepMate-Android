@@ -9,11 +9,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Offline/experimental grayscale enhancement lab.
+ * Camera-independent grayscale enhancement algorithms.
  *
- * This class is deliberately NOT connected to ProtectionService or ML Kit.
- * It operates on an owned byte-array copy and never mutates an ImageProxy.
- * Its output is for controlled experiments and paired-result diagnostics only.
+ * The algorithm object operates only on owned byte arrays and never mutates an
+ * ImageProxy. AdaptiveFrameEnhancer reuses adaptive Gamma + CLAHE from this
+ * engine for the shared formal/experiment ML Kit input path. Bilateral filtering
+ * and temporal denoising remain disabled in that runtime adapter; the separate
+ * tone-mapping and highlight experiments remain offline-only.
  */
 internal data class GrayFrame(
     val frameId: Long,
