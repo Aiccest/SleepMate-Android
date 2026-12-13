@@ -1,5 +1,8 @@
 package com.sleepmate.app
 
+import android.app.usage.UsageEvents
+import android.os.Build
+
 /**
  * Assigns stable per-batch occurrence ordinals to UsageEvents identities.
  *
@@ -27,3 +30,18 @@ internal fun pruneUsageEventDeduplicationKeys(
         timestamp == null || timestamp < earliestRetainedTimestamp
     }
 }
+
+/** Maps the public UsageEvents lifecycle constants across Android API generations. */
+internal fun isUsageActivityResumedEvent(eventType: Int, sdkInt: Int): Boolean =
+    if (sdkInt >= Build.VERSION_CODES.Q) {
+        eventType == UsageEvents.Event.ACTIVITY_RESUMED
+    } else {
+        eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+    }
+
+internal fun isUsageActivityPausedEvent(eventType: Int, sdkInt: Int): Boolean =
+    if (sdkInt >= Build.VERSION_CODES.Q) {
+        eventType == UsageEvents.Event.ACTIVITY_PAUSED
+    } else {
+        eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+    }
