@@ -813,7 +813,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
             line.contains("本轮检测已确认清醒") ||
             line.contains("双眼同时达到睁眼标准") ||
             line.contains("双眼睁开帧数") ||
-            Regex("""\\bclass=(?:OPEN|NOT_BOTH_OPEN|TECHNICAL_INVALID)\\b""").containsMatchIn(line)
+            Regex("""\bclass=(?:OPEN|NOT_BOTH_OPEN|TECHNICAL_INVALID)\b""").containsMatchIn(line)
         val explicitFailure = listOf("异常", "失败", "错误", "无效")
             .any { line.contains(it) }
         val failureCount = Regex("""(?:失败次数|失败数量)\s*[=:：]\s*(?:[1-9]\d*(?:\.\d+)?|是)""")
