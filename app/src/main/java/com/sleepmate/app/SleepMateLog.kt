@@ -493,11 +493,20 @@ object SleepMateLog {
                 }
             }
 
-            if (operation.clear) {
-                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().remove(KEY_ENTRIES).apply()
-            } else {
-                persistBatch(context, operation.entries, operation.epoch)
+            try {
+                if (operation.clear) {
+                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().remove(KEY_ENTRIES).apply()
+                } else {
+                    persistBatch(context, operation.entries, operation.epoch)
+                }
+            } catch (error: Exception) {
+                synchronized(stateLock) {
+                    writeOperations.addFirst(operation)
+                    writerScheduled = false
+                }
+                android.util.Log.e("SleepMateLog", "Diagnostic log persistence failed; queued data retained for retry", error)
+                return
             }
         }
     }
@@ -591,6 +600,9 @@ object SleepMateLog {
     fun record(context: Context, message: String) = add(context, message)
 
     fun read(context: Context): List<String> = synchronized(stateLock) {
+        // A previous storage failure leaves its operation queued; the UI poll may
+        // safely restart the background worker without doing any disk write here.
+        if (writeOperations.isNotEmpty()) scheduleWriterLocked(context)
         val persisted = persistedEntriesCache ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_ENTRIES, "").orEmpty()
             .lines().filter { it.isNotBlank() }
