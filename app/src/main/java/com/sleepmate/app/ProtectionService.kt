@@ -596,9 +596,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun markForegroundStateUnknown(reason: String) {
-        if (!foregroundStateKnown) return
+        val wasKnown = foregroundStateKnown
         foregroundStateKnown = false
         targetAppForeground = false
+        // The event stream can no longer be trusted as a continuous timeline.
+        // Force a fresh bounded reconstruction on the next successful query.
+        lastUsageEventQueryAt = 0L
+        lastInitialUsageRecoveryAttemptAt = 0L
+        resumedActivities.clear()
+        latestResumedActivityKey = null
+        processedUsageEvents.clear()
+        if (!wasKnown) return
         SleepMateLog.add(this, "所选应用前台状态变为未知：$reason；暂停检测但不判定为用户离开应用")
         detectionJob?.cancel()
         detectionJob = null
