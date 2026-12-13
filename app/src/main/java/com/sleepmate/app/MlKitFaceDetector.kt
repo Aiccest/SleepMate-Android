@@ -158,12 +158,12 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
      * use that same bitmap. Detection coordinates remain in its coordinates;
      * they are not mapped back and then re-rotated by later stages.
      */
-    fun detectUprightAsync(bitmap: Bitmap, forceRecovery: Boolean = false): Task<MlKitOrientedFrame> {
+    fun detectUprightAsync(bitmap: Bitmap): Task<MlKitOrientedFrame> {
         val completion = TaskCompletionSource<MlKitOrientedFrame>()
         try {
             recoveryExecutor.execute {
                 try {
-                    completion.setResult(detectUpright(bitmap, forceRecovery))
+                    completion.setResult(detectUpright(bitmap))
                 } catch (error: Exception) {
                     completion.setException(error)
                 } catch (error: OutOfMemoryError) {
@@ -185,7 +185,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         return completion.task
     }
 
-    fun detectUpright(bitmap: Bitmap, forceRecovery: Boolean = false): MlKitOrientedFrame {
+    fun detectUpright(bitmap: Bitmap): MlKitOrientedFrame {
         val started = System.nanoTime()
 
         // Once a face orientation has been resolved, apply that same single
@@ -307,7 +307,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         val now = System.nanoTime()
         val previous = lastRecoveryNanos.get()
-        if (!forceRecovery && now - previous < 700_000_000L) {
+        if (now - previous < 700_000_000L) {
             return MlKitOrientedFrame(
                 bitmap,
                 first.copy(elapsedNanos = System.nanoTime() - started)
