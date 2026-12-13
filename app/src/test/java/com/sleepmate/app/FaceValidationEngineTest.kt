@@ -190,7 +190,7 @@ class FaceValidationEngineTest {
 
 
     @Test
-    fun lockedFaceWithTemporarilyIncompleteContoursCannotBeReplacedByAnotherCompleteFace() {
+    fun lockedFaceRemainsTargetWhenContoursTemporarilyDisappear() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
         val competitor = face(360f, 100f, 480f, 220f)
@@ -231,9 +231,9 @@ class FaceValidationEngineTest {
         )
 
         // The locked person remains detected but temporarily loses both contours.
-        // A different person has complete contours and must not take over the lock.
+        // The box tracker keeps the same identity; contour completeness is diagnostic only.
         assertEquals(
-            null,
+            0,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(original, competitor),
                 acceptedIndexes = setOf(0, 1),
