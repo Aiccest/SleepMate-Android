@@ -146,7 +146,8 @@ private data class LiveFaceOverlay(
     val stale: Boolean = false
 )
 
-@OptIn(ExperimentalCamera2Interop::class, ExperimentalLayoutApi::class)
+@androidx.camera.camera2.interop.ExperimentalCamera2Interop
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
