@@ -547,11 +547,13 @@ internal fun RecognitionExperimentScreen(
                                                             snapshotComparisonReport = "实时识别已完成；正在依次执行 A/B 诊断。"
                                                         }
                                                     }
-                                                } catch (error: Exception) {
-                                                    // If the main-thread executor rejects the UI update, these
-                                                    // display copies were never transferred to Compose ownership.
+                                                } catch (error: Throwable) {
+                                                    // If the main-thread executor rejects the UI update, neither
+                                                    // display copy nor either A/B input has transferred ownership.
                                                     runCatching { if (!rawDisplayFrame.isRecycled) rawDisplayFrame.recycle() }
                                                     runCatching { if (!enhancedDisplayFrame.isRecycled) enhancedDisplayFrame.recycle() }
+                                                    runCatching { if (!rawPair.isRecycled) rawPair.recycle() }
+                                                    runCatching { if (!enhancedPair.isRecycled) enhancedPair.recycle() }
                                                     throw error
                                                 }
                                                 try {
