@@ -658,8 +658,9 @@ internal fun RecognitionExperimentScreen(
                                                 try {
                                                     comparisonExecutor?.execute {
                                                     fun describe(frame: MlKitRecognizedFrame): String {
-                                                        val bitmap = frame.bitmap
-                                                        if (bitmap !== rawPair && bitmap !== enhancedPair && !bitmap.isRecycled) bitmap.recycle()
+                                                        frame.bitmap?.takeIf {
+                                                            it !== rawPair && it !== enhancedPair && !it.isRecycled
+                                                        }?.recycle()
                                                         return formatAbEyeDiagnostics(frame) +
                                                             "\n质量：人脸${frame.quality.faceCount}，合格${frame.quality.acceptedFaceCount}，拒绝${frame.quality.rejectedFaceCount}，未知=${frame.quality.unknownCause ?: "无"}" +
                                                             "\n旋转恢复：${frame.detection.recoveryRotationDegrees}°；尝试${frame.detection.recoveryAttempts}次"
