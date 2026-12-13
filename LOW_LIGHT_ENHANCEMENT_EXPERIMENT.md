@@ -2,9 +2,13 @@
 
 ## 实验范围与安全边界
 
-本实验仅保留图像亮度与色调处理算法，不包含人脸识别、眼睛状态识别、摄像头样本采集或人工标注页面。实验算法不接入 `ProtectionService`、`CameraExposureController` 或正式睡眠判断链路，不改变正式检测流程、阈值和保护行为。
+本实验文档描述图像亮度与色调处理算法，不包含独立的人脸/眼睛标注页面或四路样本采集 UI。需要区分算法模块与调用适配器：
 
-所有图像增强均在独立像素副本上执行，不修改 CameraX 的 `ImageProxy`。增强结果只用于图像处理研究，不能单独作为清醒或睡眠证据。
+- `LowLightEnhancementLab` 的自适应 Gamma + CLAHE 算法由 `AdaptiveFrameEnhancer` 复用；该适配器已接入 `SharedMlKitDetectionCore.prepareCameraFrame()`，因此也是正式监测和识别实验页共用的输入预处理路径。
+- 正式适配器当前启用自适应 Gamma + CLAHE，双边滤波与时域降噪关闭；它只读取 Y 平面并创建独立 Bitmap，不修改 CameraX 的 `ImageProxy`。
+- `BilateralToneMappingLab` 与 `StrongLightEnhancementLab` 仍是隔离的离线图像处理实验，不接入 `ProtectionService`、`CameraExposureController` 或正式睡眠判断链路。
+
+图像增强结果只是共同识别核心的输入预处理，不单独作为清醒或睡眠证据；本说明不表示识别准确率或实际设备效果已经得到真机验证。
 
 ## 低光照增强方案
 
