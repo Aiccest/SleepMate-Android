@@ -44,8 +44,10 @@ object DetectionIntervalPreferences {
         val previousValue = try {
             preferences.getInt(KEY_INTERVAL_MINUTES, DEFAULT_INTERVAL_MINUTES)
         } catch (error: Exception) {
-            Log.e("SleepMate", "Unable to read previous detection interval preference", error)
-            return false
+            // A corrupt/wrong-typed stored value should not prevent the user
+            // from replacing it with a valid interval.
+            Log.w("SleepMate", "Previous detection interval is invalid; rollback baseline uses the default", error)
+            DEFAULT_INTERVAL_MINUTES
         }
 
         fun restorePreviousValue() {
