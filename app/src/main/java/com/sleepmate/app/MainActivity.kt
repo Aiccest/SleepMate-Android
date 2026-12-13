@@ -49,6 +49,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 data class InstalledMonitorApp(
@@ -769,6 +770,15 @@ private fun StrategyScreen(onBack: () -> Unit) {
 @Composable
 private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     var entries by remember { mutableStateOf(SleepMateLog.read(activity)) }
+    // Refresh while this screen is composed so records written by the foreground
+    // service appear without requiring a filter change or leaving the page.
+    LaunchedEffect(activity) {
+        while (true) {
+            delay(1_500L)
+            val latestEntries = SleepMateLog.read(activity)
+            if (latestEntries != entries) entries = latestEntries
+        }
+    }
     var category by rememberSaveable { mutableStateOf("全部") }
     var period by rememberSaveable { mutableStateOf("最近15分钟") }
     var periodMenuExpanded by remember { mutableStateOf(false) }
