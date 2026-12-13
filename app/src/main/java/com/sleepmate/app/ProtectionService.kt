@@ -281,9 +281,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // device builds. If no onStartCommand arrives, make one bounded recovery request
         // from this newly-created instance instead of waiting for MainActivity to open.
         android.os.Handler(mainLooper).postDelayed({
-            if (lastStartId == 0 && !stopRequestPending.get() && isProtectionDesired(this) && !running.value) {
+            if (lastStartId == 0 && !startRequestPending.get() && !stopRequestPending.get() && isProtectionDesired(this) && !running.value) {
                 SleepMateLog.add(this, "服务恢复诊断：实例创建250毫秒后仍未收到onStartCommand；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；running=${running.value}；期望保持开启=true；动作=主动补发一次RECOVER启动请求")
-                startRequestPending.set(false)
                 try {
                     requestServiceStart(this, ACTION_RECOVER)
                     SleepMateLog.add(this, "服务恢复请求已提交；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=$ACTION_RECOVER")
