@@ -101,8 +101,9 @@ private object ThemePreferences {
         val previousValue = try {
             preferences.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
         } catch (error: Exception) {
-            android.util.Log.e("SleepMate", "Unable to read previous theme preference", error)
-            return false
+            // Permit an explicit theme choice to replace a wrong-typed/corrupt value.
+            android.util.Log.w("SleepMate", "Previous theme preference is invalid; rollback baseline uses system theme", error)
+            ThemeMode.SYSTEM.name
         }
 
         fun restorePreviousValue() {
