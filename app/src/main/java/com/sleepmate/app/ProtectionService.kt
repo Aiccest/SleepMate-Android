@@ -336,17 +336,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Publish running only after Android has accepted the foreground-service
         // transition. If startForeground throws, callers must not see a live service.
         running.value = true
-        if (intent?.action == ACTION_SELECTION_CHANGED || intent?.action == ACTION_RECONCILE) {
-            if (!hasUsageAccess()) {
-                updateNotification("请开启使用情况访问权限")
-                return START_STICKY
-            }
-            startForegroundMonitor()
-            refreshForegroundState()
-            return START_STICKY
-        }
         if (!hasUsageAccess()) {
-            updateNotification("请开启使用情况访问权限")
+            // Permission can be revoked while the service is already running.
+            // Do not retain a previously-confirmed foreground boolean or leave
+            // detection jobs active while UsageEvents can no longer be queried.
+            markForegroundStateUnknown(
+                "保护服务启动/配置变更时使用情况访问权限不可用",
+                resetRecoveryThrottle = true
+            )
+            updateNotification("请开启使用情况访问权限；授权后将自动恢复前台监测")
+            // Keep a low-frequency reconciliation loop alive so granting the
+            // permission again does not require killing or manually restarting
+            // the protection service.
+            startForegroundMonitor()
             return START_STICKY
         }
         startForegroundMonitor()
