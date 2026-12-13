@@ -46,8 +46,8 @@ internal object BilateralToneMappingLab {
     ): BilateralToneMappingResult {
         val started = System.nanoTime()
         val factor = config.downsampleFactor.coerceIn(2, 8)
-        val smallWidth = max(1, (input.width + factor - 1) / factor)
-        val smallHeight = max(1, (input.height + factor - 1) / factor)
+        val smallWidth = (input.width - 1) / factor + 1
+        val smallHeight = (input.height - 1) / factor + 1
         val small = downsample(input.pixels, input.width, input.height, smallWidth, smallHeight, factor)
         val baseSmall = bilateral(
             small, smallWidth, smallHeight,
