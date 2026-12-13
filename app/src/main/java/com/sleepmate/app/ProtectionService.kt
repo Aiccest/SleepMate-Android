@@ -1177,14 +1177,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Stop new frames first, then allow every already-submitted ML Kit task
             // to finish while this window is still current.
             withContext(NonCancellable + Dispatchers.Main) {
-                exposureController?.close()
+                runCameraCleanupStep("close window exposure controller") {
+                    exposureController?.close()
+                }
                 if (activeExposureController === exposureController) activeExposureController = null
                 analysis?.let { useCase ->
-                    useCase.clearAnalyzer()
-                    provider?.unbind(useCase)
+                    runCameraCleanupStep("clear window analyzer") { useCase.clearAnalyzer() }
+                    runCameraCleanupStep("unbind window analysis") { provider?.unbind(useCase) }
                     if (activeImageAnalysis === useCase) activeImageAnalysis = null
                 }
             }
+            // Every detach operation is attempted independently. A failed
+            // clearAnalyzer/unbind must not skip the detector-task drain below.
             analysisDetached = true
             val tasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
                 while (inFlightDetectorTasks.get() != 0) delay(25L)
@@ -1253,12 +1257,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (cameraWindowId == windowId) cameraWindowId++
             }
             withContext(NonCancellable + Dispatchers.Main) {
-                exposureController?.close()
+                runCameraCleanupStep("close window exposure controller in finally") {
+                    exposureController?.close()
+                }
                 if (activeExposureController === exposureController) activeExposureController = null
                 if (!analysisDetached) {
                     analysis?.let { useCase ->
-                        useCase.clearAnalyzer()
-                        provider?.unbind(useCase)
+                        runCameraCleanupStep("clear window analyzer in finally") { useCase.clearAnalyzer() }
+                        runCameraCleanupStep("unbind window analysis in finally") { provider?.unbind(useCase) }
                         if (activeImageAnalysis === useCase) activeImageAnalysis = null
                     }
                 }
@@ -1267,6 +1273,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
                     while (inFlightDetectorTasks.get() != 0) delay(25L)
                 }
+            }
+        }
+    }
+
+    // CameraX cleanup steps are independent: one failing operation must not
+    // prevent unbinding, draining in-flight detector tasks, or closing the detector.
+    private fun runCameraCleanupStep(label: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (error: Throwable) {
+            try {
+                Log.w(TAG, "Camera cleanup step failed: $label: ${error.javaClass.simpleName}: ${error.message}", error)
+            } catch (_: Throwable) {
+                // Diagnostics must never interrupt the remaining cleanup steps.
             }
         }
     }
@@ -2231,11 +2251,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Close exposure feedback synchronously before service teardown. An analyzer
         // callback may already have passed frame admission and still be sampling luma;
         // close() prevents it from submitting a control request to the dying camera.
-        activeExposureController?.close()
+        runCameraCleanupStep("close exposure controller during service destroy") {
+            activeExposureController?.close()
+        }
         activeExposureController = null
-        // Stop new frames before marking the detector as closing. In-flight ML Kit
-        // Tasks retain ownership until their completion listener closes each proxy.
-        activeImageAnalysis?.clearAnalyzer()
+        // Stop new frames before marking the detector as closing. Even if
+        // CameraX rejects analyzer detachment, detector shutdown must continue.
+        runCameraCleanupStep("clear analyzer during service destroy") {
+            activeImageAnalysis?.clearAnalyzer()
+        }
+        activeImageAnalysis = null
         synchronized(detectorLock) {
             detectorClosing.set(true)
         }
