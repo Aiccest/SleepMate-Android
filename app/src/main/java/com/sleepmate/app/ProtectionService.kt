@@ -52,6 +52,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.LinkedHashSet
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -126,6 +127,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val analysisWindowValid: Boolean,
         val awakeConfirmed: Boolean
     )
+    private data class CameraFrameAdmission(
+        val dropReason: String?,
+        val detector: SharedMlKitDetectionCore?,
+        val frameEntryCount: Int,
+        val staleCallbackCount: Long? = null,
+        val activeWindowId: Long? = null
+    )
     @Volatile private var cameraTaskDrainTimedOutInWindow = false
     private val cameraWindowStateLock = Any()
     private var lastActivityAt = 0L
@@ -140,7 +148,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var analyzedFrameCount = 0
     @Volatile private var analyzerCallbackCountInWindow = 0
     @Volatile private var analyzeFrameEntryCountInWindow = 0
-    @Volatile private var staleWindowDropCountInWindow = 0
+    // Stale callbacks belong to no active window; keep only a process-wide diagnostic count.
+    private val staleAnalyzerCallbackCount = AtomicLong(0L)
     @Volatile private var triggeredDropCountInWindow = 0
     @Volatile private var screenOffDropCountInWindow = 0
     @Volatile private var targetForegroundDropCountInWindow = 0
@@ -869,7 +878,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             analyzedFrameCount = 0
             analyzerCallbackCountInWindow = 0
             analyzeFrameEntryCountInWindow = 0
-            staleWindowDropCountInWindow = 0
             triggeredDropCountInWindow = 0
             screenOffDropCountInWindow = 0
             targetForegroundDropCountInWindow = 0
@@ -1074,7 +1082,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 this,
                 "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()} frames=$analyzedFrameCount " +
                     "analyzerCallbacks=$analyzerCallbackCountInWindow analyzeEntries=$analyzeFrameEntryCountInWindow " +
-                    "drops(stale=$staleWindowDropCountInWindow,triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
+                    "drops(staleCallbacksTotal=${staleAnalyzerCallbackCount.get()},triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                     "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
                     "mlKit(submitted=$mlKitSubmittedCountInWindow,success=$mlKitSuccessCountInWindow,failed=$mlKitFailureCountInWindow,complete=$mlKitCompleteCountInWindow) " +
                     "performance(maxInFlight=$maxInFlightDetectorTasksInWindow,recoveryFrames=$recoveryFramesInWindow,totalRecoveryAttempts=$totalRecoveryAttemptsInWindow,avgMlKitMs=${if (mlKitSuccessCountInWindow > 0) totalMlKitNanosInWindow / mlKitSuccessCountInWindow / 1_000_000.0 else 0.0}) " +
@@ -1245,13 +1253,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // gap where an old analyzer callback could submit after session reset.
         val admission = synchronized(cameraWindowStateLock) {
             if (windowId != cameraWindowId) {
-                // A stale callback may be counted as a stale drop, but must not
-                // increment the active window's analyzer callback or entry counters.
-                staleWindowDropCountInWindow++
-                "stale_window" to null
+                // A stale callback belongs to neither the old completed summary nor
+                // the new active window. Track it globally without touching window counters.
+                CameraFrameAdmission(
+                    dropReason = "stale_window",
+                    detector = null,
+                    frameEntryCount = 0,
+                    staleCallbackCount = staleAnalyzerCallbackCount.incrementAndGet(),
+                    activeWindowId = cameraWindowId
+                )
             } else {
                 analyzerCallbackCountInWindow++
                 analyzeFrameEntryCountInWindow++
+                val frameEntryCount = analyzeFrameEntryCountInWindow
                 val dropReason = when {
                     triggered.get() -> "protection_triggered"
                     !screenInteractive -> "screen_off"
@@ -1264,36 +1278,42 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "screen_off" -> screenOffDropCountInWindow++
                         "target_not_foreground" -> targetForegroundDropCountInWindow++
                     }
-                    dropReason to null
+                    CameraFrameAdmission(dropReason, null, frameEntryCount)
                 } else {
-                    null to beginDetectorTask()
+                    CameraFrameAdmission(null, beginDetectorTask(), frameEntryCount)
                 }
             }
         }
-        val dropReason = admission.first
+        val dropReason = admission.dropReason
         if (dropReason != null) {
-            if (shouldCollectVerboseCameraDiagnostics() &&
-                analyzeFrameEntryCountInWindow <= 3
-            ) {
+            if (dropReason == "stale_window") {
+                if (shouldCollectVerboseCameraDiagnostics()) {
+                    SleepMateLog.addCameraVerbose(
+                        this@ProtectionService,
+                        "camera analyzer stale callback: callbackWindow=$windowId activeWindow=${admission.activeWindowId} total=${admission.staleCallbackCount}"
+                    )
+                }
+            } else if (shouldCollectVerboseCameraDiagnostics() && admission.frameEntryCount <= 3) {
                 SleepMateLog.addCameraVerbose(
                     this@ProtectionService,
-                    "camera analyzer frame dropped: window=$windowId frame=$analyzeFrameEntryCountInWindow reason=$dropReason"
+                    "camera analyzer frame dropped: window=$windowId frame=${admission.frameEntryCount} reason=$dropReason"
                 )
             }
             proxy.close()
             return
         }
         val frameArrivalElapsedMs = SystemClock.elapsedRealtime()
-        val activeDetector = admission.second
+        val activeDetector = admission.detector
         if (activeDetector == null) {
-            detectorUnavailableCountInWindow++
-            if (shouldCollectVerboseCameraDiagnostics() &&
-                detectorUnavailableCountInWindow <= 3
-            ) {
-                SleepMateLog.addCameraVerbose(this@ProtectionService, "camera analyzer frame rejected: window=$windowId reason=detector_unavailable_or_closing")
+            val unavailableCount = synchronized(cameraWindowStateLock) {
+                if (windowId == cameraWindowId) {
+                    detectorUnavailableCountInWindow++
+                    resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                    detectorUnavailableCountInWindow
+                } else null
             }
-            synchronized(cameraWindowStateLock) {
-                if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+            if (unavailableCount != null && shouldCollectVerboseCameraDiagnostics() && unavailableCount <= 3) {
+                SleepMateLog.addCameraVerbose(this@ProtectionService, "camera analyzer frame rejected: window=$windowId reason=detector_unavailable_or_closing")
             }
             proxy.close()
             return
