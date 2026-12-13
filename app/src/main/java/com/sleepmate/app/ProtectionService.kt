@@ -304,8 +304,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
         if (intent?.action == ACTION_STOP) {
             synchronized(lifecycleRequestLock) {
-                setProtectionDesired(this, false)
-                stopRequestPending.set(true)
+                try {
+                    setProtectionDesired(this, false)
+                } catch (error: Exception) {
+                    Log.e(TAG, "Unable to persist protection-disabled state for ACTION_STOP", error)
+                } finally {
+                    stopRequestPending.set(true)
+                }
             }
             // Do not let an older stop request cancel a newer start request
             // that Android has already queued for this service instance.
