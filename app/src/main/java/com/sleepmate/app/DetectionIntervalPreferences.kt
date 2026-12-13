@@ -19,8 +19,7 @@ object DetectionIntervalPreferences {
             val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getInt(KEY_INTERVAL_MINUTES, DEFAULT_INTERVAL_MINUTES)
             readFailureLogged.set(false)
-            ALLOWED_INTERVALS.minByOrNull { kotlin.math.abs(it - stored) }
-                ?: DEFAULT_INTERVAL_MINUTES
+            normalizeMinutes(stored)
         } catch (error: Exception) {
             if (readFailureLogged.compareAndSet(false, true)) {
                 Log.e("SleepMate", "Unable to read detection interval; using the documented default of $DEFAULT_INTERVAL_MINUTES minutes", error)
@@ -31,8 +30,7 @@ object DetectionIntervalPreferences {
 
     fun saveMinutes(context: Context, minutes: Int): Boolean {
         return try {
-            val normalized = ALLOWED_INTERVALS.minByOrNull { kotlin.math.abs(it - minutes) }
-                ?: DEFAULT_INTERVAL_MINUTES
+            val normalized = normalizeMinutes(minutes)
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putInt(KEY_INTERVAL_MINUTES, normalized)
@@ -45,6 +43,12 @@ object DetectionIntervalPreferences {
     }
 
     fun getIntervalMs(context: Context): Long = getMinutes(context) * 60_000L
+
+    /** Normalize even corrupted/extreme stored integers without Int subtraction overflow. */
+    internal fun normalizeMinutes(minutes: Int): Int =
+        ALLOWED_INTERVALS.minByOrNull {
+            kotlin.math.abs(it.toLong() - minutes.toLong())
+        } ?: DEFAULT_INTERVAL_MINUTES
 
     private val ALLOWED_INTERVALS = listOf(5, 10, 15, 20, 25, 30)
 }
