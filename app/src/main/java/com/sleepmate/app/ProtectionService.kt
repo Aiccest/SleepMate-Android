@@ -1987,7 +1987,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
                     recoveredBitmap = recognizedFrame.bitmap
-                    recognizedFrame.optionalBitmap?.let(::trackBitmap)
+                    recognizedFrame.bitmap?.let(::trackBitmap)
                     val detection = recognizedFrame.detection
                     val orientedWidth = recognizedFrame.frameWidth
                     val orientedHeight = recognizedFrame.frameHeight
