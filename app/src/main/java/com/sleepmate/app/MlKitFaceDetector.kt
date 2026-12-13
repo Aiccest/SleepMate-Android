@@ -234,6 +234,22 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
 
     private fun detectUpright(bitmap: Bitmap, mediaImage: Image, rotationDegrees: Int): MlKitOrientedFrame {
         val started = System.nanoTime()
+        if (!hasExpectedOrientedFrameDimensions(
+                mediaImage.width,
+                mediaImage.height,
+                rotationDegrees,
+                bitmap.width,
+                bitmap.height
+            )
+        ) {
+            return MlKitOrientedFrame(
+                bitmap,
+                MlKitFaceDetectionResult(
+                    0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                    "CameraX MediaImage rotation does not match normalized bitmap dimensions"
+                )
+            )
+        }
         val lockedRotation = lockedUprightRotationDegrees.get()
         if (lockedRotation != 0) {
             var lockedBitmap: Bitmap? = null
@@ -299,22 +315,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     )
                 )
             }
-        }
-        if (!hasExpectedOrientedFrameDimensions(
-                mediaImage.width,
-                mediaImage.height,
-                rotationDegrees,
-                bitmap.width,
-                bitmap.height
-            )
-        ) {
-            return MlKitOrientedFrame(
-                bitmap,
-                MlKitFaceDetectionResult(
-                    0, 0, System.nanoTime() - started, emptyList(), emptyList(),
-                    "CameraX MediaImage rotation does not match normalized bitmap dimensions"
-                )
-            )
         }
         val first = detectOnce(mediaImage, rotationDegrees, bitmap.width, bitmap.height)
         if (first.errorMessage != null) return MlKitOrientedFrame(bitmap, first.copy(elapsedNanos = System.nanoTime() - started))
