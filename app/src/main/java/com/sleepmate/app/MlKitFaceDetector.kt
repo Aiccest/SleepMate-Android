@@ -272,7 +272,12 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 // the throttle below so a new sideways pose is not delayed.
                 val now = System.nanoTime()
                 val previous = lastRecoveryNanos.get()
-                if (!forceRecovery && !(lockedHasCompletePair && lockedRoll >= ROLL_RECOVERY_THRESHOLD_DEGREES) &&
+                // A clearly reversed eyes -> nose -> mouth order invalidates the
+                // established orientation just as strongly as a renewed large roll.
+                // Neither condition may wait behind the generic 700 ms blind-search throttle.
+                val immediateRecoveryRequired = hasExplicitlyReversedOrder ||
+                    (lockedHasCompletePair && lockedRoll >= ROLL_RECOVERY_THRESHOLD_DEGREES)
+                if (!forceRecovery && !immediateRecoveryRequired &&
                     (now - previous < 700_000_000L ||
                     !lastRecoveryNanos.compareAndSet(previous, now))
                 ) {
@@ -285,7 +290,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                         )
                     )
                 }
-                if (forceRecovery) lastRecoveryNanos.set(now)
+                if (forceRecovery || immediateRecoveryRequired) lastRecoveryNanos.set(now)
 
                 rotatedFrame.recycle()
                 lockedBitmap = null
