@@ -1428,6 +1428,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val orientedWidth = recognizedFrame.bitmap.width
                     val orientedHeight = recognizedFrame.bitmap.height
                     val faces = detection.rawFaces
+                    val deferredCameraLogMessages = mutableListOf<String>()
                     synchronized(cameraWindowStateLock) {
                         if (windowId != cameraWindowId) return@synchronized
                         // All callback diagnostics are attributed to the window that
@@ -1453,8 +1454,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (shouldCollectVerboseCameraDiagnostics() &&
                             (mlKitResultDiagnosticSamplesInWindow.getAndIncrement() < 3 || analyzedFrameCount % 30 == 0)
                         ) {
-                            SleepMateLog.addCameraVerbose(
-                                this@ProtectionService,
+                            deferredCameraLogMessages.add(
                                 "ML Kit face result: window=$windowId frame=$analyzedFrameCount faces=${faces.size} " +
                                     "input=${proxy.width}x${proxy.height} format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} " +
                                     "configOrientation=${resources.configuration.orientation} displayRotation=${(getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay?.rotation ?: -1}"
@@ -1469,8 +1469,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         ) {
                             eyeDiagnosticSamplesInWindow++
                             val snapshot = activeDetector.diagnosticSnapshot(faces, orientedWidth, orientedHeight)
-                            SleepMateLog.addCameraVerbose(
-                                this@ProtectionService,
+                            deferredCameraLogMessages.add(
                                 "FACE_BOX window=$windowId sample=$eyeDiagnosticSamplesInWindow frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation $snapshot"
                             )
                         }
@@ -1480,8 +1479,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val quality = recognizedFrame.quality
                         val validationFailed = recognizedFrame.validationErrorMessage != null
                         if (validationFailed && shouldCollectVerboseCameraDiagnostics()) {
-                            SleepMateLog.addCameraVerbose(
-                                this@ProtectionService,
+                            deferredCameraLogMessages.add(
                                 "face validation exception: ${recognizedFrame.validationErrorMessage}"
                             )
                         }
@@ -1528,8 +1526,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 if (shouldCollectVerboseCameraDiagnostics() && unknownDiagnosticSamplesInWindow < 8) {
                                     unknownDiagnosticSamplesInWindow++
                                     val targetBox = targetFace?.boundingBox?.toShortString() ?: "none"
-                                    SleepMateLog.addCameraVerbose(
-                                        this@ProtectionService,
+                                    deferredCameraLogMessages.add(
                                         "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${quality.acceptedFaceCount} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox leftProb=$left rightProb=$right validationFailed=$validationFailed"
                                     )
                                 }
@@ -1551,8 +1548,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
                                 "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=${face.boundingBox.toShortString()}"
                             }.take(1000)
-                            SleepMateLog.addCameraVerbose(
-                                this@ProtectionService,
+                            deferredCameraLogMessages.add(
                                 "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${quality.acceptedFaceCount} class=$frameState open=${bothEyesOpenFramesInWindow} validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
                             )
                         }
@@ -1579,6 +1575,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 "awake confirmed in window #$windowId: rule=$awakeConfirmationReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
                             )
                         }
+                    }
+                    deferredCameraLogMessages.forEach { message ->
+                        SleepMateLog.addCameraVerbose(this@ProtectionService, message)
                     }
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
