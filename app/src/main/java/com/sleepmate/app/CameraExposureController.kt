@@ -330,9 +330,9 @@ internal class CameraExposureController(
     private fun setAeLock(enabled: Boolean) {
         val control = camera2Control ?: return
         if (!aeLockAvailable || exposureDecisionCore.isHardwareRequestPending) return
-        // Build immutable options before reserving either lifecycle counter. A
-        // synchronous builder failure (including allocation failure) must not
-        // strand the exposure core in a permanently pending hardware-request state.
+        // Configure the builder before reserving either lifecycle counter. The
+        // final build and CameraX submission remain inside runCatching below, so
+        // a synchronous build failure releases both reserved request states.
         val builder = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, enabled)
         if (autoAntibandingSupported) {
