@@ -599,7 +599,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             // synchronous wait, so a timed-out inference retains its input until
             // ML Kit itself reaches a terminal state. The guard releases once.
             try {
-                // Use a direct completion executor: releasing the inference copy
+                // Use a direct completion executor: releasing the inference input
                 // must not depend on a UI/default executor remaining available.
                 inferenceTask.addOnCompleteListener(
                     java.util.concurrent.Executor { command -> command.run() }
@@ -608,8 +608,8 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 }
             } catch (error: Throwable) {
                 // Registration failure does not mean ML Kit stopped reading the
-                // bitmap. Wait for the underlying task itself before releasing
-                // its input and returning the reserved inference capacity.
+                // input. Wait for the underlying task itself before releasing
+                // its input ownership and returning the reserved capacity.
                 var interruptedWhileWaiting = false
                 try {
                     // Interruption is not task completion. Keep waiting until the
@@ -783,8 +783,8 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         } catch (error: InterruptedException) {
             // Tasks.await clears the interrupt when it throws. Preserve the
             // worker's cancellation signal while reporting a technical failure,
-            // never a no-face result; the Task's completion listener still owns
-            // and releases its isolated input bitmap.
+            // never a no-face result. The completion listener retains bitmap
+            // ownership, while the caller retains any external MediaImage frame.
             Thread.currentThread().interrupt()
             MlKitFaceDetectionResult(
                 0, 0, System.nanoTime() - started, emptyList(), emptyList(),
