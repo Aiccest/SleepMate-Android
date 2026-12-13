@@ -4,53 +4,38 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SleepMateLogMergeTest {
+    private fun entry(message: String, id: String, critical: Boolean = false) =
+        ("2026-12-13 19:00:00.123  $message\u001Fsm-log-id:$id") to critical
+
     @Test
-    fun preservesIdenticalEntriesAlreadyPersisted() {
-        val repeated = "2026-12-13 19:00:00.123  same event" to false
-        assertEquals(
-            listOf(repeated, repeated),
-            SleepMateLog.mergeDiagnosticEntriesForRetry(
-                persisted = listOf(repeated, repeated),
-                additions = listOf(repeated)
-            )
-        )
+    fun identicalEventsWithDifferentIdsAreBothPreserved() {
+        val first = entry("same event", "process-a-1")
+        val second = entry("same event", "process-a-2")
+        assertEquals(listOf(first, second), SleepMateLog.mergeDiagnosticEntriesForRetry(listOf(first), listOf(second)))
     }
 
     @Test
-    fun appendsNewRepeatedEntriesWithoutCollapsingThem() {
-        val repeated = "2026-12-13 19:00:00.123  same event" to false
-        assertEquals(
-            listOf(repeated, repeated),
-            SleepMateLog.mergeDiagnosticEntriesForRetry(
-                persisted = emptyList(),
-                additions = listOf(repeated, repeated)
-            )
-        )
+    fun retryOfAnAlreadyPersistedIdDoesNotDuplicateIt() {
+        val persisted = entry("same event", "stable-id")
+        assertEquals(listOf(persisted), SleepMateLog.mergeDiagnosticEntriesForRetry(listOf(persisted), listOf(persisted)))
     }
 
     @Test
-    fun retryDoesNotAppendEntriesAlreadyVisibleAfterFailedCommit() {
-        val first = "2026-12-13 19:00:00.123  first" to false
-        val second = "2026-12-13 19:00:00.124  second" to true
-        assertEquals(
-            listOf(first, second),
-            SleepMateLog.mergeDiagnosticEntriesForRetry(
-                persisted = listOf(first, second),
-                additions = listOf(first, second)
-            )
-        )
+    fun legacyDuplicateLinesWithoutIdsRemainDistinct() {
+        val legacy = "2026-12-13 19:00:00.123  same event" to false
+        assertEquals(listOf(legacy, legacy), SleepMateLog.mergeDiagnosticEntriesForRetry(listOf(legacy), listOf(legacy)))
     }
 
     @Test
-    fun preservesPersistedDuplicatesAndAddsOnlyUncommittedOccurrences() {
-        val repeated = "2026-12-13 19:00:00.123  same event" to false
-        val newEntry = "2026-12-13 19:00:00.124  new event" to false
-        assertEquals(
-            listOf(repeated, repeated, newEntry),
-            SleepMateLog.mergeDiagnosticEntriesForRetry(
-                persisted = listOf(repeated),
-                additions = listOf(repeated, repeated, newEntry)
-            )
-        )
+    fun persistedIdentityIsRemovedFromVisibleLogText() {
+        val persisted = entry("same event", "stable-id")
+        assertEquals("2026-12-13 19:00:00.123  same event", SleepMateLog.displayDiagnosticEntry(persisted.first))
+    }
+
+    @Test
+    fun verboseAndCriticalIdenticalMessagesRemainSeparate() {
+        val verbose = entry("same event", "verbose-id", false)
+        val critical = entry("same event", "critical-id", true)
+        assertEquals(listOf(verbose, critical), SleepMateLog.mergeDiagnosticEntriesForRetry(listOf(verbose), listOf(critical)))
     }
 }

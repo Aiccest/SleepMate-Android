@@ -6,12 +6,14 @@ import java.util.Date
 import java.util.Locale
 import java.util.ArrayDeque
 import java.util.concurrent.Executors
+import java.util.UUID
 
 object SleepMateLog {
     private const val PREFS = "sleepmate_diagnostic_logs"
     private const val KEY_ENTRIES = "entries"
     private const val KEY_CRITICAL_ENTRIES = "critical_entries"
     private const val MAX_ENTRIES = 300
+    private const val PERSISTED_ENTRY_ID_MARKER = "\\u001Fsm-log-id:"
     private const val PROTECTION_PREFS = "sleepmate_protection_state"
     private const val KEY_PROTECTION_ENABLED = "protection_enabled"
     private const val DIAGNOSTIC_PREFS = "sleepmate_diagnostic_settings"
@@ -413,6 +415,7 @@ object SleepMateLog {
         val timestampMs: Long,
         val message: String,
         val critical: Boolean = false,
+        val persistenceId: String = UUID.randomUUID().toString(),
         @Volatile var translatedMessage: String? = null
     )
 
@@ -461,13 +464,23 @@ object SleepMateLog {
         additions: List<Pair<String, Boolean>>
     ): List<Pair<String, Boolean>> {
         val merged = persisted.toMutableList()
-        val remainingCounts = persisted.groupingBy { it }.eachCount().toMutableMap()
+        val persistedIds = persisted.mapNotNullTo(HashSet()) { persistedEntryId(it.first) }
         additions.forEach { entry ->
-            val count = remainingCounts[entry] ?: 0
-            if (count > 0) remainingCounts[entry] = count - 1
-            else merged.add(entry)
+            val id = persistedEntryId(entry.first)
+            if (id == null || persistedIds.add(id)) merged.add(entry)
         }
         return sortDiagnosticLogEntries(merged)
+    }
+
+    private fun persistedEntryId(line: String): String? {
+        val markerIndex = line.lastIndexOf(PERSISTED_ENTRY_ID_MARKER)
+        if (markerIndex < 0) return null
+        return line.substring(markerIndex + PERSISTED_ENTRY_ID_MARKER.length).takeIf { it.isNotBlank() }
+    }
+
+    internal fun displayDiagnosticEntry(line: String): String {
+        val markerIndex = line.lastIndexOf(PERSISTED_ENTRY_ID_MARKER)
+        return if (markerIndex < 0) line else line.substring(0, markerIndex)
     }
 
     private fun trimPendingEntriesLocked() {
@@ -642,7 +655,7 @@ object SleepMateLog {
                 if (entry.id !in pendingIds) null
                 else Triple(
                     entry.id,
-                    "${formatTimestamp(entry.timestampMs)}  ${translated[index]}",
+                    "${formatTimestamp(entry.timestampMs)}  ${translated[index]}$PERSISTED_ENTRY_ID_MARKER${entry.persistenceId}",
                     entry.critical
                 )
             }
@@ -890,7 +903,7 @@ object SleepMateLog {
             snapshot.first.map { it to false } +
                 snapshot.second.map { it to true } +
                 visiblePending.map { it to false }
-        ).map { it.first }
+        ).map { displayDiagnosticEntry(it.first) }
     }
 
     fun clear(context: Context) {
