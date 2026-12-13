@@ -455,6 +455,21 @@ object SleepMateLog {
     ): List<Pair<String, Boolean>> =
         entries.sortedBy { it.first.take(23) }.takeLast(MAX_ENTRIES)
 
+    /** Merge a failed write batch without collapsing legitimate duplicate log lines. */
+    internal fun mergeDiagnosticEntriesForRetry(
+        persisted: List<Pair<String, Boolean>>,
+        additions: List<Pair<String, Boolean>>
+    ): List<Pair<String, Boolean>> {
+        val merged = persisted.toMutableList()
+        val remainingCounts = persisted.groupingBy { it }.eachCount().toMutableMap()
+        additions.forEach { entry ->
+            val count = remainingCounts[entry] ?: 0
+            if (count > 0) remainingCounts[entry] = count - 1
+            else merged.add(entry)
+        }
+        return sortDiagnosticLogEntries(merged)
+    }
+
     private fun trimPendingEntriesLocked() {
         if (pendingEntries.size <= MAX_ENTRIES) return
         val retained = pendingEntries.sortedBy { it.timestampMs }.takeLast(MAX_ENTRIES)
@@ -635,20 +650,13 @@ object SleepMateLog {
         var retainedIds = addedEntries.mapTo(HashSet()) { it.first }
 
         fun buildRetainedEntries(): Pair<List<String>, List<String>> {
-            // A failed SharedPreferences commit can leave its new values visible in
-            // the process-local map. Make retries idempotent by not appending a batch
-            // line that is already present in the persisted snapshot.
-            val mergedEntries = mutableListOf<Pair<String, Boolean>>()
-            val seenEntries = HashSet<Pair<String, Boolean>>()
-            (baseVerboseEntries.map { it to false } +
-                baseCriticalEntries.map { it to true }).forEach { entry ->
-                if (seenEntries.add(entry)) mergedEntries.add(entry)
-            }
-            addedEntries.filter { it.first in retainedIds }.forEach { entry ->
-                val line = entry.second to entry.third
-                if (seenEntries.add(line)) mergedEntries.add(line)
-            }
-            val combined = sortDiagnosticLogEntries(mergedEntries)
+            // Match persisted occurrences one-for-one: retries remain idempotent,
+            // while legitimate duplicate diagnostic events are never collapsed.
+            val persisted = baseVerboseEntries.map { it to false } +
+                baseCriticalEntries.map { it to true }
+            val additions = addedEntries.filter { it.first in retainedIds }
+                .map { it.second to it.third }
+            val combined = mergeDiagnosticEntriesForRetry(persisted, additions)
             return Pair(
                 combined.filterNot { it.second }.map { it.first },
                 combined.filter { it.second }.map { it.first }
