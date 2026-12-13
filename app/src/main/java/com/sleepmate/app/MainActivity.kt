@@ -179,7 +179,7 @@ class MainActivity : ComponentActivity() {
             // not crash the UI or overwrite the user's persisted desired state.
             SleepMateLog.add(
                 this,
-                "$reason时自动恢复保护失败；保留原保护开启状态，等待后续重试：" +
+                "${reason}时自动恢复保护失败；保留原保护开启状态，等待后续重试：" +
                     "${error.javaClass.simpleName}: ${error.message ?: "no_message"}"
             )
             android.util.Log.w("SleepMate", "$reason automatic protection recovery failed", error)
