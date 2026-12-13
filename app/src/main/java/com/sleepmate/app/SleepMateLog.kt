@@ -394,19 +394,24 @@ object SleepMateLog {
     }
 
     private const val CAMERA_LOG_BATCH_SIZE = 10
-    private val pendingCameraEntries = mutableListOf<String>()
+    private val pendingCameraEntries = mutableListOf<Pair<String, String>>()
 
-    private fun appendEntries(context: Context, messages: List<String>) {
+    private fun appendPreparedEntries(context: Context, messages: List<Pair<String, String>>) {
         if (messages.isEmpty()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
         val entries = prefs.getString(KEY_ENTRIES, "").orEmpty()
             .lines().filter { it.isNotBlank() }.toMutableList()
-        val timestamp = timeFormat.format(Date())
-        messages.forEach { message ->
+        messages.forEach { (timestamp, message) ->
             entries.add("$timestamp  ${translateDiagnosticMessage(message)}")
         }
         prefs.edit().putString(KEY_ENTRIES, entries.takeLast(MAX_ENTRIES).joinToString("\n")).apply()
+    }
+
+    private fun appendEntries(context: Context, messages: List<String>) {
+        if (messages.isEmpty()) return
+        val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+        val timestamp = timeFormat.format(Date())
+        appendPreparedEntries(context, messages.map { timestamp to it })
     }
 
     private fun appendEntry(context: Context, message: String) =
@@ -416,7 +421,7 @@ object SleepMateLog {
         if (pendingCameraEntries.isEmpty()) return
         val batch = pendingCameraEntries.toList()
         pendingCameraEntries.clear()
-        appendEntries(context, batch)
+        appendPreparedEntries(context, batch)
     }
 
     fun isVerboseCameraDiagnosticsEnabled(context: Context): Boolean =
@@ -437,7 +442,8 @@ object SleepMateLog {
         if (!protectionEnabled || !isLoggingEnabled(context) ||
             !isVerboseCameraDiagnosticsEnabled(context)
         ) return
-        pendingCameraEntries.add(message)
+        val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+        pendingCameraEntries.add(timestamp to message)
         if (pendingCameraEntries.size >= CAMERA_LOG_BATCH_SIZE) {
             flushPendingCameraEntries(context)
         }
