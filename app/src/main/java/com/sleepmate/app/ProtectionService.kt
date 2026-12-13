@@ -281,7 +281,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // device builds. If no onStartCommand arrives, make one bounded recovery request
         // from this newly-created instance instead of waiting for MainActivity to open.
         android.os.Handler(mainLooper).postDelayed({
-            if (lastStartId == 0 && isProtectionDesired(this) && !running.value) {
+            if (lastStartId == 0 && !stopRequestPending.get() && isProtectionDesired(this) && !running.value) {
                 SleepMateLog.add(this, "服务恢复诊断：实例创建250毫秒后仍未收到onStartCommand；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；running=${running.value}；期望保持开启=true；动作=主动补发一次RECOVER启动请求")
                 startRequestPending.set(false)
                 try {
@@ -2428,8 +2428,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Teardown must proceed even if critical diagnostics cannot be persisted.
         }
         running.value = false
+        // Do not clear a stop request here: a delayed onCreate recovery callback
+        // may still be queued. A subsequent explicit start clears the flag when its
+        // onStartCommand is delivered.
         startRequestPending.set(false)
-        stopRequestPending.set(false)
         detectionJob?.cancel()
         cameraJob?.cancel()
         protectionJob?.cancel()
