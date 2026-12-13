@@ -698,10 +698,15 @@ internal fun RecognitionExperimentScreen(
                             } catch (error: Exception) {
                                 val message = "实验页图像识别失败：" + error.javaClass.simpleName +
                                     "：" + (error.message ?: "未知错误")
-                                ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = message
+                                try {
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) liveDiagnostic = message
+                                    }
+                                } finally {
+                                    // A rejected UI dispatch must not strand the ImageProxy,
+                                    // prepared bitmaps, or the session's in-flight reference.
+                                    finishFrame()
                                 }
-                                finishFrame()
                             } catch (error: OutOfMemoryError) {
                                 val message = "实验页图像内存不足：" + (error.message ?: "OutOfMemoryError")
                                 try {
