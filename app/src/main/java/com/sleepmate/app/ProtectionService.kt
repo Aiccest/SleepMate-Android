@@ -1965,8 +1965,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 activeDetector.detectAndValidateAsync(
                     mediaImage,
                     proxy.imageInfo.rotationDegrees,
-                    proxy.width,
-                    proxy.height
+                    mediaImage.width,
+                    mediaImage.height
                 ) {
                     val rawBitmap = proxy.toBitmap()
                     try {
