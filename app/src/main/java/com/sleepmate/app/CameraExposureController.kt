@@ -217,18 +217,28 @@ internal class CameraExposureController(
         if (!autoAntibandingSupported) return
         val control = camera2Control ?: return
         if (!beginControlRequest()) return
-        val options = CaptureRequestOptions.Builder()
-            .setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,
-                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO
-            )
-            .build()
-        val future = runCatching { control.setCaptureRequestOptions(options) }.getOrElse {
-            if (!closed.get()) {
-                lastControlError = "antibanding request: ${it.javaClass.simpleName}: ${it.message}"
-                diagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
+        // Include option construction in the guarded submission. Once the request
+        // is reserved, even a synchronous builder failure must release its count so
+        // close() cannot wait forever before clearing the Camera2 options.
+        val future = runCatching {
+            val options = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,
+                    CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO
+                )
+                .build()
+            control.setCaptureRequestOptions(options)
+        }.getOrElse {
+            try {
+                if (!closed.get()) {
+                    lastControlError = "antibanding request: ${it.javaClass.simpleName}: ${it.message}"
+                    runCatching {
+                        diagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
+                    }
+                }
+            } finally {
+                finishRequestAfterSynchronousFailure()
             }
-            finishRequestAfterSynchronousFailure()
             return
         }
         interopOptionsApplied = true
