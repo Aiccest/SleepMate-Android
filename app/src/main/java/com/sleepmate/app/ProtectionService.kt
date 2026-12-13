@@ -1954,11 +1954,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // The ImageProxy remains owned until this shared task completes. ML Kit
             // receives the original YUV media image plus CameraX rotation metadata;
             // the normalized bitmap is retained for existing box/preview coordinates.
-            val mlKitTask = activeDetector.detectAndValidateAsync(
-                cameraOrientedBitmap!!,
-                mediaImage,
-                proxy.imageInfo.rotationDegrees
-            )
+            val mlKitTask = if (enableLowLightFallback) {
+                // The bounded enhancement is a Bitmap transformation, so this one
+                // explicitly uses the enhanced pixels rather than the untouched YUV.
+                activeDetector.detectAndValidateAsync(cameraOrientedBitmap!!)
+            } else {
+                activeDetector.detectAndValidateAsync(
+                    cameraOrientedBitmap!!,
+                    mediaImage,
+                    proxy.imageInfo.rotationDegrees
+                )
+            }
             submittedMlKitTask = mlKitTask
             taskCompletionExecutor = java.util.concurrent.Executor { command -> command.run() }
             synchronized(cameraWindowStateLock) {
