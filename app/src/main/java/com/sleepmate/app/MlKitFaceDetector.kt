@@ -826,12 +826,26 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 // Registration failure does not mean ML Kit stopped reading the
                 // bitmap. Wait for the underlying task itself before releasing
                 // its input and returning the reserved inference capacity.
+                var interruptedWhileWaiting = false
                 try {
-                    Tasks.await(inferenceTask)
-                } catch (_: Throwable) {
-                    // A failed ML Kit task is still complete, so its input is safe
-                    // to release regardless of its result.
+                    // Interruption is not task completion. Keep waiting until the
+                    // underlying ML Kit Task reports completion before recycling
+                    // its input bitmap; restore the worker's interrupt status only
+                    // after ownership can safely be released.
+                    while (!inferenceTask.isComplete) {
+                        try {
+                            Tasks.await(inferenceTask)
+                        } catch (_: InterruptedException) {
+                            interruptedWhileWaiting = true
+                        } catch (_: java.util.concurrent.ExecutionException) {
+                            // The task failed, but it has completed and no longer
+                            // owns the input bitmap.
+                        } catch (_: java.util.concurrent.CancellationException) {
+                            // Cancellation is also a terminal Task state.
+                        }
+                    }
                 } finally {
+                    if (interruptedWhileWaiting) Thread.currentThread().interrupt()
                     releaseInferenceOwnership()
                 }
                 throw error
