@@ -535,14 +535,20 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val completion = TaskCompletionSource<Void>()
         try {
             recoveryExecutor.execute {
-                lockedUprightRotationDegrees.set(0)
-                lockedMissingOrderFrames.set(0)
-                lockedMissingFaceFrames.set(0)
-                lastRecoveryNanos.set(0L)
-                completion.setResult(null)
+                try {
+                    lockedUprightRotationDegrees.set(0)
+                    lockedMissingOrderFrames.set(0)
+                    lockedMissingFaceFrames.set(0)
+                    lastRecoveryNanos.set(0L)
+                    completion.trySetResult(null)
+                } catch (error: Throwable) {
+                    completion.trySetException(error)
+                    if (error is Error) throw error
+                }
             }
-        } catch (error: Exception) {
-            completion.setException(error)
+        } catch (error: Throwable) {
+            completion.trySetException(error)
+            if (error is Error) throw error
         }
         return completion.task
     }
