@@ -1224,6 +1224,21 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             imageAnalysis.setAnalyzer(cameraExecutor) { proxy ->
                 analyzeFrame(proxy, windowId)
             }
+            // Provider initialization may finish at the same time that the
+            // screen/foreground state invalidates this window. Re-check both
+            // coroutine cancellation and the window token immediately before
+            // the main-thread bind so an obsolete window cannot acquire CameraX.
+            currentCoroutineContext().ensureActive()
+            val windowStillEligible = synchronized(cameraWindowStateLock) {
+                windowId == cameraWindowId &&
+                    cameraWindowAcceptingFrames &&
+                    screenInteractive &&
+                    targetAppForeground &&
+                    !triggered.get()
+            }
+            if (!windowStillEligible) {
+                throw CancellationException("Camera window was invalidated before CameraX bind")
+            }
             SleepMateLog.record(this, "binding front camera to service lifecycle")
             val boundCamera = withContext(Dispatchers.Main) {
                 resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
