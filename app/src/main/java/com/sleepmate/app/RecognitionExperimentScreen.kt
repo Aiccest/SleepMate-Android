@@ -193,6 +193,67 @@ internal fun RecognitionExperimentScreen(
         var boundPreview: Preview? = null
         var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
+        val mainHandler = Handler(Looper.getMainLooper())
+        // Compose may still be drawing a just-replaced Bitmap. Retire display
+        // images after two UI frames instead of leaking every preview forever
+        // or recycling memory while a draw pass can still reference it.
+        val retiredDisplayBitmaps = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<Bitmap, Boolean>()
+        )
+        fun recycleDisplayBitmap(bitmap: Bitmap?) {
+            try {
+                bitmap?.takeIf { !it.isRecycled }?.recycle()
+            } catch (_: Throwable) {
+                // One failed native recycle must not block other display resources.
+            }
+        }
+        fun scheduleDisplayBitmapFallback(bitmap: Bitmap) {
+            val posted = runCatching {
+                mainHandler.postDelayed({
+                    retiredDisplayBitmaps.remove(bitmap)
+                    recycleDisplayBitmap(bitmap)
+                }, 500L)
+            }.getOrDefault(false)
+            if (!posted) {
+                retiredDisplayBitmaps.remove(bitmap)
+                recycleDisplayBitmap(bitmap)
+            }
+        }
+        fun retireDisplayBitmap(bitmap: Bitmap?) {
+            if (bitmap == null || bitmap.isRecycled) return
+            retiredDisplayBitmaps.add(bitmap)
+            val choreographer = try {
+                android.view.Choreographer.getInstance()
+            } catch (_: Throwable) {
+                null
+            }
+            if (choreographer == null) {
+                scheduleDisplayBitmapFallback(bitmap)
+                return
+            }
+            var framesRemaining = 2
+            val callback = object : android.view.Choreographer.FrameCallback {
+                override fun doFrame(frameTimeNanos: Long) {
+                    if (disposed.get()) return
+                    framesRemaining--
+                    if (framesRemaining > 0) {
+                        try {
+                            choreographer.postFrameCallback(this)
+                        } catch (_: Throwable) {
+                            scheduleDisplayBitmapFallback(bitmap)
+                        }
+                    } else {
+                        retiredDisplayBitmaps.remove(bitmap)
+                        recycleDisplayBitmap(bitmap)
+                    }
+                }
+            }
+            try {
+                choreographer.postFrameCallback(callback)
+            } catch (_: Throwable) {
+                scheduleDisplayBitmapFallback(bitmap)
+            }
+        }
         val inFlight = AtomicInteger(0)
         // Admission and disposal must share one lock: otherwise onDispose can
         // observe zero in-flight frames and close the detector just before an
@@ -566,8 +627,12 @@ internal fun RecognitionExperimentScreen(
                                                             rawDisplayFrame.recycle()
                                                             enhancedDisplayFrame.recycle()
                                                         } else {
+                                                            val previousRawSnapshot = rawSnapshotFrame
+                                                            val previousEnhancedSnapshot = enhancedSnapshotFrame
                                                             rawSnapshotFrame = rawDisplayFrame
                                                             enhancedSnapshotFrame = enhancedDisplayFrame
+                                                            retireDisplayBitmap(previousRawSnapshot)
+                                                            retireDisplayBitmap(previousEnhancedSnapshot)
                                                             snapshotComparisonReport = "实时识别已完成；正在依次执行 A/B 诊断。"
                                                         }
                                                     }
@@ -659,7 +724,9 @@ internal fun RecognitionExperimentScreen(
                                                         }
                                                         // Replacing the state drops the previous UI reference. Do not
                                                         // recycle it here because Compose may still be rendering it.
+                                                        val previousLiveFrame = liveFrame
                                                         liveFrame = preview
+                                                        retireDisplayBitmap(previousLiveFrame)
                                                         liveFrameWidth = preview.width
                                                         liveFrameHeight = preview.height
                                                         liveOverlays = displayOverlays
@@ -835,9 +902,21 @@ internal fun RecognitionExperimentScreen(
             boundAnalysis = null
             // Clear Compose references on disposal; do not recycle bitmaps that may
             // still be referenced by an in-progress Compose draw pass.
+            retiredDisplayBitmaps.addAll(
+                listOfNotNull(liveFrame, rawSnapshotFrame, enhancedSnapshotFrame)
+            )
             liveFrame = null
             rawSnapshotFrame = null
             enhancedSnapshotFrame = null
+            // Compose is disposed now; give any already-submitted render work a
+            // short grace period, then release every display bitmap still owned.
+            val finalDisplayCleanup = Runnable {
+                retiredDisplayBitmaps.toList().forEach { recycleDisplayBitmap(it) }
+                retiredDisplayBitmaps.clear()
+            }
+            if (!runCatching { mainHandler.postDelayed(finalDisplayCleanup, 500L) }.getOrDefault(false)) {
+                finalDisplayCleanup.run()
+            }
             snapshotComparisonReport = null
             snapshotRequest.set(false)
             snapshotPending = false
