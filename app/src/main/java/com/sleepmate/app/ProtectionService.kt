@@ -74,6 +74,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private lateinit var usageStatsManager: UsageStatsManager
 
     private var targetAppForeground = false
+    // False means foreground state is unknown, not that the selected app is backgrounded.
+    private var foregroundStateKnown = false
     private var lastForegroundPackage: String? = null
     private var lastForegroundEventTimestamp = 0L
     private var lastUsageEventQueryAt = 0L
@@ -188,6 +190,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // the cached boolean so a failed screen-on query cannot restart
                     // detection using a package that was foreground before screen-off.
                     targetAppForeground = false
+                    foregroundStateKnown = false
                     // Events are not polled while the screen is off. Force a fresh
                     // bounded history reconstruction when monitoring resumes.
                     lastUsageEventQueryAt = 0L
@@ -222,7 +225,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // snapshot. On query failure, keep monitoring for the next
                     // successful poll instead of trusting stale pre-screen-off state.
                     if (foregroundStateRefreshed) resumeMonitoringIfEligible()
-                    if (!targetAppForeground) {
+                    if (!foregroundStateKnown) {
+                        updateNotification("无法确认所选应用是否在前台；正在恢复前台状态")
+                    } else if (!targetAppForeground) {
                         updateNotification("已离开所选应用，睡眠检测已暂停")
                     }
                 }
@@ -353,7 +358,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastMonitorHeartbeatAt >= MONITOR_HEARTBEAT_LOG_INTERVAL_MS) {
                     lastMonitorHeartbeatAt = now
-                    SleepMateLog.add(this@ProtectionService, "前台监测心跳正常；instance=${System.identityHashCode(this@ProtectionService)}；pid=${Process.myPid()}；循环活动=${foregroundMonitorJob?.isActive == true}；屏幕亮起=$screenInteractive；目标应用前台=$targetAppForeground；最近识别=$lastForegroundPackage")
+                    SleepMateLog.add(this@ProtectionService, "前台监测心跳正常；instance=${System.identityHashCode(this@ProtectionService)}；pid=${Process.myPid()}；循环活动=${foregroundMonitorJob?.isActive == true}；屏幕亮起=$screenInteractive；前台状态已确认=$foregroundStateKnown；目标应用前台=$targetAppForeground；最近识别=$lastForegroundPackage")
                 }
                 delay(if (targetAppForeground) ACTIVE_FOREGROUND_POLL_MS else IDLE_FOREGROUND_POLL_MS)
             }
@@ -369,7 +374,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private fun refreshForegroundState(): Boolean {
         if (!screenInteractive) return false
         if (!hasUsageAccess()) {
-            setTargetAppForeground(false)
+            markForegroundStateUnknown("使用情况访问权限不可用")
             return false
         }
 
@@ -578,8 +583,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
+    private fun markForegroundStateUnknown(reason: String) {
+        if (!foregroundStateKnown) return
+        foregroundStateKnown = false
+        targetAppForeground = false
+        SleepMateLog.add(this, "所选应用前台状态变为未知：$reason；暂停检测但不判定为用户离开应用")
+        detectionJob?.cancel()
+        detectionJob = null
+        cameraJob?.cancel()
+        cameraJob = null
+        unregisterMotionSensor("前台状态未知", "暂停检测")
+        synchronized(cameraWindowStateLock) {
+            cameraWindowId++
+            resetOpenEyeConfirmationLocked()
+        }
+        updateNotification("无法确认所选应用是否在前台；请检查使用情况访问权限")
+    }
+
     private fun setTargetAppForeground(active: Boolean) {
-        if (targetAppForeground == active) return
+        if (foregroundStateKnown && targetAppForeground == active) return
+        foregroundStateKnown = true
         targetAppForeground = active
         SleepMateLog.add(this, if (active) "所选监测应用进入前台；恢复睡眠检测" else "已离开全部所选监测应用；暂停睡眠检测")
         if (active) {
