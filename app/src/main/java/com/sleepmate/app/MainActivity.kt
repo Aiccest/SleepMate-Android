@@ -822,6 +822,9 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         val isEyeDiagnostic = line.contains("确认睁眼比例") ||
             line.contains("本轮检测已确认清醒") ||
             line.contains("双眼同时达到睁眼标准") ||
+            line.contains("双眼同时睁开") ||
+            line.contains("双眼未同时达到睁眼标准") ||
+            line.contains("技术性无效") ||
             line.contains("双眼睁开帧数") ||
             line.contains("awake confirmed in window") ||
             line.contains("openFrames=") ||
