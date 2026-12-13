@@ -32,9 +32,14 @@ internal class FaceValidationEngine(
             "minimumVisibleAreaRatio must be between 0.45 and 1"
         }
     }
+    private data class TrackBox(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val width: Int get() = right - left
+        val height: Int get() = bottom - top
+    }
+
     private data class Track(
         val id: Int,
-        var box: Rect,
+        var box: TrackBox,
         var hits: Int,
         var missed: Int,
         var lastIndex: Int
@@ -59,7 +64,10 @@ internal class FaceValidationEngine(
     }
 
     fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? =
-        targetIndexForBoxes(candidates.map { Rect(it.boundingBox) }, acceptedIndexes)
+        targetIndexForBoxes(candidates.map {
+            val box = it.boundingBox
+            TrackBox(box.left, box.top, box.right, box.bottom)
+        }, acceptedIndexes)
 
     /**
      * Prefer a face with complete bilateral ML Kit eye contours. If the previously
@@ -95,7 +103,7 @@ internal class FaceValidationEngine(
             // geometry instead of assuming its previous frame index is unchanged.
             val matchingAccepted = acceptedIndexes.mapNotNull { index ->
                 candidates.getOrNull(index)?.let { face ->
-                    val box = Rect(
+                    val box = TrackBox(
                         (if (face.left.isFinite()) face.left else 0f).roundToInt(),
                         (if (face.top.isFinite()) face.top else 0f).roundToInt(),
                         (if (face.right.isFinite()) face.right else 0f).roundToInt(),
@@ -137,7 +145,7 @@ internal class FaceValidationEngine(
         }
 
         val boxes = candidates.map {
-            Rect(
+            TrackBox(
                 (if (it.left.isFinite()) it.left else 0f).roundToInt(),
                 (if (it.top.isFinite()) it.top else 0f).roundToInt(),
                 (if (it.right.isFinite()) it.right else 0f).roundToInt(),
@@ -156,13 +164,13 @@ internal class FaceValidationEngine(
         return targetIndexForBoxes(boxes, preferredIndexes)
     }
 
-    private fun targetIndexForBoxes(boxes: List<Rect>, acceptedIndexes: Set<Int>): Int? {
+    private fun targetIndexForBoxes(boxes: List<TrackBox>, acceptedIndexes: Set<Int>): Int? {
         val eligible = acceptedIndexes.mapNotNull { index ->
-            boxes.getOrNull(index)?.let { index to Rect(it) }
+            boxes.getOrNull(index)?.let { index to it }
         }
         // Snapshot every old box before changing tracks. All assignment and
         // ambiguity decisions in this frame must use the same prior-frame state.
-        val previousBoxes = tracks.associate { it.id to Rect(it.box) }
+        val previousBoxes = tracks.associate { it.id to it.box }
         val lockedIdBeforeFrame = targetTrackId
         val previousLockedBox = lockedIdBeforeFrame?.let { previousBoxes[it] }
 
@@ -211,7 +219,7 @@ internal class FaceValidationEngine(
                 it in conflictedFaces || track.id in crossingTrackIds
             }
             if (index != null) {
-                track.box = Rect(boxes[index])
+                track.box = boxes[index]
                 track.hits++
                 track.missed = 0
                 track.lastIndex = index
@@ -239,7 +247,7 @@ internal class FaceValidationEngine(
         tracks.removeAll { it.missed > MAX_MISSED_FRAMES }
         for ((index, box) in eligible) {
             if (index in used || index in claimedByExistingTrack) continue
-            tracks += Track(nextTrackId++, Rect(box), 1, 0, index)
+            tracks += Track(nextTrackId++, box, 1, 0, index)
         }
 
         val lockedId = targetTrackId
@@ -375,13 +383,13 @@ internal class FaceValidationEngine(
         return FaceFrameValidation(accepted, reports)
     }
 
-    private fun overlap(a: Rect, b: Rect): Float {
+    private fun overlap(a: TrackBox, b: TrackBox): Float {
         val left = max(a.left, b.left)
         val top = max(a.top, b.top)
         val right = min(a.right, b.right)
         val bottom = min(a.bottom, b.bottom)
         val intersection = max(0, right - left) * max(0, bottom - top)
-        val union = a.width() * a.height() + b.width() * b.height() - intersection
+        val union = a.width * a.height + b.width * b.height - intersection
         return if (union > 0) intersection.toFloat() / union else 0f
     }
 
