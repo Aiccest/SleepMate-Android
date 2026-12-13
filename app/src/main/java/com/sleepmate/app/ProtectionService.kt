@@ -734,13 +734,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // Continue resetting local state even if diagnostics fail.
             }
             false
-        } finally {
-            // Local admission must close even if the platform unregister call fails.
-            sensorRegistered = false
-            sensorRegisteredAtElapsedMs = 0L
-            lastSensorEventAtElapsedMs = 0L
-            stillSince = 0L
         }
+        // Close callback admission even when the platform call fails. Keep the
+        // registration flag only on failure so a later lifecycle transition can retry.
+        sensorRegistered = !unregisterSucceeded
+        sensorRegisteredAtElapsedMs = 0L
+        lastSensorEventAtElapsedMs = 0L
+        stillSince = 0L
         try {
             SleepMateLog.add(
                 this,
