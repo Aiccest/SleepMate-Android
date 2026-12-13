@@ -148,9 +148,9 @@ class FaceValidationEngineTest {
         val original = face(100f, 100f, 220f, 220f)
         val additional = face(360f, 100f, 480f, 220f)
 
-        repeat(3) {
+        repeat(2) {
             assertEquals(
-                0,
+                null,
                 engine.targetMlKitIndexForFrame(
                     candidates = listOf(original),
                     acceptedIndexes = setOf(0),
@@ -158,6 +158,14 @@ class FaceValidationEngineTest {
                 )
             )
         }
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(original),
+                acceptedIndexes = setOf(0),
+                poseData = emptyList()
+            )
+        )
 
         // A second face appears and ML Kit returns it before the locked face.
         assertEquals(
