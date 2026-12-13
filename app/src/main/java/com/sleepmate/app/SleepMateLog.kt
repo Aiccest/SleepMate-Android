@@ -563,7 +563,7 @@ object SleepMateLog {
                             // still present in the bounded pending snapshot.
                             val pendingIds = pendingEntries.mapTo(HashSet()) { it.id }
                             val retainedEntries = operation.entries.filter { it.id in pendingIds }
-                            if (retainedEntries.isNotEmpty()) {
+                            if (operation.entries.isEmpty() || retainedEntries.isNotEmpty()) {
                                 writeOperations.addFirst(
                                     operation.copy(entries = retainedEntries.toMutableList())
                                 )
@@ -736,9 +736,8 @@ object SleepMateLog {
             val message = entry.translatedMessage ?: entry.message
             "${formatTimestamp(entry.timestampMs)}  $message"
         }
-        // Persisted retention is already bounded to 200 verbose + 100 key
-        // records. Pending entries have the same independent class limits; do
-        // not apply a global last-300 slice that could hide older key records.
+        // Persisted and pending retention follow the active diagnostic settings:
+        // 100 key + 200 verbose when enabled, or 300 key when both are disabled.
         return (snapshot.first + snapshot.second + visiblePending)
             .sortedBy { it.take(19) }
     }
