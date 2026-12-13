@@ -840,7 +840,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         val failureCount = Regex("""(?:失败次数|失败数量)\s*[=:：]\s*(?:[1-9]\d*(?:\.\d+)?|是)""")
             .containsMatchIn(line)
         val errorValue = line.contains("错误：") || line.contains("错误=")
-        val timeoutValue = line.contains("超时=是") || line.contains("超时：")
+        val timeoutValue = line.contains("超时=") || line.contains("超时：")
         // The log translator deliberately preserves exception payloads and markers
         // such as "exception", "error=", and Java/Kotlin exception class names.
         // Keep those records in the failure category instead of misclassifying
