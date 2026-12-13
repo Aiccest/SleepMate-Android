@@ -70,6 +70,10 @@ internal class CameraExposureController(
     @Volatile private var lastLumaMin: Int? = null
     @Volatile private var lastLumaMax: Int? = null
     private val exposureDecisionCore = SharedExposureFeedbackCore()
+
+    /** True only when a recent raw Y-plane sample is below the shared dark threshold. */
+    val isLowLightForRecognitionFallback: Boolean
+        get() = lastLumaMean?.let { it < SharedExposureFeedbackCore.DARK_LUMA_THRESHOLD } == true
     @Volatile private var evAdjustmentCount = 0
     @Volatile private var manualAdjustmentCount = 0
     @Volatile private var interopOptionsApplied = false
