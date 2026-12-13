@@ -447,7 +447,7 @@ private fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        if (running) "运行中" else "已停止",
+                        if (running) "保护服务已启动" else "已停止",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyLarge
                     )
@@ -460,6 +460,13 @@ private fun HomeScreen(
                     }
                 }
                 Text("已选择 $selectedCount 个应用保护", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (running && !activity.usageAccessGranted) {
+                    Text(
+                        "尚未获得使用情况访问权限，暂时无法识别前台应用。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Slider(
                     value = intervalMinutes.toFloat(),
                     onValueChange = { value ->
