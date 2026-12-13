@@ -1341,11 +1341,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private fun closeDetectorIfIdle() {
         synchronized(detectorLock) {
             if (!detectorClosing.get() || inFlightDetectorTasks.get() != 0) return
-            detector?.close()
+            val detectorToClose = detector
             detector = null
+            // Detector close and executor shutdown are independent cleanup steps:
+            // a failure in the ML Kit wrapper must not leave the camera executor alive.
+            runCameraCleanupStep("close idle ML Kit detector") {
+                detectorToClose?.close()
+            }
             // shutdown() drains already queued analyzer/completion callbacks; it does
             // not interrupt an ML Kit operation that is still running.
-            cameraExecutor.shutdown()
+            runCameraCleanupStep("shutdown camera executor") {
+                cameraExecutor.shutdown()
+            }
         }
     }
 
