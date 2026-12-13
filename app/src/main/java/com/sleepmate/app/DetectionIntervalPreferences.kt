@@ -29,13 +29,19 @@ object DetectionIntervalPreferences {
         }
     }
 
-    fun saveMinutes(context: Context, minutes: Int) {
-        val normalized = ALLOWED_INTERVALS.minByOrNull { kotlin.math.abs(it - minutes) }
-            ?: DEFAULT_INTERVAL_MINUTES
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putInt(KEY_INTERVAL_MINUTES, normalized)
-            .apply()
+    fun saveMinutes(context: Context, minutes: Int): Boolean {
+        return try {
+            val normalized = ALLOWED_INTERVALS.minByOrNull { kotlin.math.abs(it - minutes) }
+                ?: DEFAULT_INTERVAL_MINUTES
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_INTERVAL_MINUTES, normalized)
+                .apply()
+            true
+        } catch (error: Exception) {
+            Log.e("SleepMate", "Unable to save detection interval preference", error)
+            false
+        }
     }
 
     fun getIntervalMs(context: Context): Long = getMinutes(context) * 60_000L
