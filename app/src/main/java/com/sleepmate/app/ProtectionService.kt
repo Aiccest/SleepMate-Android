@@ -82,7 +82,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastForegroundPackage: String? = null
     private var lastForegroundEventTimestamp = 0L
     private var lastUsageEventQueryAt = 0L
-    private var lastInitialUsageRecoveryAttemptAt = 0L
+    private var lastInitialUsageRecoveryAttemptElapsedMs = 0L
     // UsageEvents activity lifecycle events are per-Activity, not per-package.
     // Keep every resumed Activity so one Activity pausing cannot hide another
     // still-resumed Activity belonging to the same selected app.
@@ -200,7 +200,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Events are not polled while the screen is off. Force a fresh
                     // bounded history reconstruction when monitoring resumes.
                     lastUsageEventQueryAt = 0L
-                    lastInitialUsageRecoveryAttemptAt = 0L
+                    lastInitialUsageRecoveryAttemptElapsedMs = 0L
                     resumedActivities.clear()
                     latestResumedActivityKey = null
                     processedUsageEvents.clear()
@@ -411,7 +411,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             markForegroundStateUnknown("所选应用配置读取异常")
             return false
         }
+        // UsageEvents timestamps use wall-clock time, but retry throttling must
+        // use the monotonic elapsed-realtime clock so clock corrections cannot
+        // postpone foreground-state recovery or trigger a rapid retry loop.
         val now = System.currentTimeMillis()
+        val nowElapsedMs = SystemClock.elapsedRealtime()
 
         data class UsageEventSnapshot(
             val timestamp: Long,
@@ -460,10 +464,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Widen the startup replay only while the current foreground Activity
             // remains unresolved. The 24-hour value is a hard upper bound, not a
             // mandatory scan duration.
-            if (now - lastInitialUsageRecoveryAttemptAt < INITIAL_USAGE_RECOVERY_RETRY_MS) {
+            if (nowElapsedMs - lastInitialUsageRecoveryAttemptElapsedMs < INITIAL_USAGE_RECOVERY_RETRY_MS) {
                 return false
             }
-            lastInitialUsageRecoveryAttemptAt = now
+            lastInitialUsageRecoveryAttemptElapsedMs = nowElapsedMs
 
             val recoveryWindows = longArrayOf(
                 INITIAL_USAGE_EVENT_WINDOW_MS / 96L,  // 15 minutes
@@ -640,7 +644,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Permission restoration should recover immediately. Query failures,
         // however, must retain the 15-second retry throttle instead of polling
         // the same failing UsageEvents range on every foreground-monitor tick.
-        if (resetRecoveryThrottle) lastInitialUsageRecoveryAttemptAt = 0L
+        if (resetRecoveryThrottle) lastInitialUsageRecoveryAttemptElapsedMs = 0L
         resumedActivities.clear()
         latestResumedActivityKey = null
         processedUsageEvents.clear()
