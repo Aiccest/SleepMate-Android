@@ -4,6 +4,7 @@ import android.content.Context
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 object SleepMateLog {
     private const val PREFS = "sleepmate_diagnostic_logs"
@@ -394,58 +395,120 @@ object SleepMateLog {
     }
 
     private const val CAMERA_LOG_BATCH_SIZE = 10
-    private val pendingCameraEntries = mutableListOf<Pair<String, String>>()
 
-    private fun appendPreparedEntries(context: Context, messages: List<Pair<String, String>>) {
-        if (messages.isEmpty()) return
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val entries = prefs.getString(KEY_ENTRIES, "").orEmpty()
-            .lines().filter { it.isNotBlank() }.toMutableList()
-        messages.forEach { (timestamp, message) ->
-            entries.add("$timestamp  ${translateDiagnosticMessage(message)}")
-        }
-        prefs.edit().putString(KEY_ENTRIES, entries.takeLast(MAX_ENTRIES).joinToString("\n")).apply()
+    private data class QueuedEntry(
+        val id: Long,
+        val timestampMs: Long,
+        val message: String,
+        @Volatile var translatedMessage: String? = null
+    )
+
+    // All disk writes share one ordered worker. Camera callbacks only enqueue
+    // immutable entries and never translate or rewrite the SharedPreferences blob.
+    private val writeExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "SleepMateLogWriter").apply { isDaemon = true }
+    }
+    private val stateLock = Any()
+    private val pendingEntries = mutableListOf<QueuedEntry>()
+    private val pendingCameraEntries = mutableListOf<QueuedEntry>()
+    private var nextEntryId = 1L
+    private var clearEpoch = 0L
+    private var persistedEntriesCache: MutableList<String>? = null
+
+    private val timestampFormatter = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat =
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
     }
 
-    private fun appendEntries(context: Context, messages: List<String>) {
-        if (messages.isEmpty()) return
-        val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        val timestamp = timeFormat.format(Date())
-        appendPreparedEntries(context, messages.map { timestamp to it })
+    private fun formatTimestamp(timestampMs: Long): String =
+        timestampFormatter.get()!!.format(Date(timestampMs))
+
+    private fun enqueueEntryLocked(context: Context, message: String) {
+        val entry = QueuedEntry(
+            id = nextEntryId++,
+            timestampMs = System.currentTimeMillis(),
+            message = message
+        )
+        pendingEntries.add(entry)
+        enqueueBatchLocked(context, listOf(entry))
     }
 
-    private fun appendEntry(context: Context, message: String) =
-        appendEntries(context, listOf(message))
-
-    private fun flushPendingCameraEntries(context: Context) {
+    private fun flushCameraBatchLocked(context: Context) {
         if (pendingCameraEntries.isEmpty()) return
         val batch = pendingCameraEntries.toList()
         pendingCameraEntries.clear()
-        appendPreparedEntries(context, batch)
+        enqueueBatchLocked(context, batch)
+    }
+
+    private fun enqueueBatchLocked(context: Context, batch: List<QueuedEntry>) {
+        if (batch.isEmpty()) return
+        val epoch = clearEpoch
+        writeExecutor.execute {
+            persistBatch(context.applicationContext, batch, epoch)
+        }
+    }
+
+    private fun persistBatch(context: Context, batch: List<QueuedEntry>, epoch: Long) {
+        // Expensive translation and string processing stay on the writer thread.
+        val translated = batch.map { entry ->
+            entry.translatedMessage ?: translateDiagnosticMessage(entry.message).also {
+                entry.translatedMessage = it
+            }
+        }
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val entries = prefs.getString(KEY_ENTRIES, "").orEmpty()
+            .lines().filter { it.isNotBlank() }.toMutableList()
+        batch.forEachIndexed { index, entry ->
+            entries.add("${formatTimestamp(entry.timestampMs)}  ${translated[index]}")
+        }
+        val retainedEntries = entries.takeLast(MAX_ENTRIES)
+
+        // The epoch check prevents a batch that was already running when the
+        // user pressed Clear from restoring any pre-clear data.
+        synchronized(stateLock) {
+            if (epoch != clearEpoch) return
+            prefs.edit()
+                .putString(KEY_ENTRIES, retainedEntries.joinToString("\n"))
+                .apply()
+            persistedEntriesCache?.let { cache ->
+                cache.clear()
+                cache.addAll(retainedEntries)
+            }
+            val completedIds = batch.mapTo(HashSet()) { it.id }
+            pendingEntries.removeAll { it.id in completedIds }
+        }
     }
 
     fun isVerboseCameraDiagnosticsEnabled(context: Context): Boolean =
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, false)
 
-    @Synchronized
     fun setVerboseCameraDiagnosticsEnabled(context: Context, enabled: Boolean) {
-        flushPendingCameraEntries(context)
-        context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled).apply()
+        synchronized(stateLock) {
+            flushCameraBatchLocked(context)
+            context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled).apply()
+        }
     }
 
-    @Synchronized
     fun addCameraVerbose(context: Context, message: String) {
-        val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_PROTECTION_ENABLED, false)
-        if (!protectionEnabled || !isLoggingEnabled(context) ||
-            !isVerboseCameraDiagnosticsEnabled(context)
-        ) return
-        val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-        pendingCameraEntries.add(timestamp to message)
-        if (pendingCameraEntries.size >= CAMERA_LOG_BATCH_SIZE) {
-            flushPendingCameraEntries(context)
+        synchronized(stateLock) {
+            val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_PROTECTION_ENABLED, false)
+            if (!protectionEnabled || !isLoggingEnabled(context) ||
+                !isVerboseCameraDiagnosticsEnabled(context)
+            ) return
+
+            val entry = QueuedEntry(
+                id = nextEntryId++,
+                timestampMs = System.currentTimeMillis(),
+                message = message
+            )
+            pendingEntries.add(entry)
+            pendingCameraEntries.add(entry)
+            if (pendingCameraEntries.size >= CAMERA_LOG_BATCH_SIZE) {
+                flushCameraBatchLocked(context)
+            }
         }
     }
 
@@ -453,39 +516,52 @@ object SleepMateLog {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, false)
 
-    @Synchronized
     fun setVerboseRuntimeDiagnosticsEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled).apply()
+        synchronized(stateLock) {
+            context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled).apply()
+        }
     }
 
-    @Synchronized
     fun addVerbose(context: Context, message: String) {
-        if (!isLoggingEnabled(context) || !isVerboseRuntimeDiagnosticsEnabled(context)) return
-        val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_PROTECTION_ENABLED, false)
-        if (!protectionEnabled) return
-        flushPendingCameraEntries(context)
-        appendEntry(context, message)
+        synchronized(stateLock) {
+            if (!isLoggingEnabled(context) || !isVerboseRuntimeDiagnosticsEnabled(context)) return
+            val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_PROTECTION_ENABLED, false)
+            if (!protectionEnabled) return
+            flushCameraBatchLocked(context)
+            enqueueEntryLocked(context, message)
+        }
     }
 
     fun record(context: Context, message: String) = add(context, message)
 
-    @Synchronized
-    fun read(context: Context): List<String> {
-        // Reading the log screen must not force a persistence flush: this method
-        // is polled on the UI thread while the log screen is visible.
-        val entries = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_ENTRIES, "").orEmpty().lines().filter { it.isNotBlank() }.toMutableList()
-        pendingCameraEntries.forEach { (timestamp, message) ->
-            entries.add("$timestamp  ${translateDiagnosticMessage(message)}")
+    fun read(context: Context): List<String> = synchronized(stateLock) {
+        val persisted = persistedEntriesCache ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_ENTRIES, "").orEmpty()
+            .lines().filter { it.isNotBlank() }
+            .toMutableList()
+            .also { persistedEntriesCache = it }
+
+        val visiblePending = pendingEntries.map { entry ->
+            val message = entry.translatedMessage ?: entry.message
+            "${formatTimestamp(entry.timestampMs)}  $message"
         }
-        return entries.takeLast(MAX_ENTRIES)
+        (persisted + visiblePending).takeLast(MAX_ENTRIES)
     }
 
-    @Synchronized
     fun clear(context: Context) {
-        pendingCameraEntries.clear()
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_ENTRIES).apply()
+        synchronized(stateLock) {
+            clearEpoch++
+            pendingEntries.clear()
+            pendingCameraEntries.clear()
+            persistedEntriesCache = mutableListOf()
+            // This operation is ordered with appends. Any in-flight earlier
+            // batch observes the new epoch and skips its stale write.
+            writeExecutor.execute {
+                context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().remove(KEY_ENTRIES).apply()
+            }
+        }
     }
 }
