@@ -45,6 +45,7 @@ import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Locale
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -780,10 +781,12 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     // Refresh while this screen is composed so records written by the foreground
     // service appear without requiring a filter change or leaving the page.
     LaunchedEffect(activity) {
-        while (true) {
-            delay(1_500L)
-            val latestEntries = SleepMateLog.read(activity)
-            if (latestEntries != entries) entries = latestEntries
+        activity.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                delay(1_500L)
+                val latestEntries = SleepMateLog.read(activity)
+                if (latestEntries != entries) entries = latestEntries
+            }
         }
     }
     var category by rememberSaveable { mutableStateOf("全部") }
@@ -992,7 +995,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                             clipboard.setPrimaryClip(
                                 android.content.ClipData.newPlainText(
                                     "SleepMate筛选日志",
-                                    filteredEntries.joinToString("\n")
+                                    filteredEntries.asReversed().joinToString("\n")
                                 )
                             )
                             android.widget.Toast.makeText(activity, "已复制${filteredEntries.size}条筛选日志", android.widget.Toast.LENGTH_SHORT).show()
