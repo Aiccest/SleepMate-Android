@@ -2166,6 +2166,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (windowId == cameraWindowId) {
                             mlKitFailureCountInWindow++
                             detectorFailureFramesInWindow++
+                            consecutiveNoFaceFramesInWindow = 0
                             resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         }
                     }
@@ -2204,6 +2205,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (windowId == cameraWindowId) {
                     mlKitFailureCountInWindow++
                     detectorFailureFramesInWindow++
+                    consecutiveNoFaceFramesInWindow = 0
                     resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                 }
             }
@@ -2234,6 +2236,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (windowId == cameraWindowId) {
                             mlKitFailureCountInWindow++
                             detectorFailureFramesInWindow++
+                            consecutiveNoFaceFramesInWindow = 0
                             resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         }
                     }
@@ -2279,6 +2282,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (windowId == cameraWindowId) {
                             mlKitFailureCountInWindow++
                             detectorFailureFramesInWindow++
+                            consecutiveNoFaceFramesInWindow = 0
                             resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         }
                     }
