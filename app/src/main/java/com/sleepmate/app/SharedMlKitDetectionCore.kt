@@ -155,7 +155,9 @@ internal class SharedMlKitDetectionCore(
         }
         // Keep the ML Kit detector alive until both inference and the serialized
         // validation callback have completed, even if the owning screen/service closes.
-        completion.task.addOnCompleteListener { finishInFlightTask() }
+        completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
+            finishInFlightTask()
+        }
 
         try {
             detector.detectUprightAsync(bitmap, forceRecovery)
@@ -274,7 +276,9 @@ internal class SharedMlKitDetectionCore(
         }
         // Register completion accounting before submitting work so every
         // accepted reset releases its in-flight reference on success or failure.
-        completion.task.addOnCompleteListener { finishInFlightTask() }
+        completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
+            finishInFlightTask()
+        }
         try {
             detector.resetOrientationRecoveryAsync()
                 // Run inline on the detector's serial executor. This enqueues the
