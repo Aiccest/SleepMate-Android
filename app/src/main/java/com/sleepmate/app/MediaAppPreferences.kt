@@ -19,10 +19,39 @@ object MediaAppPreferences {
     }
 
     fun saveSelectedPackages(context: Context, packages: Set<String>) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putStringSet(KEY_SELECTED_PACKAGES, packages.toSet())
-            .apply()
+        val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val hadStoredValue = preferences.contains(KEY_SELECTED_PACKAGES)
+        val previousValue = preferences.getStringSet(KEY_SELECTED_PACKAGES, null)?.toSet()
+        val committed = try {
+            preferences.edit()
+                .putStringSet(KEY_SELECTED_PACKAGES, packages.toSet())
+                .commit()
+        } catch (error: Throwable) {
+            restoreSelection(preferences, hadStoredValue, previousValue)
+            throw error
+        }
+        if (!committed) {
+            restoreSelection(preferences, hadStoredValue, previousValue)
+            throw IllegalStateException("Unable to persist selected media apps")
+        }
+    }
+
+    private fun restoreSelection(
+        preferences: android.content.SharedPreferences,
+        hadStoredValue: Boolean,
+        previousValue: Set<String>?
+    ) {
+        try {
+            val rollback = preferences.edit()
+            if (hadStoredValue && previousValue != null) {
+                rollback.putStringSet(KEY_SELECTED_PACKAGES, previousValue)
+            } else {
+                rollback.remove(KEY_SELECTED_PACKAGES)
+            }
+            rollback.apply()
+        } catch (_: Throwable) {
+            // Preserve the original persistence failure.
+        }
     }
 
     /**
@@ -44,7 +73,14 @@ object MediaAppPreferences {
                 ?: throw IllegalStateException("Saved selected-app preference is null")
         }
         val defaults = packages.toSet()
-        prefs.edit().putStringSet(KEY_SELECTED_PACKAGES, defaults).apply()
+        if (!prefs.edit().putStringSet(KEY_SELECTED_PACKAGES, defaults).commit()) {
+            try {
+                prefs.edit().remove(KEY_SELECTED_PACKAGES).apply()
+            } catch (_: Throwable) {
+                // Keep the initialization failure as the primary error.
+            }
+            throw IllegalStateException("Unable to persist default selected media apps")
+        }
         return defaults
     }
 }
