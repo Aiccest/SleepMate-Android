@@ -1,6 +1,8 @@
 package com.sleepmate.app
 
 import android.content.Context
+import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Stores the user's fixed interval for the initial wait and every normal recheck.
@@ -10,11 +12,21 @@ object DetectionIntervalPreferences {
     private const val KEY_INTERVAL_MINUTES = "interval_minutes"
     const val DEFAULT_INTERVAL_MINUTES = 15
 
+    private val readFailureLogged = AtomicBoolean(false)
+
     fun getMinutes(context: Context): Int {
-        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_INTERVAL_MINUTES, DEFAULT_INTERVAL_MINUTES)
-        return ALLOWED_INTERVALS.minByOrNull { kotlin.math.abs(it - stored) }
-            ?: DEFAULT_INTERVAL_MINUTES
+        return try {
+            val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_INTERVAL_MINUTES, DEFAULT_INTERVAL_MINUTES)
+            readFailureLogged.set(false)
+            ALLOWED_INTERVALS.minByOrNull { kotlin.math.abs(it - stored) }
+                ?: DEFAULT_INTERVAL_MINUTES
+        } catch (error: Exception) {
+            if (readFailureLogged.compareAndSet(false, true)) {
+                Log.e("SleepMate", "Unable to read detection interval; using the documented default of $DEFAULT_INTERVAL_MINUTES minutes", error)
+            }
+            DEFAULT_INTERVAL_MINUTES
+        }
     }
 
     fun saveMinutes(context: Context, minutes: Int) {
