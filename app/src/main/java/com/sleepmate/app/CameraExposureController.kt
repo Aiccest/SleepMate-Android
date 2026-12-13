@@ -279,13 +279,18 @@ internal class CameraExposureController(
             return
         }
         val future = runCatching { control.setCaptureRequestOptions(builder.build()) }.getOrElse {
-            exposureDecisionCore.cancelExpectedCaptureFeedback()
-            exposureDecisionCore.finishHardwareRequest()
-            if (!closed.get()) {
-                lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
-                diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
+            try {
+                exposureDecisionCore.cancelExpectedCaptureFeedback()
+                exposureDecisionCore.finishHardwareRequest()
+                if (!closed.get()) {
+                    lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
+                    runCatching {
+                        diagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
+                    }
+                }
+            } finally {
+                finishRequestAfterSynchronousFailure()
             }
-            finishRequestAfterSynchronousFailure()
             return
         }
         interopOptionsApplied = true
@@ -322,12 +327,17 @@ internal class CameraExposureController(
         }
         val future = runCatching { camera.cameraControl.setExposureCompensationIndex(targetIndex) }
             .getOrElse {
-                exposureDecisionCore.finishHardwareRequest()
-                if (!closed.get()) {
-                    lastControlError = "EV request: ${it.javaClass.simpleName}: ${it.message}"
-                    diagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
+                try {
+                    exposureDecisionCore.finishHardwareRequest()
+                    if (!closed.get()) {
+                        lastControlError = "EV request: ${it.javaClass.simpleName}: ${it.message}"
+                        runCatching {
+                            diagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
+                        }
+                    }
+                } finally {
+                    finishRequestAfterSynchronousFailure()
                 }
-                finishRequestAfterSynchronousFailure()
                 return
             }
         future.addListener({
@@ -409,13 +419,16 @@ internal class CameraExposureController(
                 .build()
             control.setCaptureRequestOptions(options)
         }.getOrElse {
-            exposureDecisionCore.cancelExpectedCaptureFeedback()
-            exposureDecisionCore.finishHardwareRequest()
-            if (!closed.get()) {
-                lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
-                diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
+            try {
+                exposureDecisionCore.cancelExpectedCaptureFeedback()
+                exposureDecisionCore.finishHardwareRequest()
+                if (!closed.get()) {
+                    lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
+                    runCatching { diagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError") }
+                }
+            } finally {
+                finishRequestAfterSynchronousFailure()
             }
-            finishRequestAfterSynchronousFailure()
             return
         }
         interopOptionsApplied = true
