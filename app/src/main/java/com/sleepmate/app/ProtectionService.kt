@@ -1547,10 +1547,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 detectorToClose?.close()
             }
 
-            // No admitted inference or callback can now depend on this executor.
-            // shutdown() still drains analyzer callbacks already queued before
-            // clearAnalyzer()/unbind; their invalidated window IDs make them no-ops.
-            if (!cameraExecutorShutdown.get()) {
+            // shutdown() drains callbacks already queued before detachment, but
+            // must not reject callbacks CameraX may still enqueue while an active
+            // use case is failing to detach from the destroyed lifecycle.
+            val executorCanStop = shouldShutdownCameraExecutor(
+                detectorClosing = detectorClosing.get(),
+                inFlightDetectorTasks = inFlightDetectorTasks.get(),
+                cameraAnalysisDetached = activeImageAnalysis == null
+            )
+            if (executorCanStop && !cameraExecutorShutdown.get()) {
                 val executorStopped = runCameraCleanupStep("shutdown camera executor") {
                     cameraExecutor.shutdown()
                 }
@@ -2523,7 +2528,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // CameraX rejects analyzer detachment, detector shutdown must continue.
         val analysisAtDestroy = activeImageAnalysis
         val providerAtDestroy = activeCameraProvider
-        val analyzerClearedAtDestroy = runCameraCleanupStep("clear analyzer during service destroy") {
+        runCameraCleanupStep("clear analyzer during service destroy") {
             analysisAtDestroy?.clearAnalyzer()
         }
         val analysisUnboundAtDestroy = runCameraCleanupStep("unbind analysis during service destroy") {
@@ -2532,7 +2537,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     ?: throw IllegalStateException("Active camera provider reference is unavailable during service destroy")
             }
         }
-        if (analyzerClearedAtDestroy && analysisUnboundAtDestroy) {
+        // A successful unbind is the decisive boundary: even if clearAnalyzer()
+        // failed, CameraX can no longer submit new callbacks for this use case.
+        // Keep the references only when unbind itself failed so the executor
+        // shutdown gate can protect callbacks queued during lifecycle teardown.
+        if (analysisUnboundAtDestroy) {
             if (activeImageAnalysis === analysisAtDestroy) activeImageAnalysis = null
             if (activeCameraProvider === providerAtDestroy) activeCameraProvider = null
         }
@@ -2546,6 +2555,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         try {
             super.onDestroy()
         } finally {
+            // LifecycleService now reports DESTROYED, allowing CameraX to detach
+            // lifecycle-bound use cases. Retry once after that transition before
+            // deciding whether analyzer callbacks can no longer arrive.
+            val lingeringAnalysis = activeImageAnalysis
+            if (lingeringAnalysis != null) {
+                val lingeringProvider = activeCameraProvider
+                runCameraCleanupStep("retry analyzer clear after lifecycle destroy") {
+                    lingeringAnalysis.clearAnalyzer()
+                }
+                val detachedAfterDestroy = runCameraCleanupStep("retry analysis unbind after lifecycle destroy") {
+                    lingeringProvider?.unbind(lingeringAnalysis)
+                        ?: throw IllegalStateException("Camera provider reference is unavailable after lifecycle destroy")
+                }
+                if (detachedAfterDestroy) {
+                    if (activeImageAnalysis === lingeringAnalysis) activeImageAnalysis = null
+                    if (activeCameraProvider === lingeringProvider) activeCameraProvider = null
+                }
+            }
             closeDetectorIfIdle()
         }
     }
