@@ -1575,11 +1575,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 "awake confirmed in window #$windowId: rule=$awakeConfirmationReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
                         }
                     }
-                    deferredAwakeConfirmationLog?.let { message ->
-                        SleepMateLog.record(this@ProtectionService, message)
-                    }
                     deferredCameraLogMessages.forEach { message ->
                         SleepMateLog.addCameraVerbose(this@ProtectionService, message)
+                    }
+                    deferredAwakeConfirmationLog?.let { message ->
+                        SleepMateLog.record(this@ProtectionService, message)
                     }
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
