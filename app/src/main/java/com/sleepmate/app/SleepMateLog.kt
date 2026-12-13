@@ -647,8 +647,6 @@ object SleepMateLog {
         synchronized(stateLock) {
             context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled).apply()
-            trimPendingEntriesLocked(context)
-            enqueueRetentionUpdateLocked(context)
         }
     }
 
