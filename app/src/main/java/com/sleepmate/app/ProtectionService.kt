@@ -2530,9 +2530,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val PREFERENCES_NAME = "sleepmate_protection_state"
         private const val KEY_PROTECTION_DESIRED = "protection_enabled"
 
-        private fun isProtectionDesired(context: Context): Boolean =
-            context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_PROTECTION_DESIRED, false)
+        private fun isProtectionDesired(context: Context): Boolean {
+            return try {
+                context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_PROTECTION_DESIRED, false)
+            } catch (error: Exception) {
+                Log.e(TAG, "Unable to read persisted protection state; refusing automatic start", error)
+                false
+            }
+        }
 
         private fun setProtectionDesired(context: Context, enabled: Boolean) {
             context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -2616,9 +2622,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         fun stop(context: Context) {
             synchronized(lifecycleRequestLock) {
                 stopRequestPending.set(true)
-                setProtectionDesired(context, false)
-                startRequestPending.set(false)
-                context.stopService(Intent(context, ProtectionService::class.java))
+                try {
+                    setProtectionDesired(context, false)
+                } catch (error: Exception) {
+                    Log.e(TAG, "Unable to persist protection-disabled state; stopping the current service anyway", error)
+                } finally {
+                    startRequestPending.set(false)
+                    try {
+                        context.stopService(Intent(context, ProtectionService::class.java))
+                    } catch (error: Exception) {
+                        stopRequestPending.set(false)
+                        Log.e(TAG, "Unable to stop protection service", error)
+                        throw error
+                    }
+                }
             }
         }
     }
