@@ -313,6 +313,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                         "OutOfMemoryError while applying the locked upright rotation"
                     )
                 )
+            } catch (error: Throwable) {
+                // Fatal/unexpected failures must not strand the temporary locked
+                // rotation bitmap. The async boundary completes its Task then
+                // rethrows Error to preserve fatal failure semantics.
+                lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                throw error
             }
         }
 
