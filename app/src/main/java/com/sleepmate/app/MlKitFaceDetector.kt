@@ -121,7 +121,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
     }
     private val lastRecoveryNanos = AtomicLong(0L)
     private val lockedUprightRotationDegrees = AtomicInteger(0)
-    private val lockedMissingOrderFrames = AtomicInteger(0)
     private val lockedMissingFaceFrames = AtomicInteger(0)
     // ML Kit Tasks cannot be cancelled by Tasks.await timeout. Each Task therefore
     // receives an isolated input bitmap whose lifetime is tied to the real Task.
@@ -219,7 +218,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 if (lockedDetection.errorMessage != null) {
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                     lockedMissingFaceFrames.set(0)
-                    lockedMissingOrderFrames.set(0)
                     return frameResult
                 }
 
@@ -229,7 +227,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                         // Clear the stale lock for the next frame. This frame has
                         // already used its one inference; never launch another scan.
                         lockedMissingFaceFrames.set(0)
-                        lockedMissingOrderFrames.set(0)
                         lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                     }
                     return frameResult
@@ -243,13 +240,11 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     lockedDetection, rotatedFrame.width, rotatedFrame.height
                 )
                 if (lockedFaceCount == 1) {
-                    lockedMissingOrderFrames.set(0)
                     return frameResult
                 }
 
                 // Ambiguous/missing face: release the stale lock and let the next
                 // frame perform at most one evidence-based quarter-turn retry.
-                lockedMissingOrderFrames.set(0)
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 return frameResult
             } catch (error: Exception) {
@@ -325,7 +320,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
 
             if (reliableUprightCandidate) {
                 lockedUprightRotationDegrees.set(sidewaysCorrection)
-                lockedMissingOrderFrames.set(0)
                 lockedMissingFaceFrames.set(0)
                 val result = MlKitOrientedFrame(
                     rotated,
@@ -378,7 +372,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             recoveryExecutor.execute {
                 try {
                     lockedUprightRotationDegrees.set(0)
-                    lockedMissingOrderFrames.set(0)
                     lockedMissingFaceFrames.set(0)
                     lastRecoveryNanos.set(0L)
                     completion.trySetResult(null)
@@ -397,7 +390,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
     /** Retained for callers that only use a newly-created, idle detector. */
     fun resetOrientationRecovery() {
         lockedUprightRotationDegrees.set(0)
-        lockedMissingOrderFrames.set(0)
         lockedMissingFaceFrames.set(0)
         lastRecoveryNanos.set(0L)
     }
