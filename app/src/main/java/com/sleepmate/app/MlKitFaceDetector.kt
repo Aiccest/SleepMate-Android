@@ -33,6 +33,19 @@ private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
  * Verifies that a CameraX-normalized bitmap and MediaImage rotation describe
  * the same upright coordinate space before ML Kit boxes are consumed.
  */
+internal fun orientedFrameDimensions(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    rotationDegrees: Int
+): Pair<Int, Int>? {
+    if (sourceWidth <= 0 || sourceHeight <= 0) return null
+    return when (rotationDegrees) {
+        0, 180 -> sourceWidth to sourceHeight
+        90, 270 -> sourceHeight to sourceWidth
+        else -> null
+    }
+}
+
 internal fun hasExpectedOrientedFrameDimensions(
     sourceWidth: Int,
     sourceHeight: Int,
@@ -112,8 +125,9 @@ internal data class MlKitFaceDetectionResult(
 )
 
 /**
- * The selected upright bitmap and the ML Kit result measured in that bitmap's
- * own coordinates. The caller owns the returned bitmap and must recycle it.
+ * ML Kit results in upright-frame coordinates. Bitmap materialization is optional
+ * on the formal path and occurs only for a side-lying recovery probe; any returned
+ * bitmap is owned by the caller and must be recycled after use.
  */
 internal data class MlKitOrientedFrame(
     val bitmap: Bitmap?,
@@ -229,8 +243,8 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
     ): MlKitOrientedFrame {
         val started = System.nanoTime()
         val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
-        if (sourceWidth <= 0 || sourceHeight <= 0 ||
-            normalizedRotation !in setOf(0, 90, 180, 270) ||
+        val baseDimensions = orientedFrameDimensions(sourceWidth, sourceHeight, normalizedRotation)
+        if (baseDimensions == null ||
             mediaImage.width != sourceWidth || mediaImage.height != sourceHeight
         ) {
             return MlKitOrientedFrame(
@@ -241,15 +255,13 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 )
             )
         }
-        fun dimensionsFor(rotation: Int): Pair<Int, Int> =
-            if (rotation == 90 || rotation == 270) sourceHeight to sourceWidth
-            else sourceWidth to sourceHeight
-
-        val (baseWidth, baseHeight) = dimensionsFor(normalizedRotation)
+        val (baseWidth, baseHeight) = baseDimensions
         val lockedRotation = lockedUprightRotationDegrees.get()
         if (lockedRotation != 0) {
             val combinedRotation = (normalizedRotation + lockedRotation) % 360
-            val (lockedWidth, lockedHeight) = dimensionsFor(combinedRotation)
+            val (lockedWidth, lockedHeight) = requireNotNull(
+                orientedFrameDimensions(sourceWidth, sourceHeight, combinedRotation)
+            )
             val lockedDetection = detectOnce(
                 mediaImage, combinedRotation, lockedWidth, lockedHeight
             )
