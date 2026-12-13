@@ -105,4 +105,13 @@ class UsageEventDeduplicationTest {
         )
         assertFalse(isUsageActivityResumedEvent(-1, Build.VERSION_CODES.Q))
     }
+    @Test
+    fun usageEventQueryDetectsOnlyRollbacksThatInvalidateOverlapWindow() {
+        assertFalse(hasUsageEventQueryClockRollback(0L, 100L, 5L))
+        assertFalse(hasUsageEventQueryClockRollback(100L, 95L, 5L))
+        assertFalse(hasUsageEventQueryClockRollback(100L, 96L, 5L))
+        assertTrue(hasUsageEventQueryClockRollback(100L, 94L, 5L))
+        assertFalse(hasUsageEventQueryClockRollback(100L, 101L, 5L))
+    }
+
 }
