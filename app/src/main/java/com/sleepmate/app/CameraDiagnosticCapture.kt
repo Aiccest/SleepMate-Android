@@ -38,17 +38,27 @@ object CameraDiagnosticCapture {
         val source = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
             ?: error("无法解码诊断照片")
         val rotation = proxy.imageInfo.rotationDegrees
-        val rotated = if (rotation == 0) source else {
-            val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true).also {
-                if (it !== source) source.recycle()
+        var rotated: Bitmap? = null
+        val finalJpeg = try {
+            val outputBitmap = if (rotation == 0) {
+                source
+            } else {
+                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
             }
+            rotated = outputBitmap
+            ByteArrayOutputStream().use { output ->
+                check(outputBitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) {
+                    "Rotated JPEG compression failed"
+                }
+                output.toByteArray()
+            }
+        } finally {
+            // Keep both bitmaps owned until compression finishes. If rotation or
+            // compression throws, release whichever allocations already succeeded.
+            rotated?.takeIf { it !== source && !it.isRecycled }?.recycle()
+            source.takeIf { !it.isRecycled }?.recycle()
         }
-        val finalJpeg = ByteArrayOutputStream().use { output ->
-            check(rotated.compress(Bitmap.CompressFormat.JPEG, 90, output)) { "Rotated JPEG compression failed" }
-            output.toByteArray()
-        }
-        rotated.recycle()
 
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val name = "SleepMate_false_face_$stamp.jpg"
@@ -65,14 +75,18 @@ object CameraDiagnosticCapture {
                 context.contentResolver.openOutputStream(uri)?.use { it.write(finalJpeg) }
                     ?: error("无法打开诊断照片输出流")
                 val published = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
-                context.contentResolver.update(uri, published, null, null)
+                check(context.contentResolver.update(uri, published, null, null) > 0) {
+                    "无法发布诊断照片"
+                }
                 uri.toString()
             } catch (e: Exception) {
                 context.contentResolver.delete(uri, null, null)
                 throw e
             }
         } else {
-            val directory = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "SleepMateDiagnostics")
+            val picturesDirectory = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                ?: error("外部图片目录当前不可用")
+            val directory = File(picturesDirectory, "SleepMateDiagnostics")
             check(directory.exists() || directory.mkdirs()) { "无法创建诊断照片目录" }
             val file = File(directory, name)
             FileOutputStream(file).use { it.write(finalJpeg) }
