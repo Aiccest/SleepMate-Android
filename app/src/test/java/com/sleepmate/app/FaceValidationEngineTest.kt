@@ -188,6 +188,72 @@ class FaceValidationEngineTest {
         )
     }
 
+
+    @Test
+    fun lockedFaceWithTemporarilyIncompleteContoursCannotBeReplacedByAnotherCompleteFace() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val competitor = face(360f, 100f, 480f, 220f)
+        val completePose = MlKitFacePose(
+            eulerXDegrees = 0f,
+            eulerYDegrees = 0f,
+            eulerZDegrees = 0f,
+            leftEyeContour = List(6) { MlKitFacePoint(120f + it, 140f) },
+            rightEyeContour = List(6) { MlKitFacePoint(180f + it, 140f) },
+            leftEyeCenterFromContour = true,
+            rightEyeCenterFromContour = true,
+            uprightOrderValid = true
+        )
+        val incompletePose = completePose.copy(
+            leftEyeContour = emptyList(),
+            rightEyeContour = emptyList()
+        )
+
+        repeat(2) {
+            assertEquals(
+                null,
+                engine.targetMlKitIndexForFrame(
+                    candidates = listOf(original),
+                    acceptedIndexes = setOf(0),
+                    poseData = listOf(completePose),
+                    requireCompleteContours = true
+                )
+            )
+        }
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(original),
+                acceptedIndexes = setOf(0),
+                poseData = listOf(completePose),
+                requireCompleteContours = true
+            )
+        )
+
+        // The locked person remains detected but temporarily loses both contours.
+        // A different person has complete contours and must not take over the lock.
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(original, competitor),
+                acceptedIndexes = setOf(0, 1),
+                poseData = listOf(incompletePose, completePose),
+                requireCompleteContours = true
+            )
+        )
+
+        // Once the original face's contours recover, the same identity is returned.
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(original, competitor),
+                acceptedIndexes = setOf(0, 1),
+                poseData = listOf(completePose, completePose),
+                requireCompleteContours = true
+            )
+        )
+    }
+
     @Test
     fun mlKitValidationRejectsInvalidFrameDimensions() {
         val result = FaceValidationEngine().validateMlKitFrameDetailed(
