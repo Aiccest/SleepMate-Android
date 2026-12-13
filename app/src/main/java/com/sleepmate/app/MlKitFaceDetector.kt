@@ -649,10 +649,15 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 try { inputAndRelease.second?.invoke() } finally { finishInferenceTask() }
                 throw error
             }
-            val releaseInferenceOwnership: () -> Unit = {
-                if (released.compareAndSet(false, true)) {
-                    try { inputAndRelease.second?.invoke() } finally { finishInferenceTask() }
+            val releaseInferenceOwnership: () -> Unit = try {
+                {
+                    if (released.compareAndSet(false, true)) {
+                        try { inputAndRelease.second?.invoke() } finally { finishInferenceTask() }
+                    }
                 }
+            } catch (error: Throwable) {
+                try { inputAndRelease.second?.invoke() } finally { finishInferenceTask() }
+                throw error
             }
             val inferenceTask = try {
                 detector.process(inputAndRelease.first)
