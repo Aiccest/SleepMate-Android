@@ -842,6 +842,17 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                             // owns the input bitmap.
                         } catch (_: java.util.concurrent.CancellationException) {
                             // Cancellation is also a terminal Task state.
+                        } catch (_: Throwable) {
+                            // An unexpected wait failure still cannot prove that
+                            // ML Kit released the bitmap. Fall back to a bounded-
+                            // interval completion poll instead of releasing early.
+                            while (!inferenceTask.isComplete) {
+                                try {
+                                    Thread.sleep(10L)
+                                } catch (_: InterruptedException) {
+                                    interruptedWhileWaiting = true
+                                }
+                            }
                         }
                     }
                 } finally {
