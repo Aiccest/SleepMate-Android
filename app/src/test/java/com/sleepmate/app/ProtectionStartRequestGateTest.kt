@@ -2,6 +2,9 @@ package com.sleepmate.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -12,26 +15,31 @@ class ProtectionStartRequestGateTest {
     fun duplicateRequestsRemainBlockedUntilDeliveryIsFinished() {
         val gate = ProtectionStartRequestGate()
 
-        assertTrue(gate.tryMarkPending("START"))
+        val first = gate.tryMarkPending("START")
+        assertNotNull(first)
         assertTrue(gate.isPending())
-        assertFalse(gate.tryMarkPending("START"))
+        assertNull(gate.tryMarkPending("START"))
 
-        gate.clearDelivered("START")
+        gate.clearDelivered(first)
 
         assertFalse(gate.isPending())
-        assertTrue(gate.tryMarkPending("START"))
+        assertNotNull(gate.tryMarkPending("START"))
     }
 
     @Test
-    fun staleStopDeliveryCannotClearNewerStartRequest() {
+    fun staleDeliveryCannotClearNewerRequestWithSameAction() {
         val gate = ProtectionStartRequestGate()
 
-        assertTrue(gate.tryMarkPending("START"))
-        gate.clearDelivered("STOP")
+        val oldRequest = gate.tryMarkPending("START")
+        gate.clear()
+        val newRequest = gate.tryMarkPending("START")
+
+        assertNotEquals(oldRequest, newRequest)
+        gate.clearDelivered(oldRequest)
 
         assertTrue(gate.isPending())
-        assertFalse(gate.tryMarkPending("RECOVER"))
-        gate.clearDelivered("START")
+        assertNull(gate.tryMarkPending("RECOVER"))
+        gate.clearDelivered(newRequest)
         assertFalse(gate.isPending())
     }
 
@@ -45,7 +53,7 @@ class ProtectionStartRequestGateTest {
             Thread {
                 ready.countDown()
                 start.await()
-                if (gate.tryMarkPending("START")) admitted.incrementAndGet()
+                if (gate.tryMarkPending("START") != null) admitted.incrementAndGet()
             }.apply { start() }
         }
 
