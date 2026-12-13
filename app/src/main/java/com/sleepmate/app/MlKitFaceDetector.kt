@@ -1048,6 +1048,16 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 poseData = poseData,
                 rawFaces = rawFaces
             )
+        } catch (error: InterruptedException) {
+            // Tasks.await clears the interrupt when it throws. Preserve the
+            // worker's cancellation signal while reporting a technical failure,
+            // never a no-face result; the Task's completion listener still owns
+            // and releases its isolated input bitmap.
+            Thread.currentThread().interrupt()
+            MlKitFaceDetectionResult(
+                0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                "Interrupted while waiting for ML Kit detection"
+            )
         } catch (error: Exception) {
             MlKitFaceDetectionResult(
                 0, 0, System.nanoTime() - started, emptyList(), emptyList(),
