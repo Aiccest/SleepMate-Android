@@ -470,11 +470,10 @@ internal fun RecognitionExperimentScreen(
                                         try {
                                             if (disposed.get()) {
                                                 if (completed.isSuccessful) {
-                                                    val completedBitmap = completed.result.bitmap
-                                                    if (completedBitmap !== cameraOrientedBitmap) {
-                                                        runCatching {
-                                                            if (!completedBitmap.isRecycled) completedBitmap.recycle()
-                                                        }
+                                                    completed.result.bitmap?.takeIf {
+                                                        it !== cameraOrientedBitmap && !it.isRecycled
+                                                    }?.let { completedBitmap ->
+                                                        runCatching { completedBitmap.recycle() }
                                                     }
                                                 }
                                                 return@addOnCompleteListener
