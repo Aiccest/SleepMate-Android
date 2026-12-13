@@ -144,6 +144,21 @@ class SharedExposureFeedbackCoreTest {
     }
 
     @Test
+    fun diagnosticLogClassesRemainChronologicalWithinTheSameSecond() {
+        val criticalLater = "2026-12-13 19:00:00.900  critical" to true
+        val verboseEarlier = "2026-12-13 19:00:00.100  verbose" to false
+
+        val sorted = SleepMateLog.sortDiagnosticLogEntries(
+            listOf(criticalLater, verboseEarlier)
+        )
+
+        assertEquals(
+            listOf(verboseEarlier.first, criticalLater.first),
+            sorted.map { it.first }
+        )
+    }
+
+    @Test
     fun detectionIntervalNormalizationDoesNotOverflowForExtremeStoredValues() {
         assertEquals(5, DetectionIntervalPreferences.normalizeMinutes(Int.MIN_VALUE))
         assertEquals(30, DetectionIntervalPreferences.normalizeMinutes(Int.MAX_VALUE))
