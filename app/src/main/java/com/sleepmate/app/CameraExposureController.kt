@@ -252,11 +252,6 @@ internal class CameraExposureController(
     }
 
     private data class LumaSample(val mean: Double, val minimum: Int, val maximum: Int)
-    private companion object {
-        const val MAX_LOW_LIGHT_SAMPLE_AGE_MS = 1_500L
-    }
-
-
     private fun sampleLuma(proxy: ImageProxy): LumaSample? {
         if (proxy.format != android.graphics.ImageFormat.YUV_420_888) return null
         val plane = proxy.planes.firstOrNull() ?: return null
@@ -603,5 +598,6 @@ internal class CameraExposureController(
     }
 
     companion object {
+        private const val MAX_LOW_LIGHT_SAMPLE_AGE_MS = 1_500L
     }
 }
