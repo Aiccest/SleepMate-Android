@@ -674,14 +674,33 @@ object SleepMateLog {
             // A previous storage failure leaves its operation queued; the UI poll may
             // safely restart the background worker without doing any disk write here.
             if (writeOperations.isNotEmpty()) scheduleWriterLocked(context)
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val persisted = persistedEntriesCache ?: prefs.getString(KEY_ENTRIES, "").orEmpty()
-                .lines().filter { it.isNotBlank() }.toMutableList()
-                .also { persistedEntriesCache = it }
-            val critical = persistedCriticalEntriesCache ?: prefs.getString(KEY_CRITICAL_ENTRIES, "").orEmpty()
-                .lines().filter { it.isNotBlank() }.toMutableList()
-                .also { persistedCriticalEntriesCache = it }
-            Triple(persisted.toList(), critical.toList(), pendingEntries.toList())
+            val prefs = try {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            } catch (error: Exception) {
+                android.util.Log.e("SleepMateLog", "Unable to open diagnostic log storage", error)
+                null
+            }
+            val persisted = persistedEntriesCache ?: try {
+                prefs?.getString(KEY_ENTRIES, "").orEmpty()
+                    .lines().filter { it.isNotBlank() }.toMutableList()
+                    .also { persistedEntriesCache = it }
+            } catch (error: Exception) {
+                android.util.Log.e("SleepMateLog", "Unable to read verbose diagnostic logs", error)
+                null
+            }
+            val critical = persistedCriticalEntriesCache ?: try {
+                prefs?.getString(KEY_CRITICAL_ENTRIES, "").orEmpty()
+                    .lines().filter { it.isNotBlank() }.toMutableList()
+                    .also { persistedCriticalEntriesCache = it }
+            } catch (error: Exception) {
+                android.util.Log.e("SleepMateLog", "Unable to read critical diagnostic logs", error)
+                null
+            }
+            Triple(
+                persisted?.toList().orEmpty(),
+                critical?.toList().orEmpty(),
+                pendingEntries.toList()
+            )
         }
 
         // Timestamp formatting and display-list assembly do not hold the lock
