@@ -1181,15 +1181,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     exposureController?.close()
                 }
                 if (activeExposureController === exposureController) activeExposureController = null
-                analysis?.let { useCase ->
-                    runCameraCleanupStep("clear window analyzer") { useCase.clearAnalyzer() }
-                    runCameraCleanupStep("unbind window analysis") { provider?.unbind(useCase) }
+                analysisDetached = analysis?.let { useCase ->
+                    val analyzerCleared = runCameraCleanupStep("clear window analyzer") {
+                        useCase.clearAnalyzer()
+                    }
+                    val analysisUnbound = runCameraCleanupStep("unbind window analysis") {
+                        provider?.unbind(useCase)
+                    }
                     if (activeImageAnalysis === useCase) activeImageAnalysis = null
-                }
+                    analyzerCleared && analysisUnbound
+                } ?: true
             }
             // Every detach operation is attempted independently. A failed
-            // clearAnalyzer/unbind must not skip the detector-task drain below.
-            analysisDetached = true
+            // clearAnalyzer/unbind is retried in finally and cannot skip the drain.
             val tasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
                 while (inFlightDetectorTasks.get() != 0) delay(25L)
                 true
@@ -1279,15 +1283,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     // CameraX cleanup steps are independent: one failing operation must not
     // prevent unbinding, draining in-flight detector tasks, or closing the detector.
-    private fun runCameraCleanupStep(label: String, action: () -> Unit) {
-        try {
+    private fun runCameraCleanupStep(label: String, action: () -> Unit): Boolean {
+        return try {
             action()
+            true
         } catch (error: Throwable) {
             try {
                 Log.w(TAG, "Camera cleanup step failed: $label: ${error.javaClass.simpleName}: ${error.message}", error)
             } catch (_: Throwable) {
                 // Diagnostics must never interrupt the remaining cleanup steps.
             }
+            false
         }
     }
 
