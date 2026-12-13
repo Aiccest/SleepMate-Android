@@ -2559,7 +2559,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private fun setProtectionDesired(context: Context, enabled: Boolean) {
             val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
             val hadStoredValue = preferences.contains(KEY_PROTECTION_DESIRED)
-            val previousValue = preferences.getBoolean(KEY_PROTECTION_DESIRED, false)
+            val previousValue = try {
+                preferences.getBoolean(KEY_PROTECTION_DESIRED, false)
+            } catch (error: Exception) {
+                // A wrong-typed/corrupt value must not prevent the user from
+                // repairing the desired state with a new explicit start/stop.
+                Log.w(TAG, "Stored protection state is invalid; rollback baseline defaults to disabled", error)
+                false
+            }
 
             fun restorePreviousValue() {
                 try {
