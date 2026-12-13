@@ -653,12 +653,15 @@ internal fun RecognitionExperimentScreen(
                                 if (error is Error) throw error
                             }
                         }
+                        // Publish use-case ownership before binding: if CameraX
+                        // throws after partially attaching a use case, onDispose still
+                        // has the exact instances needed for targeted cleanup.
+                        boundPreview = preview
+                        boundAnalysis = analysis
                         analyzerDetached.set(false)
                         val boundCamera = provider!!.bindToLifecycle(
                             activity, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis
                         )
-                        boundPreview = preview
-                        boundAnalysis = analysis
                         exposureController = CameraExposureController(boundCamera, analysisExecutor) { message ->
                             ContextCompat.getMainExecutor(activity).execute {
                                 if (!disposed.get()) exposureDiagnostic = message
