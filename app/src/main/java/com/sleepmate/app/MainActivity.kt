@@ -967,9 +967,12 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                     Text("总开关", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Switch(
                         checked = loggingEnabled,
-                        onCheckedChange = {
-                            loggingEnabled = it
-                            SleepMateLog.setLoggingEnabled(activity, it)
+                        onCheckedChange = { enabled ->
+                            if (SleepMateLog.setLoggingEnabled(activity, enabled)) {
+                                loggingEnabled = enabled
+                            } else {
+                                android.widget.Toast.makeText(activity, "日志总开关保存失败，请重试", android.widget.Toast.LENGTH_LONG).show()
+                            }
                         }
                     )
                 }
@@ -977,18 +980,24 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                     Text("关键日志", modifier = Modifier.weight(1f))
                     Switch(
                         checked = keyLogsEnabled,
-                        onCheckedChange = {
-                            keyLogsEnabled = it
-                            SleepMateLog.setKeyLogsEnabled(activity, it)
+                        onCheckedChange = { enabled ->
+                            if (SleepMateLog.setKeyLogsEnabled(activity, enabled)) {
+                                keyLogsEnabled = enabled
+                            } else {
+                                android.widget.Toast.makeText(activity, "关键日志设置保存失败，请重试", android.widget.Toast.LENGTH_LONG).show()
+                            }
                         }
                     )
                     Spacer(Modifier.width(6.dp))
                     Text("详细诊断")
                     Switch(
                         checked = verboseRuntimeDiagnostics,
-                        onCheckedChange = {
-                            verboseRuntimeDiagnostics = it
-                            SleepMateLog.setVerboseRuntimeDiagnosticsEnabled(activity, it)
+                        onCheckedChange = { enabled ->
+                            if (SleepMateLog.setVerboseRuntimeDiagnosticsEnabled(activity, enabled)) {
+                                verboseRuntimeDiagnostics = enabled
+                            } else {
+                                android.widget.Toast.makeText(activity, "详细诊断设置保存失败，请重试", android.widget.Toast.LENGTH_LONG).show()
+                            }
                         }
                     )
                 }
@@ -996,9 +1005,12 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                     Text("摄像头逐帧诊断", modifier = Modifier.weight(1f))
                     Switch(
                         checked = verboseCameraDiagnostics,
-                        onCheckedChange = {
-                            verboseCameraDiagnostics = it
-                            SleepMateLog.setVerboseCameraDiagnosticsEnabled(activity, it)
+                        onCheckedChange = { enabled ->
+                            if (SleepMateLog.setVerboseCameraDiagnosticsEnabled(activity, enabled)) {
+                                verboseCameraDiagnostics = enabled
+                            } else {
+                                android.widget.Toast.makeText(activity, "摄像头诊断设置保存失败，请重试", android.widget.Toast.LENGTH_LONG).show()
+                            }
                         }
                     )
                 }
