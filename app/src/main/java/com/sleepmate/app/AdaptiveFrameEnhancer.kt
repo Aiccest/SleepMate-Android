@@ -6,8 +6,9 @@ import androidx.camera.core.ImageProxy
 import kotlin.math.ln
 
 /**
- * Camera-frame adapter for the same adaptive Gamma + CLAHE engine used by
- * RecognitionExperimentRunner. Reads only the Y plane and never mutates ImageProxy.
+ * Camera-frame adapter for LowLightEnhancementLab's adaptive Gamma + CLAHE path.
+ * This adapter is shared by formal monitoring and the recognition experiment.
+ * It reads only the Y plane and never mutates ImageProxy.
  */
 internal object AdaptiveFrameEnhancer {
     private const val MAX_DETECTION_DIMENSION = 640
