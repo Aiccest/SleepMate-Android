@@ -1251,38 +1251,59 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // either reserve its in-flight detector reference while its window is
         // current, or be rejected as stale. This closes the check-then-submit
         // gap where an old analyzer callback could submit after session reset.
-        val admission = synchronized(cameraWindowStateLock) {
-            if (windowId != cameraWindowId) {
-                // A stale callback belongs to neither the old completed summary nor
-                // the new active window. Track it globally without touching window counters.
-                CameraFrameAdmission(
-                    dropReason = "stale_window",
-                    detector = null,
-                    frameEntryCount = 0,
-                    staleCallbackCount = staleAnalyzerCallbackCount.incrementAndGet(),
-                    activeWindowId = cameraWindowId
-                )
-            } else {
-                analyzerCallbackCountInWindow++
-                analyzeFrameEntryCountInWindow++
-                val frameEntryCount = analyzeFrameEntryCountInWindow
-                val dropReason = when {
-                    triggered.get() -> "protection_triggered"
-                    !screenInteractive -> "screen_off"
-                    !targetAppForeground -> "target_not_foreground"
-                    else -> null
-                }
-                if (dropReason != null) {
-                    when (dropReason) {
-                        "protection_triggered" -> triggeredDropCountInWindow++
-                        "screen_off" -> screenOffDropCountInWindow++
-                        "target_not_foreground" -> targetForegroundDropCountInWindow++
-                    }
-                    CameraFrameAdmission(dropReason, null, frameEntryCount)
+        var detectorTaskReservedDuringAdmission = false
+        val admission = try {
+            synchronized(cameraWindowStateLock) {
+                if (windowId != cameraWindowId) {
+                    // A stale callback belongs to neither the old completed summary nor
+                    // the new active window. Track it globally without touching window counters.
+                    CameraFrameAdmission(
+                        dropReason = "stale_window",
+                        detector = null,
+                        frameEntryCount = 0,
+                        staleCallbackCount = staleAnalyzerCallbackCount.incrementAndGet(),
+                        activeWindowId = cameraWindowId
+                    )
                 } else {
-                    CameraFrameAdmission(null, beginDetectorTask(), frameEntryCount)
+                    analyzerCallbackCountInWindow++
+                    analyzeFrameEntryCountInWindow++
+                    val frameEntryCount = analyzeFrameEntryCountInWindow
+                    val dropReason = when {
+                        triggered.get() -> "protection_triggered"
+                        !screenInteractive -> "screen_off"
+                        !targetAppForeground -> "target_not_foreground"
+                        else -> null
+                    }
+                    if (dropReason != null) {
+                        when (dropReason) {
+                            "protection_triggered" -> triggeredDropCountInWindow++
+                            "screen_off" -> screenOffDropCountInWindow++
+                            "target_not_foreground" -> targetForegroundDropCountInWindow++
+                        }
+                        CameraFrameAdmission(dropReason, null, frameEntryCount)
+                    } else {
+                        val activeDetector = beginDetectorTask()
+                        detectorTaskReservedDuringAdmission = activeDetector != null
+                        CameraFrameAdmission(null, activeDetector, frameEntryCount)
+                    }
                 }
             }
+        } catch (error: Throwable) {
+            // Detector construction/admission happens before the main frame try.
+            // If it fails, close the proxy and undo any reservation made before
+            // an allocation failure while constructing the admission record.
+            if (detectorTaskReservedDuringAdmission) {
+                try { finishDetectorTask() } catch (_: Throwable) {}
+            }
+            try { proxy.close() } catch (_: Throwable) {}
+            if (error is Error) throw error
+            try {
+                SleepMateLog.record(
+                    this@ProtectionService,
+                    "Camera frame admission failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}"
+                )
+            } catch (_: Throwable) {}
+            return
         }
         val dropReason = admission.dropReason
         if (dropReason != null) {
