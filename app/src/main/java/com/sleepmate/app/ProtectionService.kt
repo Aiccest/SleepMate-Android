@@ -1950,12 +1950,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Normal formal frames stay in CameraX YUV form. Materialize a full
             // Bitmap only for bounded low-light enhancement or the detector's
             // evidence-gated single side-lying recovery callback.
-            val preparedFrame = if (enableLowLightFallback) {
-                SharedMlKitDetectionCore.prepareCameraFrame(
-                    proxy,
-                    enableEnhancement = true
-                )
-            } else null
+            // Both the formal service and the recognition monitor enter the
+            // exact same frame-preparation/inference path here.
+            val formalSubmission = activeDetector.detectFormalFrame(proxy, enableLowLightFallback)
+            val preparedFrame = formalSubmission.preparedFrame
             cameraOrientedBitmap = preparedFrame?.bitmap
             preparedFrame?.bitmap?.let(::trackBitmap)
             if (shouldCollectVerboseCameraDiagnostics() &&
@@ -1973,29 +1971,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "normalizeMs=${preparedFrame.normalizationNanos / 1_000_000.0}"
                 )
             }
-            // The async ML Kit task owns the CameraX frame until the real detector
-            // task finishes. A normalized Bitmap is created only when strong
-            // side-lying evidence authorizes the one recovery inference.
-            val mlKitTask = if (enableLowLightFallback) {
-                activeDetector.detectAndValidateAsync(requireNotNull(cameraOrientedBitmap))
-            } else {
-                activeDetector.detectAndValidateAsync(
-                    mediaImage,
-                    proxy.imageInfo.rotationDegrees,
-                    mediaImage.width,
-                    mediaImage.height
-                ) {
-                    val rawBitmap = proxy.toBitmap()
-                    try {
-                        normalizeCameraFrame(rawBitmap, proxy.imageInfo.rotationDegrees).also { normalized ->
-                            if (normalized !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
-                        }
-                    } catch (error: Throwable) {
-                        if (!rawBitmap.isRecycled) rawBitmap.recycle()
-                        throw error
-                    }
-                }
-            }
+            // detectFormalFrame retains the CameraX frame until the same ML Kit
+            // task completes; low-light fallback remains bounded by the formal window.
+            val mlKitTask = formalSubmission.task
             submittedMlKitTask = mlKitTask
             taskCompletionExecutor = java.util.concurrent.Executor { command -> command.run() }
             synchronized(cameraWindowStateLock) {
