@@ -333,7 +333,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // cannot slip between the desired-state check and foreground startup.
         val foregroundStarted = lifecycleRequests.acceptStartDelivery(
             deliveredStartRequestId,
-            isProtectionDesired(this)
+            { isProtectionDesired(this) }
         ) {
             if (intent == null) {
                 SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
