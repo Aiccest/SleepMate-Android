@@ -526,15 +526,23 @@ internal fun RecognitionExperimentScreen(
                                                 val rawDisplayFrame = rawDisplay!!
                                                 val enhancedDisplayFrame = enhancedDisplay!!
                                                 comparisonInFlight.set(true)
-                                                ContextCompat.getMainExecutor(activity).execute {
-                                                    if (disposed.get()) {
-                                                        rawDisplayFrame.recycle()
-                                                        enhancedDisplayFrame.recycle()
-                                                    } else {
-                                                        rawSnapshotFrame = rawDisplayFrame
-                                                        enhancedSnapshotFrame = enhancedDisplayFrame
-                                                        snapshotComparisonReport = "实时识别已完成；正在依次执行 A/B 诊断。"
+                                                try {
+                                                    ContextCompat.getMainExecutor(activity).execute {
+                                                        if (disposed.get()) {
+                                                            rawDisplayFrame.recycle()
+                                                            enhancedDisplayFrame.recycle()
+                                                        } else {
+                                                            rawSnapshotFrame = rawDisplayFrame
+                                                            enhancedSnapshotFrame = enhancedDisplayFrame
+                                                            snapshotComparisonReport = "实时识别已完成；正在依次执行 A/B 诊断。"
+                                                        }
                                                     }
+                                                } catch (error: Exception) {
+                                                    // If the main-thread executor rejects the UI update, these
+                                                    // display copies were never transferred to Compose ownership.
+                                                    runCatching { if (!rawDisplayFrame.isRecycled) rawDisplayFrame.recycle() }
+                                                    runCatching { if (!enhancedDisplayFrame.isRecycled) enhancedDisplayFrame.recycle() }
+                                                    throw error
                                                 }
                                                 try {
                                                     comparisonExecutor?.execute {
