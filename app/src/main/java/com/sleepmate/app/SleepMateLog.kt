@@ -713,7 +713,13 @@ object SleepMateLog {
             if (flushCameraBatch) flushCameraBatchLocked(context)
             preferences = context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             hadStoredValue = preferences.contains(key)
-            previousValue = preferences.getBoolean(key, defaultValue)
+            previousValue = try {
+                preferences.getBoolean(key, defaultValue)
+            } catch (error: Exception) {
+                // Let an explicit user toggle replace a wrong-typed/corrupt value.
+                android.util.Log.w("SleepMateLog", "Previous diagnostic switch value is invalid; using its default", error)
+                defaultValue
+            }
             previousValueRead = true
             val committed = preferences.edit().putBoolean(key, enabled).commit()
             if (committed) {
