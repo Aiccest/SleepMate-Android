@@ -404,13 +404,13 @@ internal class SharedMlKitDetectionCore(
         const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
 
         /**
-         * The single camera-frame preparation path for both monitoring and
-         * the experiment: adaptive Gamma + CLAHE on the Y plane, then the
-         * CameraX rotationDegrees normalization. The returned bitmap belongs
-         * to the caller; temporary pre-normalized storage is recycled here.
+         * Shared camera-frame preparation for formal monitoring and the experiment.
+         * The default path preserves the original camera pixels and only normalizes
+         * CameraX rotation. Adaptive Gamma + CLAHE is opt-in for experiment or a
+         * separately bounded low-light fallback; it is never a per-frame default.
          *
-         * Callers must perform any raw ImageProxy exposure/luma feedback
-         * before invoking this method because enhancement is a separate path.
+         * The returned bitmap belongs to the caller; temporary storage is recycled
+         * here. Callers must sample raw ImageProxy exposure/luma before preparation.
          */
         fun prepareCameraFrame(
             proxy: ImageProxy,
