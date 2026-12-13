@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - main
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
       - experiment/build645-locked-roll-recovery
