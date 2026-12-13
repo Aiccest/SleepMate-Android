@@ -1345,10 +1345,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // The camera executor is no longer needed once Service teardown starts.
             // Completion listeners have a direct-executor fallback, so late ML Kit
             // completions can still release their resources after this shutdown.
-            if (cameraExecutorShutdown.compareAndSet(false, true)) {
-                runCameraCleanupStep("shutdown camera executor") {
+            if (!cameraExecutorShutdown.get()) {
+                val executorStopped = runCameraCleanupStep("shutdown camera executor") {
                     cameraExecutor.shutdown()
                 }
+                if (executorStopped) cameraExecutorShutdown.set(true)
             }
             // Keep the ML Kit detector alive until every submitted inference has
             // reached its terminal callback; only then is closing it safe.
