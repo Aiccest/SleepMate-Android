@@ -30,6 +30,18 @@ class UsageEventDeduplicationTest {
     }
 
     @Test
+    fun differentActivityInstancesRemainDistinctInDeduplication() {
+        val sharedMetadata = "12345:RESUMED:com.example:MainActivity"
+        val firstInstance = "$sharedMetadata:41"
+        val secondInstance = "$sharedMetadata:42"
+
+        assertEquals(
+            listOf("$firstInstance:0", "$secondInstance:0"),
+            buildUsageEventDeduplicationKeys(listOf(firstInstance, secondInstance))
+        )
+    }
+
+    @Test
     fun distinctEventMetadataRemainsDistinct() {
         val first = "12345:RESUMED:com.example:MainActivity"
         val second = "12345:RESUMED:com.example:DetailActivity"
