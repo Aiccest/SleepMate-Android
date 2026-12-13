@@ -368,6 +368,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         var bestScore = detectionQuality(first, bitmap.width, bitmap.height)
         var attempts = 0
         var probeFailure: MlKitFaceDetectionResult? = null
+        // The winning candidate remains locally owned until the final frame is
+        // returned. Any unexpected Throwable during scoring or fallback search
+        // must release it rather than leak a rotated bitmap.
+        var ownershipTransferred = false
+        try {
         fun bestIsReliableUpright(): Boolean =
             bestRotation != 0 &&
                 hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
@@ -501,7 +506,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             lockedUprightRotationDegrees.set(0)
             lockedMissingOrderFrames.set(0)
         }
-        return MlKitOrientedFrame(
+        val result = MlKitOrientedFrame(
             bestBitmap,
             best.copy(
                 elapsedNanos = System.nanoTime() - started,
@@ -509,6 +514,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 recoveryAttempts = attempts
             )
         )
+        ownershipTransferred = true
+        return result
+        } finally {
+            if (!ownershipTransferred && bestBitmap !== bitmap && !bestBitmap.isRecycled) {
+                bestBitmap.recycle()
+            }
+        }
     }
 
     /** Queue posture-state reset behind all previously submitted detector work. */
