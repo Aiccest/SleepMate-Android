@@ -1429,6 +1429,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val orientedHeight = recognizedFrame.bitmap.height
                     val faces = detection.rawFaces
                     val deferredCameraLogMessages = mutableListOf<String>()
+                    var deferredAwakeConfirmationLog: String? = null
                     synchronized(cameraWindowStateLock) {
                         if (windowId != cameraWindowId) return@synchronized
                         // All callback diagnostics are attributed to the window that
@@ -1570,11 +1571,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val awakeConfirmedNow = awakeConfirmationReason != null
                         if (awakeConfirmedNow && !awakeConfirmedInWindow) {
                             awakeConfirmedInWindow = true
-                            SleepMateLog.record(
-                                this@ProtectionService,
+                            deferredAwakeConfirmationLog =
                                 "awake confirmed in window #$windowId: rule=$awakeConfirmationReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
-                            )
                         }
+                    }
+                    deferredAwakeConfirmationLog?.let { message ->
+                        SleepMateLog.record(this@ProtectionService, message)
                     }
                     deferredCameraLogMessages.forEach { message ->
                         SleepMateLog.addCameraVerbose(this@ProtectionService, message)
