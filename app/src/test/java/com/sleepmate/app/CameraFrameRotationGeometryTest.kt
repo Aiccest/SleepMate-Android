@@ -1,6 +1,5 @@
 package com.sleepmate.app
 
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,5 +25,4 @@ class CameraFrameRotationGeometryTest {
         assertTrue(orientedFrameDimensions(0, 480, 0) == null)
         assertTrue(orientedFrameDimensions(640, -1, 90) == null)
     }
-
 }
