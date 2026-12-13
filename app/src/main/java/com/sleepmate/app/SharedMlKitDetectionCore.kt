@@ -220,9 +220,7 @@ internal class SharedMlKitDetectionCore(
                                 validation = validation,
                                 targetIndex = targetIndex,
                                 targetFace = targetFace,
-                                targetSelectionDiagnostic = validationEngine.trackingDiagnostic().let { diagnostic ->
-                                    diagnostic
-                                }
+                                targetSelectionDiagnostic = validationEngine.trackingDiagnostic()
                             )
                         )
                     } catch (error: Exception) {
