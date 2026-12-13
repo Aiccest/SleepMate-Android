@@ -29,6 +29,25 @@ import kotlin.math.min
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
 private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
+/**
+ * Verifies that a CameraX-normalized bitmap and MediaImage rotation describe
+ * the same upright coordinate space before ML Kit boxes are consumed.
+ */
+internal fun hasExpectedOrientedFrameDimensions(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    rotationDegrees: Int,
+    orientedWidth: Int,
+    orientedHeight: Int
+): Boolean {
+    if (sourceWidth <= 0 || sourceHeight <= 0 || orientedWidth <= 0 || orientedHeight <= 0) return false
+    return when (rotationDegrees) {
+        0, 180 -> orientedWidth == sourceWidth && orientedHeight == sourceHeight
+        90, 270 -> orientedWidth == sourceHeight && orientedHeight == sourceWidth
+        else -> false
+    }
+}
+
 /** CameraX frame normalization shared by the experiment and formal monitoring. */
 internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
     val normalized = ((rotationDegrees % 360) + 360) % 360
@@ -216,6 +235,22 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
     private fun detectUpright(bitmap: Bitmap, mediaImage: Image, rotationDegrees: Int): MlKitOrientedFrame {
         val started = System.nanoTime()
         if (lockedUprightRotationDegrees.get() != 0) return detectUpright(bitmap)
+        if (!hasExpectedOrientedFrameDimensions(
+                mediaImage.width,
+                mediaImage.height,
+                rotationDegrees,
+                bitmap.width,
+                bitmap.height
+            )
+        ) {
+            return MlKitOrientedFrame(
+                bitmap,
+                MlKitFaceDetectionResult(
+                    0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                    "CameraX MediaImage rotation does not match normalized bitmap dimensions"
+                )
+            )
+        }
         val first = detectOnce(mediaImage, rotationDegrees, bitmap.width, bitmap.height)
         if (first.errorMessage != null) return MlKitOrientedFrame(bitmap, first.copy(elapsedNanos = System.nanoTime() - started))
         val correction = sideLyingRecoveryCorrection(first, bitmap.width, bitmap.height)
