@@ -29,14 +29,48 @@ object DetectionIntervalPreferences {
     }
 
     fun saveMinutes(context: Context, minutes: Int): Boolean {
+        val preferences = try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        } catch (error: Exception) {
+            Log.e("SleepMate", "Unable to open detection interval preferences", error)
+            return false
+        }
+        val hadStoredValue = try {
+            preferences.contains(KEY_INTERVAL_MINUTES)
+        } catch (error: Exception) {
+            Log.e("SleepMate", "Unable to inspect detection interval preference", error)
+            return false
+        }
+        val previousValue = try {
+            preferences.getInt(KEY_INTERVAL_MINUTES, DEFAULT_INTERVAL_MINUTES)
+        } catch (error: Exception) {
+            Log.e("SleepMate", "Unable to read previous detection interval preference", error)
+            return false
+        }
+
+        fun restorePreviousValue() {
+            try {
+                val rollback = preferences.edit()
+                if (hadStoredValue) rollback.putInt(KEY_INTERVAL_MINUTES, previousValue)
+                else rollback.remove(KEY_INTERVAL_MINUTES)
+                rollback.apply()
+            } catch (_: Throwable) {
+                // Preserve the original persistence failure.
+            }
+        }
+
         return try {
             val normalized = normalizeMinutes(minutes)
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
+            val committed = preferences.edit()
                 .putInt(KEY_INTERVAL_MINUTES, normalized)
-                .apply()
-            true
+                .commit()
+            if (committed) true else {
+                restorePreviousValue()
+                Log.e("SleepMate", "Unable to commit detection interval preference")
+                false
+            }
         } catch (error: Exception) {
+            restorePreviousValue()
             Log.e("SleepMate", "Unable to save detection interval preference", error)
             false
         }
