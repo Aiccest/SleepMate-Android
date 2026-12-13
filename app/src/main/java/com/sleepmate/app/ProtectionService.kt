@@ -396,7 +396,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private fun refreshForegroundState(): Boolean {
         if (!screenInteractive) return false
         if (!hasUsageAccess()) {
-            markForegroundStateUnknown("使用情况访问权限不可用")
+            markForegroundStateUnknown("使用情况访问权限不可用", resetRecoveryThrottle = true)
             return false
         }
 
@@ -627,14 +627,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    private fun markForegroundStateUnknown(reason: String) {
+    private fun markForegroundStateUnknown(
+        reason: String,
+        resetRecoveryThrottle: Boolean = false
+    ) {
         val wasKnown = foregroundStateKnown
         foregroundStateKnown = false
         targetAppForeground = false
         // The event stream can no longer be trusted as a continuous timeline.
         // Force a fresh bounded reconstruction on the next successful query.
         lastUsageEventQueryAt = 0L
-        lastInitialUsageRecoveryAttemptAt = 0L
+        // Permission restoration should recover immediately. Query failures,
+        // however, must retain the 15-second retry throttle instead of polling
+        // the same failing UsageEvents range on every foreground-monitor tick.
+        if (resetRecoveryThrottle) lastInitialUsageRecoveryAttemptAt = 0L
         resumedActivities.clear()
         latestResumedActivityKey = null
         processedUsageEvents.clear()
