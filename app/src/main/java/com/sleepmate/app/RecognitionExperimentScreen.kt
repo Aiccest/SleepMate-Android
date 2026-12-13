@@ -61,6 +61,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -194,6 +196,9 @@ internal fun RecognitionExperimentScreen(
         val detectInFlight = AtomicBoolean(false)
         val comparisonInFlight = AtomicBoolean(false)
         val detectorClosed = AtomicBoolean(false)
+        val analyzerDetached = AtomicBoolean(true)
+        val activityDestroyed = AtomicBoolean(false)
+        val analysisExecutorShutdown = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         val comparisonExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: SharedMlKitDetectionCore? = null
@@ -209,10 +214,18 @@ internal fun RecognitionExperimentScreen(
             }
             if (shouldClose) {
                 // A failure in one owned-resource shutdown must not prevent the
-                // remaining executors from being released.
+                // remaining independent resources from being released.
                 runCatching { detector?.close() }
-                runCatching { analysisExecutor?.shutdown() }
                 runCatching { comparisonExecutor?.shutdown() }
+            }
+            // Never stop the analyzer executor while a bound ImageAnalysis may
+            // still deliver frames. If both explicit detach paths fail, retain
+            // it until the Activity lifecycle reaches DESTROYED.
+            if (disposed.get() && inFlight.get() == 0 &&
+                (analyzerDetached.get() || activityDestroyed.get()) &&
+                analysisExecutorShutdown.compareAndSet(false, true)
+            ) {
+                runCatching { analysisExecutor?.shutdown() }
             }
         }
         fun tryBeginFrame(): Boolean = synchronized(frameAdmissionLock) {
@@ -640,6 +653,7 @@ internal fun RecognitionExperimentScreen(
                                 if (error is Error) throw error
                             }
                         }
+                        analyzerDetached.set(false)
                         val boundCamera = provider!!.bindToLifecycle(
                             activity, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis
                         )
@@ -669,10 +683,53 @@ internal fun RecognitionExperimentScreen(
             exposureController = null
             // Analyzer detachment and provider unbinding are independent cleanup
             // steps. A failed clearAnalyzer must never skip unbind or executor drain.
-            runCatching { boundAnalysis?.clearAnalyzer() }
-            runCatching {
-                val useCases = listOfNotNull(boundPreview, boundAnalysis)
-                if (useCases.isNotEmpty()) provider?.unbind(*useCases.toTypedArray())
+            val analyzerClearSucceeded = if (boundAnalysis == null) {
+                true
+            } else {
+                runCatching { boundAnalysis?.clearAnalyzer() }.isSuccess
+            }
+            if (analyzerClearSucceeded) analyzerDetached.set(true)
+
+            val useCases = listOfNotNull(boundPreview, boundAnalysis)
+            var unbindSucceeded = useCases.isEmpty()
+            if (useCases.isNotEmpty()) {
+                unbindSucceeded = runCatching {
+                    val activeProvider = provider
+                        ?: throw IllegalStateException("Camera provider reference is unavailable during experiment disposal")
+                    activeProvider.unbind(*useCases.toTypedArray())
+                }.isSuccess
+            }
+            if (!unbindSucceeded && provider != null) {
+                // A failed targeted unbind must not leave the preview/use cases
+                // attached to the Activity while the experiment page is gone.
+                unbindSucceeded = runCatching { provider?.unbindAll() }.isSuccess
+            }
+            if (unbindSucceeded) analyzerDetached.set(true)
+
+            if (!unbindSucceeded) {
+                // If CameraX rejects both detach attempts, the Activity lifecycle
+                // is the final ownership boundary. Keep the analyzer executor alive
+                // until DESTROYED so any late ImageProxy can still be closed.
+                lateinit var cleanupObserver: LifecycleEventObserver
+                cleanupObserver = LifecycleEventObserver { owner, event ->
+                    if (event == Lifecycle.Event.ON_DESTROY) {
+                        activityDestroyed.set(true)
+                        if (provider != null) {
+                            if (runCatching { provider?.unbindAll() }.isSuccess) {
+                                analyzerDetached.set(true)
+                            }
+                        }
+                        finishIfDrained()
+                        owner.lifecycle.removeObserver(cleanupObserver)
+                    }
+                }
+                activity.lifecycle.addObserver(cleanupObserver)
+                if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
+                    activityDestroyed.set(true)
+                    if (provider != null && runCatching { provider?.unbindAll() }.isSuccess) {
+                        analyzerDetached.set(true)
+                    }
+                }
             }
             boundPreview = null
             boundAnalysis = null
