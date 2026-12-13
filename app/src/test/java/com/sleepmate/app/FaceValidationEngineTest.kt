@@ -91,6 +91,56 @@ class FaceValidationEngineTest {
         assertTrue(experiment.candidates.single().accepted)
     }
 
+
+    @Test
+    fun lockedTargetIsNotInheritedAfterConsecutiveFramesWithoutAnAcceptedFace() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+
+        repeat(2) {
+            assertEquals(
+                null,
+                engine.targetMlKitIndexForFrame(
+                    candidates = listOf(original),
+                    acceptedIndexes = setOf(0),
+                    poseData = emptyList()
+                )
+            )
+        }
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(original),
+                acceptedIndexes = setOf(0),
+                poseData = emptyList()
+            )
+        )
+
+        repeat(2) {
+            assertEquals(
+                null,
+                engine.targetMlKitIndexForFrame(
+                    candidates = emptyList(),
+                    acceptedIndexes = emptySet(),
+                    poseData = emptyList()
+                )
+            )
+        }
+
+        // A different face occupying the old target's former box must not
+        // inherit the previous identity lock in the same camera session.
+        repeat(3) {
+            assertEquals(
+                null,
+                engine.targetMlKitIndexForFrame(
+                    candidates = listOf(face(100f, 100f, 220f, 220f)),
+                    acceptedIndexes = setOf(0),
+                    poseData = emptyList()
+                )
+            )
+        }
+    }
+
     @Test
     fun mlKitValidationRejectsInvalidFrameDimensions() {
         val result = FaceValidationEngine().validateMlKitFrameDetailed(
