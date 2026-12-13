@@ -138,7 +138,7 @@ class SharedExposureFeedbackCoreTest {
         )
 
         assertEquals(
-            SharedExposureFeedbackCore.ManualExposureTarget(40_000_000L, 200),
+            SharedExposureFeedbackCore.ManualExposureTarget(40_000_000L, 400),
             target
         )
     }
