@@ -540,8 +540,20 @@ private fun HomeScreen(
                     steps = 4,
                     enabled = !running,
                     onValueChangeFinished = {
-                        DetectionIntervalPreferences.saveMinutes(activity, intervalMinutes)
-                        SleepMateLog.record(activity, "detection interval preference saved minutes=$intervalMinutes")
+                        if (DetectionIntervalPreferences.saveMinutes(activity, intervalMinutes)) {
+                            SleepMateLog.record(activity, "detection interval preference saved minutes=$intervalMinutes")
+                        } else {
+                            intervalMinutes = DetectionIntervalPreferences.getMinutes(activity)
+                            SleepMateLog.add(
+                                activity,
+                                "检测间隔配置保存失败；界面已恢复为当前可读取的配置值"
+                            )
+                            android.widget.Toast.makeText(
+                                activity,
+                                "检测间隔保存失败，请稍后重试",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
