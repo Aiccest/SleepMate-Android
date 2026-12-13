@@ -23,6 +23,7 @@ object SleepMateLog {
 
     @Synchronized
     fun setLoggingEnabled(context: Context, enabled: Boolean) {
+        flushPendingCameraEntries(context)
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_LOGGING_ENABLED, enabled).apply()
     }
@@ -33,6 +34,7 @@ object SleepMateLog {
 
     @Synchronized
     fun setKeyLogsEnabled(context: Context, enabled: Boolean) {
+        flushPendingCameraEntries(context)
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_KEY_LOGS_ENABLED, enabled).apply()
     }
@@ -42,6 +44,7 @@ object SleepMateLog {
         val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_PROTECTION_ENABLED, false)
         if (!protectionEnabled || !isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
+        flushPendingCameraEntries(context)
         appendEntry(context, message)
     }
 
@@ -50,6 +53,7 @@ object SleepMateLog {
     @Synchronized
     fun addCritical(context: Context, message: String) {
         if (!isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
+        flushPendingCameraEntries(context)
         appendEntry(context, message)
     }
 
@@ -389,12 +393,30 @@ object SleepMateLog {
         return translated + originalException
     }
 
-    private fun appendEntry(context: Context, message: String) {
+    private const val CAMERA_LOG_BATCH_SIZE = 10
+    private val pendingCameraEntries = mutableListOf<String>()
+
+    private fun appendEntries(context: Context, messages: List<String>) {
+        if (messages.isEmpty()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-        val entries = prefs.getString(KEY_ENTRIES, "").orEmpty().lines().filter { it.isNotBlank() }.toMutableList()
-        entries.add("$time  ${translateDiagnosticMessage(message)}")
+        val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+        val entries = prefs.getString(KEY_ENTRIES, "").orEmpty()
+            .lines().filter { it.isNotBlank() }.toMutableList()
+        val timestamp = timeFormat.format(Date())
+        messages.forEach { message ->
+            entries.add("$timestamp  ${translateDiagnosticMessage(message)}")
+        }
         prefs.edit().putString(KEY_ENTRIES, entries.takeLast(MAX_ENTRIES).joinToString("\n")).apply()
+    }
+
+    private fun appendEntry(context: Context, message: String) =
+        appendEntries(context, listOf(message))
+
+    private fun flushPendingCameraEntries(context: Context) {
+        if (pendingCameraEntries.isEmpty()) return
+        val batch = pendingCameraEntries.toList()
+        pendingCameraEntries.clear()
+        appendEntries(context, batch)
     }
 
     fun isVerboseCameraDiagnosticsEnabled(context: Context): Boolean =
@@ -403,6 +425,7 @@ object SleepMateLog {
 
     @Synchronized
     fun setVerboseCameraDiagnosticsEnabled(context: Context, enabled: Boolean) {
+        flushPendingCameraEntries(context)
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled).apply()
     }
@@ -414,7 +437,10 @@ object SleepMateLog {
         if (!protectionEnabled || !isLoggingEnabled(context) ||
             !isVerboseCameraDiagnosticsEnabled(context)
         ) return
-        appendEntry(context, message)
+        pendingCameraEntries.add(message)
+        if (pendingCameraEntries.size >= CAMERA_LOG_BATCH_SIZE) {
+            flushPendingCameraEntries(context)
+        }
     }
 
     fun isVerboseRuntimeDiagnosticsEnabled(context: Context): Boolean =
@@ -433,17 +459,22 @@ object SleepMateLog {
         val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_PROTECTION_ENABLED, false)
         if (!protectionEnabled) return
+        flushPendingCameraEntries(context)
         appendEntry(context, message)
     }
 
     fun record(context: Context, message: String) = add(context, message)
 
     @Synchronized
-    fun read(context: Context): List<String> =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ENTRIES, "").orEmpty().lines().filter { it.isNotBlank() }
+    fun read(context: Context): List<String> {
+        flushPendingCameraEntries(context)
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_ENTRIES, "").orEmpty().lines().filter { it.isNotBlank() }
+    }
 
     @Synchronized
     fun clear(context: Context) {
+        pendingCameraEntries.clear()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_ENTRIES).apply()
     }
 }
