@@ -141,9 +141,10 @@ internal data class MlKitOrientedFrame(
 
 /**
  * ML Kit face-detection adapter shared by formal monitoring and the recognition
- * experiment. It returns ML Kit face boxes, eye probabilities, pose and contour
- * data in the selected bitmap's coordinate space. Stable target tracking and
- * identity protection are applied downstream by FaceValidationEngine.
+ * experiment. It returns face boxes, eye probabilities, pose and contour data in
+ * upright-frame coordinates. The formal MediaImage path avoids a full-frame Bitmap
+ * except for an evidence-gated side-lying recovery probe. Stable target tracking
+ * and identity protection are applied downstream by FaceValidationEngine.
  */
 internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfile) : Closeable {
     private val detector: FaceDetector
