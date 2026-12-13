@@ -537,7 +537,25 @@ object SleepMateLog {
                 }
             } catch (error: Exception) {
                 synchronized(stateLock) {
-                    writeOperations.addFirst(operation)
+                    // A clear may have advanced the epoch while this operation was
+                    // in flight. Never put obsolete appends or clear barriers back
+                    // ahead of the newer clear operation.
+                    if (operation.epoch == clearEpoch) {
+                        if (operation.clear) {
+                            writeOperations.addFirst(operation)
+                        } else {
+                            // Capacity trimming may also have removed entries while
+                            // this batch was in flight. Retry only entries that are
+                            // still present in the bounded pending snapshot.
+                            val pendingIds = pendingEntries.mapTo(HashSet()) { it.id }
+                            val retainedEntries = operation.entries.filter { it.id in pendingIds }
+                            if (retainedEntries.isNotEmpty()) {
+                                writeOperations.addFirst(
+                                    operation.copy(entries = retainedEntries.toMutableList())
+                                )
+                            }
+                        }
+                    }
                     writerScheduled = false
                 }
                 android.util.Log.e("SleepMateLog", "Diagnostic log persistence failed; queued data retained for retry", error)
