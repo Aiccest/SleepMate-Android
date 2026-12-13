@@ -386,431 +386,237 @@ internal fun RecognitionExperimentScreen(
                             .build()
                         preview.setSurfaceProvider(cameraPreviewView.surfaceProvider)
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
-                            // Keep raw-frame exposure feedback current even when this frame
-                            // is skipped because the previous ML Kit request is still active.
+                            // Match formal monitoring: sample untouched camera exposure first;
+                            // exposure feedback failure must not suppress face recognition.
                             try {
                                 exposureController?.onImageFrame(proxy)
-                            } catch (error: Exception) {
-                                runCatching { proxy.close() }
-                                return@setAnalyzer
-                            } catch (error: OutOfMemoryError) {
-                                runCatching { proxy.close() }
-                                return@setAnalyzer
                             } catch (error: Throwable) {
-                                runCatching { proxy.close() }
                                 if (error is Error) throw error
-                                return@setAnalyzer
+                                runCatching {
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) {
+                                            exposureDiagnostic = "曝光反馈暂不可用：${error.javaClass.simpleName}"
+                                        }
+                                    }
+                                }
                             }
                             if (!tryBeginFrame()) {
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
                             }
+
                             var ownedBitmap: Bitmap? = null
-                            var ownedRawSnapshot: Bitmap? = null
-                            var ownedEnhancedSnapshot: Bitmap? = null
-                            var rawComparisonTask: Task<MlKitRecognizedFrame>? = null
-                            var enhancedComparisonTask: Task<MlKitRecognizedFrame>? = null
                             val frameFinished = AtomicBoolean(false)
-                            var snapshotWasRequested = false
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
-                                // Cleanup each owned resource independently. A
-                                // failed recycle must not skip proxy closure or
-                                // leave the frame permanently counted in-flight.
-                                fun recycleOwned(bitmap: Bitmap?) {
-                                    try {
-                                        bitmap?.takeIf { !it.isRecycled }?.recycle()
-                                    } catch (_: Throwable) {
-                                        // Continue releasing the remaining frame resources.
-                                    }
-                                }
                                 try {
-                                    recycleOwned(ownedBitmap)
+                                    ownedBitmap?.takeIf { !it.isRecycled }?.let { bitmap ->
+                                        runCatching { bitmap.recycle() }
+                                    }
                                     ownedBitmap = null
-                                    recycleOwned(ownedRawSnapshot)
-                                    ownedRawSnapshot = null
-                                    recycleOwned(ownedEnhancedSnapshot)
-                                    ownedEnhancedSnapshot = null
                                 } finally {
                                     runCatching { proxy.close() }
                                     detectInFlight.set(false)
                                     inFlight.decrementAndGet()
                                     finishIfDrained()
-                                    if (snapshotWasRequested) {
-                                        runCatching {
-                                            ContextCompat.getMainExecutor(activity).execute {
-                                                if (!disposed.get() && !comparisonInFlight.get()) {
-                                                    snapshotPending = snapshotRequest.get()
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
                             }
+
                             try {
-                                // Submit one prepared frame at a time. Frames arriving while
-                                // ML Kit is active are closed instead of building a stale queue.
-                                val includeRawSnapshot = snapshotRequest.getAndSet(false)
-                                snapshotWasRequested = includeRawSnapshot
-                                val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
-                                    proxy,
-                                    includeRawSnapshot = includeRawSnapshot,
-                                    enableEnhancement = true
-                                )
-                                val cameraOrientedBitmap = preparedFrame.bitmap
-                                ownedBitmap = cameraOrientedBitmap
-                                preparedFrame.rawSnapshotBitmap?.let { raw ->
-                                    ownedRawSnapshot = raw
-                                    ownedEnhancedSnapshot = cameraOrientedBitmap.copy(Bitmap.Config.ARGB_8888, false)
-
-                                    // Preserve the same-frame inputs; do not launch extra inference before live recognition.
+                                // This Bitmap is display-only. The sole inference below
+                                // consumes the original CameraX MediaImage through the same
+                                // formal entry point as ProtectionService.
+                                val rawDisplayBitmap = proxy.toBitmap()
+                                val displayBitmap = try {
+                                    normalizeCameraFrame(rawDisplayBitmap, proxy.imageInfo.rotationDegrees)
+                                        .also { normalized ->
+                                            if (normalized !== rawDisplayBitmap && !rawDisplayBitmap.isRecycled) {
+                                                rawDisplayBitmap.recycle()
+                                            }
+                                        }
+                                } catch (error: Throwable) {
+                                    if (!rawDisplayBitmap.isRecycled) rawDisplayBitmap.recycle()
+                                    throw error
                                 }
-                                activeCore.detectAndValidateAsync(cameraOrientedBitmap)
-                                    .addOnCompleteListener(detectionCompletionExecutor) { completed ->
-                                        try {
-                                            if (disposed.get()) {
-                                                if (completed.isSuccessful) {
-                                                    completed.result.bitmap?.takeIf {
-                                                        it !== cameraOrientedBitmap && !it.isRecycled
-                                                    }?.let { completedBitmap ->
-                                                        runCatching { completedBitmap.recycle() }
-                                                    }
-                                                }
-                                                return@addOnCompleteListener
-                                            }
-                                            if (!completed.isSuccessful) {
-                                                throw completed.exception
-                                                    ?: IllegalStateException("Shared ML Kit detection failed")
-                                            }
-                                            val recognizedFrame = completed.result
-                                            // A/B inference is deferred until the live result is complete.
-                                            val comparisonReport = ""
-                                            val uprightBitmap = requireNotNull(recognizedFrame.bitmap) {
-                                                "Recognition experiment requires its prepared Bitmap frame"
-                                            }
-                                            if (uprightBitmap !== cameraOrientedBitmap &&
-                                                !cameraOrientedBitmap.isRecycled
-                                            ) cameraOrientedBitmap.recycle()
-                                            ownedBitmap = uprightBitmap
+                                ownedBitmap = displayBitmap
 
-                                            val detection = recognizedFrame.detection
-                                            val faces = detection.faces
-                                            val validation = recognizedFrame.validation
-                                            val targetIndex = recognizedFrame.targetIndex
-                                            val target = recognizedFrame.targetFace
-                                            val orientationDiagnosticIndex = targetIndex ?: detection.poseData.indices.firstOrNull { index ->
-                                                detection.poseData[index].leftEyeContour.size >= 6 &&
-                                                    detection.poseData[index].rightEyeContour.size >= 6
+                                val formalSubmission = activeCore.detectFormalFrame(proxy)
+                                formalSubmission.task.addOnCompleteListener(detectionCompletionExecutor) { completed ->
+                                    try {
+                                        if (disposed.get()) {
+                                            if (completed.isSuccessful) {
+                                                completed.result.bitmap?.takeIf {
+                                                    it !== displayBitmap && !it.isRecycled
+                                                }?.let { runCatching { it.recycle() } }
                                             }
-            
-                                            val overlays = faces.mapIndexed { index, face ->
-                                                val pose = detection.poseData.getOrNull(index)
-                                                fun eyeOverlay(points: List<MlKitFacePoint>): LiveEyeOverlay? {
-                                                    if (points.size < 4 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
-                                                    val minX = points.minOf { it.x }.coerceIn(0f, uprightBitmap.width.toFloat())
-                                                    val maxX = points.maxOf { it.x }.coerceIn(0f, uprightBitmap.width.toFloat())
-                                                    val minY = points.minOf { it.y }.coerceIn(0f, uprightBitmap.height.toFloat())
-                                                    val maxY = points.maxOf { it.y }.coerceIn(0f, uprightBitmap.height.toFloat())
-                                                    if (maxX - minX < 2f || maxY - minY < 2f) return null
-                                                    return LiveEyeOverlay(
-                                                        minX / uprightBitmap.width, minY / uprightBitmap.height,
-                                                        maxX / uprightBitmap.width, maxY / uprightBitmap.height,
-                                                        points.map { (it.x / uprightBitmap.width) to (it.y / uprightBitmap.height) }
-                                                    )
+                                            return@addOnCompleteListener
+                                        }
+                                        if (!completed.isSuccessful) {
+                                            throw completed.exception
+                                                ?: IllegalStateException("Formal ML Kit detection failed")
+                                        }
+
+                                        val recognizedFrame = completed.result
+                                        val recoveredDisplayBitmap = recognizedFrame.bitmap
+                                        val frameBitmap = if (
+                                            recoveredDisplayBitmap != null &&
+                                            recoveredDisplayBitmap !== displayBitmap
+                                        ) {
+                                            if (!displayBitmap.isRecycled) displayBitmap.recycle()
+                                            ownedBitmap = recoveredDisplayBitmap
+                                            recoveredDisplayBitmap
+                                        } else {
+                                            displayBitmap
+                                        }
+                                        val detection = recognizedFrame.detection
+                                        val faces = detection.faces
+                                        val validation = recognizedFrame.validation
+                                        val targetIndex = recognizedFrame.targetIndex
+
+                                        val overlays = faces.mapIndexed { index, face ->
+                                            val pose = detection.poseData.getOrNull(index)
+                                            fun eyeOverlay(points: List<MlKitFacePoint>): LiveEyeOverlay? {
+                                                if (points.size < 4 || points.any { !it.x.isFinite() || !it.y.isFinite() }) {
+                                                    return null
                                                 }
-                                                val leftEye = eyeOverlay(pose?.leftEyeContour.orEmpty())
-                                                val rightEye = eyeOverlay(pose?.rightEyeContour.orEmpty())
-                                                val allEyePoints = pose?.let { it.leftEyeContour + it.rightEyeContour }.orEmpty()
-                                                val eyeRegion = if (leftEye != null && rightEye != null && allEyePoints.isNotEmpty()) {
-                                                    val corners = listOf(
-                                                        allEyePoints.minOf { it.x } to allEyePoints.minOf { it.y },
-                                                        allEyePoints.maxOf { it.x } to allEyePoints.minOf { it.y },
-                                                        allEyePoints.maxOf { it.x } to allEyePoints.maxOf { it.y },
-                                                        allEyePoints.minOf { it.x } to allEyePoints.maxOf { it.y }
-                                                    ).map { (x, y) -> (x / uprightBitmap.width) to (y / uprightBitmap.height) }
-                                                    LiveEyeOverlay(
-                                                        corners.minOf { it.first }, corners.minOf { it.second },
-                                                        corners.maxOf { it.first }, corners.maxOf { it.second }, corners
-                                                    )
-                                                } else null
-                                                LiveFaceOverlay(
-                                                    face.left / uprightBitmap.width,
-                                                    face.top / uprightBitmap.height,
-                                                    face.right / uprightBitmap.width,
-                                                    face.bottom / uprightBitmap.height,
-                                                    index in validation.acceptedIndexes && pose?.uprightOrderValid == true,
-                                                    eyeRegion, leftEye, rightEye
+                                                val minX = points.minOf { it.x }.coerceIn(0f, frameBitmap.width.toFloat())
+                                                val maxX = points.maxOf { it.x }.coerceIn(0f, frameBitmap.width.toFloat())
+                                                val minY = points.minOf { it.y }.coerceIn(0f, frameBitmap.height.toFloat())
+                                                val maxY = points.maxOf { it.y }.coerceIn(0f, frameBitmap.height.toFloat())
+                                                if (maxX - minX < 2f || maxY - minY < 2f) return null
+                                                return LiveEyeOverlay(
+                                                    minX / frameBitmap.width, minY / frameBitmap.height,
+                                                    maxX / frameBitmap.width, maxY / frameBitmap.height,
+                                                    points.map { (it.x / frameBitmap.width) to (it.y / frameBitmap.height) }
                                                 )
                                             }
-                                            // Keep the overlay tied to the same uniquely selected, complete-eye target.
-                                            val targetOverlay = targetIndex?.let { overlays.getOrNull(it) }
-                                                ?.takeIf { it.accepted }
-                                            val nowNanos = System.nanoTime()
-                                            val currentValidOverlays = targetOverlay?.let { listOf(it) }.orEmpty()
-                                            if (currentValidOverlays.isNotEmpty()) {
-                                                lastStableOverlays = currentValidOverlays
-                                                lastStableOverlayAtNanos = nowNanos
-                                            }
-                                            val displayOverlays = when {
-                                                targetOverlay != null -> listOf(targetOverlay)
-                                                lastStableOverlays.isNotEmpty() &&
-                                                    nowNanos - lastStableOverlayAtNanos <= 400_000_000L ->
-                                                    lastStableOverlays.map { it.copy(stale = true) }
-                                                else -> emptyList()
-                                            }
-            
-                                            val completePair = orientationDiagnosticIndex?.let { index ->
-                                                val pose = detection.poseData.getOrNull(index)
-                                                pose != null && pose.leftEyeContour.size >= 6 &&
-                                                    pose.rightEyeContour.size >= 6
-                                            } == true
-                                            val targetRoll = orientationDiagnosticIndex?.let { detection.poseData.getOrNull(it)?.eulerZDegrees }
-                                            val rejectedCount = validation.candidates.size - validation.acceptedIndexes.size
-                                            val validationDetails = if (validation.candidates.isEmpty()) {
-                                                "无检测人脸"
-                                            } else validation.candidates.joinToString("\n") { candidate ->
-                                                val name = "Face ${candidate.index + 1}"
-                                                if (candidate.accepted) name + "：通过"
-                                                else name + "：未通过（" + (candidate.rejectionReason ?: "未知原因") + "）"
-                                            }
-                                            val leftProbabilityText = recognizedFrame.quality.leftEyeProbability
-                                                ?.let { String.format(Locale.US, "%4.2f", it) } ?: "  --"
-                                            val rightProbabilityText = recognizedFrame.quality.rightEyeProbability
-                                                ?.let { String.format(Locale.US, "%4.2f", it) } ?: "  --"
-                                            val diagnosticSummary = String.format(
-                                                Locale.US,
-                                                "人脸数量：%d\n合格人脸：%d\n目标编号：%s\n左眼概率：%s\n右眼概率：%s\n恢复旋转：%+d°\n探测次数：%d\n检测耗时：%.1f ms\n帧状态：%s\n目标状态：%s",
-                                                recognizedFrame.quality.faceCount,
-                                                recognizedFrame.quality.acceptedFaceCount,
-                                                targetIndex?.let { "F${it + 1}" } ?: "--",
-                                                leftProbabilityText.trim(),
-                                                rightProbabilityText.trim(),
-                                                detection.recoveryRotationDegrees,
-                                                detection.recoveryAttempts,
-                                                detection.elapsedNanos / 1_000_000.0,
-                                                recognizedFrame.quality.frameState,
-                                                if (target != null) "已锁定" else "未锁定"
+                                            val leftEye = eyeOverlay(pose?.leftEyeContour.orEmpty())
+                                            val rightEye = eyeOverlay(pose?.rightEyeContour.orEmpty())
+                                            val allEyePoints = pose?.let { it.leftEyeContour + it.rightEyeContour }.orEmpty()
+                                            val eyeRegion = if (
+                                                leftEye != null && rightEye != null && allEyePoints.isNotEmpty()
+                                            ) {
+                                                val corners = listOf(
+                                                    allEyePoints.minOf { it.x } to allEyePoints.minOf { it.y },
+                                                    allEyePoints.maxOf { it.x } to allEyePoints.minOf { it.y },
+                                                    allEyePoints.maxOf { it.x } to allEyePoints.maxOf { it.y },
+                                                    allEyePoints.minOf { it.x } to allEyePoints.maxOf { it.y }
+                                                ).map { (x, y) ->
+                                                    (x / frameBitmap.width) to (y / frameBitmap.height)
+                                                }
+                                                LiveEyeOverlay(
+                                                    corners.minOf { it.first }, corners.minOf { it.second },
+                                                    corners.maxOf { it.first }, corners.maxOf { it.second }, corners
+                                                )
+                                            } else null
+                                            LiveFaceOverlay(
+                                                face.left / frameBitmap.width,
+                                                face.top / frameBitmap.height,
+                                                face.right / frameBitmap.width,
+                                                face.bottom / frameBitmap.height,
+                                                index in validation.acceptedIndexes,
+                                                eyeRegion, leftEye, rightEye
                                             )
-                                            val diagnostic =
-                                                diagnosticSummary + "\n" +
-                                                "共同检测核心输入：Gamma + CLAHE → CameraX rotationDegrees 手机方向校正 → 异步 ML Kit 姿态恢复" +
-                                                "\nCameraX targetRotation ${targetRotation}" +
-                                                "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；校正后尺寸：${cameraOrientedBitmap.width}×${cameraOrientedBitmap.height}" +
-                                                "\n统一质量统计：拒绝人脸 ${recognizedFrame.quality.rejectedFaceCount}" +
-                                                "；未知原因 ${recognizedFrame.quality.unknownCause ?: "无"}" +
-                                                "\n人脸校验：\n${validationDetails}" +
-                                                "\n人脸方向恢复：双眼完整：${completePair}；残余 roll：${targetRoll?.let { String.format(Locale.US, "%.1f°", it) } ?: "无"}" +
-                                                "\n五官方向：${targetIndex?.let { "通过" } ?: detection.poseData.indices.firstOrNull { index -> detection.poseData[index].leftEyeContour.size >= 6 && detection.poseData[index].rightEyeContour.size >= 6 }?.let { detection.poseData[it].uprightOrderReason + "（拒绝锁定）" } ?: "无法验证：缺少完整双眼或关键点"}" +
-                                                "\n双眼连线倾角：${orientationDiagnosticIndex?.let { detection.poseData[it].eyeLineAngleDegrees }?.let { String.format(Locale.US, "%.1f°", it) } ?: "无"}" +
-                                                "；鼻部中心：${orientationDiagnosticIndex?.let { detection.poseData[it].noseCenter }?.let { "(${it.x.toInt()},${it.y.toInt()})" } ?: "无"}" +
-                                                "；嘴部中心：${orientationDiagnosticIndex?.let { detection.poseData[it].mouthCenter }?.let { "(${it.x.toInt()},${it.y.toInt()})" } ?: "无"}" +
-                                                "\n稳定目标脸：${if (target != null) "Face ${targetIndex!! + 1} 已通过五官方向校验" else "尚未锁定：人脸框/双眼完整不代表五官方向正确"}" +
-                                                "\n恢复规则：原图优先；先试 ±90°；仍不可靠才试斜角/180°；成功后锁定；失效后至少 700ms 才重搜" +
-                                                "" +
-                                                (detection.errorMessage?.let { "\n检测异常：${it}" } ?: "") +
-                                    (recognizedFrame.validationErrorMessage?.let { "\n校验异常：${it}" } ?: "") +
-                                                "\n实验页与正式监测共用 SharedMlKitDetectionCore；本页仅展示结果，睡眠判定规则不变"
-            
-                                            if (ownedRawSnapshot != null && ownedEnhancedSnapshot != null) {
-                                                val rawPair = ownedRawSnapshot!!
-                                                val enhancedPair = ownedEnhancedSnapshot!!
-                                                ownedRawSnapshot = null
-                                                ownedEnhancedSnapshot = null
-                                                var rawDisplay: Bitmap? = null
-                                                var enhancedDisplay: Bitmap? = null
-                                                try {
-                                                    rawDisplay = rawPair.copy(Bitmap.Config.ARGB_8888, false)
-                                                    enhancedDisplay = enhancedPair.copy(Bitmap.Config.ARGB_8888, false)
-                                                } catch (error: Throwable) {
-                                                    rawDisplay?.takeIf { !it.isRecycled }?.recycle()
-                                                    enhancedDisplay?.takeIf { !it.isRecycled }?.recycle()
-                                                    if (!rawPair.isRecycled) rawPair.recycle()
-                                                    if (!enhancedPair.isRecycled) enhancedPair.recycle()
-                                                    throw error
-                                                }
-                                                val rawDisplayFrame = rawDisplay!!
-                                                val enhancedDisplayFrame = enhancedDisplay!!
-                                                comparisonInFlight.set(true)
-                                                try {
-                                                    ContextCompat.getMainExecutor(activity).execute {
-                                                        if (disposed.get()) {
-                                                            rawDisplayFrame.recycle()
-                                                            enhancedDisplayFrame.recycle()
-                                                        } else {
-                                                            val previousRawSnapshot = rawSnapshotFrame
-                                                            val previousEnhancedSnapshot = enhancedSnapshotFrame
-                                                            rawSnapshotFrame = rawDisplayFrame
-                                                            enhancedSnapshotFrame = enhancedDisplayFrame
-                                                            retireDisplayBitmap(previousRawSnapshot)
-                                                            retireDisplayBitmap(previousEnhancedSnapshot)
-                                                            snapshotComparisonReport = "实时识别已完成；正在依次执行 A/B 诊断。"
-                                                        }
-                                                    }
-                                                } catch (error: Throwable) {
-                                                    // If the main-thread executor rejects the UI update, neither
-                                                    // display copy nor either A/B input has transferred ownership.
-                                                    runCatching { if (!rawDisplayFrame.isRecycled) rawDisplayFrame.recycle() }
-                                                    runCatching { if (!enhancedDisplayFrame.isRecycled) enhancedDisplayFrame.recycle() }
-                                                    runCatching { if (!rawPair.isRecycled) rawPair.recycle() }
-                                                    runCatching { if (!enhancedPair.isRecycled) enhancedPair.recycle() }
-                                                    throw error
-                                                }
-                                                try {
-                                                    comparisonExecutor?.execute {
-                                                    fun describe(frame: MlKitRecognizedFrame): String {
-                                                        frame.bitmap?.takeIf {
-                                                            it !== rawPair && it !== enhancedPair && !it.isRecycled
-                                                        }?.recycle()
-                                                        return formatAbEyeDiagnostics(frame) +
-                                                            "\n质量：人脸${frame.quality.faceCount}，合格${frame.quality.acceptedFaceCount}，拒绝${frame.quality.rejectedFaceCount}，未知=${frame.quality.unknownCause ?: "无"}" +
-                                                            "\n旋转恢复：${frame.detection.recoveryRotationDegrees}°；尝试${frame.detection.recoveryAttempts}次"
-                                                    }
-                                                    var rawReport = "未执行"
-                                                    var enhancedReport = "未执行"
-                                                    try {
-                                                        val rawCore = SharedMlKitDetectionCore(
-                                                            activity.applicationContext,
-                                                            detectionProfile = MlKitDetectionProfile.EXPERIMENT
-                                                        )
-                                                        try {
-                                                            awaitTaskBeforeReleasingBitmap(rawCore.resetForIndependentComparison())
-                                                            rawReport = describe(awaitTaskBeforeReleasingBitmap(rawCore.detectAndValidateAsync(rawPair)))
-                                                        } finally {
-                                                            rawCore.close()
-                                                        }
-                                                        val enhancedCore = SharedMlKitDetectionCore(
-                                                            activity.applicationContext,
-                                                            detectionProfile = MlKitDetectionProfile.EXPERIMENT
-                                                        )
-                                                        try {
-                                                            awaitTaskBeforeReleasingBitmap(enhancedCore.resetForIndependentComparison())
-                                                            enhancedReport = describe(awaitTaskBeforeReleasingBitmap(enhancedCore.detectAndValidateAsync(enhancedPair)))
-                                                        } finally {
-                                                            enhancedCore.close()
-                                                        }
-                                                    } catch (error: Exception) {
-                                                        val failure = "对照异常：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
-                                                        if (rawReport == "未执行") rawReport = failure else enhancedReport = failure
-                                                    } finally {
-                                                        if (!rawPair.isRecycled) rawPair.recycle()
-                                                        if (!enhancedPair.isRecycled) enhancedPair.recycle()
-                                                        comparisonInFlight.set(false)
-                                                        ContextCompat.getMainExecutor(activity).execute {
-                                                            if (!disposed.get()) {
-                                                                snapshotComparisonReport = "A 原始图：\n$rawReport\n\nB Gamma + CLAHE：\n$enhancedReport"
-                                                                snapshotPending = false
-                                                            }
-                                                        }
-                                                    }
-                                                    } ?: run {
-                                                        rawPair.recycle()
-                                                        enhancedPair.recycle()
-                                                        comparisonInFlight.set(false)
-                                                    }
-                                                } catch (error: Exception) {
-                                                    if (!rawPair.isRecycled) rawPair.recycle()
-                                                    if (!enhancedPair.isRecycled) enhancedPair.recycle()
-                                                    comparisonInFlight.set(false)
-                                                    val failure = "A/B 任务提交失败：" + error.javaClass.simpleName +
-                                                        "：" + (error.message ?: "未知错误")
-                                                    ContextCompat.getMainExecutor(activity).execute {
-                                                        if (!disposed.get()) {
-                                                            snapshotComparisonReport = failure
-                                                            snapshotPending = false
-                                                        }
-                                                    }
-                                                } catch (error: Throwable) {
-                                                    runCatching { if (!rawPair.isRecycled) rawPair.recycle() }
-                                                    runCatching { if (!enhancedPair.isRecycled) enhancedPair.recycle() }
-                                                    comparisonInFlight.set(false)
-                                                    if (error is Error) throw error
-                                                }
-                                            }
-                                            val now = android.os.SystemClock.elapsedRealtime()
-                                            if (now - lastPreviewUpdate.get() >= 250L) {
-                                                lastPreviewUpdate.set(now)
-                                                val preview = scaleLivePreview(uprightBitmap, 960)
-                                                if (preview !== uprightBitmap) uprightBitmap.recycle()
-                                                ownedBitmap = null
-                                                try {
-                                                    ContextCompat.getMainExecutor(activity).execute {
-                                                        if (disposed.get()) {
-                                                            // This bitmap was never published to Compose, so it is safe to recycle.
-                                                            preview.recycle()
-                                                            return@execute
-                                                        }
-                                                        // Replacing the state drops the previous UI reference. Do not
-                                                        // recycle it here because Compose may still be rendering it.
-                                                        val previousLiveFrame = liveFrame
-                                                        liveFrame = preview
-                                                        retireDisplayBitmap(previousLiveFrame)
-                                                        liveFrameWidth = preview.width
-                                                        liveFrameHeight = preview.height
-                                                        liveOverlays = displayOverlays
-                                                        liveDiagnostic = diagnostic
-                                                    }
-                                                } catch (error: Throwable) {
-                                                    // Rejected main-thread dispatch means Compose never took ownership.
-                                                    runCatching { if (!preview.isRecycled) preview.recycle() }
-                                                    throw error
-                                                }
-                                            } else {
-                                                uprightBitmap.recycle()
-                                                ownedBitmap = null
-                                                ContextCompat.getMainExecutor(activity).execute {
-                                                    if (!disposed.get()) {
-                                                        liveDiagnostic = diagnostic
-                                                    }
-                                                }
-                                            }
-            
-                                        } catch (error: Exception) {
-                                            val message = "实验页图像识别失败：" + error.javaClass.simpleName +
-                                                "：" + (error.message ?: "未知错误")
-                                            ContextCompat.getMainExecutor(activity).execute {
-                                                if (!disposed.get()) exposureDiagnostic = message
-                                            }
-                                        } catch (error: OutOfMemoryError) {
-                                            val message = "实验页图像内存不足：" + (error.message ?: "OutOfMemoryError")
-                                            ContextCompat.getMainExecutor(activity).execute {
-                                                if (!disposed.get()) liveDiagnostic = message
-                                            }
-                                        } finally {
-                                            finishFrame()
                                         }
+
+                                        // Formal monitoring selects targets by validated face box;
+                                        // contour availability is not an acceptance requirement.
+                                        val targetOverlay = targetIndex?.let { overlays.getOrNull(it) }
+                                            ?.takeIf { it.accepted }
+                                        val nowNanos = System.nanoTime()
+                                        val currentValidOverlays = targetOverlay?.let { listOf(it) }.orEmpty()
+                                        if (currentValidOverlays.isNotEmpty()) {
+                                            lastStableOverlays = currentValidOverlays
+                                            lastStableOverlayAtNanos = nowNanos
+                                        }
+                                        val displayOverlays = when {
+                                            targetOverlay != null -> listOf(targetOverlay)
+                                            lastStableOverlays.isNotEmpty() &&
+                                                nowNanos - lastStableOverlayAtNanos <= 400_000_000L ->
+                                                lastStableOverlays.map { it.copy(stale = true) }
+                                            else -> emptyList()
+                                        }
+
+                                        val quality = recognizedFrame.quality
+                                        val leftProbabilityText = quality.leftEyeProbability
+                                            ?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                                        val rightProbabilityText = quality.rightEyeProbability
+                                            ?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                                        val validationDetails = if (validation.candidates.isEmpty()) {
+                                            "无检测人脸"
+                                        } else validation.candidates.joinToString("\n") { candidate ->
+                                            "Face ${candidate.index + 1}：" +
+                                                if (candidate.accepted) "通过"
+                                                else "未通过（${candidate.rejectionReason ?: "未知原因"}）"
+                                        }
+                                        val diagnostic = String.format(
+                                            Locale.US,
+                                            "人脸数量：%d\n合格人脸：%d\n目标编号：%s\n左眼概率：%s\n右眼概率：%s\n恢复旋转：%+d°\n探测次数：%d\n检测耗时：%.1f ms\n帧状态：%s\n目标状态：%s",
+                                            quality.faceCount,
+                                            quality.acceptedFaceCount,
+                                            targetIndex?.let { "F${it + 1}" } ?: "--",
+                                            leftProbabilityText,
+                                            rightProbabilityText,
+                                            detection.recoveryRotationDegrees,
+                                            detection.recoveryAttempts,
+                                            detection.elapsedNanos / 1_000_000.0,
+                                            quality.frameState,
+                                            if (recognizedFrame.targetFace != null) "已锁定" else "未锁定"
+                                        ) + "\n未知原因：${quality.unknownCause ?: "无"}" +
+                                            "\n正式管道：CameraX MediaImage → ML Kit 正式配置 → 共用人脸校验与目标跟踪" +
+                                            "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；显示帧：${frameBitmap.width}×${frameBitmap.height}" +
+                                            "\n人脸校验：\n${validationDetails}" +
+                                            (detection.errorMessage?.let { "\n检测异常：$it" } ?: "") +
+                                            (recognizedFrame.validationErrorMessage?.let { "\n校验异常：$it" } ?: "") +
+                                            "\n本页只映像正式识别结果，不执行睡眠判定"
+
+                                        val now = android.os.SystemClock.elapsedRealtime()
+                                        if (now - lastPreviewUpdate.get() >= 250L) {
+                                            lastPreviewUpdate.set(now)
+                                            val preview = scaleLivePreview(frameBitmap, 960)
+                                            if (preview !== frameBitmap && !frameBitmap.isRecycled) frameBitmap.recycle()
+                                            ownedBitmap = null
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (disposed.get()) {
+                                                    runCatching { if (!preview.isRecycled) preview.recycle() }
+                                                    return@execute
+                                                }
+                                                val previousLiveFrame = liveFrame
+                                                liveFrame = preview
+                                                retireDisplayBitmap(previousLiveFrame)
+                                                liveFrameWidth = preview.width
+                                                liveFrameHeight = preview.height
+                                                liveOverlays = displayOverlays
+                                                liveDiagnostic = diagnostic
+                                            }
+                                        } else {
+                                            if (!frameBitmap.isRecycled) frameBitmap.recycle()
+                                            ownedBitmap = null
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (!disposed.get()) {
+                                                    liveOverlays = displayOverlays
+                                                    liveDiagnostic = diagnostic
+                                                }
+                                            }
+                                        }
+                                    } catch (error: Throwable) {
+                                        ContextCompat.getMainExecutor(activity).execute {
+                                            if (!disposed.get()) {
+                                                liveDiagnostic = "正式识别失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
+                                            }
+                                        }
+                                        if (error is Error) throw error
+                                    } finally {
+                                        finishFrame()
                                     }
-                            } catch (error: Exception) {
-                                val message = "实验页图像识别失败：" + error.javaClass.simpleName +
-                                    "：" + (error.message ?: "未知错误")
-                                try {
-                                    ContextCompat.getMainExecutor(activity).execute {
-                                        if (!disposed.get()) liveDiagnostic = message
-                                    }
-                                } finally {
-                                    // A rejected UI dispatch must not strand the ImageProxy,
-                                    // prepared bitmaps, or the session's in-flight reference.
-                                    finishFrame()
-                                }
-                            } catch (error: OutOfMemoryError) {
-                                val message = "实验页图像内存不足：" + (error.message ?: "OutOfMemoryError")
-                                try {
-                                    ContextCompat.getMainExecutor(activity).execute {
-                                        if (!disposed.get()) liveDiagnostic = message
-                                    }
-                                } finally {
-                                    finishFrame()
                                 }
                             } catch (error: Throwable) {
-                                try {
-                                    ContextCompat.getMainExecutor(activity).execute {
-                                        if (!disposed.get()) {
-                                            liveDiagnostic = "实验页图像处理异常：" +
-                                                error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
-                                        }
+                                ContextCompat.getMainExecutor(activity).execute {
+                                    if (!disposed.get()) {
+                                        liveDiagnostic = "正式识别帧处理失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
                                     }
-                                } finally {
-                                    finishFrame()
                                 }
+                                finishFrame()
                                 if (error is Error) throw error
                             }
                         }
