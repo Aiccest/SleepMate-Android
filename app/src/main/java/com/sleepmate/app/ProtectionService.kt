@@ -712,7 +712,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             0L
         }
         if (!wasRegistered) {
-            SleepMateLog.add(this, "运动传感器注销跳过；原因=$reason；注销前已注册=false；下一阶段=$nextStage")
+            try {
+                SleepMateLog.add(this, "运动传感器注销跳过；原因=$reason；注销前已注册=false；下一阶段=$nextStage")
+            } catch (_: Throwable) {
+                // A missing listener requires no teardown; logging is best-effort.
+            }
             return
         }
         try {
