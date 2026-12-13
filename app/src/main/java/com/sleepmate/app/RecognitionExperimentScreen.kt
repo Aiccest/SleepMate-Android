@@ -280,8 +280,9 @@ internal fun RecognitionExperimentScreen(
             }
             val activeCore = detector
             if (activeCore != null) {
-                val future = ProcessCameraProvider.getInstance(activity)
-                future.addListener({
+                try {
+                    val future = ProcessCameraProvider.getInstance(activity)
+                    future.addListener({
                     if (disposed.get()) return@addListener
                     try {
                         provider = future.get()
@@ -717,7 +718,12 @@ internal fun RecognitionExperimentScreen(
                         status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
                         liveDiagnostic = status
                     }
-                }, ContextCompat.getMainExecutor(activity))
+                    }, ContextCompat.getMainExecutor(activity))
+                } catch (error: Exception) {
+                    status = "摄像头服务初始化请求失败：" +
+                        error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
+                    liveDiagnostic = status
+                }
             }
         }
 
