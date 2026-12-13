@@ -25,7 +25,7 @@ import kotlin.math.min
  * brightness, the controller may automatically switch to bounded manual
  * exposure-time/ISO control. No user-facing controls are exposed.
  */
-@ExperimentalCamera2Interop
+@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
 internal class CameraExposureController(
     private val camera: Camera,
     private val callbackExecutor: Executor,
