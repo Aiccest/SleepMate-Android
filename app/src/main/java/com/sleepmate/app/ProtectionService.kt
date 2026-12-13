@@ -1046,7 +1046,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    @ExperimentalCamera2Interop
+    @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
     private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
         // The previous window invalidates its ID before draining. Do not start
         // a new session reset while any admitted old-window callback can still
@@ -1559,7 +1559,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             "format=${proxy.format} rotation=$rotation planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
     }
 
-    @androidx.camera.core.ExperimentalGetImage
+    @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
     private fun analyzeFrame(proxy: ImageProxy, windowId: Long) {
         // Allocate the once-guards before reserving an in-flight detector task.
         // If allocation fails, no task reference has been registered yet.
