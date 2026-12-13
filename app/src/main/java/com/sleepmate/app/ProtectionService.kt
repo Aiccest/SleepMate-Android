@@ -421,8 +421,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val timestamp: Long,
             val eventType: Int,
             val packageName: String,
-            val className: String?,
-            val instanceId: Int
+            val className: String?
         )
 
         fun readEvents(startTime: Long): List<UsageEventSnapshot>? {
@@ -444,14 +443,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         timestamp = event.timeStamp,
                         eventType = event.eventType,
                         packageName = event.packageName,
-                        className = event.className,
-                        // Android 10+ exposes the Activity instance identity. Older
-                        // releases use -1 and rely on stable duplicate ordinals below.
-                        instanceId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            event.instanceId
-                        } else {
-                            -1
-                        }
+                        className = event.className
                     )
                 }
                 snapshots
@@ -551,13 +543,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ) ?: return false
         }
 
-        // Include an occurrence ordinal so two distinct Activity events with
-        // identical timestamps/type/package/class are not collapsed. UsageEvents
-        // is queried with an overlap window, so the same ordered batch reproduces
-        // the same ordinals and remains idempotent across polling iterations.
+        // UsageEvents does not expose its hidden Activity instance ID to ordinary
+        // apps. Include an occurrence ordinal so identical records in one ordered
+        // batch retain their multiplicity and overlapping queries remain idempotent.
         val eventKeys = buildUsageEventDeduplicationKeys(
             snapshots.map { item ->
-                "${item.timestamp}:${item.eventType}:${item.packageName}:${item.className.orEmpty()}:${item.instanceId}"
+                "${item.timestamp}:${item.eventType}:${item.packageName}:${item.className.orEmpty()}"
             }
         )
         for ((item, eventKey) in snapshots.zip(eventKeys)) {
