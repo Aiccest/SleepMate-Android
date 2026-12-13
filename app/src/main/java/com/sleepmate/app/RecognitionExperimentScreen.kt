@@ -486,7 +486,9 @@ internal fun RecognitionExperimentScreen(
                                             val recognizedFrame = completed.result
                                             // A/B inference is deferred until the live result is complete.
                                             val comparisonReport = ""
-                                            val uprightBitmap = recognizedFrame.bitmap
+                                            val uprightBitmap = requireNotNull(recognizedFrame.bitmap) {
+                                                "Recognition experiment requires its prepared Bitmap frame"
+                                            }
                                             if (uprightBitmap !== cameraOrientedBitmap &&
                                                 !cameraOrientedBitmap.isRecycled
                                             ) cameraOrientedBitmap.recycle()
