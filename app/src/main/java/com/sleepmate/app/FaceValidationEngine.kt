@@ -1,10 +1,8 @@
 package com.sleepmate.app
 
-import android.graphics.Rect
 import com.google.mlkit.vision.face.Face
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 import kotlin.math.roundToInt
 
 internal data class FaceCandidateValidation(
