@@ -1,0 +1,105 @@
+package com.sleepmate.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FaceValidationEngineTest {
+
+    private fun face(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float
+    ) = MlKitFaceBox(
+        score = 1f,
+        left = left,
+        top = top,
+        right = right,
+        bottom = bottom,
+        keypoints = emptyList()
+    )
+
+    @Test
+    fun mlKitValidationAcceptsAValidFaceAtTheMinimumWidthRatio() {
+        val result = FaceValidationEngine().validateMlKitFrameDetailed(
+            candidates = listOf(face(0f, 0f, 32f, 80f)),
+            frameWidth = 640,
+            frameHeight = 480
+        )
+
+        assertEquals(setOf(0), result.acceptedIndexes)
+        assertTrue(result.candidates.single().accepted)
+        assertEquals(null, result.candidates.single().rejectionReason)
+        assertEquals(0.05f, result.candidates.single().faceWidthRatio!!, 0.0001f)
+    }
+
+    @Test
+    fun mlKitValidationRejectsNonFiniteAndDegenerateBounds() {
+        val result = FaceValidationEngine().validateMlKitFrameDetailed(
+            candidates = listOf(
+                face(Float.NaN, 0f, 100f, 100f),
+                face(10f, 10f, Float.POSITIVE_INFINITY, 100f),
+                face(20f, 20f, 20f, 100f)
+            ),
+            frameWidth = 640,
+            frameHeight = 480
+        )
+
+        assertTrue(result.acceptedIndexes.isEmpty())
+        assertEquals(
+            listOf("invalid_face_bounds", "invalid_face_bounds", "invalid_face_bounds"),
+            result.candidates.map { it.rejectionReason }
+        )
+    }
+
+    @Test
+    fun defaultMlKitValidationKeepsStrictFrameBoundaryWithOnePixelAllowance() {
+        val result = FaceValidationEngine().validateMlKitFrameDetailed(
+            candidates = listOf(
+                face(-1f, 0f, 80f, 100f),
+                face(-2f, 0f, 80f, 100f),
+                face(560f, 0f, 641f, 100f),
+                face(560f, 0f, 642f, 100f)
+            ),
+            frameWidth = 640,
+            frameHeight = 480
+        )
+
+        assertEquals(setOf(0, 2), result.acceptedIndexes)
+        assertEquals("face_bounds_exceed_image", result.candidates[1].rejectionReason)
+        assertEquals("face_bounds_exceed_image", result.candidates[3].rejectionReason)
+    }
+
+    @Test
+    fun experimentVisibleAreaThresholdCanAcceptPartialFaceCrop() {
+        val strict = FaceValidationEngine().validateMlKitFrameDetailed(
+            candidates = listOf(face(-20f, 0f, 80f, 100f)),
+            frameWidth = 640,
+            frameHeight = 480
+        )
+        val experiment = FaceValidationEngine(minimumVisibleAreaRatio = 0.75f)
+            .validateMlKitFrameDetailed(
+                candidates = listOf(face(-20f, 0f, 80f, 100f)),
+                frameWidth = 640,
+                frameHeight = 480
+            )
+
+        assertFalse(strict.candidates.single().accepted)
+        assertEquals("face_bounds_exceed_image", strict.candidates.single().rejectionReason)
+        assertTrue(experiment.candidates.single().accepted)
+    }
+
+    @Test
+    fun mlKitValidationRejectsInvalidFrameDimensions() {
+        val result = FaceValidationEngine().validateMlKitFrameDetailed(
+            candidates = listOf(face(0f, 0f, 100f, 100f)),
+            frameWidth = 0,
+            frameHeight = 480
+        )
+
+        assertTrue(result.acceptedIndexes.isEmpty())
+        assertEquals("invalid_frame_dimensions", result.candidates.single().rejectionReason)
+    }
+}
