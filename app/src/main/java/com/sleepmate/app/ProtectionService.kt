@@ -1497,8 +1497,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "camera window #$windowId failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
             throw e
         } finally {
-            // Unregister before teardown; any already-posted callback also checks the
-            // active use-case and window token before changing targetRotation.
+            // Close frame admission and invalidate the window before unregistering.
+            // Any already-posted rotation callback will then fail its window-token check.
+            synchronized(cameraWindowStateLock) {
+                if (cameraWindowId == windowId) {
+                    cameraWindowAcceptingFrames = false
+                    cameraWindowId++
+                }
+            }
+
+            // Unregister before camera teardown; no stale callback may retarget a later window.
             val rotationManager = displayManager
             val rotationListener = displayRotationListener
             if (rotationManager != null && rotationListener != null) {
@@ -1509,14 +1517,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             displayRotationListener = null
             displayManager = null
 
-            // Normal completion invalidates before building the result. This guarded
-            // fallback invalidates only when cancellation/exception bypassed that path.
-            synchronized(cameraWindowStateLock) {
-                if (cameraWindowId == windowId) {
-                    cameraWindowAcceptingFrames = false
-                    cameraWindowId++
-                }
-            }
             withContext(NonCancellable + Dispatchers.Main) {
                 runCameraCleanupStep("close window exposure controller in finally") {
                     exposureController?.close()
