@@ -546,6 +546,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // UsageEvents does not expose its hidden Activity instance ID to ordinary
         // apps. Include an occurrence ordinal so identical records in one ordered
         // batch retain their multiplicity and overlapping queries remain idempotent.
+        val deduplicationWindowStart = if (isInitialRecovery) {
+            (now - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
+        } else {
+            (lastUsageEventQueryAt - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
+        }
+        // Keep every identity that can still reappear in the next overlapping
+        // query. A fixed count cap can evict live keys during a dense event burst.
+        pruneUsageEventDeduplicationKeys(processedUsageEvents, deduplicationWindowStart)
         val eventKeys = buildUsageEventDeduplicationKeys(
             snapshots.map { item ->
                 "${item.timestamp}:${item.eventType}:${item.packageName}:${item.className.orEmpty()}"
@@ -553,10 +561,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         )
         for ((item, eventKey) in snapshots.zip(eventKeys)) {
             val className = item.className
-            if (!processedUsageEvents.add(eventKey)) continue
-            if (processedUsageEvents.size > MAX_REMEMBERED_USAGE_EVENTS) {
-                processedUsageEvents.remove(processedUsageEvents.firstOrNull())
-            }
+            if (item.timestamp >= deduplicationWindowStart &&
+                !processedUsageEvents.add(eventKey)
+            ) continue
 
             val eventTypeName = when (item.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
@@ -2642,7 +2649,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val INITIAL_USAGE_EVENT_WINDOW_MS = 24 * 60 * 60 * 1000L
         private const val INITIAL_USAGE_RECOVERY_RETRY_MS = 15_000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
-        private const val MAX_REMEMBERED_USAGE_EVENTS = 128
         const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
         private const val CAMERA_WINDOW_MS = 10_000L
         private const val CAMERA_PROVIDER_TIMEOUT_MS = 10_000L
