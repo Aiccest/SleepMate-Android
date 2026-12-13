@@ -208,9 +208,11 @@ internal fun RecognitionExperimentScreen(
                     detectorClosed.compareAndSet(false, true)
             }
             if (shouldClose) {
-                detector?.let { activeCore -> runCatching { activeCore.close() } }
-                analysisExecutor?.shutdown()
-                comparisonExecutor?.shutdown()
+                // A failure in one owned-resource shutdown must not prevent the
+                // remaining executors from being released.
+                runCatching { detector?.close() }
+                runCatching { analysisExecutor?.shutdown() }
+                runCatching { comparisonExecutor?.shutdown() }
             }
         }
         fun tryBeginFrame(): Boolean = synchronized(frameAdmissionLock) {
@@ -639,11 +641,11 @@ internal fun RecognitionExperimentScreen(
             // has committed. Already admitted frames remain counted until their
             // completion callbacks release their resources.
             synchronized(frameAdmissionLock) { disposed.set(true) }
-            exposureController?.close()
+            runCatching { exposureController?.close() }
             exposureController = null
-            boundAnalysis?.let { analysis ->
-                analysis.clearAnalyzer()
-            }
+            // Analyzer detachment and provider unbinding are independent cleanup
+            // steps. A failed clearAnalyzer must never skip unbind or executor drain.
+            runCatching { boundAnalysis?.clearAnalyzer() }
             runCatching {
                 val useCases = listOfNotNull(boundPreview, boundAnalysis)
                 if (useCases.isNotEmpty()) provider?.unbind(*useCases.toTypedArray())
