@@ -141,6 +141,45 @@ class FaceValidationEngineTest {
         }
     }
 
+
+    @Test
+    fun lockedTargetFollowsItsGeometryWhenCandidateOrderAndFaceCountChange() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val additional = face(360f, 100f, 480f, 220f)
+
+        repeat(3) {
+            assertEquals(
+                0,
+                engine.targetMlKitIndexForFrame(
+                    candidates = listOf(original),
+                    acceptedIndexes = setOf(0),
+                    poseData = emptyList()
+                )
+            )
+        }
+
+        // A second face appears and ML Kit returns it before the locked face.
+        assertEquals(
+            1,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(additional, original),
+                acceptedIndexes = setOf(0, 1),
+                poseData = emptyList()
+            )
+        )
+
+        // Candidate ordering changes again; the original target remains index 0.
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(original, additional),
+                acceptedIndexes = setOf(0, 1),
+                poseData = emptyList()
+            )
+        )
+    }
+
     @Test
     fun mlKitValidationRejectsInvalidFrameDimensions() {
         val result = FaceValidationEngine().validateMlKitFrameDetailed(
