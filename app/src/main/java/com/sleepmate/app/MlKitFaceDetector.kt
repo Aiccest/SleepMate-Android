@@ -49,21 +49,6 @@ internal fun orientedFrameDimensions(
     }
 }
 
-internal fun hasExpectedOrientedFrameDimensions(
-    sourceWidth: Int,
-    sourceHeight: Int,
-    rotationDegrees: Int,
-    orientedWidth: Int,
-    orientedHeight: Int
-): Boolean {
-    if (sourceWidth <= 0 || sourceHeight <= 0 || orientedWidth <= 0 || orientedHeight <= 0) return false
-    return when (rotationDegrees) {
-        0, 180 -> orientedWidth == sourceWidth && orientedHeight == sourceHeight
-        90, 270 -> orientedWidth == sourceHeight && orientedHeight == sourceWidth
-        else -> false
-    }
-}
-
 /** CameraX frame normalization shared by the experiment and formal monitoring. */
 internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
     val normalized = ((rotationDegrees % 360) + 360) % 360
