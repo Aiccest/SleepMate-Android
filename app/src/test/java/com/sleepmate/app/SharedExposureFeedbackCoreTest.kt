@@ -150,4 +150,9 @@ class SharedExposureFeedbackCoreTest {
         assertEquals(15, DetectionIntervalPreferences.normalizeMinutes(16))
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun grayFrameRejectsDimensionsWhoseIntProductWouldOverflow() {
+        GrayFrame(frameId = 1L, width = 65_536, height = 65_536, pixels = ByteArray(0))
+    }
+
 }
