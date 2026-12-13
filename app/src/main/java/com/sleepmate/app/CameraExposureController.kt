@@ -249,27 +249,36 @@ internal class CameraExposureController(
     private fun sampleLuma(proxy: ImageProxy): LumaSample? {
         if (proxy.format != android.graphics.ImageFormat.YUV_420_888) return null
         val plane = proxy.planes.firstOrNull() ?: return null
+        val width = proxy.width
+        val height = proxy.height
+        if (width <= 0 || height <= 0 || plane.rowStride <= 0 || plane.pixelStride <= 0) return null
         val buffer = plane.buffer.duplicate()
-        val xStep = max(1, proxy.width / 16)
-        val yStep = max(1, proxy.height / 12)
+        val xStep = max(1, width / 16)
+        val yStep = max(1, height / 12)
+        val expectedColumns = (width - 1) / xStep + 1
+        val expectedRows = (height - 1) / yStep + 1
+        val expectedSamples = expectedColumns.toLong() * expectedRows.toLong()
         var minimum = 255
         var maximum = 0
         var sum = 0L
-        var count = 0
-        for (y in 0 until proxy.height step yStep) {
-            for (x in 0 until proxy.width step xStep) {
-                val offset = y * plane.rowStride + x * plane.pixelStride
-                if (offset >= 0 && offset < buffer.limit()) {
-                    val value = buffer.get(offset).toInt() and 0xFF
-                    minimum = min(minimum, value)
-                    maximum = max(maximum, value)
-                    sum += value.toLong()
-                    count++
-                }
+        var count = 0L
+        for (y in 0 until height step yStep) {
+            for (x in 0 until width step xStep) {
+                // Use Long for stride arithmetic and reject the whole sample if
+                // any requested point is outside the plane. Partial luma grids
+                // can bias exposure feedback toward whichever rows remain.
+                val offset = y.toLong() * plane.rowStride.toLong() +
+                    x.toLong() * plane.pixelStride.toLong()
+                if (offset < 0L || offset >= buffer.limit().toLong()) return null
+                val value = buffer.get(offset.toInt()).toInt() and 0xFF
+                minimum = min(minimum, value)
+                maximum = max(maximum, value)
+                sum += value.toLong()
+                count++
             }
         }
-        if (count == 0) return null
-        return LumaSample(sum.toDouble() / count, minimum, maximum)
+        if (count != expectedSamples || count == 0L) return null
+        return LumaSample(sum.toDouble() / count.toDouble(), minimum, maximum)
     }
 
     private fun adaptToBrightness(mean: Double, now: Long) {
