@@ -145,10 +145,7 @@ internal class SharedMlKitDetectionCore(
      * The caller retains ownership of [bitmap]. The returned oriented bitmap
      * is owned by the caller and must be recycled after all UI/diagnostic use.
      */
-    fun detectAndValidateAsync(
-        bitmap: Bitmap,
-        forceRecovery: Boolean = false
-    ): Task<MlKitRecognizedFrame> {
+    fun detectAndValidateAsync(bitmap: Bitmap): Task<MlKitRecognizedFrame> {
         val completion = TaskCompletionSource<MlKitRecognizedFrame>()
         val accepted = synchronized(lifecycleLock) {
             if (closed.get()) false else {
@@ -178,7 +175,7 @@ internal class SharedMlKitDetectionCore(
         }
 
         try {
-            detector.detectUprightAsync(bitmap, forceRecovery)
+            detector.detectUprightAsync(bitmap)
                 .addOnSuccessListener(validationExecutor) { orientedFrame ->
                     try {
                         val detection = orientedFrame.detection
