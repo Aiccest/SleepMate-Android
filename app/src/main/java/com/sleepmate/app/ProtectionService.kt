@@ -1420,22 +1420,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private fun closeDetectorIfIdle() {
         synchronized(detectorLock) {
             if (!detectorClosing.get()) return
-            // The camera executor is no longer needed once Service teardown starts.
-            // Completion listeners have a direct-executor fallback, so late ML Kit
-            // completions can still release their resources after this shutdown.
+            // Success/failure callbacks for admitted frames still use cameraExecutor.
+            // Keep it alive until every detector task has completed and its serialized
+            // cleanup callback has run; shutting it down earlier can reject those
+            // callbacks even though a direct-executor fallback exists for cleanup.
+            if (inFlightDetectorTasks.get() != 0) return
+
+            val detectorToClose = detector
+            detector = null
+            runCameraCleanupStep("close idle ML Kit detector") {
+                detectorToClose?.close()
+            }
+
+            // No admitted inference or callback can now depend on this executor.
+            // shutdown() still drains analyzer callbacks already queued before
+            // clearAnalyzer()/unbind; their invalidated window IDs make them no-ops.
             if (!cameraExecutorShutdown.get()) {
                 val executorStopped = runCameraCleanupStep("shutdown camera executor") {
                     cameraExecutor.shutdown()
                 }
                 if (executorStopped) cameraExecutorShutdown.set(true)
-            }
-            // Keep the ML Kit detector alive until every submitted inference has
-            // reached its terminal callback; only then is closing it safe.
-            if (inFlightDetectorTasks.get() != 0) return
-            val detectorToClose = detector
-            detector = null
-            runCameraCleanupStep("close idle ML Kit detector") {
-                detectorToClose?.close()
             }
         }
     }
