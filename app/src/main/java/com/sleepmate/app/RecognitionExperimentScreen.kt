@@ -754,9 +754,8 @@ internal fun RecognitionExperimentScreen(
             if (unbindSucceeded) analyzerDetached.set(true)
 
             if (!unbindSucceeded) {
-                // If CameraX rejects both detach attempts, the Activity lifecycle
-                // is the final ownership boundary. Keep the analyzer executor alive
-                // until DESTROYED so any late ImageProxy can still be closed.
+                // If CameraX rejects both detach attempts, keep the analyzer executor
+                // alive until Activity destruction so late ImageProxy callbacks can close.
                 lateinit var cleanupObserver: LifecycleEventObserver
                 cleanupObserver = LifecycleEventObserver { owner, event ->
                     if (event == Lifecycle.Event.ON_DESTROY) {
@@ -768,10 +767,7 @@ internal fun RecognitionExperimentScreen(
                     activity.lifecycle.addObserver(cleanupObserver)
                 }.isSuccess
                 if (!observerRegistered) {
-                    // Lifecycle observer registration is normally reliable. If it
-                    // fails, use the Application callback registry as an independent
-                    // destruction signal; it runs after Activity.onDestroy and does
-                    // not depend on the decor view's attach/detach history.
+                    // Independent fallback when Lifecycle observer registration fails.
                     val callbacks = object : Application.ActivityLifecycleCallbacks {
                         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
                         override fun onActivityStarted(activity: Activity) = Unit
@@ -790,19 +786,6 @@ internal fun RecognitionExperimentScreen(
                     }.isSuccess
                     if (callbacksRegistered) {
                         applicationLifecycleCallbacks = callbacks
-                    }
-                }
-                if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
-                    handleActivityDestroyedAfterDispatch()
-                }
-                                }
-                            }
-                        }
-                        decorDetachListener = listener
-                        decorView.addOnAttachStateChangeListener(listener)
-                        if (!decorView.isAttachedToWindow) {
-                            listener.onViewDetachedFromWindow(decorView)
-                        }
                     }
                 }
                 if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
