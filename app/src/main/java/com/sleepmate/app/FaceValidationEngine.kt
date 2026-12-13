@@ -89,6 +89,7 @@ internal class FaceValidationEngine(
         }
 
         val lockedTrack = targetTrackId?.let { id -> tracks.firstOrNull { it.id == id } }
+        var lockedTrackNotObserved = false
         if (lockedTrack != null) {
             // Candidate ordering is not identity. Find the locked face again by
             // geometry instead of assuming its previous frame index is unchanged.
@@ -106,6 +107,12 @@ internal class FaceValidationEngine(
             val lockedMatch = matchingAccepted.firstOrNull()?.takeIf {
                 matchingAccepted.size == 1 ||
                     it.second - matchingAccepted[1].second >= AMBIGUITY_MARGIN
+            }
+            if (matchingAccepted.isEmpty()) {
+                // A genuinely absent/rejected target is a missed frame. Without
+                // advancing this state, an old lock could survive indefinitely and
+                // be inherited by a different face appearing later in the same box.
+                lockedTrackNotObserved = true
             }
             if (matchingAccepted.size > 1 && lockedMatch == null) {
                 // Two current faces are similarly plausible continuations of the
@@ -138,6 +145,11 @@ internal class FaceValidationEngine(
             )
         }
         if (preferredIndexes.isEmpty()) {
+            if (lockedTrack != null && lockedTrackNotObserved) {
+                // Advance the locked track's miss counter. Two consecutive
+                // absent/rejected frames permanently invalidate this session lock.
+                return targetIndexForBoxes(boxes, emptySet())
+            }
             lastTrackingDiagnostic = if (acceptedIndexes.isEmpty()) "无合格人脸" else "无完整双眼轮廓"
             return null
         }
