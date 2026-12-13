@@ -4,6 +4,7 @@ import android.content.Context
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.ArrayDeque
 import java.util.concurrent.Executors
 
 object SleepMateLog {
@@ -407,6 +408,12 @@ object SleepMateLog {
         @Volatile var translatedMessage: String? = null
     )
 
+    private data class WriteOperation(
+        val epoch: Long,
+        val entries: List<QueuedEntry> = emptyList(),
+        val clear: Boolean = false
+    )
+
     // All disk writes share one ordered worker. Camera callbacks only enqueue
     // immutable entries and never translate or rewrite the SharedPreferences blob.
     private val writeExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -415,6 +422,8 @@ object SleepMateLog {
     private val stateLock = Any()
     private val pendingEntries = mutableListOf<QueuedEntry>()
     private val pendingCameraEntries = mutableListOf<QueuedEntry>()
+    private val writeOperations = ArrayDeque<WriteOperation>()
+    private var writerScheduled = false
     private var nextEntryId = 1L
     private var clearEpoch = 0L
     private var persistedEntriesCache: MutableList<String>? = null
@@ -446,9 +455,44 @@ object SleepMateLog {
 
     private fun enqueueBatchLocked(context: Context, batch: List<QueuedEntry>) {
         if (batch.isEmpty()) return
-        val epoch = clearEpoch
-        writeExecutor.execute {
-            persistBatch(context.applicationContext, batch, epoch)
+        writeOperations.addLast(WriteOperation(epoch = clearEpoch, entries = batch))
+        scheduleWriterLocked(context)
+    }
+
+    private fun scheduleWriterLocked(context: Context) {
+        if (writerScheduled) return
+        writerScheduled = true
+        writeExecutor.execute { drainWriteOperations(context.applicationContext) }
+    }
+
+    private fun drainWriteOperations(context: Context) {
+        while (true) {
+            val operation = synchronized(stateLock) {
+                val first = writeOperations.pollFirst()
+                if (first == null) {
+                    writerScheduled = false
+                    return
+                }
+                if (first.clear) {
+                    first
+                } else {
+                    val combined = first.entries.toMutableList()
+                    while (true) {
+                        val next = writeOperations.peekFirst() ?: break
+                        if (next.clear || next.epoch != first.epoch) break
+                        writeOperations.removeFirst()
+                        combined.addAll(next.entries)
+                    }
+                    first.copy(entries = combined)
+                }
+            }
+
+            if (operation.clear) {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().remove(KEY_ENTRIES).apply()
+            } else {
+                persistBatch(context, operation.entries, operation.epoch)
+            }
         }
     }
 
@@ -562,10 +606,8 @@ object SleepMateLog {
             persistedEntriesCache = mutableListOf()
             // This operation is ordered with appends. Any in-flight earlier
             // batch observes the new epoch and skips its stale write.
-            writeExecutor.execute {
-                context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().remove(KEY_ENTRIES).apply()
-            }
+            writeOperations.addLast(WriteOperation(epoch = clearEpoch, clear = true))
+            scheduleWriterLocked(context)
         }
     }
 }
