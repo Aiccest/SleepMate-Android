@@ -1166,7 +1166,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         } catch (e: Exception) {
                             if (cont.isActive) cont.resumeWithException(e)
                         }
-                    }, cameraExecutor)
+                    // Provider initialization can outlive a timed-out/cancelled camera window.
+                    // Do not schedule this tiny completion handoff on cameraExecutor: service
+                    // teardown may shut that executor down while the provider future is pending.
+                    }, java.util.concurrent.Executor { command -> command.run() })
                 }
             } ?: throw IllegalStateException("Camera provider initialization timed out")
             provider = resolvedProvider
