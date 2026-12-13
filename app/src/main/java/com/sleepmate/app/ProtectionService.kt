@@ -407,7 +407,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         timestamp = event.timeStamp,
                         eventType = event.eventType,
                         packageName = event.packageName,
-                        className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) event.className else null
+                        className = event.className
                     )
                 }
                 snapshots
