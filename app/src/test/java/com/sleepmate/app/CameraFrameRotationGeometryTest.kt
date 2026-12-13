@@ -24,6 +24,13 @@ class CameraFrameRotationGeometryTest {
     }
 
     @Test
+    fun negativeAndOverflowRotationsNormalizeToCameraXRange() {
+        assertTrue(normalizeCameraRotationDegrees(-90) == 270)
+        assertTrue(normalizeCameraRotationDegrees(450) == 90)
+        assertTrue(normalizeCameraRotationDegrees(720) == 0)
+    }
+
+    @Test
     fun bitmapFreeFrameDimensionsMatchCameraXRotationMetadata() {
         assertTrue(orientedFrameDimensions(640, 480, 0) == (640 to 480))
         assertTrue(orientedFrameDimensions(640, 480, 90) == (480 to 640))
