@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.os.Handler
 import android.os.Looper
-import android.view.View
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import androidx.camera.core.CameraSelector
@@ -203,7 +205,7 @@ internal fun RecognitionExperimentScreen(
         val activityDestroyed = AtomicBoolean(false)
         val activityDestroyCleanupScheduled = AtomicBoolean(false)
         val analysisExecutorShutdown = AtomicBoolean(false)
-        var decorDetachListener: View.OnAttachStateChangeListener? = null
+        var applicationLifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         val comparisonExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: SharedMlKitDetectionCore? = null
@@ -220,9 +222,9 @@ internal fun RecognitionExperimentScreen(
             val posted = runCatching {
                 Handler(Looper.getMainLooper()).post {
                     activityDestroyed.set(true)
-                    decorDetachListener?.let { listener ->
-                        runCatching { activity.window.decorView.removeOnAttachStateChangeListener(listener) }
-                        decorDetachListener = null
+                    applicationLifecycleCallbacks?.let { callbacks ->
+                        runCatching { activity.application.unregisterActivityLifecycleCallbacks(callbacks) }
+                        applicationLifecycleCallbacks = null
                     }
                     if (provider != null &&
                         runCatching { provider?.unbindAll() }.isSuccess
@@ -766,17 +768,31 @@ internal fun RecognitionExperimentScreen(
                     activity.lifecycle.addObserver(cleanupObserver)
                 }.isSuccess
                 if (!observerRegistered) {
-                    // Lifecycle observer registration is normally reliable, but if
-                    // it fails, retain the analyzer executor until the Activity's
-                    // decor view is detached rather than leaking it indefinitely or
-                    // shutting it down while CameraX may still deliver a frame.
-                    runCatching {
-                        val decorView = activity.window.decorView
-                        val listener = object : View.OnAttachStateChangeListener {
-                            override fun onViewAttachedToWindow(view: View) = Unit
-                            override fun onViewDetachedFromWindow(view: View) {
-                                Handler(Looper.getMainLooper()).post {
-                                    if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
+                    // Lifecycle observer registration is normally reliable. If it
+                    // fails, use the Application callback registry as an independent
+                    // destruction signal; it runs after Activity.onDestroy and does
+                    // not depend on the decor view's attach/detach history.
+                    val callbacks = object : Application.ActivityLifecycleCallbacks {
+                        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+                        override fun onActivityStarted(activity: Activity) = Unit
+                        override fun onActivityResumed(activity: Activity) = Unit
+                        override fun onActivityPaused(activity: Activity) = Unit
+                        override fun onActivityStopped(activity: Activity) = Unit
+                        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+                        override fun onActivityDestroyed(destroyedActivity: Activity) {
+                            if (destroyedActivity === activity) {
+                                handleActivityDestroyedAfterDispatch()
+                            }
+                        }
+                    }
+                    val callbacksRegistered = runCatching {
+                        activity.application.registerActivityLifecycleCallbacks(callbacks)
+                    }.isSuccess
+                    if (callbacksRegistered) {
+                        applicationLifecycleCallbacks = callbacks
+                    }
+                }
+                if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
                                         handleActivityDestroyedAfterDispatch()
                                     }
                                 }
