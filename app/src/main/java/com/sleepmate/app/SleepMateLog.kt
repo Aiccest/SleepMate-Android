@@ -595,8 +595,8 @@ object SleepMateLog {
             // Verbose frame diagnostics and key records have independent retention
             // budgets, so a burst in either class cannot evict the other class.
             prefs.edit()
-                .putString(KEY_ENTRIES, retainedVerboseEntries.joinToString("\\n"))
-                .putString(KEY_CRITICAL_ENTRIES, retainedCriticalEntries.joinToString("\\n"))
+                .putString(KEY_ENTRIES, retainedVerboseEntries.joinToString("\n"))
+                .putString(KEY_CRITICAL_ENTRIES, retainedCriticalEntries.joinToString("\n"))
                 .apply()
             persistedEntriesCache?.let { cache ->
                 cache.clear()
