@@ -239,17 +239,33 @@ internal class SharedMlKitDetectionCore(
                                 RuntimeException("Shared ML Kit validation ran out of memory", error)
                             )
                         }
+                    } catch (error: Throwable) {
+                        // Do not strand the shared-core in-flight reference or an
+                        // oriented bitmap if post-processing fails outside Exception.
+                        try {
+                            if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
+                                orientedFrame.bitmap.recycle()
+                            }
+                        } catch (_: Throwable) {
+                            // Preserve the original unexpected failure.
+                        } finally {
+                            completion.trySetException(error)
+                        }
+                        if (error is Error) throw error
                     }
                 }
                 .addOnFailureListener(validationExecutor) { error ->
-                    completion.setException(error)
+                    completion.trySetException(error)
                 }
         } catch (error: Exception) {
-            completion.setException(error)
+            completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
-            completion.setException(
+            completion.trySetException(
                 RuntimeException("Shared ML Kit detection submission ran out of memory", error)
             )
+        } catch (error: Throwable) {
+            completion.trySetException(error)
+            if (error is Error) throw error
         }
         return completion.task
     }
@@ -296,10 +312,16 @@ internal class SharedMlKitDetectionCore(
                                 completion.trySetException(
                                     RuntimeException("ML Kit tracking reset ran out of memory", error)
                                 )
+                            } catch (error: Throwable) {
+                                completion.trySetException(error)
+                                if (error is Error) throw error
                             }
                         }
                     } catch (error: Exception) {
                         completion.trySetException(error)
+                    } catch (error: Throwable) {
+                        completion.trySetException(error)
+                        if (error is Error) throw error
                     }
                 }
                 .addOnFailureListener { completion.trySetException(it) }
@@ -309,6 +331,9 @@ internal class SharedMlKitDetectionCore(
             completion.trySetException(
                 RuntimeException("ML Kit session reset submission ran out of memory", error)
             )
+        } catch (error: Throwable) {
+            completion.trySetException(error)
+            if (error is Error) throw error
         }
         return completion.task
     }
