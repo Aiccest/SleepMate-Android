@@ -421,7 +421,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val timestamp: Long,
             val eventType: Int,
             val packageName: String,
-            val className: String?
+            val className: String?,
+            val instanceId: Int
         )
 
         fun readEvents(startTime: Long): List<UsageEventSnapshot>? {
@@ -443,7 +444,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         timestamp = event.timeStamp,
                         eventType = event.eventType,
                         packageName = event.packageName,
-                        className = event.className
+                        className = event.className,
+                        // Android 10+ exposes the Activity instance identity. Older
+                        // releases use -1 and rely on stable duplicate ordinals below.
+                        instanceId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            event.instanceId
+                        } else {
+                            -1
+                        }
                     )
                 }
                 snapshots
@@ -543,9 +551,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ) ?: return false
         }
 
+        // Include an occurrence ordinal so two distinct Activity events with
+        // identical timestamps/type/package/class are not collapsed. UsageEvents
+        // is queried with an overlap window, so the same ordered batch reproduces
+        // the same ordinals and remains idempotent across polling iterations.
+        val eventOccurrences = HashMap<String, Int>()
         for (item in snapshots) {
             val className = item.className
-            val eventKey = "${item.timestamp}:${item.eventType}:${item.packageName}:${className.orEmpty()}"
+            val eventBaseKey = "${item.timestamp}:${item.eventType}:${item.packageName}:${className.orEmpty()}:${item.instanceId}"
+            val occurrence = eventOccurrences[eventBaseKey] ?: 0
+            eventOccurrences[eventBaseKey] = occurrence + 1
+            val eventKey = "$eventBaseKey:$occurrence"
             if (!processedUsageEvents.add(eventKey)) continue
             if (processedUsageEvents.size > MAX_REMEMBERED_USAGE_EVENTS) {
                 processedUsageEvents.remove(processedUsageEvents.firstOrNull())
