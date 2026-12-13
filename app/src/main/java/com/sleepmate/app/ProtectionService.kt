@@ -119,7 +119,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private val cameraInputDiagnosticFramesLoggedInWindow = AtomicInteger(0)
     private val cameraInputNullFrameLoggedInWindow = AtomicBoolean(false)
     private val mlKitResultDiagnosticSamplesInWindow = AtomicInteger(0)
-    @Volatile private var verboseCameraDiagnosticsInWindow = false
     @Volatile private var eyeDiagnosticSamplesInWindow = 0
     @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
     @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
@@ -154,6 +153,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var framesWithFaceInWindow = 0
     private var serviceCreatedAtElapsed = 0L
     private val triggered = AtomicBoolean(false)
+
+    // Read diagnostic switches at each expensive diagnostic site so a user toggle
+    // takes effect immediately, even while a camera window is already running.
+    private fun shouldCollectVerboseCameraDiagnostics(): Boolean =
+        SleepMateLog.isLoggingEnabled(this) &&
+            SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
     @Volatile private var screenInteractive = true
     @Volatile private var lastNotificationMessage: String? = null
 
@@ -820,7 +825,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     @OptIn(ExperimentalCamera2Interop::class)
     private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
-        verboseCameraDiagnosticsInWindow = SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
         // The previous window invalidates its ID before draining. Do not start
         // a new session reset while any admitted old-window callback can still
         // be preparing a bitmap or submitting its detector task.
@@ -917,14 +921,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var analysisDetached = false
         SleepMateLog.record(
             this,
-            "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=$verboseCameraDiagnosticsInWindow"
+            "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=$shouldCollectVerboseCameraDiagnostics()"
         )
         try {
             val cameraPermissionGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
             if (!cameraPermissionGranted) throw SecurityException("CAMERA permission not granted")
             SleepMateLog.record(this, "camera permission granted")
-            if (verboseCameraDiagnosticsInWindow) {
+            if (shouldCollectVerboseCameraDiagnostics()) {
                 SleepMateLog.addCameraVerbose(
                     this,
                     "ML Kit face detector config: shared MlKitFaceDetector; performance=ACCURATE landmark=ALL classification=ALL contour=ALL " +
@@ -992,7 +996,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             exposureController = try {
                 CameraExposureController(boundCamera, cameraExecutor) { message ->
-                    if (verboseCameraDiagnosticsInWindow) {
+                    if (shouldCollectVerboseCameraDiagnostics()) {
                         SleepMateLog.addCameraVerbose(this@ProtectionService, message)
                     }
                 }
@@ -1068,7 +1072,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 !cameraTaskDrainTimedOutInWindow
             SleepMateLog.record(
                 this,
-                "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=$verboseCameraDiagnosticsInWindow frames=$analyzedFrameCount " +
+                "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=$shouldCollectVerboseCameraDiagnostics() frames=$analyzedFrameCount " +
                     "analyzerCallbacks=$analyzerCallbackCountInWindow analyzeEntries=$analyzeFrameEntryCountInWindow " +
                     "drops(stale=$staleWindowDropCountInWindow,triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                     "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
@@ -1087,7 +1091,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
                     "awakeAtWindowEnd=$awakeConfirmedInWindow thresholds=${SharedMlKitDetectionCore.LEFT_EYE_OPEN_THRESHOLD}/${SharedMlKitDetectionCore.RIGHT_EYE_OPEN_THRESHOLD}"
             )
-            if (verboseCameraDiagnosticsInWindow) {
+            if (shouldCollectVerboseCameraDiagnostics()) {
                 SleepMateLog.addCameraVerbose(this, "camera exposure window summary: ${exposureController?.summary() ?: "unavailable"}")
             }
             CameraWindowResult(
@@ -1268,7 +1272,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         val dropReason = admission.first
         if (dropReason != null) {
-            if (verboseCameraDiagnosticsInWindow &&
+            if (shouldCollectVerboseCameraDiagnostics() &&
                 analyzeFrameEntryCountInWindow <= 3
             ) {
                 SleepMateLog.addCameraVerbose(
@@ -1283,7 +1287,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val activeDetector = admission.second
         if (activeDetector == null) {
             detectorUnavailableCountInWindow++
-            if (verboseCameraDiagnosticsInWindow &&
+            if (shouldCollectVerboseCameraDiagnostics() &&
                 detectorUnavailableCountInWindow <= 3
             ) {
                 SleepMateLog.addCameraVerbose(this@ProtectionService, "camera analyzer frame rejected: window=$windowId reason=detector_unavailable_or_closing")
@@ -1348,7 +1352,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         true
                     } else false
                 }
-                if (belongsToCurrentWindow && verboseCameraDiagnosticsInWindow &&
+                if (belongsToCurrentWindow && shouldCollectVerboseCameraDiagnostics() &&
                     cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)
                 ) {
                     SleepMateLog.addCameraVerbose(
@@ -1364,7 +1368,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 finishDetectorTaskOnce?.invoke()
                 return
             }
-            if (verboseCameraDiagnosticsInWindow &&
+            if (shouldCollectVerboseCameraDiagnostics() &&
                 cameraInputDiagnosticFramesLoggedInWindow.getAndIncrement() == 0
             ) {
                 try {
@@ -1395,7 +1399,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(proxy)
             cameraOrientedBitmap = preparedFrame.bitmap
             trackBitmap(preparedFrame.bitmap)
-            if (verboseCameraDiagnosticsInWindow &&
+            if (shouldCollectVerboseCameraDiagnostics() &&
                 preparedFrame.enhancementDiagnostic != null &&
                 (mlKitSubmittedCountInWindow < 3 || mlKitSubmittedCountInWindow % 30 == 0)
             ) {
@@ -1446,7 +1450,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         lastSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
                         validFrameAnalyzedInWindow = true
                         analyzedFrameCount++
-                        if (verboseCameraDiagnosticsInWindow &&
+                        if (shouldCollectVerboseCameraDiagnostics() &&
                             (mlKitResultDiagnosticSamplesInWindow.getAndIncrement() < 3 || analyzedFrameCount % 30 == 0)
                         ) {
                             SleepMateLog.addCameraVerbose(
@@ -1459,7 +1463,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
                         val rotation = proxy.imageInfo.rotationDegrees
 
-                        if (verboseCameraDiagnosticsInWindow && faces.isNotEmpty() &&
+                        if (shouldCollectVerboseCameraDiagnostics() && faces.isNotEmpty() &&
                             eyeDiagnosticSamplesInWindow < 3 &&
                             (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)
                         ) {
@@ -1475,7 +1479,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         // performed once by the shared recognition core.
                         val quality = recognizedFrame.quality
                         val validationFailed = recognizedFrame.validationErrorMessage != null
-                        if (validationFailed && verboseCameraDiagnosticsInWindow) {
+                        if (validationFailed && shouldCollectVerboseCameraDiagnostics()) {
                             SleepMateLog.addCameraVerbose(
                                 this@ProtectionService,
                                 "face validation exception: ${recognizedFrame.validationErrorMessage}"
@@ -1521,7 +1525,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     "EYE_PROBABILITY_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
                                     else -> unknownValidationErrorFramesInWindow++
                                 }
-                                if (verboseCameraDiagnosticsInWindow && unknownDiagnosticSamplesInWindow < 8) {
+                                if (shouldCollectVerboseCameraDiagnostics() && unknownDiagnosticSamplesInWindow < 8) {
                                     unknownDiagnosticSamplesInWindow++
                                     val targetBox = targetFace?.boundingBox?.toShortString() ?: "none"
                                     SleepMateLog.addCameraVerbose(
@@ -1543,7 +1547,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             firstEyeStateFrameAtElapsedMs = now
                         }
                         val eyeStateDuration = if (firstEyeStateFrameAtElapsedMs > 0L) now - firstEyeStateFrameAtElapsedMs else 0L
-                        if (verboseCameraDiagnosticsInWindow) {
+                        if (shouldCollectVerboseCameraDiagnostics()) {
                             val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
                                 "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=${face.boundingBox.toShortString()}"
                             }.take(1000)
