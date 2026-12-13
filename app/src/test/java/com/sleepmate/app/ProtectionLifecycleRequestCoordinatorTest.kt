@@ -32,8 +32,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
         // A regular duplicate start is suppressed while running, except when a
         // stop is pending: the explicit start must be allowed to supersede it.
         assertFalse(coordinator.shouldSkipStart(isReconcile = false, running = true))
-        assertTrue(coordinator.shouldSkipStart(isReconcile = false, running = true).not().not())
-        assertFalse(coordinator.isStopPending().not())
+        assertTrue(coordinator.isStopPending())
 
         val requestId = coordinator.tryMarkPending("START")
         assertNotNull(requestId)
