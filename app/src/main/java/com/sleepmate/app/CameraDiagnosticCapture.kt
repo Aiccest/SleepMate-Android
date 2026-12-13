@@ -55,9 +55,17 @@ object CameraDiagnosticCapture {
             }
         } finally {
             // Keep both bitmaps owned until compression finishes. If rotation or
-            // compression throws, release whichever allocations already succeeded.
-            rotated?.takeIf { it !== source && !it.isRecycled }?.recycle()
-            source.takeIf { !it.isRecycled }?.recycle()
+            // compression throws, release each allocation independently.
+            try {
+                rotated?.takeIf { it !== source && !it.isRecycled }?.recycle()
+            } catch (_: Throwable) {
+                // A failed rotated-bitmap recycle must not skip the source bitmap.
+            }
+            try {
+                source.takeIf { !it.isRecycled }?.recycle()
+            } catch (_: Throwable) {
+                // Preserve the original rotation/compression result or failure.
+            }
         }
 
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
