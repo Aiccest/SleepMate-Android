@@ -644,8 +644,10 @@ object SleepMateLog {
             pendingEntries.clear()
             pendingCameraEntries.clear()
             persistedEntriesCache = mutableListOf()
-            // This operation is ordered with appends. Any in-flight earlier
-            // batch observes the new epoch and skips its stale write.
+            // Discard queued writes from before this clear. An operation already
+            // taken by the writer is rejected by its epoch check; this clear
+            // remains the barrier before any subsequently enqueued entries.
+            writeOperations.clear()
             writeOperations.addLast(WriteOperation(epoch = clearEpoch, clear = true))
             scheduleWriterLocked(context)
         }
