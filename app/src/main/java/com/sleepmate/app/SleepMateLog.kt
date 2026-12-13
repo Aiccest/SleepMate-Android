@@ -616,21 +616,26 @@ object SleepMateLog {
 
     fun record(context: Context, message: String) = add(context, message)
 
-    fun read(context: Context): List<String> = synchronized(stateLock) {
-        // A previous storage failure leaves its operation queued; the UI poll may
-        // safely restart the background worker without doing any disk write here.
-        if (writeOperations.isNotEmpty()) scheduleWriterLocked(context)
-        val persisted = persistedEntriesCache ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_ENTRIES, "").orEmpty()
-            .lines().filter { it.isNotBlank() }
-            .toMutableList()
-            .also { persistedEntriesCache = it }
+    fun read(context: Context): List<String> {
+        val snapshot = synchronized(stateLock) {
+            // A previous storage failure leaves its operation queued; the UI poll may
+            // safely restart the background worker without doing any disk write here.
+            if (writeOperations.isNotEmpty()) scheduleWriterLocked(context)
+            val persisted = persistedEntriesCache ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_ENTRIES, "").orEmpty()
+                .lines().filter { it.isNotBlank() }
+                .toMutableList()
+                .also { persistedEntriesCache = it }
+            persisted.toList() to pendingEntries.toList()
+        }
 
-        val visiblePending = pendingEntries.map { entry ->
+        // Timestamp formatting and display-list assembly do not hold the lock
+        // needed by camera callbacks to enqueue their next diagnostic entry.
+        val visiblePending = snapshot.second.map { entry ->
             val message = entry.translatedMessage ?: entry.message
             "${formatTimestamp(entry.timestampMs)}  $message"
         }
-        (persisted + visiblePending).takeLast(MAX_ENTRIES)
+        return (snapshot.first + visiblePending).takeLast(MAX_ENTRIES)
     }
 
     fun clear(context: Context) {
