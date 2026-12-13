@@ -793,8 +793,8 @@ internal fun RecognitionExperimentScreen(
                     }
                 }
                 if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
-                                        handleActivityDestroyedAfterDispatch()
-                                    }
+                    handleActivityDestroyedAfterDispatch()
+                }
                                 }
                             }
                         }
