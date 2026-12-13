@@ -16,3 +16,14 @@ internal fun buildUsageEventDeduplicationKeys(eventBaseKeys: List<String>): List
         "$baseKey:$occurrence"
     }
 }
+
+/** Removes only identities that can no longer appear in the next overlap query. */
+internal fun pruneUsageEventDeduplicationKeys(
+    processedKeys: MutableSet<String>,
+    earliestRetainedTimestamp: Long
+) {
+    processedKeys.removeAll { key ->
+        val timestamp = key.substringBefore(':').toLongOrNull()
+        timestamp == null || timestamp < earliestRetainedTimestamp
+    }
+}
