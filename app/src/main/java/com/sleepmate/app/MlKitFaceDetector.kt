@@ -22,7 +22,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
@@ -436,25 +435,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             ?: return null
         return FaceOrientationRecoveryPolicy.quarterTurnForSideLying(roll)
     }
-
-    /**
-     * A complete eye pair and Euler Z≈0 do not prove that the face is upright:
-     * an upside-down face can satisfy both. Require the image-space facial
-     * sequence eyes -> nose -> mouth to descend, and the eye axis to be near
-     * horizontal. Distances are normalized by the detected face height.
-     */
- / pose.leftEyeContour.size) +
-            (pose.rightEyeContour.sumOf { it.y.toDouble() } / pose.rightEyeContour.size)).toFloat() / 2f
-
-        .map { index ->
-            val pose = result.poseData[index]
-            // Use the measured eye-contour axis for residual in-frame roll;
-            // Euler Z is only a fallback when contour geometry is unavailable.
-            val roll = pose.eyeLineAngleDegrees?.takeIf { it.isFinite() }
-                ?: pose.eulerZDegrees
-            if (roll.isFinite()) abs(roll) else 180f
-        }
-        .minOrNull() ?: 180f
 
     private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
         val started = System.nanoTime()
