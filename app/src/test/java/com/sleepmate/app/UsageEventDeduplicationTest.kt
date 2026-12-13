@@ -33,7 +33,6 @@ class UsageEventDeduplicationTest {
             buildUsageEventDeduplicationKeys(listOf(first, second))
         )
     }
-}
 
     @Test
     fun denseOverlapWindowRetainsAllEventsBeyondFormerCap() {
@@ -64,3 +63,4 @@ class UsageEventDeduplicationTest {
             retained
         )
     }
+}
