@@ -370,17 +370,33 @@ class MainActivity : ComponentActivity() {
 
     fun requestCamera() = cameraPermission.launch(android.Manifest.permission.CAMERA)
     fun requestNotificationsIfNeeded() {
-        SleepMateLog.record(this, "notification permission request entry sdk=${Build.VERSION.SDK_INT} currentlyGranted=$notificationsGranted")
-        if (Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
-            SleepMateLog.record(this, "notification permission request launch")
+        val runtimePermissionGranted = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        SleepMateLog.record(
+            this,
+            "notification settings entry sdk=${Build.VERSION.SDK_INT} runtimePermissionGranted=$runtimePermissionGranted notificationsAvailable=$notificationsGranted"
+        )
+        if (Build.VERSION.SDK_INT >= 33 && !runtimePermissionGranted) {
+            SleepMateLog.record(this, "notification runtime permission request launch")
             try {
                 notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             } catch (e: Exception) {
                 SleepMateLog.record(this, "notification permission request launch FAILED error=${e.javaClass.simpleName}:${e.message ?: "no_message"}")
                 throw e
             }
+            return
+        }
+
+        // POST_NOTIFICATIONS can remain granted while the user disables this
+        // app's notifications in system settings. A runtime permission dialog
+        // cannot reverse that app-level switch, so route the user to its settings.
+        if (!androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            openSystemSettings(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                "无法打开应用通知设置"
+            )
         } else {
-            SleepMateLog.record(this, "notification permission request skipped reason=${if (Build.VERSION.SDK_INT < 33) "runtime_permission_not_required" else "already_granted"}")
+            SleepMateLog.record(this, "notification settings request skipped reason=notifications_already_available")
         }
     }
     private fun openSystemSettings(intent: Intent, failureMessage: String) {
