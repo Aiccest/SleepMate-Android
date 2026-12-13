@@ -22,40 +22,44 @@ object SleepMateLog {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_LOGGING_ENABLED, false)
 
-    @Synchronized
     fun setLoggingEnabled(context: Context, enabled: Boolean) {
-        flushPendingCameraEntries(context)
-        context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_LOGGING_ENABLED, enabled).apply()
+        synchronized(stateLock) {
+            flushCameraBatchLocked(context)
+            context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_LOGGING_ENABLED, enabled).apply()
+        }
     }
 
     fun isKeyLogsEnabled(context: Context): Boolean =
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_KEY_LOGS_ENABLED, true)
 
-    @Synchronized
     fun setKeyLogsEnabled(context: Context, enabled: Boolean) {
-        flushPendingCameraEntries(context)
-        context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_KEY_LOGS_ENABLED, enabled).apply()
+        synchronized(stateLock) {
+            flushCameraBatchLocked(context)
+            context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_KEY_LOGS_ENABLED, enabled).apply()
+        }
     }
 
-    @Synchronized
     fun add(context: Context, message: String) {
-        val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_PROTECTION_ENABLED, false)
-        if (!protectionEnabled || !isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
-        flushPendingCameraEntries(context)
-        appendEntry(context, message)
+        synchronized(stateLock) {
+            val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_PROTECTION_ENABLED, false)
+            if (!protectionEnabled || !isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
+            flushCameraBatchLocked(context)
+            enqueueEntryLocked(context, message)
+        }
     }
 
     // Lifecycle records remain available when protection is being stopped, but
     // still obey the user's diagnostic logging and key-log switches.
-    @Synchronized
     fun addCritical(context: Context, message: String) {
-        if (!isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
-        flushPendingCameraEntries(context)
-        appendEntry(context, message)
+        synchronized(stateLock) {
+            if (!isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
+            flushCameraBatchLocked(context)
+            enqueueEntryLocked(context, message)
+        }
     }
 
     // Translate SleepMate-owned diagnostic labels at the single logging boundary.
