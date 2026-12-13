@@ -438,7 +438,17 @@ object SleepMateLog {
 
     private fun trimPendingEntriesLocked() {
         val excess = pendingEntries.size - MAX_ENTRIES
-        if (excess > 0) pendingEntries.subList(0, excess).clear()
+        if (excess <= 0) return
+        pendingEntries.subList(0, excess).clear()
+        val retainedIds = pendingEntries.mapTo(HashSet()) { it.id }
+        pendingCameraEntries.removeAll { it.id !in retainedIds }
+        val iterator = writeOperations.iterator()
+        while (iterator.hasNext()) {
+            val operation = iterator.next()
+            if (operation.clear) continue
+            operation.entries.removeAll { it.id !in retainedIds }
+            if (operation.entries.isEmpty()) iterator.remove()
+        }
     }
 
     private fun enqueueEntryLocked(context: Context, message: String) {
