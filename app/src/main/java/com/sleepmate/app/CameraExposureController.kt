@@ -184,15 +184,11 @@ internal class CameraExposureController(
                     }
                 }
             }
-            val dispatched = try {
-                callbackExecutor.execute(waitForCompletion)
-                true
-            } catch (_: Throwable) {
-                false
-            }
-            // If the executor has already shut down, no worker can own the wait;
-            // preserve the same terminal-state safety as a last-resort fallback.
-            if (!dispatched) waitForCompletion.run()
+            // The camera executor can already be shut down during service teardown.
+            // Never fall back to waiting on the caller (often Main): use a small
+            // daemon waiter so the hardware request remains accounted for without
+            // blocking lifecycle teardown.
+            ExposureCompletionFallback.dispatch(callbackExecutor, waitForCompletion)
             if (registrationError is Error) throw registrationError
             emitDiagnostic(
                 "EXPOSURE_COMPLETION_LISTENER_REGISTRATION_FAILED error=" +
