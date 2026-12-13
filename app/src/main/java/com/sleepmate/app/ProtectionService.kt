@@ -1246,8 +1246,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (shouldCollectVerboseCameraDiagnostics()) {
                 SleepMateLog.addCameraVerbose(
                     this,
-                    "ML Kit face detector config: shared MlKitFaceDetector; performance=ACCURATE landmark=ALL classification=ALL contour=ALL " +
-                        "input=enhanced Y-plane Bitmap; CameraX rotation normalized; in-frame roll recovery enabled"
+                    "ML Kit face detector config: shared MlKitFaceDetector; performance=FAST landmark=NONE classification=ALL contour=NONE " +
+                        "input=CameraX MediaImage; one bounded low-light Y-plane Bitmap fallback per window; CameraX rotation metadata; evidence-gated quarter-turn recovery"
                 )
             }
             SleepMateLog.record(this, "waiting for ProcessCameraProvider; timeout=${CAMERA_PROVIDER_TIMEOUT_MS}ms")
@@ -1329,10 +1329,27 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (activeImageAnalysis === imageAnalysis && cameraWindowId == windowId) {
                             val updatedRotation = display.rotation
                             if (imageAnalysis.targetRotation != updatedRotation) {
+                                // A detector may hold a posture-derived quarter-turn lock from
+                                // the previous CameraX coordinate space. Queue a full detector/
+                                // tracker reset before CameraX starts delivering the new rotation.
+                                val orientationReset = synchronized(detectorLock) {
+                                    detector?.resetSessionAsync()
+                                }
                                 imageAnalysis.targetRotation = updatedRotation
+                                orientationReset?.addOnFailureListener { error ->
+                                    try {
+                                        SleepMateLog.record(
+                                            this@ProtectionService,
+                                            "ML Kit orientation reset after display rotation failed: " +
+                                                "${error.javaClass.simpleName}: ${error.message ?: "no message"}"
+                                        )
+                                    } catch (_: Throwable) {
+                                        // Rotation diagnostics must not interrupt camera analysis.
+                                    }
+                                }
                                 SleepMateLog.record(
                                     this@ProtectionService,
-                                    "camera display rotation updated during window #$windowId: $updatedRotation"
+                                    "camera display rotation updated during window #$windowId: $updatedRotation; ML Kit orientation/tracking reset queued"
                                 )
                             }
                         }
