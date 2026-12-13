@@ -464,10 +464,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Widen the startup replay only while the current foreground Activity
             // remains unresolved. The 24-hour value is a hard upper bound, not a
             // mandatory scan duration.
-            if (nowElapsedMs - lastInitialUsageRecoveryAttemptElapsedMs < INITIAL_USAGE_RECOVERY_RETRY_MS) {
+            if (lastInitialUsageRecoveryAttemptElapsedMs > 0L &&
+                nowElapsedMs - lastInitialUsageRecoveryAttemptElapsedMs < INITIAL_USAGE_RECOVERY_RETRY_MS
+            ) {
                 return false
             }
-            lastInitialUsageRecoveryAttemptElapsedMs = nowElapsedMs
+            lastInitialUsageRecoveryAttemptElapsedMs = nowElapsedMs.coerceAtLeast(1L)
 
             val recoveryWindows = longArrayOf(
                 INITIAL_USAGE_EVENT_WINDOW_MS / 96L,  // 15 minutes
