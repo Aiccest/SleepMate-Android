@@ -10,11 +10,13 @@ object MediaAppPreferences {
     private const val PREFS_NAME = "sleepguard_media_apps"
     private const val KEY_SELECTED_PACKAGES = "selected_packages"
 
-    fun getSelectedPackages(context: Context): Set<String> =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getStringSet(KEY_SELECTED_PACKAGES, emptySet())
+    fun getSelectedPackages(context: Context): Set<String> {
+        val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!preferences.contains(KEY_SELECTED_PACKAGES)) return emptySet()
+        return preferences.getStringSet(KEY_SELECTED_PACKAGES, null)
             ?.toSet()
-            ?: emptySet()
+            ?: throw IllegalStateException("Saved selected-app preference is null")
+    }
 
     fun saveSelectedPackages(context: Context, packages: Set<String>) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
