@@ -362,7 +362,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             candidateBitmap = rotated
             val candidate = detectOnce(rotated)
             val reliableUprightCandidate = candidate.errorMessage == null &&
-                hasEligibleCompleteBilateralContours(candidate, rotated.width, rotated.height) &&
+                eligibleCompleteFaceCount(candidate, rotated.width, rotated.height) == 1 &&
                 hasEligibleUprightFacialOrder(candidate, rotated.width, rotated.height) &&
                 minimumEligibleCompleteContourRoll(candidate, rotated.width, rotated.height) <
                     ROLL_RECOVERY_THRESHOLD_DEGREES
@@ -472,25 +472,38 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
     }
 
+    private fun eligibleCompleteFaceCount(
+        result: MlKitFaceDetectionResult,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Int = result.faces.indices.count { index ->
+        val face = result.faces[index]
+        val pose = result.poseData.getOrNull(index)
+        (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
+            pose != null &&
+            pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+            pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
+    }
+
     private fun sideLyingRecoveryCorrection(
         result: MlKitFaceDetectionResult,
         frameWidth: Int,
         frameHeight: Int
     ): Int? {
-        val largestEligibleIndex = result.faces.indices
-            .filter { index ->
-                val face = result.faces[index]
-                val pose = result.poseData.getOrNull(index)
-                (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
-                    faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
-                    pose != null &&
-                    pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-                    pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
-            }
-            .maxByOrNull { index ->
-                val face = result.faces[index]
-                (face.right - face.left) * (face.bottom - face.top)
-            } ?: return null
+        val eligibleIndexes = result.faces.indices.filter { index ->
+            val face = result.faces[index]
+            val pose = result.poseData.getOrNull(index)
+            (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+                faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
+                pose != null &&
+                pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+                pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
+        }
+        // The formal monitor tracks one subject. Multiple eligible faces are
+        // ambiguous and must not drive a posture correction for the whole frame.
+        if (eligibleIndexes.size != 1) return null
+        val largestEligibleIndex = eligibleIndexes.single()
 
         val eyeLineAngle = result.poseData.getOrNull(largestEligibleIndex)
             ?.eyeLineAngleDegrees
