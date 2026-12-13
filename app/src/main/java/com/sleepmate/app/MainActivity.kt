@@ -828,7 +828,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
             line.contains("lastLeft=") ||
             line.contains("lastRight=") ||
             Regex("""\bclass=(?:OPEN|NOT_BOTH_OPEN|TECHNICAL_INVALID)\b""").containsMatchIn(line)
-        val explicitFailure = listOf("异常", "失败", "错误", "无效")
+        val explicitFailure = listOf("异常", "失败", "错误", "无效", "不可用")
             .any { line.contains(it) }
         val failureCount = Regex("""(?:失败次数|失败数量)\s*[=:：]\s*(?:[1-9]\d*(?:\.\d+)?|是)""")
             .containsMatchIn(line)
@@ -839,7 +839,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         // Keep those records in the failure category instead of misclassifying
         // them as ordinary runtime messages.
         val technicalFailureMarker = Regex(
-            """(?i)\b(?:[A-Za-z0-9_]*(?:Exception|Error)|exception|error\s*[:=]|failed|failure|timed\s+out|timeout|OOM)\b"""
+            """(?i)\b(?:[A-Za-z0-9_]*(?:Exception|Error)|exception|error\s*[:=]|failed|failure|invalid|unavailable|timed\s+out|timeout|OOM)\b"""
         ).containsMatchIn(line)
         val isException = explicitFailure || failureCount || errorValue || timeoutValue ||
             technicalFailureMarker
