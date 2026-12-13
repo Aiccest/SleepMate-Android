@@ -10,7 +10,10 @@ import java.util.concurrent.Executors
 object SleepMateLog {
     private const val PREFS = "sleepmate_diagnostic_logs"
     private const val KEY_ENTRIES = "entries"
+    private const val KEY_CRITICAL_ENTRIES = "critical_entries"
     private const val MAX_ENTRIES = 300
+    private const val MAX_CRITICAL_ENTRIES = 100
+    private const val MAX_VERBOSE_ENTRIES = MAX_ENTRIES - MAX_CRITICAL_ENTRIES
     private const val PROTECTION_PREFS = "sleepmate_protection_state"
     private const val KEY_PROTECTION_ENABLED = "protection_enabled"
     private const val DIAGNOSTIC_PREFS = "sleepmate_diagnostic_settings"
@@ -49,7 +52,7 @@ object SleepMateLog {
                 .getBoolean(KEY_PROTECTION_ENABLED, false)
             if (!protectionEnabled || !isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
             flushCameraBatchLocked(context)
-            enqueueEntryLocked(context, message)
+            enqueueEntryLocked(context, message, critical = true)
         }
     }
 
@@ -59,7 +62,7 @@ object SleepMateLog {
         synchronized(stateLock) {
             if (!isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
             flushCameraBatchLocked(context)
-            enqueueEntryLocked(context, message)
+            enqueueEntryLocked(context, message, critical = true)
         }
     }
 
@@ -405,6 +408,7 @@ object SleepMateLog {
         val id: Long,
         val timestampMs: Long,
         val message: String,
+        val critical: Boolean = false,
         @Volatile var translatedMessage: String? = null
     )
 
@@ -427,6 +431,7 @@ object SleepMateLog {
     private var nextEntryId = 1L
     private var clearEpoch = 0L
     private var persistedEntriesCache: MutableList<String>? = null
+    private var persistedCriticalEntriesCache: MutableList<String>? = null
 
     private val timestampFormatter = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat =
@@ -437,9 +442,15 @@ object SleepMateLog {
         timestampFormatter.get()!!.format(Date(timestampMs))
 
     private fun trimPendingEntriesLocked() {
-        val excess = pendingEntries.size - MAX_ENTRIES
+        var excess = pendingEntries.size - MAX_ENTRIES
         if (excess <= 0) return
-        pendingEntries.subList(0, excess).clear()
+        // Under writer backpressure, discard verbose diagnostics before key records.
+        while (excess > 0) {
+            val discardIndex = pendingEntries.indexOfFirst { !it.critical }
+                .takeIf { it >= 0 } ?: 0
+            pendingEntries.removeAt(discardIndex)
+            excess--
+        }
         val retainedIds = pendingEntries.mapTo(HashSet()) { it.id }
         pendingCameraEntries.removeAll { it.id !in retainedIds }
         val iterator = writeOperations.iterator()
@@ -451,11 +462,12 @@ object SleepMateLog {
         }
     }
 
-    private fun enqueueEntryLocked(context: Context, message: String) {
+    private fun enqueueEntryLocked(context: Context, message: String, critical: Boolean = false) {
         val entry = QueuedEntry(
             id = nextEntryId++,
             timestampMs = System.currentTimeMillis(),
-            message = message
+            message = message,
+            critical = critical
         )
         pendingEntries.add(entry)
         trimPendingEntriesLocked()
@@ -512,7 +524,7 @@ object SleepMateLog {
             try {
                 if (operation.clear) {
                     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .edit().remove(KEY_ENTRIES).apply()
+                        .edit().remove(KEY_ENTRIES).remove(KEY_CRITICAL_ENTRIES).apply()
                 } else {
                     persistBatch(context, operation.entries, operation.epoch)
                 }
@@ -535,23 +547,32 @@ object SleepMateLog {
             }
         }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val entries = prefs.getString(KEY_ENTRIES, "").orEmpty()
+        val verboseEntries = prefs.getString(KEY_ENTRIES, "").orEmpty()
+            .lines().filter { it.isNotBlank() }.toMutableList()
+        val criticalEntries = prefs.getString(KEY_CRITICAL_ENTRIES, "").orEmpty()
             .lines().filter { it.isNotBlank() }.toMutableList()
         batch.forEachIndexed { index, entry ->
-            entries.add("${formatTimestamp(entry.timestampMs)}  ${translated[index]}")
+            val line = "${formatTimestamp(entry.timestampMs)}  ${translated[index]}"
+            if (entry.critical) criticalEntries.add(line) else verboseEntries.add(line)
         }
-        val retainedEntries = entries.takeLast(MAX_ENTRIES)
+        val retainedVerboseEntries = verboseEntries.takeLast(MAX_VERBOSE_ENTRIES)
+        val retainedCriticalEntries = criticalEntries.takeLast(MAX_CRITICAL_ENTRIES)
 
-        // The epoch check prevents a batch that was already running when the
-        // user pressed Clear from restoring any pre-clear data.
+        // Verbose frame diagnostics and key records have independent retention
+        // budgets, so a burst of camera frames cannot evict lifecycle/failure logs.
         synchronized(stateLock) {
             if (epoch != clearEpoch) return
             prefs.edit()
-                .putString(KEY_ENTRIES, retainedEntries.joinToString("\n"))
+                .putString(KEY_ENTRIES, retainedVerboseEntries.joinToString("\n"))
+                .putString(KEY_CRITICAL_ENTRIES, retainedCriticalEntries.joinToString("\n"))
                 .apply()
             persistedEntriesCache?.let { cache ->
                 cache.clear()
-                cache.addAll(retainedEntries)
+                cache.addAll(retainedVerboseEntries)
+            }
+            persistedCriticalEntriesCache?.let { cache ->
+                cache.clear()
+                cache.addAll(retainedCriticalEntries)
             }
             val completedIds = batch.mapTo(HashSet()) { it.id }
             pendingEntries.removeAll { it.id in completedIds }
@@ -621,21 +642,25 @@ object SleepMateLog {
             // A previous storage failure leaves its operation queued; the UI poll may
             // safely restart the background worker without doing any disk write here.
             if (writeOperations.isNotEmpty()) scheduleWriterLocked(context)
-            val persisted = persistedEntriesCache ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_ENTRIES, "").orEmpty()
-                .lines().filter { it.isNotBlank() }
-                .toMutableList()
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val persisted = persistedEntriesCache ?: prefs.getString(KEY_ENTRIES, "").orEmpty()
+                .lines().filter { it.isNotBlank() }.toMutableList()
                 .also { persistedEntriesCache = it }
-            persisted.toList() to pendingEntries.toList()
+            val critical = persistedCriticalEntriesCache ?: prefs.getString(KEY_CRITICAL_ENTRIES, "").orEmpty()
+                .lines().filter { it.isNotBlank() }.toMutableList()
+                .also { persistedCriticalEntriesCache = it }
+            Triple(persisted.toList(), critical.toList(), pendingEntries.toList())
         }
 
         // Timestamp formatting and display-list assembly do not hold the lock
         // needed by camera callbacks to enqueue their next diagnostic entry.
-        val visiblePending = snapshot.second.map { entry ->
+        val visiblePending = snapshot.third.map { entry ->
             val message = entry.translatedMessage ?: entry.message
             "${formatTimestamp(entry.timestampMs)}  $message"
         }
-        return (snapshot.first + visiblePending).takeLast(MAX_ENTRIES)
+        return (snapshot.first + snapshot.second + visiblePending)
+            .sortedBy { it.take(19) }
+            .takeLast(MAX_ENTRIES)
     }
 
     fun clear(context: Context) {
@@ -644,6 +669,7 @@ object SleepMateLog {
             pendingEntries.clear()
             pendingCameraEntries.clear()
             persistedEntriesCache = mutableListOf()
+            persistedCriticalEntriesCache = mutableListOf()
             // Discard queued writes from before this clear. An operation already
             // taken by the writer is rejected by its epoch check; this clear
             // remains the barrier before any subsequently enqueued entries.
