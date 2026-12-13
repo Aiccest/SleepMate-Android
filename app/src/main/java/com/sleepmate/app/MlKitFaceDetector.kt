@@ -169,11 +169,20 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 } catch (error: Exception) {
                     completion.setException(error)
                 } catch (error: OutOfMemoryError) {
-                    completion.setException(RuntimeException("ML Kit orientation recovery ran out of memory", error))
+                    completion.trySetException(RuntimeException("ML Kit orientation recovery ran out of memory", error))
+                } catch (error: Throwable) {
+                    // A fatal/unexpected throwable must not leave the returned Task
+                    // permanently pending: shared-core in-flight accounting is tied
+                    // to this Task's terminal state. Preserve fatal Error semantics.
+                    completion.trySetException(error)
+                    if (error is Error) throw error
                 }
             }
         } catch (error: Exception) {
-            completion.setException(error)
+            completion.trySetException(error)
+        } catch (error: Throwable) {
+            completion.trySetException(error)
+            if (error is Error) throw error
         }
         return completion.task
     }
