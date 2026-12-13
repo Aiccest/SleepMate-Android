@@ -67,13 +67,19 @@ internal class CameraExposureController(
     @Volatile private var latestAeState: Int? = null
     @Volatile private var latestFrameDurationNs: Long? = null
     @Volatile private var lastLumaMean: Double? = null
+    @Volatile private var lastLumaSampleAtElapsedMs = 0L
     @Volatile private var lastLumaMin: Int? = null
     @Volatile private var lastLumaMax: Int? = null
     private val exposureDecisionCore = SharedExposureFeedbackCore()
 
     /** True only when a recent raw Y-plane sample is below the shared dark threshold. */
     val isLowLightForRecognitionFallback: Boolean
-        get() = lastLumaMean?.let { it < SharedExposureFeedbackCore.DARK_LUMA_THRESHOLD } == true
+        get() {
+            val sampledAt = lastLumaSampleAtElapsedMs
+            val sampleAgeMs = SystemClock.elapsedRealtime() - sampledAt
+            return sampledAt > 0L && sampleAgeMs in 0L..MAX_LOW_LIGHT_SAMPLE_AGE_MS &&
+                lastLumaMean?.let { it < SharedExposureFeedbackCore.DARK_LUMA_THRESHOLD } == true
+        }
     @Volatile private var evAdjustmentCount = 0
     @Volatile private var manualAdjustmentCount = 0
     @Volatile private var interopOptionsApplied = false
@@ -232,6 +238,7 @@ internal class CameraExposureController(
         val sample = sampleLuma(proxy) ?: return
         exposureDecisionCore.recordLumaSample(now)
         lastLumaMean = sample.mean
+        lastLumaSampleAtElapsedMs = now
         lastLumaMin = sample.minimum
         lastLumaMax = sample.maximum
         emitDiagnostic(
@@ -245,6 +252,10 @@ internal class CameraExposureController(
     }
 
     private data class LumaSample(val mean: Double, val minimum: Int, val maximum: Int)
+    private companion object {
+        const val MAX_LOW_LIGHT_SAMPLE_AGE_MS = 1_500L
+    }
+
 
     private fun sampleLuma(proxy: ImageProxy): LumaSample? {
         if (proxy.format != android.graphics.ImageFormat.YUV_420_888) return null
