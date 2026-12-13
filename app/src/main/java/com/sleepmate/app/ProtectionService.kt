@@ -77,6 +77,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastForegroundPackage: String? = null
     private var lastForegroundEventTimestamp = 0L
     private var lastUsageEventQueryAt = 0L
+    private var lastInitialUsageRecoveryAttemptAt = 0L
     // UsageEvents activity lifecycle events are per-Activity, not per-package.
     // Keep every resumed Activity so one Activity pausing cannot hide another
     // still-resumed Activity belonging to the same selected app.
@@ -187,6 +188,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // the cached boolean so a failed screen-on query cannot restart
                     // detection using a package that was foreground before screen-off.
                     targetAppForeground = false
+                    // Events are not polled while the screen is off. Force a fresh
+                    // bounded history reconstruction when monitoring resumes.
+                    lastUsageEventQueryAt = 0L
+                    lastInitialUsageRecoveryAttemptAt = 0L
+                    resumedActivities.clear()
+                    latestResumedActivityKey = null
+                    processedUsageEvents.clear()
                     stopForegroundMonitor()
                     // Screen-off is an explicit termination condition for a committed
                     // protection run; cancel it before clearing the candidate state.
@@ -360,79 +368,157 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun refreshForegroundState(): Boolean {
         if (!screenInteractive) return false
-        if (!hasUsageAccess()) { setTargetAppForeground(false); return false }
+        if (!hasUsageAccess()) {
+            setTargetAppForeground(false)
+            return false
+        }
+
         val selected = MediaAppPreferences.getSelectedPackages(this)
         val now = System.currentTimeMillis()
-        // Every new service instance starts with empty in-memory event state.
-        // Replay a broad startup window so a selected app that has remained
-        // foreground longer than one polling interval can still be recovered.
-        // Subsequent polls use only the overlap needed to deduplicate boundary events.
-        val eventWindowStart = if (lastUsageEventQueryAt == 0L) {
-            now - INITIAL_USAGE_EVENT_WINDOW_MS
-        } else {
-            (lastUsageEventQueryAt - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
-        }
-        val events = try {
-            usageStatsManager.queryEvents(eventWindowStart, now)
-        } catch (e: Exception) {
-            SleepMateLog.add(
-                this,
-                "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；本轮不更新前台状态，稍后重试"
-            )
-            Log.e(TAG, "前台应用事件查询失败", e)
-            // A transient query failure is not evidence that the selected app left
-            // the foreground. Preserve the last known state and retry next poll.
-            return false
-        }
 
-        if (events == null) {
-            SleepMateLog.add(
-                this,
-                "UsageStats前台事件查询返回null；本轮不更新前台状态，保留最近一次可靠状态并稍后重试"
-            )
-            return false
-        }
+        data class UsageEventSnapshot(
+            val timestamp: Long,
+            val eventType: Int,
+            val packageName: String,
+            val className: String?
+        )
 
-        val event = UsageEvents.Event()
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            val className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                event.className
-            } else {
-                null
+        fun readEvents(startTime: Long): List<UsageEventSnapshot>? {
+            val events = try {
+                usageStatsManager.queryEvents(startTime, now)
+            } catch (e: Exception) {
+                SleepMateLog.add(
+                    this,
+                    "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；本轮不更新前台状态，稍后重试"
+                )
+                Log.e(TAG, "前台应用事件查询失败", e)
+                return null
+            } ?: run {
+                SleepMateLog.add(
+                    this,
+                    "UsageStats前台事件查询返回null；本轮不更新前台状态，保留最近一次可靠状态并稍后重试"
+                )
+                return null
             }
-            val eventKey = "${event.timeStamp}:${event.eventType}:${event.packageName}:${className.orEmpty()}"
+
+            val snapshots = ArrayList<UsageEventSnapshot>()
+            val event = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                snapshots += UsageEventSnapshot(
+                    timestamp = event.timeStamp,
+                    eventType = event.eventType,
+                    packageName = event.packageName,
+                    className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) event.className else null
+                )
+            }
+            return snapshots
+        }
+
+        val isInitialRecovery = lastUsageEventQueryAt == 0L
+        val snapshots: List<UsageEventSnapshot>
+        if (isInitialRecovery) {
+            // Widen the startup replay only while the current foreground Activity
+            // remains unresolved. The 24-hour value is a hard upper bound, not a
+            // mandatory scan duration.
+            if (now - lastInitialUsageRecoveryAttemptAt < INITIAL_USAGE_RECOVERY_RETRY_MS) {
+                return false
+            }
+            lastInitialUsageRecoveryAttemptAt = now
+
+            val recoveryWindows = longArrayOf(
+                INITIAL_USAGE_EVENT_WINDOW_MS / 96L,  // 15 minutes
+                INITIAL_USAGE_EVENT_WINDOW_MS / 24L,  // 1 hour
+                INITIAL_USAGE_EVENT_WINDOW_MS / 4L,   // 6 hours
+                INITIAL_USAGE_EVENT_WINDOW_MS         // 24-hour maximum
+            )
+            var resolvedSnapshots: List<UsageEventSnapshot>? = null
+            for (windowMs in recoveryWindows) {
+                val candidate = readEvents((now - windowMs).coerceAtLeast(0L)) ?: return false
+                val candidateResumed = LinkedHashMap<String, Int>()
+                var candidateLatest: String? = null
+
+                for (item in candidate) {
+                    val activityKey = "${item.packageName}\u0000${item.className ?: "<unknown-activity>"}"
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        (item.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
+                            item.eventType == UsageEvents.Event.DEVICE_STARTUP)
+                    ) {
+                        candidateResumed.clear()
+                        candidateLatest = null
+                    }
+                    when (item.eventType) {
+                        UsageEvents.Event.ACTIVITY_RESUMED -> {
+                            candidateResumed[activityKey] = (candidateResumed[activityKey] ?: 0) + 1
+                            candidateLatest = activityKey
+                        }
+                        UsageEvents.Event.ACTIVITY_PAUSED -> {
+                            val remaining = (candidateResumed[activityKey] ?: 0) - 1
+                            if (remaining > 0) {
+                                candidateResumed[activityKey] = remaining
+                            } else {
+                                candidateResumed.remove(activityKey)
+                                if (candidateLatest == activityKey) candidateLatest = null
+                            }
+                        }
+                    }
+                }
+
+                if (candidateLatest != null && (candidateResumed[candidateLatest] ?: 0) > 0) {
+                    resolvedSnapshots = candidate
+                    SleepMateLog.add(
+                        this,
+                        "前台历史恢复已明确；回放窗口=${windowMs / 60_000L}分钟；事件数=${candidate.size}；无需继续向更早历史追溯"
+                    )
+                    break
+                }
+            }
+
+            snapshots = resolvedSnapshots ?: run {
+                SleepMateLog.add(
+                    this,
+                    "前台历史恢复仍无法明确；已达到24小时最大回放范围；保持待确认并稍后重试，不将未知状态判定为离开目标应用"
+                )
+                return false
+            }
+
+            // A successful initial reconstruction starts a clean event baseline.
+            resumedActivities.clear()
+            latestResumedActivityKey = null
+            processedUsageEvents.clear()
+        } else {
+            snapshots = readEvents(
+                (lastUsageEventQueryAt - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
+            ) ?: return false
+        }
+
+        for (item in snapshots) {
+            val className = item.className
+            val eventKey = "${item.timestamp}:${item.eventType}:${item.packageName}:${className.orEmpty()}"
             if (!processedUsageEvents.add(eventKey)) continue
             if (processedUsageEvents.size > MAX_REMEMBERED_USAGE_EVENTS) {
                 processedUsageEvents.remove(processedUsageEvents.firstOrNull())
             }
 
-            // ACTIVITY_RESUMED/PAUSED are the API 29+ names for the legacy
-            // MOVE_TO_FOREGROUND/BACKGROUND event values. Do not list both aliases
-            // in a when branch: they are the same integer constants.
-            val eventTypeName = when (event.eventType) {
+            val eventTypeName = when (item.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> "RESUMED"
                 UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
                 else -> null
             }
-            // UsageEvents does not expose a stable Activity-instance identifier.
-            // Count concurrent resumed instances by package/class instead: one
-            // PAUSED event must not erase another instance of the same class.
-            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
+            val activityKey = "${item.packageName}\u0000${className ?: "<unknown-activity>"}"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                (event.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
-                    event.eventType == UsageEvents.Event.DEVICE_STARTUP)
+                (item.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
+                    item.eventType == UsageEvents.Event.DEVICE_STARTUP)
             ) {
-                // No Activity can remain resumed across a device shutdown/restart.
                 resumedActivities.clear()
                 latestResumedActivityKey = null
             }
-            when (event.eventType) {
+            when (item.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     resumedActivities[activityKey] = (resumedActivities[activityKey] ?: 0) + 1
                     latestResumedActivityKey = activityKey
-                    if (event.timeStamp > lastForegroundEventTimestamp) {
-                        lastForegroundEventTimestamp = event.timeStamp
+                    if (item.timestamp > lastForegroundEventTimestamp) {
+                        lastForegroundEventTimestamp = item.timestamp
                     }
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED -> {
@@ -441,8 +527,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         resumedActivities[activityKey] = remainingInstances
                     } else {
                         resumedActivities.remove(activityKey)
-                        // Do not fall back to a different older Activity record:
-                        // it may be stale if Android/OEM lifecycle events were missed.
                         if (latestResumedActivityKey == activityKey) {
                             latestResumedActivityKey = null
                         }
@@ -450,7 +534,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
             if (eventTypeName != null) {
-                val eventPackage = event.packageName
+                val eventPackage = item.packageName
                 val relevant = eventPackage in selected ||
                     eventPackage == lastForegroundPackage ||
                     eventPackage == packageName ||
@@ -463,19 +547,21 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     SleepMateLog.add(
                         this,
-                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；timestamp=${event.timeStamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
+                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；timestamp=${item.timestamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
                     )
                 }
             }
         }
 
         lastUsageEventQueryAt = now
-        val foreground = latestResumedActivityKey
-            ?.substringBefore('\u0000')
+        val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
         val selectedAppResumed = foreground in selected
         if (lastLoggedForegroundPackage != foreground) {
-            SleepMateLog.add(this, "前台应用识别变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${foreground ?: "无/未知"}；所选应用仍有恢复中的页面=$selectedAppResumed")
+            SleepMateLog.add(
+                this,
+                "前台应用识别变化：${lastLoggedForegroundPackage ?: "无/未知"} → ${foreground ?: "无/未知"}；所选应用仍有恢复中的页面=$selectedAppResumed"
+            )
             lastLoggedForegroundPackage = foreground
         }
         setTargetAppForeground(selectedAppResumed)
@@ -2206,6 +2292,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MIN_AWAKE_RATIO = 0.30f
         private const val MAX_UNKNOWN_FRAME_RATIO = 0.50f
         private const val INITIAL_USAGE_EVENT_WINDOW_MS = 24 * 60 * 60 * 1000L
+        private const val INITIAL_USAGE_RECOVERY_RETRY_MS = 15_000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
         const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
