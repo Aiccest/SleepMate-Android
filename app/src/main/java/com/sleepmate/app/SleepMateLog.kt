@@ -21,6 +21,7 @@ object SleepMateLog {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_LOGGING_ENABLED, false)
 
+    @Synchronized
     fun setLoggingEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_LOGGING_ENABLED, enabled).apply()
@@ -30,6 +31,7 @@ object SleepMateLog {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_KEY_LOGS_ENABLED, true)
 
+    @Synchronized
     fun setKeyLogsEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_KEY_LOGS_ENABLED, enabled).apply()
@@ -43,10 +45,12 @@ object SleepMateLog {
         appendEntry(context, message)
     }
 
-    // Lifecycle records obey the same switches as all other key runtime logs.
+    // Lifecycle records remain available when protection is being stopped, but
+    // still obey the user's diagnostic logging and key-log switches.
     @Synchronized
     fun addCritical(context: Context, message: String) {
-        add(context, message)
+        if (!isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
+        appendEntry(context, message)
     }
 
     // Translate SleepMate-owned diagnostic labels at the single logging boundary.
@@ -397,6 +401,7 @@ object SleepMateLog {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, false)
 
+    @Synchronized
     fun setVerboseCameraDiagnosticsEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled).apply()
@@ -416,6 +421,7 @@ object SleepMateLog {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, false)
 
+    @Synchronized
     fun setVerboseRuntimeDiagnosticsEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled).apply()
@@ -432,6 +438,7 @@ object SleepMateLog {
 
     fun record(context: Context, message: String) = add(context, message)
 
+    @Synchronized
     fun read(context: Context): List<String> =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ENTRIES, "").orEmpty().lines().filter { it.isNotBlank() }
 
