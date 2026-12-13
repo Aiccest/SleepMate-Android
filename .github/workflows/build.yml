@@ -50,7 +50,16 @@ jobs:
         run: gradle --no-daemon testDebugUnitTest
 
       - name: Run Android lint
-        run: gradle --no-daemon lintRelease
+        run: |
+          if ! gradle --no-daemon lintRelease; then
+            report="app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt"
+            if [ -f "$report" ]; then
+              echo "::group::Full Android lint report"
+              cat "$report"
+              echo "::endgroup::"
+            fi
+            exit 1
+          fi
 
       - name: Decode signing keystore
         env:
