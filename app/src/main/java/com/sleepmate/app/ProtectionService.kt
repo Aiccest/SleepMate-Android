@@ -288,7 +288,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // device builds. If no onStartCommand arrives, make one bounded recovery request
         // from this newly-created instance instead of waiting for MainActivity to open.
         android.os.Handler(mainLooper).postDelayed({
-            if (lastStartId == 0 && !startRequestGate.isPending() && !stopRequestPending.get() && isProtectionDesired(this) && !running.value) {
+            if (lastStartId == 0 && !lifecycleRequests.isPending() && !lifecycleRequests.isStopPending() && isProtectionDesired(this) && !running.value) {
                 SleepMateLog.add(this, "服务恢复诊断：实例创建250毫秒后仍未收到onStartCommand；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；running=${running.value}；期望保持开启=true；动作=主动补发一次RECOVER启动请求")
                 try {
                     requestServiceStart(this, ACTION_RECOVER)
@@ -311,14 +311,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ?.takeIf { it >= 0L }
         SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
         if (intent?.action == ACTION_STOP) {
-            synchronized(lifecycleRequestLock) {
+            lifecycleRequests.withLock {
                 try {
                     setProtectionDesired(this, false)
                 } catch (error: Exception) {
                     Log.e(TAG, "Unable to persist protection-disabled state for ACTION_STOP", error)
                 } finally {
-                    stopRequestPending.set(true)
-                    startRequestGate.clearDelivered(deliveredStartRequestId)
+                    lifecycleRequests.markStopPending()
+                    lifecycleRequests.clearDelivered(deliveredStartRequestId)
                 }
             }
             // Do not let an older stop request cancel a newer start request
@@ -331,12 +331,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // succeeded or the saved desired state has rejected this delivery.
         // Serialize that decision with explicit start/stop calls so a stop
         // cannot slip between the desired-state check and foreground startup.
-        val foregroundStarted = synchronized(lifecycleRequestLock) {
+        val foregroundStarted = lifecycleRequests.withLock {
             if (!isProtectionDesired(this)) {
-                startRequestGate.clearDelivered(deliveredStartRequestId)
+                lifecycleRequests.clearDelivered(deliveredStartRequestId)
                 false
             } else {
-                stopRequestPending.set(false)
+                lifecycleRequests.clearStopPending()
                 if (intent == null) {
                     SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
                 }
@@ -350,7 +350,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     running.value = true
                     true
                 } finally {
-                    startRequestGate.clearDelivered(deliveredStartRequestId)
+                    lifecycleRequests.clearDelivered(deliveredStartRequestId)
                 }
             }
         }
@@ -2608,12 +2608,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     companion object {
         val running = MutableStateFlow(false)
-        private val startRequestGate = ProtectionStartRequestGate()
-        // A stop may be in flight while running.value is still true. Permit a
-        // subsequent explicit start to enqueue a fresh startService request.
-        private val stopRequestPending = AtomicBoolean(false)
-        // Serialize the persisted desired state with start/stop queue operations.
-        private val lifecycleRequestLock = Any()
+        // Shared lifecycle request state is isolated in a pure Kotlin coordinator
+        // so production transitions and JVM tests exercise the same implementation.
+        private val lifecycleRequests = ProtectionLifecycleRequestCoordinator()
         private const val PREFERENCES_NAME = "sleepmate_protection_state"
         private const val KEY_PROTECTION_DESIRED = "protection_enabled"
         private const val EXTRA_START_REQUEST_ID = "protection_start_request_id"
@@ -2707,13 +2704,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val NOTIFICATION_ID = 1001
 
         private fun requestServiceStart(context: Context, action: String) {
-            synchronized(lifecycleRequestLock) {
-                if (action == ACTION_RECONCILE) {
-                    if (!running.value) return
-                } else if (running.value && !stopRequestPending.get()) {
-                    return
-                }
-                val requestId = startRequestGate.tryMarkPending(action) ?: return
+            lifecycleRequests.withLock {
+                if (lifecycleRequests.shouldSkipStart(action == ACTION_RECONCILE, running.value)) return
+                val requestId = lifecycleRequests.tryMarkPending(action) ?: return
                 val intent = Intent(context, ProtectionService::class.java)
                     .setAction(action)
                     .putExtra(EXTRA_START_REQUEST_ID, requestId)
@@ -2721,7 +2714,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
                     else context.startService(intent)
                 } catch (e: Exception) {
-                    startRequestGate.clearDelivered(requestId)
+                    lifecycleRequests.clearDelivered(requestId)
                     throw e
                 }
             }
@@ -2729,7 +2722,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         // User-initiated start: persist the user's intent before starting protection.
         fun start(context: Context) {
-            synchronized(lifecycleRequestLock) {
+            lifecycleRequests.withLock {
                 setProtectionDesired(context, true)
                 requestServiceStart(context, ACTION_START)
             }
@@ -2737,17 +2730,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         // Recovery never changes the saved preference; it only reconciles a missing service.
         fun restoreIfEnabled(context: Context) {
-            synchronized(lifecycleRequestLock) {
+            lifecycleRequests.withLock {
                 // A failed persistence write must not let Activity recreation undo
                 // an explicit stop request in the still-running process.
-                if (stopRequestPending.get() || !isProtectionDesired(context)) return
+                if (!lifecycleRequests.shouldRestore(isProtectionDesired(context))) return
                 requestServiceStart(context, if (running.value) ACTION_RECONCILE else ACTION_RECOVER)
             }
         }
 
         fun stop(context: Context): Boolean {
-            return synchronized(lifecycleRequestLock) {
-                stopRequestPending.set(true)
+            return lifecycleRequests.withLock {
+                lifecycleRequests.markStopPending()
                 var desiredStatePersisted = true
                 try {
                     setProtectionDesired(context, false)
@@ -2755,11 +2748,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     desiredStatePersisted = false
                     Log.e(TAG, "Unable to persist protection-disabled state; stopping the current service anyway", error)
                 } finally {
-                    startRequestGate.clear()
+                    lifecycleRequests.clear()
                     try {
                         context.stopService(Intent(context, ProtectionService::class.java))
                     } catch (error: Exception) {
-                        stopRequestPending.set(false)
+                        lifecycleRequests.clearStopPending()
                         Log.e(TAG, "Unable to stop protection service", error)
                         throw error
                     }
