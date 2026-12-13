@@ -198,8 +198,13 @@ class MainActivity : ComponentActivity() {
                                 ).also {
                                     ownedBitmap = null
                                 }
-                            } catch (_: Exception) {
-                                ownedBitmap?.recycle()
+                            } catch (error: Throwable) {
+                                try {
+                                    ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                                } catch (_: Throwable) {
+                                    // Preserve the original icon-loading failure.
+                                }
+                                if (error is Error) throw error
                                 null
                             }
                         }
