@@ -2697,8 +2697,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         private fun requestServiceStart(context: Context, action: String) {
             lifecycleRequests.withLock {
-                if (lifecycleRequests.shouldSkipStart(action == ACTION_RECONCILE, running.value)) return
-                val requestId = lifecycleRequests.tryMarkPending(action) ?: return
+                if (lifecycleRequests.shouldSkipStart(action == ACTION_RECONCILE, running.value)) return@withLock
+                val requestId = lifecycleRequests.tryMarkPending(action) ?: return@withLock
                 val intent = Intent(context, ProtectionService::class.java)
                     .setAction(action)
                     .putExtra(EXTRA_START_REQUEST_ID, requestId)
@@ -2725,7 +2725,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             lifecycleRequests.withLock {
                 // A failed persistence write must not let Activity recreation undo
                 // an explicit stop request in the still-running process.
-                if (!lifecycleRequests.shouldRestore(isProtectionDesired(context))) return
+                if (!lifecycleRequests.shouldRestore(isProtectionDesired(context))) return@withLock
                 requestServiceStart(context, if (running.value) ACTION_RECONCILE else ACTION_RECOVER)
             }
         }
