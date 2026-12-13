@@ -456,7 +456,14 @@ object SleepMateLog {
     internal fun sortDiagnosticLogEntries(
         entries: List<Pair<String, Boolean>>
     ): List<Pair<String, Boolean>> =
-        entries.sortedBy { it.first.take(23) }.takeLast(MAX_ENTRIES)
+        entries.sortedBy { entry ->
+            val timestamp = entry.first
+            // Legacy records have no millisecond component. Treat them as the
+            // beginning of their second and preserve input order for same-second
+            // legacy entries instead of accidentally sorting by message text.
+            timestamp.take(19) +
+                if (timestamp.getOrNull(19) == '.') timestamp.substring(19, 23) else ""
+        }.takeLast(MAX_ENTRIES)
 
     /** Merge a failed write batch without collapsing legitimate duplicate log lines. */
     internal fun mergeDiagnosticEntriesForRetry(
