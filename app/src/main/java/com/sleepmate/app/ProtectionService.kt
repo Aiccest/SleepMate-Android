@@ -421,7 +421,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val timestamp: Long,
             val eventType: Int,
             val packageName: String,
-            val className: String?
+            val className: String?,
+            val instanceId: Int
         )
 
         fun readEvents(startTime: Long): List<UsageEventSnapshot>? {
@@ -443,7 +444,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         timestamp = event.timeStamp,
                         eventType = event.eventType,
                         packageName = event.packageName,
-                        className = event.className
+                        className = event.className,
+                        // Activity instance IDs are available from Android 10 onward.
+                        // Older versions retain class-level occurrence identity.
+                        instanceId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            event.instanceId
+                        } else {
+                            -1
+                        }
                     )
                 }
                 snapshots
@@ -556,7 +564,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         pruneUsageEventDeduplicationKeys(processedUsageEvents, deduplicationWindowStart)
         val eventKeys = buildUsageEventDeduplicationKeys(
             snapshots.map { item ->
-                "${item.timestamp}:${item.eventType}:${item.packageName}:${item.className.orEmpty()}"
+                "${item.timestamp}:${item.eventType}:${item.packageName}:${item.className.orEmpty()}:${item.instanceId}"
             }
         )
         for ((item, eventKey) in snapshots.zip(eventKeys)) {
