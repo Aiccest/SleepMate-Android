@@ -25,8 +25,9 @@
 
 ## 自动触发范围
 
-当前工作流的 push 触发器只监听以下分支：
+当前工作流的 push 触发器监听以下分支：
 
+- `main`
 - `experiment/four-path-exposure-enhancement`
 - `fix/build617-restore-mlkit-r8-rules`
 - `experiment/build645-locked-roll-recovery`
