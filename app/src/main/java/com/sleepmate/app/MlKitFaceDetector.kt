@@ -106,7 +106,7 @@ internal data class MlKitOrientedFrame(
  * data in the selected bitmap's coordinate space. Stable target tracking and
  * identity protection are applied downstream by FaceValidationEngine.
  */
-internal class MlKitFaceDetector(context: Context) : Closeable {
+internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfile) : Closeable {
     private val detector: FaceDetector
     private val recoveryExecutor: ExecutorService = object : ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue()
@@ -135,8 +135,20 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     init {
         val options = FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+            .setLandmarkMode(
+                if (profile == MlKitDetectionProfile.EXPERIMENT) {
+                    FaceDetectorOptions.LANDMARK_MODE_ALL
+                } else {
+                    FaceDetectorOptions.LANDMARK_MODE_NONE
+                }
+            )
+            .setContourMode(
+                if (profile == MlKitDetectionProfile.EXPERIMENT) {
+                    FaceDetectorOptions.CONTOUR_MODE_ALL
+                } else {
+                    FaceDetectorOptions.CONTOUR_MODE_NONE
+                }
+            )
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             // Match the downstream 5% face-width gate instead of ML Kit's
             // larger default minimum, allowing smaller distant faces to be
