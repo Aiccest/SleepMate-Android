@@ -105,11 +105,10 @@ internal data class MlKitOrientedFrame(
 )
 
 /**
- * ML Kit adapter for the side-by-side posture experiment.
- *
- * ML Kit receives the source bitmap independently of BlazeFace.
- * Contour mode exposes full eye contours; contours are only returned for the
- * most prominent face, so tracking is intentionally disabled.
+ * ML Kit face-detection adapter shared by formal monitoring and the recognition
+ * experiment. It returns ML Kit face boxes, eye probabilities, pose and contour
+ * data in the selected bitmap's coordinate space. Stable target tracking and
+ * identity protection are applied downstream by FaceValidationEngine.
  */
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
