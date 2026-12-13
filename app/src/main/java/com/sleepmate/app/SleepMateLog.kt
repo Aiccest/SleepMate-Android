@@ -12,8 +12,8 @@ object SleepMateLog {
     private const val KEY_ENTRIES = "entries"
     private const val KEY_CRITICAL_ENTRIES = "critical_entries"
     private const val MAX_ENTRIES = 300
-    private const val MAX_CRITICAL_ENTRIES = 100
-    private const val MAX_VERBOSE_ENTRIES = MAX_ENTRIES - MAX_CRITICAL_ENTRIES
+    private const val MAX_CRITICAL_ENTRIES_WITH_VERBOSE = 100
+    private const val MAX_VERBOSE_ENTRIES_WITH_VERBOSE = MAX_ENTRIES - MAX_CRITICAL_ENTRIES_WITH_VERBOSE
     private const val PROTECTION_PREFS = "sleepmate_protection_state"
     private const val KEY_PROTECTION_ENABLED = "protection_enabled"
     private const val DIAGNOSTIC_PREFS = "sleepmate_diagnostic_settings"
@@ -441,9 +441,18 @@ object SleepMateLog {
     private fun formatTimestamp(timestampMs: Long): String =
         timestampFormatter.get()!!.format(Date(timestampMs))
 
-    private fun trimPendingEntriesLocked() {
-        var excessVerbose = pendingEntries.count { !it.critical } - MAX_VERBOSE_ENTRIES
-        var excessCritical = pendingEntries.count { it.critical } - MAX_CRITICAL_ENTRIES
+    private fun detailedDiagnosticsEnabled(context: Context): Boolean =
+        isVerboseCameraDiagnosticsEnabled(context) || isVerboseRuntimeDiagnosticsEnabled(context)
+
+    private fun criticalEntryLimit(context: Context): Int =
+        if (detailedDiagnosticsEnabled(context)) MAX_CRITICAL_ENTRIES_WITH_VERBOSE else MAX_ENTRIES
+
+    private fun verboseEntryLimit(context: Context): Int =
+        if (detailedDiagnosticsEnabled(context)) MAX_VERBOSE_ENTRIES_WITH_VERBOSE else 0
+
+    private fun trimPendingEntriesLocked(context: Context) {
+        var excessVerbose = pendingEntries.count { !it.critical } - verboseEntryLimit(context)
+        var excessCritical = pendingEntries.count { it.critical } - criticalEntryLimit(context)
         if (excessVerbose <= 0 && excessCritical <= 0) return
 
         // Enforce each retention budget independently, even while the writer is
@@ -477,7 +486,7 @@ object SleepMateLog {
             critical = critical
         )
         pendingEntries.add(entry)
-        trimPendingEntriesLocked()
+        trimPendingEntriesLocked(context)
         enqueueBatchLocked(context, listOf(entry))
     }
 
@@ -486,6 +495,11 @@ object SleepMateLog {
         val batch = pendingCameraEntries.toList()
         pendingCameraEntries.clear()
         enqueueBatchLocked(context, batch)
+    }
+
+    private fun enqueueRetentionUpdateLocked(context: Context) {
+        writeOperations.addLast(WriteOperation(epoch = clearEpoch))
+        scheduleWriterLocked(context)
     }
 
     private fun enqueueBatchLocked(context: Context, batch: List<QueuedEntry>) {
@@ -595,11 +609,10 @@ object SleepMateLog {
                 val line = "${formatTimestamp(entry.timestampMs)}  ${translatedById[entry.id].orEmpty()}"
                 if (entry.critical) criticalEntries.add(line) else verboseEntries.add(line)
             }
-            val retainedVerboseEntries = verboseEntries.takeLast(MAX_VERBOSE_ENTRIES)
-            val retainedCriticalEntries = criticalEntries.takeLast(MAX_CRITICAL_ENTRIES)
+            val retainedVerboseEntries = verboseEntries.takeLast(verboseEntryLimit(context))
+            val retainedCriticalEntries = criticalEntries.takeLast(criticalEntryLimit(context))
 
-            // Verbose frame diagnostics and key records have independent retention
-            // budgets, so a burst in either class cannot evict the other class.
+            // With verbose diagnostics disabled, key records use the full 300-entry budget.
             prefs.edit()
                 .putString(KEY_ENTRIES, retainedVerboseEntries.joinToString("\n"))
                 .putString(KEY_CRITICAL_ENTRIES, retainedCriticalEntries.joinToString("\n"))
@@ -626,6 +639,8 @@ object SleepMateLog {
             flushCameraBatchLocked(context)
             context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled).apply()
+            trimPendingEntriesLocked(context)
+            enqueueRetentionUpdateLocked(context)
         }
     }
 
@@ -643,8 +658,8 @@ object SleepMateLog {
                 message = message
             )
             pendingEntries.add(entry)
-            trimPendingEntriesLocked()
-            pendingCameraEntries.add(entry)
+            trimPendingEntriesLocked(context)
+            if (pendingEntries.any { it.id == entry.id }) pendingCameraEntries.add(entry)
             if (pendingCameraEntries.size >= CAMERA_LOG_BATCH_SIZE) {
                 flushCameraBatchLocked(context)
             }
@@ -659,6 +674,8 @@ object SleepMateLog {
         synchronized(stateLock) {
             context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled).apply()
+            trimPendingEntriesLocked(context)
+            enqueueRetentionUpdateLocked(context)
         }
     }
 
