@@ -810,7 +810,11 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         "最近1小时" -> now - 60L * 60L * 1000L
         else -> Long.MIN_VALUE
     }
-    val timeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
+    val timeFormat = remember {
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).apply {
+            isLenient = false
+        }
+    }
     val filteredEntries = entries.filter { line ->
         // Pending entries may still be in their original English form; the
         // background writer translates them only when persisting. Recognize the
@@ -849,8 +853,17 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
             "异常" -> isException
             else -> true
         }
-        val timestamp = try { timeFormat.parse(line.take(19))?.time ?: 0L } catch (_: Exception) { 0L }
-        categoryMatches && (cutoff == Long.MIN_VALUE || timestamp >= cutoff)
+        val timestamp = try {
+            val position = java.text.ParsePosition(0)
+            val parsed = if (line.length >= 19) timeFormat.parse(line.substring(0, 19), position) else null
+            if (parsed != null && position.index == 19) parsed.time else null
+        } catch (_: Exception) {
+            null
+        }
+        // A malformed or legacy timestamp must not make a diagnostic record
+        // disappear from a bounded time filter. Apply the cutoff only when the
+        // timestamp was parsed completely and strictly.
+        categoryMatches && (cutoff == Long.MIN_VALUE || timestamp == null || timestamp >= cutoff)
     }
 
     Column(Modifier.fillMaxSize()) {
