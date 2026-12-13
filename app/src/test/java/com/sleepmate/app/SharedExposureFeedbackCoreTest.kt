@@ -159,6 +159,22 @@ class SharedExposureFeedbackCoreTest {
     }
 
     @Test
+    fun diagnosticLogSortingKeepsLegacyTimestampsAndSharedCapacity() {
+        val legacy = "2026-12-13 19:00:00  legacy" to false
+        val modern = "2026-12-13 19:00:00.100  modern" to true
+        val sorted = SleepMateLog.sortDiagnosticLogEntries(listOf(modern, legacy))
+
+        assertEquals(listOf(legacy.first, modern.first), sorted.map { it.first })
+
+        val entries = (0 until 301).map { index ->
+            ("2026-12-13 19:00:" + (index % 60).toString().padStart(2, '0') + ".000  " + index) to (index % 2 == 0)
+        }
+        val retained = SleepMateLog.sortDiagnosticLogEntries(entries)
+        assertEquals(300, retained.size)
+        assertEquals(entries.last().first, retained.last().first)
+    }
+
+    @Test
     fun detectionIntervalNormalizationDoesNotOverflowForExtremeStoredValues() {
         assertEquals(5, DetectionIntervalPreferences.normalizeMinutes(Int.MIN_VALUE))
         assertEquals(30, DetectionIntervalPreferences.normalizeMinutes(Int.MAX_VALUE))
