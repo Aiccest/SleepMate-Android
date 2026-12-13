@@ -1951,7 +1951,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "normalizeMs=${preparedFrame.normalizationNanos / 1_000_000.0}"
                 )
             }
-            val mlKitTask = activeDetector.detectAndValidateAsync(cameraOrientedBitmap!!)
+            // The ImageProxy remains owned until this shared task completes. ML Kit
+            // receives the original YUV media image plus CameraX rotation metadata;
+            // the normalized bitmap is retained for existing box/preview coordinates.
+            val mlKitTask = activeDetector.detectAndValidateAsync(
+                cameraOrientedBitmap!!,
+                mediaImage,
+                proxy.imageInfo.rotationDegrees
+            )
             submittedMlKitTask = mlKitTask
             taskCompletionExecutor = java.util.concurrent.Executor { command -> command.run() }
             synchronized(cameraWindowStateLock) {
