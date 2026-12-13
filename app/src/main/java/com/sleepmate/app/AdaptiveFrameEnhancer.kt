@@ -64,7 +64,9 @@ internal object AdaptiveFrameEnhancer {
                 count++
             }
         }
-        if (count == 0) return null
+        // Missing plane samples must not silently become zero-valued pixels:
+        // that would fabricate a dark frame and could contaminate formal recognition.
+        if (count != luma.size) return null
         val samplingNanos = System.nanoTime() - samplingStarted
 
         val enhancementStarted = System.nanoTime()
