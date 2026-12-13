@@ -53,6 +53,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.LinkedHashSet
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -1160,11 +1161,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val future = ProcessCameraProvider.getInstance(this)
             val resolvedProvider = withTimeoutOrNull(CAMERA_PROVIDER_TIMEOUT_MS) {
                 suspendCancellableCoroutine<ProcessCameraProvider> { cont ->
+                    // A timed-out provider future may finish much later. Drop the
+                    // continuation reference on cancellation so its listener cannot
+                    // retain this service/camera window until global CameraX init ends.
+                    val continuationRef =
+                        AtomicReference<kotlinx.coroutines.CancellableContinuation<ProcessCameraProvider>?>(cont)
+                    cont.invokeOnCancellation { continuationRef.set(null) }
                     future.addListener({
+                        val continuation = continuationRef.getAndSet(null)
+                            ?: return@addListener
                         try {
-                            if (cont.isActive) cont.resume(future.get())
+                            continuation.resume(future.get())
                         } catch (e: Exception) {
-                            if (cont.isActive) cont.resumeWithException(e)
+                            continuation.resumeWithException(e)
                         }
                     // Provider initialization can outlive a timed-out/cancelled camera window.
                     // Do not schedule this tiny completion handoff on cameraExecutor: service
