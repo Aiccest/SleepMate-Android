@@ -612,58 +612,78 @@ object SleepMateLog {
             }
         }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val verboseEntries = prefs.getString(KEY_ENTRIES, "").orEmpty()
-            .lines().filter { it.isNotBlank() }.toMutableList()
-        val criticalEntries = prefs.getString(KEY_CRITICAL_ENTRIES, "").orEmpty()
-            .lines().filter { it.isNotBlank() }.toMutableList()
+        val baseVerboseEntries = prefs.getString(KEY_ENTRIES, "").orEmpty()
+            .lines().filter { it.isNotBlank() }
+        val baseCriticalEntries = prefs.getString(KEY_CRITICAL_ENTRIES, "").orEmpty()
+            .lines().filter { it.isNotBlank() }
 
-        // Snapshot only the entries that still belong to this bounded queue.
-        // Do not hold stateLock while committing the disk write: camera callbacks
-        // must remain able to enqueue their next frame's diagnostics.
-        val prepared = synchronized(stateLock) {
+        // Capture the batch's currently eligible entries, but never hold stateLock
+        // while committing disk I/O. A concurrent enqueue may trim this snapshot;
+        // the post-commit reconciliation below removes any entries evicted in flight.
+        val addedEntries = synchronized(stateLock) {
             if (epoch != clearEpoch) return
             val pendingIds = pendingEntries.mapTo(HashSet()) { it.id }
-            val translatedById = batch.indices.associate { index ->
-                batch[index].id to translated[index]
+            batch.mapIndexedNotNull { index, entry ->
+                if (entry.id !in pendingIds) null
+                else Triple(
+                    entry.id,
+                    "${formatTimestamp(entry.timestampMs)}  ${translated[index]}",
+                    entry.critical
+                )
             }
-            val persistedIds = HashSet<Long>()
-            batch.forEach { entry ->
-                if (entry.id !in pendingIds) return@forEach
-                val line = "${formatTimestamp(entry.timestampMs)}  ${translatedById[entry.id].orEmpty()}"
-                if (entry.critical) criticalEntries.add(line) else verboseEntries.add(line)
-                persistedIds.add(entry.id)
-            }
+        }
+        var retainedIds = addedEntries.mapTo(HashSet()) { it.first }
+
+        fun buildRetainedEntries(): Pair<List<String>, List<String>> {
             val combined = sortDiagnosticLogEntries(
-                verboseEntries.map { it to false } + criticalEntries.map { it to true }
+                baseVerboseEntries.map { it to false } +
+                    baseCriticalEntries.map { it to true } +
+                    addedEntries.filter { it.first in retainedIds }.map { it.second to it.third }
             )
-            Triple(
+            return Pair(
                 combined.filterNot { it.second }.map { it.first },
-                combined.filter { it.second }.map { it.first },
-                persistedIds
+                combined.filter { it.second }.map { it.first }
             )
         }
 
-        // apply() cannot report a disk-write failure. A checked commit lets the
-        // outer writer retain/requeue these still-pending entries on failure.
-        val committed = prefs.edit()
-            .putString(KEY_ENTRIES, prepared.first.joinToString("\n"))
-            .putString(KEY_CRITICAL_ENTRIES, prepared.second.joinToString("\n"))
-            .commit()
-        check(committed) { "Unable to commit diagnostic log batch" }
+        var retained = buildRetainedEntries()
+        while (true) {
+            // apply() cannot report a disk-write failure. A checked commit lets the
+            // outer writer retain/requeue these still-pending entries on failure.
+            val committed = prefs.edit()
+                .putString(KEY_ENTRIES, retained.first.joinToString("\n"))
+                .putString(KEY_CRITICAL_ENTRIES, retained.second.joinToString("\n"))
+                .commit()
+            check(committed) { "Unable to commit diagnostic log batch" }
 
-        synchronized(stateLock) {
-            // A clear may have advanced the epoch during commit. Its queued
-            // barrier runs next; never repopulate the cleared in-memory caches.
-            if (epoch != clearEpoch) return
-            persistedEntriesCache?.let { cache ->
-                cache.clear()
-                cache.addAll(prepared.first)
+            val needsReconcile = synchronized(stateLock) {
+                // A clear may have advanced the epoch during commit. Its queued
+                // barrier runs next; never repopulate the cleared in-memory caches.
+                if (epoch != clearEpoch) return
+                val currentlyPendingIds = pendingEntries.mapTo(HashSet()) { it.id }
+                val stillRetainedIds = retainedIds.filterTo(HashSet()) {
+                    it in currentlyPendingIds
+                }
+                if (stillRetainedIds == retainedIds) {
+                    persistedEntriesCache?.let { cache ->
+                        cache.clear()
+                        cache.addAll(retained.first)
+                    }
+                    persistedCriticalEntriesCache?.let { cache ->
+                        cache.clear()
+                        cache.addAll(retained.second)
+                    }
+                    pendingEntries.removeAll { it.id in retainedIds }
+                    false
+                } else {
+                    // Some batch entries were evicted while commit() was running.
+                    // Rewrite without those entries before acknowledging the batch.
+                    retainedIds = stillRetainedIds
+                    true
+                }
             }
-            persistedCriticalEntriesCache?.let { cache ->
-                cache.clear()
-                cache.addAll(prepared.second)
-            }
-            pendingEntries.removeAll { it.id in prepared.third }
+            if (!needsReconcile) return
+            retained = buildRetainedEntries()
         }
     }
 
