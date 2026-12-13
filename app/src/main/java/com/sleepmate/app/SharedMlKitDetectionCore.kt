@@ -204,17 +204,15 @@ internal class SharedMlKitDetectionCore(
                             orientedFrame.bitmap.width,
                             orientedFrame.bitmap.height
                         )
-                        val contourTargetIndex = validationEngine.targetMlKitIndexForFrame(
+                        // A validated face box is sufficient for identity tracking.
+                        // Eye probabilities are evaluated independently below; missing
+                        // contours/landmarks must not suppress an otherwise valid face.
+                        val targetIndex = validationEngine.targetMlKitIndexForFrame(
                             detection.faces,
                             validation.acceptedIndexes,
                             detection.poseData,
-                            requireCompleteContours = true
+                            requireCompleteContours = false
                         )
-                        // Complete eye contours and a stable box are not enough:
-                        // the facial order must also be eyes -> nose -> mouth.
-                        val targetIndex = contourTargetIndex?.takeIf { index ->
-                            detection.poseData.getOrNull(index)?.uprightOrderValid == true
-                        }
                         val targetFace = targetIndex?.let { detection.rawFaces.getOrNull(it) }
                         completion.setResult(
                             MlKitRecognizedFrame(
@@ -222,10 +220,8 @@ internal class SharedMlKitDetectionCore(
                                 validation = validation,
                                 targetIndex = targetIndex,
                                 targetFace = targetFace,
-                                targetSelectionDiagnostic = if (contourTargetIndex != null && targetIndex == null) {
-                                    "跟踪器选中候选，但五官方向校验未通过"
-                                } else {
-                                    validationEngine.trackingDiagnostic()
+                                targetSelectionDiagnostic = validationEngine.trackingDiagnostic().let { diagnostic ->
+                                    diagnostic
                                 }
                             )
                         )
