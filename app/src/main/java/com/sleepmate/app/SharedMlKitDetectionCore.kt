@@ -438,19 +438,22 @@ internal class SharedMlKitDetectionCore(
                     enhancementNanos = enhancement?.enhancementNanos ?: 0L,
                     bitmapNanos = enhancement?.bitmapNanos ?: 0L
                 ).also { rawSnapshot = null; normalized = null }
-            } catch (error: Exception) {
-                if (!source.isRecycled) source.recycle()
-                normalized?.takeIf { it !== source && !it.isRecycled }?.recycle()
-                rawSource?.takeIf { !it.isRecycled }?.recycle()
-                rawWorking?.takeIf { !it.isRecycled }?.recycle()
-                rawSnapshot?.takeIf { !it.isRecycled }?.recycle()
-                throw error
-            } catch (error: OutOfMemoryError) {
-                if (!source.isRecycled) source.recycle()
-                normalized?.takeIf { it !== source && !it.isRecycled }?.recycle()
-                rawSource?.takeIf { !it.isRecycled }?.recycle()
-                rawWorking?.takeIf { !it.isRecycled }?.recycle()
-                rawSnapshot?.takeIf { !it.isRecycled }?.recycle()
+            } catch (error: Throwable) {
+                // A failed conversion can occur after any subset of the temporary
+                // bitmaps has been allocated. Release each independently and keep
+                // the original failure even if one recycle operation also fails.
+                fun recycleSafely(bitmap: Bitmap?) {
+                    try {
+                        bitmap?.takeIf { !it.isRecycled }?.recycle()
+                    } catch (_: Throwable) {
+                        // Continue releasing every other owned bitmap.
+                    }
+                }
+                recycleSafely(source)
+                if (normalized !== source) recycleSafely(normalized)
+                recycleSafely(rawSource)
+                recycleSafely(rawWorking)
+                recycleSafely(rawSnapshot)
                 throw error
             }
         }
