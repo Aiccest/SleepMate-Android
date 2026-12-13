@@ -333,7 +333,20 @@ private fun SleepMateApp(activity: MainActivity) {
                                     android.widget.Toast.LENGTH_LONG
                                 ).show()
                             }
-                            ProtectionService.start(activity)
+                            try {
+                                ProtectionService.start(activity)
+                            } catch (error: Exception) {
+                                SleepMateLog.add(
+                                    activity,
+                                    "保护启动失败；未确认开启状态已持久化：${error.javaClass.simpleName}: ${error.message}"
+                                )
+                                android.util.Log.e("SleepMate", "Unable to start protection service", error)
+                                android.widget.Toast.makeText(
+                                    activity,
+                                    "保护启动失败，请检查应用存储状态后重试",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
                         }
                     },
                     onStop = {
