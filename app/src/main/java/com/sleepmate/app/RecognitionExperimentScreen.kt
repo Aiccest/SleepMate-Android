@@ -273,8 +273,12 @@ internal fun RecognitionExperimentScreen(
                             } catch (error: OutOfMemoryError) {
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
+                            } catch (error: Throwable) {
+                                runCatching { proxy.close() }
+                                if (error is Error) throw error
+                                return@setAnalyzer
                             }
-                            if (!tryBeginFrame()) {
+                            if (!tryBeginFrame())
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
                             }
@@ -554,6 +558,11 @@ internal fun RecognitionExperimentScreen(
                                                             snapshotPending = false
                                                         }
                                                     }
+                                                } catch (error: Throwable) {
+                                                    runCatching { if (!rawPair.isRecycled) rawPair.recycle() }
+                                                    runCatching { if (!enhancedPair.isRecycled) enhancedPair.recycle() }
+                                                    comparisonInFlight.set(false)
+                                                    if (error is Error) throw error
                                                 }
                                             }
                                             val now = android.os.SystemClock.elapsedRealtime()
@@ -610,10 +619,25 @@ internal fun RecognitionExperimentScreen(
                                 finishFrame()
                             } catch (error: OutOfMemoryError) {
                                 val message = "实验页图像内存不足：" + (error.message ?: "OutOfMemoryError")
-                                ContextCompat.getMainExecutor(activity).execute {
-                                    if (!disposed.get()) liveDiagnostic = message
+                                try {
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) liveDiagnostic = message
+                                    }
+                                } finally {
+                                    finishFrame()
                                 }
-                                finishFrame()
+                            } catch (error: Throwable) {
+                                try {
+                                    ContextCompat.getMainExecutor(activity).execute {
+                                        if (!disposed.get()) {
+                                            liveDiagnostic = "实验页图像处理异常：" +
+                                                error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
+                                        }
+                                    }
+                                } finally {
+                                    finishFrame()
+                                }
+                                if (error is Error) throw error
                             }
                         }
                         val boundCamera = provider!!.bindToLifecycle(
