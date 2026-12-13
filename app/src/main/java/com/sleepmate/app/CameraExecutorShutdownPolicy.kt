@@ -1,0 +1,12 @@
+package com.sleepmate.app
+
+/**
+ * CameraX may still deliver analyzer callbacks while a lifecycle-bound use case
+ * is detaching. Keep its executor alive until the binding is confirmed detached
+ * and every callback already admitted to ML Kit has completed.
+ */
+internal fun shouldShutdownCameraExecutor(
+    detectorClosing: Boolean,
+    inFlightDetectorTasks: Int,
+    cameraAnalysisDetached: Boolean
+): Boolean = detectorClosing && inFlightDetectorTasks == 0 && cameraAnalysisDetached
