@@ -28,12 +28,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal data class PreparedMlKitCameraFrame(
     val bitmap: Bitmap,
     val enhancementDiagnostic: String?,
-    val rawSnapshotBitmap: Bitmap? = null,
     val preparationNanos: Long = 0L,
     val normalizationNanos: Long = 0L,
     val samplingNanos: Long = 0L,
     val enhancementNanos: Long = 0L,
     val bitmapNanos: Long = 0L
+)
+
+internal data class FormalFrameSubmission(
+    val task: Task<MlKitRecognizedFrame>,
+    val preparedFrame: PreparedMlKitCameraFrame? = null
 )
 
 internal data class MlKitFrameQuality(
@@ -164,6 +168,48 @@ internal class SharedMlKitDetectionCore(
      */
     fun detectAndValidateAsync(bitmap: Bitmap): Task<MlKitRecognizedFrame> =
         detectAndValidateAsync(bitmap) { detector.detectUprightAsync(bitmap) }
+
+    /**
+     * The single formal camera-frame entry point used by both ProtectionService and
+     * the recognition monitor. Normal frames are inferred directly from CameraX's
+     * MediaImage. A Bitmap is materialized only for the bounded low-light fallback
+     * or lazily when the detector requests side-lying recovery.
+     *
+     * The caller retains ownership of proxy until task completion and owns any
+     * prepared fallback Bitmap returned in preparedFrame.
+     */
+    fun detectFormalFrame(
+        proxy: ImageProxy,
+        enableLowLightEnhancement: Boolean = false
+    ): FormalFrameSubmission {
+        val prepared = if (enableLowLightEnhancement) {
+            prepareCameraFrame(proxy, enableEnhancement = true)
+        } else null
+        val mediaImage = requireNotNull(proxy.image) {
+            "CameraX ImageProxy has no MediaImage"
+        }
+        val task = if (prepared != null) {
+            detectAndValidateAsync(prepared.bitmap)
+        } else {
+            detectAndValidateAsync(
+                mediaImage,
+                proxy.imageInfo.rotationDegrees,
+                mediaImage.width,
+                mediaImage.height
+            ) {
+                val rawBitmap = proxy.toBitmap()
+                try {
+                    normalizeCameraFrame(rawBitmap, proxy.imageInfo.rotationDegrees).also { normalized ->
+                        if (normalized !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
+                    }
+                } catch (error: Throwable) {
+                    if (!rawBitmap.isRecycled) rawBitmap.recycle()
+                    throw error
+                }
+            }
+        }
+        return FormalFrameSubmission(task, prepared)
+    }
 
     /** Formal path: no Bitmap is created unless side-lying evidence requests recovery. */
     fun detectAndValidateAsync(
@@ -442,73 +488,31 @@ internal class SharedMlKitDetectionCore(
          */
         fun prepareCameraFrame(
             proxy: ImageProxy,
-            includeRawSnapshot: Boolean = false,
             enableEnhancement: Boolean = false
         ): PreparedMlKitCameraFrame {
             val preparationStarted = System.nanoTime()
-            // Formal monitoring uses the unmodified camera frame by default.
-            // Enhancement remains explicitly available to the experiment and
-            // can later be invoked by a bounded low-light fallback.
             val enhancement = if (enableEnhancement) {
                 AdaptiveFrameEnhancer.enhance(proxy)
             } else null
             val source = enhancement?.bitmap ?: proxy.toBitmap()
             var normalized: Bitmap? = null
-            var rawSnapshot: Bitmap? = null
-            var rawWorking: Bitmap? = null
-            var rawSource: Bitmap? = null
             return try {
                 val normalizationStarted = System.nanoTime()
                 normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
                 val normalizationNanos = System.nanoTime() - normalizationStarted
                 if (normalized !== source && !source.isRecycled) source.recycle()
-
-                // Only allocate the raw comparison image after an explicit user request.
-                // Match the enhanced image's orientation and dimensions for a fair A/B view.
-                if (includeRawSnapshot && enhancement != null) {
-                    rawSource = proxy.toBitmap()
-                    rawWorking = normalizeCameraFrame(rawSource!!, proxy.imageInfo.rotationDegrees)
-                    if (rawWorking !== rawSource && !rawSource!!.isRecycled) rawSource!!.recycle()
-                    rawSource = null
-                    rawSnapshot = if (rawWorking!!.width == normalized!!.width &&
-                        rawWorking!!.height == normalized!!.height
-                    ) {
-                        rawWorking
-                    } else {
-                        Bitmap.createScaledBitmap(
-                            rawWorking!!, normalized!!.width, normalized!!.height, true
-                        ).also {
-                            if (it !== rawWorking && !rawWorking!!.isRecycled) rawWorking!!.recycle()
-                        }
-                    }
-                    rawWorking = null
-                }
                 PreparedMlKitCameraFrame(
                     bitmap = normalized!!,
                     enhancementDiagnostic = enhancement?.diagnostic(),
-                    rawSnapshotBitmap = rawSnapshot,
                     preparationNanos = System.nanoTime() - preparationStarted,
                     normalizationNanos = normalizationNanos,
                     samplingNanos = enhancement?.samplingNanos ?: 0L,
                     enhancementNanos = enhancement?.enhancementNanos ?: 0L,
                     bitmapNanos = enhancement?.bitmapNanos ?: 0L
-                ).also { rawSnapshot = null; normalized = null }
+                ).also { normalized = null }
             } catch (error: Throwable) {
-                // A failed conversion can occur after any subset of the temporary
-                // bitmaps has been allocated. Release each independently and keep
-                // the original failure even if one recycle operation also fails.
-                fun recycleSafely(bitmap: Bitmap?) {
-                    try {
-                        bitmap?.takeIf { !it.isRecycled }?.recycle()
-                    } catch (_: Throwable) {
-                        // Continue releasing every other owned bitmap.
-                    }
-                }
-                recycleSafely(source)
-                if (normalized !== source) recycleSafely(normalized)
-                recycleSafely(rawSource)
-                recycleSafely(rawWorking)
-                recycleSafely(rawSnapshot)
+                try { source.takeIf { !it.isRecycled }?.recycle() } catch (_: Throwable) {}
+                try { normalized?.takeIf { it !== source && !it.isRecycled }?.recycle() } catch (_: Throwable) {}
                 throw error
             }
         }
