@@ -3,7 +3,6 @@ package com.sleepmate.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.Image
-import android.media.Image
 import androidx.camera.core.ImageProxy
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
@@ -163,8 +162,9 @@ internal class SharedMlKitDetectionCore(
      * Runs orientation recovery, ML Kit inference, face validation and stable
      * target selection as one ordered asynchronous operation.
      *
-     * The caller retains ownership of [bitmap]. The returned oriented bitmap
-     * is owned by the caller and must be recycled after all UI/diagnostic use.
+     * Bitmap callers retain ownership of their input; any returned oriented
+     * bitmap is owned by the caller and must be recycled after UI/diagnostic use.
+     * MediaImage callers receive frame dimensions and usually no Bitmap at all.
      */
     fun detectAndValidateAsync(bitmap: Bitmap): Task<MlKitRecognizedFrame> =
         detectAndValidateAsync(bitmap) { detector.detectUprightAsync(bitmap) }
