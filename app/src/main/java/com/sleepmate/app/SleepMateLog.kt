@@ -576,20 +576,27 @@ object SleepMateLog {
             .lines().filter { it.isNotBlank() }.toMutableList()
         val criticalEntries = prefs.getString(KEY_CRITICAL_ENTRIES, "").orEmpty()
             .lines().filter { it.isNotBlank() }.toMutableList()
-        batch.forEachIndexed { index, entry ->
-            val line = "${formatTimestamp(entry.timestampMs)}  ${translated[index]}"
-            if (entry.critical) criticalEntries.add(line) else verboseEntries.add(line)
-        }
-        val retainedVerboseEntries = verboseEntries.takeLast(MAX_VERBOSE_ENTRIES)
-        val retainedCriticalEntries = criticalEntries.takeLast(MAX_CRITICAL_ENTRIES)
-
-        // Verbose frame diagnostics and key records have independent retention
-        // budgets, so a burst of camera frames cannot evict lifecycle/failure logs.
+        // Only entries that still belong to the bounded pending snapshot may
+        // be committed. A concurrent enqueue can trim an in-flight batch.
         synchronized(stateLock) {
             if (epoch != clearEpoch) return
+            val pendingIds = pendingEntries.mapTo(HashSet()) { it.id }
+            val translatedById = batch.indices.associate { index ->
+                batch[index].id to translated[index]
+            }
+            batch.forEach { entry ->
+                if (entry.id !in pendingIds) return@forEach
+                val line = "${formatTimestamp(entry.timestampMs)}  ${translatedById[entry.id].orEmpty()}"
+                if (entry.critical) criticalEntries.add(line) else verboseEntries.add(line)
+            }
+            val retainedVerboseEntries = verboseEntries.takeLast(MAX_VERBOSE_ENTRIES)
+            val retainedCriticalEntries = criticalEntries.takeLast(MAX_CRITICAL_ENTRIES)
+
+            // Verbose frame diagnostics and key records have independent retention
+            // budgets, so a burst in either class cannot evict the other class.
             prefs.edit()
-                .putString(KEY_ENTRIES, retainedVerboseEntries.joinToString("\n"))
-                .putString(KEY_CRITICAL_ENTRIES, retainedCriticalEntries.joinToString("\n"))
+                .putString(KEY_ENTRIES, retainedVerboseEntries.joinToString("\\n"))
+                .putString(KEY_CRITICAL_ENTRIES, retainedCriticalEntries.joinToString("\\n"))
                 .apply()
             persistedEntriesCache?.let { cache ->
                 cache.clear()
