@@ -1174,19 +1174,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ) {
                 delay(50L)
             }
-            val windowEndedAtElapsedMs = SystemClock.elapsedRealtime()
+            // The timestamp and admission cutoff share the same lock. A frame
+            // admitted before this point belongs to the window; a later callback
+            // is rejected and cannot extend the observation past its deadline.
+            val windowEndedAtElapsedMs = synchronized(cameraWindowStateLock) {
+                if (cameraWindowId == windowId) cameraWindowAcceptingFrames = false
+                SystemClock.elapsedRealtime()
+            }
             val endedEarlyForAwake = awakeConfirmedInWindow
             SleepMateLog.record(
                 this,
                 "camera analysis ended; reason=${if (endedEarlyForAwake) "awake_confirmed" else "10_second_timeout_or_protection"} " +
                     "elapsedMs=${windowEndedAtElapsedMs - windowStartedAtElapsedMs}; detaching analysis"
             )
-            // Atomically close admission at the window deadline. Frames already
-            // admitted retain their in-flight reference and may finish; callbacks
-            // arriving after this point are rejected even before CameraX detaches.
-            synchronized(cameraWindowStateLock) {
-                if (cameraWindowId == windowId) cameraWindowAcceptingFrames = false
-            }
             // Stop new frames first, then allow every already-submitted ML Kit task
             // to finish while this window is still current.
             withContext(NonCancellable + Dispatchers.Main) {
