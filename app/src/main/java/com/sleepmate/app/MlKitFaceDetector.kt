@@ -258,7 +258,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         val (baseWidth, baseHeight) = baseDimensions
         val lockedRotation = lockedUprightRotationDegrees.get()
         if (lockedRotation != 0) {
-            val combinedRotation = (normalizedRotation + lockedRotation) % 360
+            val combinedRotation = ((normalizedRotation + lockedRotation) % 360 + 360) % 360
             val (lockedWidth, lockedHeight) = requireNotNull(
                 orientedFrameDimensions(sourceWidth, sourceHeight, combinedRotation)
             )
