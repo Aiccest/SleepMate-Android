@@ -86,11 +86,47 @@ private object ThemePreferences {
     }
 
     fun saveMode(context: Context, mode: ThemeMode): Boolean {
-        return try {
+        val preferences = try {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_THEME_MODE, mode.name).apply()
-            true
         } catch (error: Exception) {
+            android.util.Log.e("SleepMate", "Unable to open theme preferences", error)
+            return false
+        }
+        val hadStoredValue = try {
+            preferences.contains(KEY_THEME_MODE)
+        } catch (error: Exception) {
+            android.util.Log.e("SleepMate", "Unable to inspect theme preference", error)
+            return false
+        }
+        val previousValue = try {
+            preferences.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+        } catch (error: Exception) {
+            android.util.Log.e("SleepMate", "Unable to read previous theme preference", error)
+            return false
+        }
+
+        fun restorePreviousValue() {
+            try {
+                val rollback = preferences.edit()
+                if (hadStoredValue) rollback.putString(KEY_THEME_MODE, previousValue)
+                else rollback.remove(KEY_THEME_MODE)
+                rollback.apply()
+            } catch (_: Throwable) {
+                // Preserve the original persistence failure.
+            }
+        }
+
+        return try {
+            val committed = preferences.edit()
+                .putString(KEY_THEME_MODE, mode.name)
+                .commit()
+            if (committed) true else {
+                restorePreviousValue()
+                android.util.Log.e("SleepMate", "Unable to commit theme preference")
+                false
+            }
+        } catch (error: Exception) {
+            restorePreviousValue()
             android.util.Log.e("SleepMate", "Unable to save theme preference", error)
             false
         }
