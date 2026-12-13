@@ -68,6 +68,26 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 
 
+/**
+ * Do not release an input Bitmap merely because the waiting thread was interrupted.
+ * ML Kit may still be reading it; wait for the Task's terminal state, then restore
+ * the caller's interrupt flag so cancellation remains observable to its owner.
+ */
+private fun <T> awaitTaskBeforeReleasingBitmap(task: Task<T>): T {
+    var interrupted = false
+    try {
+        while (true) {
+            try {
+                return Tasks.await(task)
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+    } finally {
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+}
+
 private fun formatAbEyeDiagnostics(frame: MlKitRecognizedFrame): String {
     val detection = frame.detection
     val quality = frame.quality
@@ -489,15 +509,15 @@ internal fun RecognitionExperimentScreen(
                                                     try {
                                                         val rawCore = SharedMlKitDetectionCore(activity.applicationContext)
                                                         try {
-                                                            Tasks.await(rawCore.resetForIndependentComparison())
-                                                            rawReport = describe(Tasks.await(rawCore.detectAndValidateAsync(rawPair)))
+                                                            awaitTaskBeforeReleasingBitmap(rawCore.resetForIndependentComparison())
+                                                            rawReport = describe(awaitTaskBeforeReleasingBitmap(rawCore.detectAndValidateAsync(rawPair)))
                                                         } finally {
                                                             rawCore.close()
                                                         }
                                                         val enhancedCore = SharedMlKitDetectionCore(activity.applicationContext)
                                                         try {
-                                                            Tasks.await(enhancedCore.resetForIndependentComparison())
-                                                            enhancedReport = describe(Tasks.await(enhancedCore.detectAndValidateAsync(enhancedPair)))
+                                                            awaitTaskBeforeReleasingBitmap(enhancedCore.resetForIndependentComparison())
+                                                            enhancedReport = describe(awaitTaskBeforeReleasingBitmap(enhancedCore.detectAndValidateAsync(enhancedPair)))
                                                         } finally {
                                                             enhancedCore.close()
                                                         }
