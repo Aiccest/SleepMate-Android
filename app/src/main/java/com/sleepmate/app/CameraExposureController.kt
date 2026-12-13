@@ -146,39 +146,53 @@ internal class CameraExposureController(
         try {
             future.addListener(callback, completionExecutor)
         } catch (registrationError: Throwable) {
-            var interrupted = false
-            try {
-                while (!future.isDone) {
-                    try {
-                        future.get()
-                    } catch (_: InterruptedException) {
-                        interrupted = true
-                    } catch (_: java.util.concurrent.ExecutionException) {
-                        // The failed request is still terminal; its completion callback
-                        // must release the reserved request count and reconcile state.
-                    } catch (_: java.util.concurrent.CancellationException) {
-                        // Cancellation is also a terminal request state.
-                    } catch (_: Throwable) {
-                        // An unexpected wait failure does not prove that CameraX has
-                        // stopped applying the request. Retain ownership until isDone.
-                        while (!future.isDone) {
-                            try {
-                                Thread.sleep(10L)
-                            } catch (_: InterruptedException) {
-                                interrupted = true
+            // Do not block the caller (often the main thread during controller
+            // construction) while draining a request whose listener could not be
+            // registered. The camera executor owns this fallback wait instead.
+            val waitForCompletion = Runnable {
+                var interrupted = false
+                try {
+                    while (!future.isDone) {
+                        try {
+                            future.get()
+                        } catch (_: InterruptedException) {
+                            interrupted = true
+                        } catch (_: java.util.concurrent.ExecutionException) {
+                            // The failed request is still terminal; its completion callback
+                            // must release the reserved request count and reconcile state.
+                        } catch (_: java.util.concurrent.CancellationException) {
+                            // Cancellation is also a terminal request state.
+                        } catch (_: Throwable) {
+                            // An unexpected wait failure does not prove that CameraX has
+                            // stopped applying the request. Retain ownership until isDone.
+                            while (!future.isDone) {
+                                try {
+                                    Thread.sleep(10L)
+                                } catch (_: InterruptedException) {
+                                    interrupted = true
+                                }
                             }
                         }
                     }
-                }
-            } finally {
-                try {
-                    // Let the completion handler read the now-terminal future before
-                    // restoring interruption to the thread that had to wait for it.
-                    callback.run()
                 } finally {
-                    if (interrupted) Thread.currentThread().interrupt()
+                    try {
+                        // Let the completion handler read the now-terminal future before
+                        // restoring interruption to the worker that drained the request.
+                        callback.run()
+                    } finally {
+                        if (interrupted) Thread.currentThread().interrupt()
+                    }
                 }
             }
+            val dispatched = try {
+                callbackExecutor.execute(waitForCompletion)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            // If the executor has already shut down, no worker can own the wait;
+            // preserve the same terminal-state safety as a last-resort fallback.
+            if (!dispatched) waitForCompletion.run()
             if (registrationError is Error) throw registrationError
             emitDiagnostic(
                 "EXPOSURE_COMPLETION_LISTENER_REGISTRATION_FAILED error=" +
