@@ -451,7 +451,8 @@ internal fun RecognitionExperimentScreen(
                                 snapshotWasRequested = includeRawSnapshot
                                 val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
                                     proxy,
-                                    includeRawSnapshot = includeRawSnapshot
+                                    includeRawSnapshot = includeRawSnapshot,
+                                    enableEnhancement = true
                                 )
                                 val cameraOrientedBitmap = preparedFrame.bitmap
                                 ownedBitmap = cameraOrientedBitmap
