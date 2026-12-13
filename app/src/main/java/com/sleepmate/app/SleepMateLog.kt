@@ -45,22 +45,30 @@ object SleepMateLog {
     }
 
     fun add(context: Context, message: String) {
-        synchronized(stateLock) {
-            val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
-                .getBoolean(KEY_PROTECTION_ENABLED, false)
-            if (!protectionEnabled || !isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
-            flushCameraBatchLocked(context)
-            enqueueEntryLocked(context, message, critical = true)
+        try {
+            synchronized(stateLock) {
+                val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_PROTECTION_ENABLED, false)
+                if (!protectionEnabled || !isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
+                flushCameraBatchLocked(context)
+                enqueueEntryLocked(context, message, critical = true)
+            }
+        } catch (error: Exception) {
+            reportAppendFailure(error)
         }
     }
 
     // Lifecycle records remain available when protection is being stopped, but
     // still obey the user's diagnostic logging and key-log switches.
     fun addCritical(context: Context, message: String) {
-        synchronized(stateLock) {
-            if (!isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
-            flushCameraBatchLocked(context)
-            enqueueEntryLocked(context, message, critical = true)
+        try {
+            synchronized(stateLock) {
+                if (!isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
+                flushCameraBatchLocked(context)
+                enqueueEntryLocked(context, message, critical = true)
+            }
+        } catch (error: Exception) {
+            reportAppendFailure(error)
         }
     }
 
@@ -634,24 +642,28 @@ object SleepMateLog {
     }
 
     fun addCameraVerbose(context: Context, message: String) {
-        synchronized(stateLock) {
-            val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
-                .getBoolean(KEY_PROTECTION_ENABLED, false)
-            if (!protectionEnabled || !isLoggingEnabled(context) ||
-                !isVerboseCameraDiagnosticsEnabled(context)
-            ) return
+        try {
+            synchronized(stateLock) {
+                val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_PROTECTION_ENABLED, false)
+                if (!protectionEnabled || !isLoggingEnabled(context) ||
+                    !isVerboseCameraDiagnosticsEnabled(context)
+                ) return
 
-            val entry = QueuedEntry(
-                id = nextEntryId++,
-                timestampMs = System.currentTimeMillis(),
-                message = message
-            )
-            pendingEntries.add(entry)
-            trimPendingEntriesLocked()
-            if (pendingEntries.any { it.id == entry.id }) pendingCameraEntries.add(entry)
-            if (pendingCameraEntries.size >= CAMERA_LOG_BATCH_SIZE) {
-                flushCameraBatchLocked(context)
+                val entry = QueuedEntry(
+                    id = nextEntryId++,
+                    timestampMs = System.currentTimeMillis(),
+                    message = message
+                )
+                pendingEntries.add(entry)
+                trimPendingEntriesLocked()
+                if (pendingEntries.any { it.id == entry.id }) pendingCameraEntries.add(entry)
+                if (pendingCameraEntries.size >= CAMERA_LOG_BATCH_SIZE) {
+                    flushCameraBatchLocked(context)
+                }
             }
+        } catch (error: Exception) {
+            reportAppendFailure(error)
         }
     }
 
@@ -667,13 +679,27 @@ object SleepMateLog {
     }
 
     fun addVerbose(context: Context, message: String) {
-        synchronized(stateLock) {
-            if (!isLoggingEnabled(context) || !isVerboseRuntimeDiagnosticsEnabled(context)) return
-            val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
-                .getBoolean(KEY_PROTECTION_ENABLED, false)
-            if (!protectionEnabled) return
-            flushCameraBatchLocked(context)
-            enqueueEntryLocked(context, message)
+        try {
+            synchronized(stateLock) {
+                if (!isLoggingEnabled(context) || !isVerboseRuntimeDiagnosticsEnabled(context)) return
+                val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_PROTECTION_ENABLED, false)
+                if (!protectionEnabled) return
+                flushCameraBatchLocked(context)
+                enqueueEntryLocked(context, message)
+            }
+        } catch (error: Exception) {
+            reportAppendFailure(error)
+        }
+    }
+
+    // Diagnostic appends are observational: storage/settings failures must not
+    // escape into camera callbacks, foreground-state transitions, or protection.
+    private fun reportAppendFailure(error: Exception) {
+        try {
+            android.util.Log.e("SleepMateLog", "Unable to append diagnostic log entry", error)
+        } catch (_: Throwable) {
+            // The diagnostic failure reporter must not become a second failure path.
         }
     }
 
