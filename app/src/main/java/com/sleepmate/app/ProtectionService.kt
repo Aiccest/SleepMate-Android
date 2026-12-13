@@ -715,13 +715,40 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.add(this, "运动传感器注销跳过；原因=$reason；注销前已注册=false；下一阶段=$nextStage")
             return
         }
-        flushMotionDiagnosticSummary("传感器监听结束：$reason")
-        sensorManager.unregisterListener(this)
-        sensorRegistered = false
-        sensorRegisteredAtElapsedMs = 0L
-        lastSensorEventAtElapsedMs = 0L
-        stillSince = 0L
-        SleepMateLog.add(this, "运动传感器已注销；原因=$reason；注销前已注册=true；注销调用=已执行；本轮注册时长=${registeredDurationMs}ms；下一阶段=$nextStage")
+        try {
+            flushMotionDiagnosticSummary("传感器监听结束：$reason")
+        } catch (error: Throwable) {
+            try {
+                Log.w(TAG, "Motion diagnostic flush failed during unregister: ${error.javaClass.simpleName}: ${error.message}", error)
+            } catch (_: Throwable) {
+                // Diagnostics must not prevent listener teardown.
+            }
+        }
+        val unregisterSucceeded = try {
+            sensorManager.unregisterListener(this)
+            true
+        } catch (error: Throwable) {
+            try {
+                Log.w(TAG, "Motion sensor unregister failed: ${error.javaClass.simpleName}: ${error.message}", error)
+            } catch (_: Throwable) {
+                // Continue resetting local state even if diagnostics fail.
+            }
+            false
+        } finally {
+            // Local admission must close even if the platform unregister call fails.
+            sensorRegistered = false
+            sensorRegisteredAtElapsedMs = 0L
+            lastSensorEventAtElapsedMs = 0L
+            stillSince = 0L
+        }
+        try {
+            SleepMateLog.add(
+                this,
+                "运动传感器已请求注销；原因=$reason；注销前已注册=true；注销调用成功=$unregisterSucceeded；本轮注册时长=${registeredDurationMs}ms；下一阶段=$nextStage"
+            )
+        } catch (_: Throwable) {
+            // Teardown state must not depend on diagnostic persistence.
+        }
     }
 
     private fun recordMotionDiagnosticSample(now: Long, isMotion: Boolean) {
