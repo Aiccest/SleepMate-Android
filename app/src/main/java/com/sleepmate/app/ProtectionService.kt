@@ -619,7 +619,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         unregisterMotionSensor("前台状态未知", "暂停检测")
         synchronized(cameraWindowStateLock) {
             cameraWindowAcceptingFrames = false
-                        cameraWindowId++
+            cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
         updateNotification("无法确认所选应用是否在前台；请检查使用情况访问权限")
@@ -656,7 +656,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             synchronized(cameraWindowStateLock) {
                 cameraWindowAcceptingFrames = false
-                        cameraWindowId++
+                cameraWindowId++
                 resetOpenEyeConfirmationLocked()
             }
             updateNotification("已离开所选应用，睡眠检测已暂停")
@@ -2099,7 +2099,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         cameraJob?.takeIf { it !== currentJob }?.cancel()
         synchronized(cameraWindowStateLock) {
             cameraWindowAcceptingFrames = false
-                        cameraWindowId++
+            cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -2278,7 +2278,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
         synchronized(cameraWindowStateLock) {
             cameraWindowAcceptingFrames = false
-                        cameraWindowId++
+            cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
         // Close exposure feedback synchronously before service teardown. An analyzer
