@@ -275,13 +275,35 @@ private fun SleepMateApp(activity: MainActivity) {
     }
 
     fun updateSelection(updated: Set<String>) {
-        selectedPackages = updated
-        MediaAppPreferences.saveSelectedPackages(activity, updated)
-        if (ProtectionService.running.value) {
-            activity.startService(
-                Intent(activity, ProtectionService::class.java)
-                    .setAction(ProtectionService.ACTION_SELECTION_CHANGED)
+        try {
+            MediaAppPreferences.saveSelectedPackages(activity, updated)
+        } catch (error: Exception) {
+            SleepMateLog.add(
+                activity,
+                "保存监测应用选择失败；保留界面原有选择，未向保护服务发布未持久化的配置：${error.javaClass.simpleName}: ${error.message}"
             )
+            android.util.Log.e("SleepMate", "Unable to save selected media apps", error)
+            android.widget.Toast.makeText(
+                activity,
+                "监测应用选择保存失败，请检查存储状态后重试",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        selectedPackages = updated
+        if (ProtectionService.running.value) {
+            try {
+                activity.startService(
+                    Intent(activity, ProtectionService::class.java)
+                        .setAction(ProtectionService.ACTION_SELECTION_CHANGED)
+                )
+            } catch (error: Exception) {
+                SleepMateLog.add(
+                    activity,
+                    "监测应用选择已保存，但立即通知保护服务失败；服务后续前台轮询会重新读取配置：${error.javaClass.simpleName}: ${error.message}"
+                )
+                android.util.Log.w("SleepMate", "Unable to notify protection service about selected apps", error)
+            }
         }
     }
 
