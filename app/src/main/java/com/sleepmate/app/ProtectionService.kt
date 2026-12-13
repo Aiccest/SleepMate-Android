@@ -246,14 +246,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         super.onCreate()
         serviceCreatedAtElapsed = SystemClock.elapsedRealtime()
         val instanceId = System.identityHashCode(this)
-        val lifecyclePrefs = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-        val previousInstanceId = lifecyclePrefs.getInt("last_service_instance", 0)
-        val previousPid = lifecyclePrefs.getInt("last_service_pid", -1)
-        val previousCreatedAt = lifecyclePrefs.getLong("last_service_created_at", 0L)
-        if (previousInstanceId != 0) {
-            SleepMateLog.add(this, "检测到上一次服务实例记录；previousInstance=$previousInstanceId；previousPid=$previousPid；previousCreatedElapsed=$previousCreatedAt；currentInstance=$instanceId；currentPid=${Process.myPid()}；pidChanged=${previousPid != Process.myPid()}；说明=记录可确认实例变化，但不能单凭此记录确定系统回收原因")
+        try {
+            val lifecyclePrefs = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            val previousInstanceId = lifecyclePrefs.getInt("last_service_instance", 0)
+            val previousPid = lifecyclePrefs.getInt("last_service_pid", -1)
+            val previousCreatedAt = lifecyclePrefs.getLong("last_service_created_at", 0L)
+            if (previousInstanceId != 0) {
+                SleepMateLog.add(this, "检测到上一次服务实例记录；previousInstance=$previousInstanceId；previousPid=$previousPid；previousCreatedElapsed=$previousCreatedAt；currentInstance=$instanceId；currentPid=${Process.myPid()}；pidChanged=${previousPid != Process.myPid()}；说明=记录可确认实例变化，但不能单凭此记录确定系统回收原因")
+            }
+            lifecyclePrefs.edit()
+                .putInt("last_service_instance", instanceId)
+                .putInt("last_service_pid", Process.myPid())
+                .putLong("last_service_created_at", serviceCreatedAtElapsed)
+                .apply()
+        } catch (error: Exception) {
+            Log.e(TAG, "Unable to read or persist service-instance diagnostics; continuing service initialization", error)
         }
-        lifecyclePrefs.edit().putInt("last_service_instance", instanceId).putInt("last_service_pid", Process.myPid()).putLong("last_service_created_at", serviceCreatedAtElapsed).apply()
         SleepMateLog.add(this, "服务实例创建；instance=$instanceId；pid=${Process.myPid()}；elapsedRealtime=$serviceCreatedAtElapsed；期望保持开启=${isProtectionDesired(this)}；说明=等待系统调用onStartCommand后再决定是否启动前台服务")
         createNotificationChannel()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
