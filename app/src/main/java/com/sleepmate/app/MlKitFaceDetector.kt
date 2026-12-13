@@ -26,7 +26,6 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
 private const val MIN_COMPLETE_EYE_CONTOUR_POINTS = 6
@@ -334,20 +333,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 first.copy(elapsedNanos = System.nanoTime() - started)
             )
         }
-        val hasEligibleCompletePair = hasEligibleCompleteBilateralContours(
-            first, bitmap.width, bitmap.height
-        )
-        val firstHasUprightOrder = hasEligibleUprightFacialOrder(first, bitmap.width, bitmap.height)
-        val firstNeedsRollRecovery = hasEligibleCompletePair &&
-            minimumEligibleCompleteContourRoll(first, bitmap.width, bitmap.height) >=
-                ROLL_RECOVERY_THRESHOLD_DEGREES
-        // A face can be perfectly horizontal in image space while upside down.
-        // In that case roll alone is near zero, but the facial order is reversed;
-        // it must trigger orientation recovery just like a large-roll face.
-        val firstNeedsOrientationRecovery = hasEligibleCompletePair &&
-            (!firstHasUprightOrder || firstNeedsRollRecovery)
-        if (hasEligibleCompletePair && firstHasUprightOrder && !firstNeedsRollRecovery) {
-            lockedUprightRotationDegrees.set(0)
+        val sidewaysCorrection = sideLyingRecoveryCorrection(first, bitmap.width, bitmap.height)
+        if (sidewaysCorrection == null) {
+            // No face, incomplete eye evidence, or no strong side-lying angle:
+            // keep this frame to the single normal inference. In particular,
+            // NO_FACE is never used as a reason to launch blind rotation scans.
             return MlKitOrientedFrame(
                 bitmap,
                 first.copy(elapsedNanos = System.nanoTime() - started)
@@ -356,14 +346,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         val now = System.nanoTime()
         val previous = lastRecoveryNanos.get()
-        val lockWasClearedAfterMissingFaces = lockedMissingFaceFrames.compareAndSet(-1, 0)
-        val recoveryThrottleNanos = if (first.faces.isEmpty()) 500_000_000L else 700_000_000L
-        // A face that needs posture recovery, or a lock just invalidated by
-        // three no-face frames, bypasses the generic throttle. Blind searches
-        // without any face evidence are limited to one every 500 ms.
-        if (!forceRecovery && !lockWasClearedAfterMissingFaces &&
-            !firstNeedsOrientationRecovery && now - previous < recoveryThrottleNanos
-        ) {
+        if (!forceRecovery && now - previous < 700_000_000L) {
             return MlKitOrientedFrame(
                 bitmap,
                 first.copy(elapsedNanos = System.nanoTime() - started)
@@ -371,166 +354,64 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         }
         lastRecoveryNanos.set(now)
 
-        var bestBitmap = bitmap
-        var best = first
-        var bestRotation = 0
-        var bestScore = detectionQuality(first, bitmap.width, bitmap.height)
-        var attempts = 0
-        var probeFailure: MlKitFaceDetectionResult? = null
-        // The winning candidate remains locally owned until the final frame is
-        // returned. Any unexpected Throwable during scoring or fallback search
-        // must release it rather than leak a rotated bitmap.
-        var ownershipTransferred = false
+        // Strong image-space evidence of a sideways face permits exactly one
+        // quarter-turn retry. No diagonal, 180-degree, or blind no-face sweep.
+        var candidateBitmap: Bitmap? = null
         try {
-        fun bestIsReliableUpright(): Boolean =
-            bestRotation != 0 &&
-                hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
-                hasEligibleUprightFacialOrder(best, bestBitmap.width, bestBitmap.height) &&
-                minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
+            val rotated = rotateFrame(bitmap, sidewaysCorrection)
+            candidateBitmap = rotated
+            val candidate = detectOnce(rotated)
+            val reliableUprightCandidate = candidate.errorMessage == null &&
+                hasEligibleCompleteBilateralContours(candidate, rotated.width, rotated.height) &&
+                hasEligibleUprightFacialOrder(candidate, rotated.width, rotated.height) &&
+                minimumEligibleCompleteContourRoll(candidate, rotated.width, rotated.height) <
                     ROLL_RECOVERY_THRESHOLD_DEGREES
 
-        fun probeCandidates(angles: List<Int>, stopAfterReliableUpright: Boolean) {
-            for (degrees in angles) {
-                var candidateBitmap: Bitmap? = null
-                var keepCandidate = false
-                try {
-                    // Evaluate both signed quarter-turns without using device or
-                    // bitmap aspect ratio as a proxy for the face's own direction.
-                    val matrix = Matrix().apply { setRotate(degrees.toFloat()) }
-                    val bounds = RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
-                    matrix.mapRect(bounds)
-                    matrix.postTranslate(-bounds.left, -bounds.top)
-                    val rotatedCandidate = Bitmap.createBitmap(
-                        bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
-                    )
-                    candidateBitmap = rotatedCandidate
-                    attempts++
-                    val candidate = detectOnce(rotatedCandidate)
-                    if (candidate.errorMessage != null) {
-                        probeFailure = candidate
-                        return
-                    }
-                    val score = detectionQuality(
-                        candidate, rotatedCandidate.width, rotatedCandidate.height
-                    )
-                    if (score > bestScore) {
-                        if (bestBitmap !== bitmap && bestBitmap !== rotatedCandidate &&
-                            !bestBitmap.isRecycled
-                        ) bestBitmap.recycle()
-                        bestBitmap = rotatedCandidate
-                        best = candidate
-                        bestRotation = degrees
-                        bestScore = score
-                        keepCandidate = true
-                    }
-                    val reliable = bestRotation != 0 &&
-                        hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
-                        hasEligibleUprightFacialOrder(best, bestBitmap.width, bestBitmap.height) &&
-                        minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
-                            ROLL_RECOVERY_THRESHOLD_DEGREES
-                    if (stopAfterReliableUpright && reliable) return
-                } catch (error: Exception) {
-                    probeFailure = MlKitFaceDetectionResult(
-                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
-                        "Orientation candidate $degrees failed: " +
-                            error.javaClass.simpleName + ": " + (error.message ?: "no message")
-                    )
-                    return
-                } catch (_: OutOfMemoryError) {
-                    probeFailure = MlKitFaceDetectionResult(
-                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
-                        "OutOfMemoryError while creating or evaluating orientation candidate $degrees"
-                    )
-                    return
-                } finally {
-                    candidateBitmap?.takeIf {
-                        !keepCandidate && it !== bitmap && !it.isRecycled
-                    }?.recycle()
-                }
-            }
-        }
-
-        // Tier 1: test both quarter-turns. Stop once a candidate has a validated
-        // face, complete bilateral eye contours and sufficiently upright roll.
-        probeCandidates(listOf(-90, 90), stopAfterReliableUpright = true)
-        probeFailure?.let { failure ->
-            if (!bestIsReliableUpright()) {
-                if (bestBitmap !== bitmap && !bestBitmap.isRecycled) bestBitmap.recycle()
-                return MlKitOrientedFrame(
-                    bitmap,
-                    failure.copy(
+            if (reliableUprightCandidate) {
+                lockedUprightRotationDegrees.set(sidewaysCorrection)
+                lockedMissingOrderFrames.set(0)
+                lockedMissingFaceFrames.set(0)
+                val result = MlKitOrientedFrame(
+                    rotated,
+                    candidate.copy(
                         elapsedNanos = System.nanoTime() - started,
-                        recoveryAttempts = attempts
+                        recoveryRotationDegrees = sidewaysCorrection,
+                        recoveryAttempts = 1
                     )
                 )
+                // Transfer the candidate bitmap to the caller.
+                candidateBitmap = null
+                return result
             }
-            // A fully validated upright candidate already exists. A later
-            // optional fallback failure must not discard that reliable result.
-            probeFailure = null
-        }
-        val quarterTurnIsReliable = bestRotation != 0 &&
-            hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
-            hasEligibleUprightFacialOrder(best, bestBitmap.width, bestBitmap.height) &&
-            minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
-                ROLL_RECOVERY_THRESHOLD_DEGREES
 
-        // Tier 2: only when neither quarter-turn is reliable, try diagonal and
-        // 180-degree fallbacks plus measured-roll corrections.
-        if (!quarterTurnIsReliable) {
-            val secondaryAngles = if (first.faces.isEmpty() && best.faces.isEmpty()) {
-                // A stale orientation lock may hide a face whose roll is diagonal.
-                // After the fast cardinal probes, retain a bounded blind fallback
-                // across the remaining diagonal orientations instead of stopping at 180°.
-                listOf(180, -45, 45, 135, -135)
-            } else {
-                adaptiveRecoveryRotationCandidates(first, bitmap.width, bitmap.height)
-                    .filterNot { it == -90 || it == 90 }
-            }
-            probeCandidates(secondaryAngles, stopAfterReliableUpright = false)
-            probeFailure?.let { failure ->
-                if (!bestIsReliableUpright()) {
-                    if (bestBitmap !== bitmap && !bestBitmap.isRecycled) bestBitmap.recycle()
-                    return MlKitOrientedFrame(
-                        bitmap,
-                        failure.copy(
-                            elapsedNanos = System.nanoTime() - started,
-                            recoveryAttempts = attempts
-                        )
-                    )
-                }
-                // Keep the already validated upright candidate.
-                probeFailure = null
-            }
-        }
-
-        if (bestRotation != 0 &&
-            hasEligibleCompleteBilateralContours(best, bestBitmap.width, bestBitmap.height) &&
-            hasEligibleUprightFacialOrder(best, bestBitmap.width, bestBitmap.height) &&
-            minimumEligibleCompleteContourRoll(best, bestBitmap.width, bestBitmap.height) <
-                ROLL_RECOVERY_THRESHOLD_DEGREES
-        ) {
-            lockedUprightRotationDegrees.set(bestRotation)
-            lockedMissingOrderFrames.set(0)
-            lockedMissingFaceFrames.set(0)
-        } else {
-            lockedUprightRotationDegrees.set(0)
-            lockedMissingOrderFrames.set(0)
-            lockedMissingFaceFrames.set(0)
-        }
-        val result = MlKitOrientedFrame(
-            bestBitmap,
-            best.copy(
-                elapsedNanos = System.nanoTime() - started,
-                recoveryRotationDegrees = bestRotation,
-                recoveryAttempts = attempts
+            // The first inference remains valid evidence even if the optional
+            // orientation retry fails or cannot prove an upright face.
+            return MlKitOrientedFrame(
+                bitmap,
+                first.copy(
+                    elapsedNanos = System.nanoTime() - started,
+                    recoveryAttempts = 1
+                )
             )
-        )
-        ownershipTransferred = true
-        return result
+        } catch (_: Exception) {
+            return MlKitOrientedFrame(
+                bitmap,
+                first.copy(
+                    elapsedNanos = System.nanoTime() - started,
+                    recoveryAttempts = 1
+                )
+            )
+        } catch (_: OutOfMemoryError) {
+            // A failed optional retry must not discard the successful first pass.
+            return MlKitOrientedFrame(
+                bitmap,
+                first.copy(
+                    elapsedNanos = System.nanoTime() - started,
+                    recoveryAttempts = 1
+                )
+            )
         } finally {
-            if (!ownershipTransferred && bestBitmap !== bitmap && !bestBitmap.isRecycled) {
-                bestBitmap.recycle()
-            }
+            candidateBitmap?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
         }
     }
 
@@ -577,19 +458,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         )
     }
 
-    private fun hasEligibleUprightFace(
-        result: MlKitFaceDetectionResult,
-        frameWidth: Int,
-        frameHeight: Int
-    ): Boolean = result.faces.indices.any { index ->
-        val face = result.faces[index]
-        val pose = result.poseData.getOrNull(index) ?: return@any false
-        (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
-            faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
-            pose.eulerZDegrees.isFinite() &&
-            abs(pose.eulerZDegrees) < ROLL_RECOVERY_THRESHOLD_DEGREES
-    }
-
     private fun hasEligibleCompleteBilateralContours(
         result: MlKitFaceDetectionResult,
         frameWidth: Int,
@@ -602,6 +470,31 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
             pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
             pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
+    }
+
+    private fun sideLyingRecoveryCorrection(
+        result: MlKitFaceDetectionResult,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Int? {
+        val largestEligibleIndex = result.faces.indices
+            .filter { index ->
+                val face = result.faces[index]
+                val pose = result.poseData.getOrNull(index)
+                (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+                    faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
+                    pose != null &&
+                    pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
+                    pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
+            }
+            .maxByOrNull { index ->
+                val face = result.faces[index]
+                (face.right - face.left) * (face.bottom - face.top)
+            } ?: return null
+
+        val eyeLineAngle = result.poseData.getOrNull(largestEligibleIndex)
+            ?.eyeLineAngleDegrees
+        return FaceOrientationRecoveryPolicy.quarterTurnForSideLying(eyeLineAngle)
     }
 
     /**
@@ -701,106 +594,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
      * without exhaustively rotating every frame. The established cardinal
      * retries remain as fallback when the face is missing or its pose is invalid.
      */
-    private fun adaptiveRecoveryRotationCandidates(
-        result: MlKitFaceDetectionResult,
-        frameWidth: Int,
-        frameHeight: Int
-    ): List<Int> {
-        // Horizontal-in-frame faces must be discovered before relying on
-        // Euler Z: when ML Kit misses a sideways face, there is no pose angle
-        // to read. Rotate the whole frame by +/-90 degrees first so a
-        // landscape-oriented face is presented upright to ML Kit.
-        val angles = linkedSetOf<Int>()
-        angles += -90
-        angles += 90
-
-        val largestEligibleIndex = result.faces.indices
-            .filter { index ->
-                val face = result.faces[index]
-                (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
-                    faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
-                    result.poseData.getOrNull(index)?.eulerZDegrees?.isFinite() == true
-            }
-            .maxByOrNull { index ->
-                val face = result.faces[index]
-                (face.right - face.left) * (face.bottom - face.top)
-            }
-
-        if (largestEligibleIndex != null) {
-            val pose = result.poseData[largestEligibleIndex]
-            // Eye-contour geometry is the direct image-space roll measurement;
-            // use Euler Z only when the eye axis cannot provide a useful estimate.
-            val measuredRoll = pose.eyeLineAngleDegrees
-                ?.takeIf { it.isFinite() && abs(it) >= ROLL_RECOVERY_THRESHOLD_DEGREES }
-                ?: pose.eulerZDegrees
-            if (measuredRoll.isFinite() && abs(measuredRoll) >= ROLL_RECOVERY_THRESHOLD_DEGREES) {
-                // Probe around the measured correction in 5-degree increments.
-                // A candidate is accepted only after re-detection confirms the
-                // facial order and a residual eye-line angle within the configured 25-degree threshold.
-                val correction = -measuredRoll
-                val quantized = (correction / 5f).roundToInt() * 5
-                for (offset in intArrayOf(0, -5, 5, -10, 10)) {
-                    val normalized = ((quantized + offset) % 360 + 360) % 360
-                    if (normalized != 0 && normalized != 90 &&
-                        normalized != 180 && normalized != 270
-                    ) {
-                        angles += if (normalized > 180) normalized - 360 else normalized
-                    }
-                }
-            }
-        }
-
-        // If a face is diagonal rather than exactly sideways, test the
-        // quarter-turn midpoints as a bounded second discovery tier. 180
-        // remains the final cardinal fallback. The winning candidate bitmap
-        // and its native detection coordinates are retained together.
-        angles += listOf(-45, 45, 135, -135, 180)
-        return angles.toList()
-    }
-
-    private fun detectionQuality(
-        result: MlKitFaceDetectionResult,
-        frameWidth: Int,
-        frameHeight: Int
-    ): Long {
-        if (result.errorMessage != null) return -1_000_000L
-        val completePairs = result.poseData.count {
-            it.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-                it.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS
-        }
-        val eligibleCompletePairs = result.faces.indices.count { index ->
-            val face = result.faces[index]
-            val pose = result.poseData.getOrNull(index)
-            (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
-                faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO &&
-                pose != null &&
-                pose.leftEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-                pose.rightEyeContour.size >= MIN_COMPLETE_EYE_CONTOUR_POINTS &&
-                pose.uprightOrderValid &&
-                pose.eyeLineAngleDegrees?.let { abs(it) <= ROLL_RECOVERY_THRESHOLD_DEGREES } == true
-        }
-        val contourPoints = result.poseData.sumOf {
-            it.leftEyeContour.size + it.rightEyeContour.size
-        }
-        val roll = minimumEligibleCompleteContourRoll(result, frameWidth, frameHeight)
-        // A complete eye pair without correct eyes -> nose -> mouth order is
-        // diagnostic evidence only; it must never win an orientation candidate.
-        if (eligibleCompletePairs == 0) {
-            // Preserve the unrotated source for diagnosis; never let a candidate
-            // with inverted/unknown facial order replace it just by having more
-            // detected faces or contour points.
-            return -1_000_000_000L
-        }
-        val uprightScore = ((180f - roll.coerceIn(0f, 180f)) * 100f).toInt()
-        // Priority: eligible complete bilateral pairs first; then residual roll;
-        // then contour evidence; face visibility/count are only tie-breakers.
-        return eligibleCompletePairs.toLong() * 1_000_000_000L +
-            uprightScore.toLong() * 10_000L +
-            contourPoints.toLong() * 100L +
-            result.eligibleFaceCount.toLong() * 10L +
-            result.faces.size.toLong()
-    }
-
     private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
         val started = System.nanoTime()
         return try {
