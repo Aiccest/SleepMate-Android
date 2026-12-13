@@ -1930,14 +1930,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     true
                 } else false
             }
-            val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(
-                proxy,
-                enableEnhancement = enableLowLightFallback
-            )
-            cameraOrientedBitmap = preparedFrame.bitmap
-            trackBitmap(preparedFrame.bitmap)
+            // Normal formal frames stay in CameraX YUV form. Materialize a full
+            // Bitmap only for bounded low-light enhancement or the detector's
+            // evidence-gated single side-lying recovery callback.
+            val preparedFrame = if (enableLowLightFallback) {
+                SharedMlKitDetectionCore.prepareCameraFrame(
+                    proxy,
+                    enableEnhancement = true
+                )
+            } else null
+            cameraOrientedBitmap = preparedFrame?.bitmap
+            preparedFrame?.bitmap?.let(::trackBitmap)
             if (shouldCollectVerboseCameraDiagnostics() &&
-                preparedFrame.enhancementDiagnostic != null &&
+                preparedFrame?.enhancementDiagnostic != null &&
                 (mlKitSubmittedCountInWindow < 3 || mlKitSubmittedCountInWindow % 30 == 0)
             ) {
                 SleepMateLog.addCameraVerbose(
@@ -1951,19 +1956,28 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "normalizeMs=${preparedFrame.normalizationNanos / 1_000_000.0}"
                 )
             }
-            // The ImageProxy remains owned until this shared task completes. ML Kit
-            // receives the original YUV media image plus CameraX rotation metadata;
-            // the normalized bitmap is retained for existing box/preview coordinates.
+            // The async ML Kit task owns the CameraX frame until the real detector
+            // task finishes. A normalized Bitmap is created only when strong
+            // side-lying evidence authorizes the one recovery inference.
             val mlKitTask = if (enableLowLightFallback) {
-                // The bounded enhancement is a Bitmap transformation, so this one
-                // explicitly uses the enhanced pixels rather than the untouched YUV.
-                activeDetector.detectAndValidateAsync(cameraOrientedBitmap!!)
+                activeDetector.detectAndValidateAsync(requireNotNull(cameraOrientedBitmap))
             } else {
                 activeDetector.detectAndValidateAsync(
-                    cameraOrientedBitmap!!,
                     mediaImage,
-                    proxy.imageInfo.rotationDegrees
-                )
+                    proxy.imageInfo.rotationDegrees,
+                    proxy.width,
+                    proxy.height
+                ) {
+                    val rawBitmap = proxy.toBitmap()
+                    try {
+                        normalizeCameraFrame(rawBitmap, proxy.imageInfo.rotationDegrees).also { normalized ->
+                            if (normalized !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
+                        }
+                    } catch (error: Throwable) {
+                        if (!rawBitmap.isRecycled) rawBitmap.recycle()
+                        throw error
+                    }
+                }
             }
             submittedMlKitTask = mlKitTask
             taskCompletionExecutor = java.util.concurrent.Executor { command -> command.run() }
@@ -1972,11 +1986,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
-                    recoveredBitmap = recognizedFrame.bitmap
-                    trackBitmap(recognizedFrame.bitmap)
+                    recoveredBitmap = recognizedFrame.optionalBitmap
+                    recognizedFrame.optionalBitmap?.let(::trackBitmap)
                     val detection = recognizedFrame.detection
-                    val orientedWidth = recognizedFrame.bitmap.width
-                    val orientedHeight = recognizedFrame.bitmap.height
+                    val orientedWidth = recognizedFrame.frameWidth
+                    val orientedHeight = recognizedFrame.frameHeight
                     val faces = detection.rawFaces
                     val deferredCameraLogMessages = mutableListOf<String>()
                     var deferredAwakeConfirmationLog: String? = null
