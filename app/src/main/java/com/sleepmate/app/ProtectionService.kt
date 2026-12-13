@@ -1227,6 +1227,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var analysis: ImageAnalysis? = null
         var provider: ProcessCameraProvider? = null
         var exposureController: CameraExposureController? = null
+        var displayManager: android.hardware.display.DisplayManager? = null
+        var displayRotationListener: android.hardware.display.DisplayManager.DisplayListener? = null
         var analysisDetached = false
         SleepMateLog.record(
             this,
@@ -1308,6 +1310,42 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             analysis = imageAnalysis
             activeCameraProvider = resolvedProvider
             activeImageAnalysis = imageAnalysis
+
+            // targetRotation must follow display changes during this camera window,
+            // not only the orientation observed when ImageAnalysis was first built.
+            val rotationManager = getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+            val rotationHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            val rotationListener = object : android.hardware.display.DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) = Unit
+                override fun onDisplayRemoved(displayId: Int) = Unit
+                override fun onDisplayChanged(displayId: Int) {
+                    if (displayId != android.view.Display.DEFAULT_DISPLAY) return
+                    val display = rotationManager.getDisplay(displayId) ?: return
+                    rotationHandler.post {
+                        if (activeImageAnalysis === imageAnalysis && cameraWindowId == windowId) {
+                            val updatedRotation = display.rotation
+                            if (imageAnalysis.targetRotation != updatedRotation) {
+                                imageAnalysis.targetRotation = updatedRotation
+                                SleepMateLog.record(
+                                    this@ProtectionService,
+                                    "camera display rotation updated during window #$windowId: $updatedRotation"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                rotationManager.registerDisplayListener(rotationListener, rotationHandler)
+                displayManager = rotationManager
+                displayRotationListener = rotationListener
+            } catch (rotationError: Exception) {
+                SleepMateLog.record(
+                    this,
+                    "display rotation listener registration failed; keep bind-time targetRotation: ${rotationError.javaClass.simpleName}: ${rotationError.message}"
+                )
+            }
+
             imageAnalysis.setAnalyzer(cameraExecutor) { proxy ->
                 analyzeFrame(proxy, windowId)
             }
@@ -1459,6 +1497,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "camera window #$windowId failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
             throw e
         } finally {
+            // Unregister before teardown; any already-posted callback also checks the
+            // active use-case and window token before changing targetRotation.
+            val rotationManager = displayManager
+            val rotationListener = displayRotationListener
+            if (rotationManager != null && rotationListener != null) {
+                runCameraCleanupStep("unregister display rotation listener") {
+                    rotationManager.unregisterDisplayListener(rotationListener)
+                }
+            }
+            displayRotationListener = null
+            displayManager = null
+
             // Normal completion invalidates before building the result. This guarded
             // fallback invalidates only when cancellation/exception bypassed that path.
             synchronized(cameraWindowStateLock) {
