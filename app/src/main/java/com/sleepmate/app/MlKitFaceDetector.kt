@@ -588,12 +588,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         }
         .minOrNull() ?: 180f
 
-    /**
-     * Build a bounded recovery search from ML Kit's face roll. A 10-degree
-     * quantized estimate plus nearby offsets handles oblique side-lying poses
-     * without exhaustively rotating every frame. The established cardinal
-     * retries remain as fallback when the face is missing or its pose is invalid.
-     */
     private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
         val started = System.nanoTime()
         return try {
