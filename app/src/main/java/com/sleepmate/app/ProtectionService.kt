@@ -1768,6 +1768,56 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } finally {
                 if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
             }
+        } catch (error: Throwable) {
+            val submittedTask = submittedMlKitTask
+            if (submittedTask != null) {
+                // A fatal failure after submission cannot release ML Kit-owned
+                // inputs early. Attach a minimal terminal-state cleanup first.
+                try {
+                    submittedTask.addOnCompleteListener(
+                        taskCompletionExecutor ?: java.util.concurrent.Executor { command -> command.run() }
+                    ) {
+                        val cleanup = {
+                            try {
+                                releaseFrameResources?.invoke()
+                            } finally {
+                                finishDetectorTaskOnce?.invoke() ?: run {
+                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                                }
+                            }
+                        }
+                        try {
+                            cameraExecutor.execute(cleanup)
+                        } catch (_: Throwable) {
+                            cleanup()
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Retain resources and the in-flight reference rather than
+                    // risk recycling a bitmap still used by the underlying Task.
+                }
+            } else {
+                // No ML Kit Task owns the frame yet, so all frame resources can
+                // be released immediately before propagating the fatal failure.
+                try {
+                    releaseFrameResources?.invoke() ?: run {
+                        try { if (proxyClosed.compareAndSet(false, true)) proxy.close() } catch (_: Throwable) {}
+                        fun recycle(bitmap: Bitmap?) {
+                            try { bitmap?.takeIf { !it.isRecycled }?.recycle() } catch (_: Throwable) {}
+                        }
+                        recycle(enhancedBitmap)
+                        recycle(cameraOrientedBitmap)
+                        recycle(recoveredBitmap)
+                        ownedBitmaps?.forEach { recycle(it) }
+                    }
+                } finally {
+                    finishDetectorTaskOnce?.invoke() ?: run {
+                        if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                    }
+                }
+            }
+            if (error is Error) throw error
+            throw error
         }
     }
 
