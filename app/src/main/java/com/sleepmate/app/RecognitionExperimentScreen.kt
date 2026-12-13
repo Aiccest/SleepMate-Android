@@ -208,6 +208,15 @@ internal fun RecognitionExperimentScreen(
         val analysisExecutorShutdown = AtomicBoolean(false)
         var applicationLifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
+        // A task can complete after onDispose shuts down the analyzer executor.
+        // Fall back to the task-completion thread so its frame owner always runs.
+        val detectionCompletionExecutor = java.util.concurrent.Executor { command ->
+            try {
+                analysisExecutor?.execute(command) ?: command.run()
+            } catch (_: Throwable) {
+                command.run()
+            }
+        }
         val comparisonExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: SharedMlKitDetectionCore? = null
         val lastPreviewUpdate = AtomicLong(0L)
@@ -359,8 +368,12 @@ internal fun RecognitionExperimentScreen(
                                     inFlight.decrementAndGet()
                                     finishIfDrained()
                                     if (snapshotWasRequested) {
-                                        ContextCompat.getMainExecutor(activity).execute {
-                                            if (!disposed.get() && !comparisonInFlight.get()) snapshotPending = snapshotRequest.get()
+                                        runCatching {
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (!disposed.get() && !comparisonInFlight.get()) {
+                                                    snapshotPending = snapshotRequest.get()
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -383,8 +396,19 @@ internal fun RecognitionExperimentScreen(
                                     // Preserve the same-frame inputs; do not launch extra inference before live recognition.
                                 }
                                 activeCore.detectAndValidateAsync(cameraOrientedBitmap)
-                                    .addOnCompleteListener(analysisExecutor) { completed ->
+                                    .addOnCompleteListener(detectionCompletionExecutor) { completed ->
                                         try {
+                                            if (disposed.get()) {
+                                                if (completed.isSuccessful) {
+                                                    val completedBitmap = completed.result.bitmap
+                                                    if (completedBitmap !== cameraOrientedBitmap) {
+                                                        runCatching {
+                                                            if (!completedBitmap.isRecycled) completedBitmap.recycle()
+                                                        }
+                                                    }
+                                                }
+                                                return@addOnCompleteListener
+                                            }
                                             if (!completed.isSuccessful) {
                                                 throw completed.exception
                                                     ?: IllegalStateException("Shared ML Kit detection failed")
