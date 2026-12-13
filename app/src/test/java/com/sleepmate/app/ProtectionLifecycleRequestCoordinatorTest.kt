@@ -32,7 +32,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
         assertNotNull(requestId)
         var foregroundStarted = false
 
-        val accepted = coordinator.acceptStartDelivery(requestId, desiredEnabled = true) {
+        val accepted = coordinator.acceptStartDelivery(requestId, desiredEnabled = { true }) {
             foregroundStarted = true
         }
 
@@ -51,7 +51,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
         assertNotNull(requestId)
         var foregroundStarted = false
 
-        val accepted = coordinator.acceptStartDelivery(requestId, desiredEnabled = false) {
+        val accepted = coordinator.acceptStartDelivery(requestId, desiredEnabled = { false }) {
             foregroundStarted = true
         }
 
@@ -69,7 +69,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
         assertNotNull(requestId)
 
         try {
-            coordinator.acceptStartDelivery(requestId, desiredEnabled = true) {
+            coordinator.acceptStartDelivery(requestId, desiredEnabled = { true }) {
                 throw IllegalStateException("foreground rejected")
             }
             throw AssertionError("Expected foreground startup failure")
