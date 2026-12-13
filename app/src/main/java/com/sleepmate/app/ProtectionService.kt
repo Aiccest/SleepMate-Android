@@ -1574,7 +1574,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // the detector and its executor alive until every submitted ML Kit Task completes.
     private fun beginDetectorTask(): SharedMlKitDetectionCore? = synchronized(detectorLock) {
         if (detectorClosing.get()) return@synchronized null
-        val activeDetector = detector ?: SharedMlKitDetectionCore(applicationContext).also { detector = it }
+        val activeDetector = detector ?: SharedMlKitDetectionCore(
+            applicationContext,
+            detectionProfile = MlKitDetectionProfile.FORMAL_MONITORING
+        ).also { detector = it }
         val inFlight = inFlightDetectorTasks.incrementAndGet()
         if (inFlight > maxInFlightDetectorTasksInWindow) maxInFlightDetectorTasksInWindow = inFlight
         activeDetector
@@ -1907,8 +1910,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
 
-            // Raw ImageProxy exposure feedback above remains untouched. Both pages
-            // use the same Gamma + CLAHE and CameraX rotation preparation path.
+            // Raw ImageProxy exposure feedback above remains untouched. Formal monitoring
+            // uses the unenhanced frame; Gamma + CLAHE is opt-in for experiment or
+            // a separately bounded low-light fallback, never a per-frame default.
             val preparedFrame = SharedMlKitDetectionCore.prepareCameraFrame(proxy)
             cameraOrientedBitmap = preparedFrame.bitmap
             trackBitmap(preparedFrame.bitmap)
