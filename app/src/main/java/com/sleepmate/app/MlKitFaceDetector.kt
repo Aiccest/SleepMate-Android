@@ -319,13 +319,11 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             val normalizedBitmap = bitmapForSidewaysRecovery()
             recoveryBitmap = normalizedBitmap
             if (normalizedBitmap.width != baseWidth || normalizedBitmap.height != baseHeight) {
+                // A crop/geometry mismatch invalidates only the optional recovery
+                // probe. Preserve the already successful MediaImage detection.
                 return MlKitOrientedFrame(
                     null,
-                    first.copy(
-                        elapsedNanos = System.nanoTime() - started,
-                        recoveryAttempts = 1,
-                        errorMessage = "Side-lying recovery bitmap dimensions do not match MediaImage coordinates"
-                    ),
+                    first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
                     baseWidth,
                     baseHeight
                 )
