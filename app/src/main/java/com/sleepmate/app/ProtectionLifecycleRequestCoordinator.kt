@@ -36,6 +36,30 @@ internal class ProtectionLifecycleRequestCoordinator {
     fun shouldRestore(desiredEnabled: Boolean): Boolean =
         !stopPending.get() && desiredEnabled
 
+    /**
+     * Applies the same serialized decision used when Android delivers a queued
+     * start: reject stale deliveries after an explicit stop, or accept the
+     * current desired state and clear stop-pending only around foreground startup.
+     */
+    fun acceptStartDelivery(
+        requestId: Long?,
+        desiredEnabled: Boolean,
+        startForeground: () -> Unit
+    ): Boolean = withLock {
+        if (!desiredEnabled) {
+            clearDelivered(requestId)
+            false
+        } else {
+            clearStopPending()
+            try {
+                startForeground()
+                true
+            } finally {
+                clearDelivered(requestId)
+            }
+        }
+    }
+
     fun shouldSkipStart(isReconcile: Boolean, running: Boolean): Boolean =
         if (isReconcile) !running else running && !stopPending.get()
 }
