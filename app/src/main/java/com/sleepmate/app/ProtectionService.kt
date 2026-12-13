@@ -389,35 +389,37 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         )
 
         fun readEvents(startTime: Long): List<UsageEventSnapshot>? {
-            val events = try {
-                usageStatsManager.queryEvents(startTime, now)
+            return try {
+                val events = usageStatsManager.queryEvents(startTime, now) ?: run {
+                    SleepMateLog.add(
+                        this,
+                        "UsageStats前台事件查询返回null；本轮状态转为未知并稍后重试"
+                    )
+                    markForegroundStateUnknown("UsageEvents查询返回null")
+                    return null
+                }
+
+                val snapshots = ArrayList<UsageEventSnapshot>()
+                val event = UsageEvents.Event()
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(event)
+                    snapshots += UsageEventSnapshot(
+                        timestamp = event.timeStamp,
+                        eventType = event.eventType,
+                        packageName = event.packageName,
+                        className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) event.className else null
+                    )
+                }
+                snapshots
             } catch (e: Exception) {
                 SleepMateLog.add(
                     this,
-                    "UsageStats前台事件查询失败：${e.javaClass.simpleName}: ${e.message}；本轮不更新前台状态，稍后重试"
+                    "UsageStats前台事件查询/读取失败：${e.javaClass.simpleName}: ${e.message}；状态转为未知，暂停检测并稍后重试"
                 )
-                Log.e(TAG, "前台应用事件查询失败", e)
-                return null
-            } ?: run {
-                SleepMateLog.add(
-                    this,
-                    "UsageStats前台事件查询返回null；本轮不更新前台状态，保留最近一次可靠状态并稍后重试"
-                )
-                return null
+                Log.e(TAG, "前台应用事件查询/读取失败", e)
+                markForegroundStateUnknown("UsageEvents查询或读取异常")
+                null
             }
-
-            val snapshots = ArrayList<UsageEventSnapshot>()
-            val event = UsageEvents.Event()
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                snapshots += UsageEventSnapshot(
-                    timestamp = event.timeStamp,
-                    eventType = event.eventType,
-                    packageName = event.packageName,
-                    className = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) event.className else null
-                )
-            }
-            return snapshots
         }
 
         val isInitialRecovery = lastUsageEventQueryAt == 0L
