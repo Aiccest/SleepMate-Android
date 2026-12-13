@@ -455,7 +455,13 @@ object SleepMateLog {
 
     private fun enqueueBatchLocked(context: Context, batch: List<QueuedEntry>) {
         if (batch.isEmpty()) return
-        writeOperations.addLast(WriteOperation(epoch = clearEpoch, entries = batch))
+        val last = writeOperations.peekLast()
+        if (last != null && !last.clear && last.epoch == clearEpoch) {
+            writeOperations.removeLast()
+            writeOperations.addLast(last.copy(entries = last.entries + batch))
+        } else {
+            writeOperations.addLast(WriteOperation(epoch = clearEpoch, entries = batch))
+        }
         scheduleWriterLocked(context)
     }
 
