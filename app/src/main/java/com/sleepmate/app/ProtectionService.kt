@@ -70,6 +70,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var recoveryFramesInWindow = 0
     @Volatile private var totalMlKitNanosInWindow = 0L
     @Volatile private var activeImageAnalysis: ImageAnalysis? = null
+    @Volatile private var activeCameraProvider: ProcessCameraProvider? = null
     @Volatile private var activeExposureController: CameraExposureController? = null
     private lateinit var sensorManager: SensorManager
     private lateinit var usageStatsManager: UsageStatsManager
@@ -1021,6 +1022,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 "Previous camera window detector tasks did not drain; refusing to start a new session"
             )
         }
+        // A previous detach failure must never be followed by a second bound
+        // ImageAnalysis use case. Retry the retained binding before opening a window.
+        val leftoverAnalysis = activeImageAnalysis
+        if (leftoverAnalysis != null) {
+            val leftoverProvider = activeCameraProvider
+            val detached = withContext(NonCancellable + Dispatchers.Main) {
+                val analyzerCleared = runCameraCleanupStep("retry previous analyzer clear before new window") {
+                    leftoverAnalysis.clearAnalyzer()
+                }
+                val analysisUnbound = runCameraCleanupStep("retry previous analysis unbind before new window") {
+                    leftoverProvider?.unbind(leftoverAnalysis)
+                        ?: throw IllegalStateException("Previous camera provider reference is unavailable")
+                }
+                analyzerCleared && analysisUnbound
+            }
+            if (!detached) {
+                throw IllegalStateException(
+                    "Previous CameraX analysis could not be detached; refusing to bind another window"
+                )
+            }
+            if (activeImageAnalysis === leftoverAnalysis) activeImageAnalysis = null
+            if (activeCameraProvider === leftoverProvider) activeCameraProvider = null
+        }
         val sessionReset = synchronized(detectorLock) {
             detector?.resetSessionAsync()
         }
@@ -1170,6 +1194,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             )
             val imageAnalysis = imageAnalysisBuilder.build()
             analysis = imageAnalysis
+            activeCameraProvider = resolvedProvider
             activeImageAnalysis = imageAnalysis
             imageAnalysis.setAnalyzer(cameraExecutor) { proxy ->
                 analyzeFrame(proxy, windowId)
@@ -1233,8 +1258,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val analysisUnbound = runCameraCleanupStep("unbind window analysis") {
                         provider?.unbind(useCase)
                     }
-                    if (activeImageAnalysis === useCase) activeImageAnalysis = null
-                    analyzerCleared && analysisUnbound
+                    val detached = analyzerCleared && analysisUnbound
+                    if (detached) {
+                        if (activeImageAnalysis === useCase) activeImageAnalysis = null
+                        if (activeCameraProvider === provider) activeCameraProvider = null
+                    }
+                    detached
                 } ?: true
             }
             // Every detach operation is attempted independently. A failed
@@ -1318,9 +1347,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (activeExposureController === exposureController) activeExposureController = null
                 if (!analysisDetached) {
                     analysis?.let { useCase ->
-                        runCameraCleanupStep("clear window analyzer in finally") { useCase.clearAnalyzer() }
-                        runCameraCleanupStep("unbind window analysis in finally") { provider?.unbind(useCase) }
-                        if (activeImageAnalysis === useCase) activeImageAnalysis = null
+                        val analyzerCleared = runCameraCleanupStep("clear window analyzer in finally") { useCase.clearAnalyzer() }
+                        val analysisUnbound = runCameraCleanupStep("unbind window analysis in finally") {
+                            provider?.unbind(useCase)
+                                ?: throw IllegalStateException("Window camera provider reference is unavailable")
+                        }
+                        if (analyzerCleared && analysisUnbound) {
+                            if (activeImageAnalysis === useCase) activeImageAnalysis = null
+                            if (activeCameraProvider === provider) activeCameraProvider = null
+                        }
                     }
                 }
             }
