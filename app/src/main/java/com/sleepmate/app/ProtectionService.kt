@@ -182,6 +182,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 Intent.ACTION_SCREEN_OFF -> {
                     SleepMateLog.add(this@ProtectionService, "屏幕关闭广播；暂停前台应用监测")
                     screenInteractive = false
+                    // Foreground state is no longer trustworthy while the screen is
+                    // off: UsageEvents are not polled during this period. Invalidate
+                    // the cached boolean so a failed screen-on query cannot restart
+                    // detection using a package that was foreground before screen-off.
+                    targetAppForeground = false
                     stopForegroundMonitor()
                     // Screen-off is an explicit termination condition for a committed
                     // protection run; cancel it before clearing the candidate state.
@@ -204,8 +209,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     screenInteractive = true
                     SleepMateLog.add(this@ProtectionService, "屏幕亮起广播；检查并恢复前台应用监测")
                     if (hasUsageAccess()) startForegroundMonitor()
-                    refreshForegroundState()
-                    resumeMonitoringIfEligible()
+                    val foregroundStateRefreshed = refreshForegroundState()
+                    // Only reconcile immediately from a successful UsageEvents
+                    // snapshot. On query failure, keep monitoring for the next
+                    // successful poll instead of trusting stale pre-screen-off state.
+                    if (foregroundStateRefreshed) resumeMonitoringIfEligible()
                     if (!targetAppForeground) {
                         updateNotification("已离开所选应用，睡眠检测已暂停")
                     }
