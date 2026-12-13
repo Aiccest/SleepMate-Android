@@ -635,11 +635,20 @@ object SleepMateLog {
         var retainedIds = addedEntries.mapTo(HashSet()) { it.first }
 
         fun buildRetainedEntries(): Pair<List<String>, List<String>> {
-            val combined = sortDiagnosticLogEntries(
-                baseVerboseEntries.map { it to false } +
-                    baseCriticalEntries.map { it to true } +
-                    addedEntries.filter { it.first in retainedIds }.map { it.second to it.third }
-            )
+            // A failed SharedPreferences commit can leave its new values visible in
+            // the process-local map. Make retries idempotent by not appending a batch
+            // line that is already present in the persisted snapshot.
+            val mergedEntries = mutableListOf<Pair<String, Boolean>>()
+            val seenEntries = HashSet<Pair<String, Boolean>>()
+            (baseVerboseEntries.map { it to false } +
+                baseCriticalEntries.map { it to true }).forEach { entry ->
+                if (seenEntries.add(entry)) mergedEntries.add(entry)
+            }
+            addedEntries.filter { it.first in retainedIds }.forEach { entry ->
+                val line = entry.second to entry.third
+                if (seenEntries.add(line)) mergedEntries.add(line)
+            }
+            val combined = sortDiagnosticLogEntries(mergedEntries)
             return Pair(
                 combined.filterNot { it.second }.map { it.first },
                 combined.filter { it.second }.map { it.first }
