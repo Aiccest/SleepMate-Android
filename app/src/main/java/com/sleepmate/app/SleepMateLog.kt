@@ -28,11 +28,17 @@ object SleepMateLog {
         false
     }
 
-    fun setLoggingEnabled(context: Context, enabled: Boolean) {
-        synchronized(stateLock) {
-            flushCameraBatchLocked(context)
-            context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_LOGGING_ENABLED, enabled).apply()
+    fun setLoggingEnabled(context: Context, enabled: Boolean): Boolean {
+        return try {
+            synchronized(stateLock) {
+                flushCameraBatchLocked(context)
+                context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_LOGGING_ENABLED, enabled).apply()
+            }
+            true
+        } catch (error: Exception) {
+            reportAppendFailure(error)
+            false
         }
     }
 
@@ -44,11 +50,17 @@ object SleepMateLog {
         false
     }
 
-    fun setKeyLogsEnabled(context: Context, enabled: Boolean) {
-        synchronized(stateLock) {
-            flushCameraBatchLocked(context)
-            context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_KEY_LOGS_ENABLED, enabled).apply()
+    fun setKeyLogsEnabled(context: Context, enabled: Boolean): Boolean {
+        return try {
+            synchronized(stateLock) {
+                flushCameraBatchLocked(context)
+                context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_KEY_LOGS_ENABLED, enabled).apply()
+            }
+            true
+        } catch (error: Exception) {
+            reportAppendFailure(error)
+            false
         }
     }
 
@@ -645,11 +657,17 @@ object SleepMateLog {
         false
     }
 
-    fun setVerboseCameraDiagnosticsEnabled(context: Context, enabled: Boolean) {
-        synchronized(stateLock) {
-            flushCameraBatchLocked(context)
-            context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled).apply()
+    fun setVerboseCameraDiagnosticsEnabled(context: Context, enabled: Boolean): Boolean {
+        return try {
+            synchronized(stateLock) {
+                flushCameraBatchLocked(context)
+                context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled).apply()
+            }
+            true
+        } catch (error: Exception) {
+            reportAppendFailure(error)
+            false
         }
     }
 
@@ -687,10 +705,16 @@ object SleepMateLog {
         false
     }
 
-    fun setVerboseRuntimeDiagnosticsEnabled(context: Context, enabled: Boolean) {
-        synchronized(stateLock) {
-            context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled).apply()
+    fun setVerboseRuntimeDiagnosticsEnabled(context: Context, enabled: Boolean): Boolean {
+        return try {
+            synchronized(stateLock) {
+                context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled).apply()
+            }
+            true
+        } catch (error: Exception) {
+            reportAppendFailure(error)
+            false
         }
     }
 
