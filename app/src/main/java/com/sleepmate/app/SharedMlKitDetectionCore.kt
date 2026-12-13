@@ -278,8 +278,8 @@ internal class SharedMlKitDetectionCore(
                         }
                     } catch (error: OutOfMemoryError) {
                         try {
-                            if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
-                                orientedFrame.bitmap.recycle()
+                            orientedFrame.bitmap?.let { owned ->
+                                if (owned !== callerBitmap && !owned.isRecycled) owned.recycle()
                             }
                         } catch (_: Throwable) {
                             // Preserve the original allocation failure.
@@ -292,8 +292,8 @@ internal class SharedMlKitDetectionCore(
                         // Do not strand the shared-core in-flight reference or an
                         // oriented bitmap if post-processing fails outside Exception.
                         try {
-                            if (orientedFrame.bitmap !== bitmap && !orientedFrame.bitmap.isRecycled) {
-                                orientedFrame.bitmap.recycle()
+                            orientedFrame.bitmap?.let { owned ->
+                                if (owned !== callerBitmap && !owned.isRecycled) owned.recycle()
                             }
                         } catch (_: Throwable) {
                             // Preserve the original unexpected failure.
