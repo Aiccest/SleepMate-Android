@@ -22,10 +22,13 @@ class UsageEventDeduplicationTest {
     fun repeatedOverlappingBatchProducesStableKeys() {
         val first = "12345:RESUMED:com.example:MainActivity"
         val second = "12345:PAUSED:com.example:MainActivity"
-        val batch = listOf(first, first, second)
+        val later = "12346:RESUMED:com.example:DetailActivity"
+        val initialBatch = listOf(first, first, second)
+        val overlappingBatch = initialBatch + later
+
         assertEquals(
-            buildUsageEventDeduplicationKeys(batch),
-            buildUsageEventDeduplicationKeys(batch)
+            buildUsageEventDeduplicationKeys(initialBatch),
+            buildUsageEventDeduplicationKeys(overlappingBatch).take(initialBatch.size)
         )
     }
 
