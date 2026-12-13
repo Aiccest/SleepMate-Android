@@ -26,6 +26,28 @@ class SleepMateLogMergeTest {
         assertEquals(listOf(legacy, legacy), SleepMateLog.mergeDiagnosticEntriesForRetry(listOf(legacy), listOf(legacy)))
     }
 
+
+    @Test
+    fun verboseAndCriticalEntriesShareOneChronologicalThreeHundredEntryWindow() {
+        val mixedEntries = (0 until 305).map { index ->
+            val seconds = index
+            val timestamp = String.format(
+                java.util.Locale.ROOT,
+                "2026-12-13 19:%02d:%02d.000",
+                seconds / 60,
+                seconds % 60
+            )
+            ("$timestamp  event-$index" to (index % 2 == 0))
+        }
+
+        val retained = SleepMateLog.sortDiagnosticLogEntries(mixedEntries)
+
+        assertEquals(300, retained.size)
+        assertEquals("event-5", SleepMateLog.displayDiagnosticEntry(retained.first().first).substringAfter("  "))
+        assertEquals("event-304", SleepMateLog.displayDiagnosticEntry(retained.last().first).substringAfter("  "))
+        assertEquals((5 until 305).map { it % 2 == 0 }, retained.map { it.second })
+    }
+
     @Test
     fun persistedIdentityIsRemovedFromVisibleLogText() {
         val persisted = entry("same event", "stable-id")
