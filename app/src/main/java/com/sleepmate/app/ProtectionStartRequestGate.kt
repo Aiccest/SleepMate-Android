@@ -1,23 +1,28 @@
 package com.sleepmate.app
 
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Deduplicates service start requests until Android delivers the queued request
  * and the service has either accepted or rejected it.
  *
- * The gate deliberately remains closed while onStartCommand is establishing
- * foreground state; clearing it at callback entry permits duplicate requests
- * while the service still reports running=false.
+ * The delivered action is tracked so an older stop/recovery callback cannot
+ * clear the pending marker belonging to a newer, different request.
  */
 internal class ProtectionStartRequestGate {
-    private val pending = AtomicBoolean(false)
+    private val pendingAction = AtomicReference<String?>(null)
 
-    fun tryMarkPending(): Boolean = pending.compareAndSet(false, true)
+    fun tryMarkPending(action: String): Boolean =
+        pendingAction.compareAndSet(null, action)
 
-    fun clear() {
-        pending.set(false)
+    fun clearDelivered(action: String?) {
+        if (action == null) pendingAction.set(null)
+        else pendingAction.compareAndSet(action, null)
     }
 
-    fun isPending(): Boolean = pending.get()
+    fun clear() {
+        pendingAction.set(null)
+    }
+
+    fun isPending(): Boolean = pendingAction.get() != null
 }
