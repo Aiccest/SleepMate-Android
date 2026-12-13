@@ -555,13 +555,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // identical timestamps/type/package/class are not collapsed. UsageEvents
         // is queried with an overlap window, so the same ordered batch reproduces
         // the same ordinals and remains idempotent across polling iterations.
-        val eventOccurrences = HashMap<String, Int>()
-        for (item in snapshots) {
+        val eventKeys = buildUsageEventDeduplicationKeys(
+            snapshots.map { item ->
+                "${item.timestamp}:${item.eventType}:${item.packageName}:${item.className.orEmpty()}:${item.instanceId}"
+            }
+        )
+        for ((item, eventKey) in snapshots.zip(eventKeys)) {
             val className = item.className
-            val eventBaseKey = "${item.timestamp}:${item.eventType}:${item.packageName}:${className.orEmpty()}:${item.instanceId}"
-            val occurrence = eventOccurrences[eventBaseKey] ?: 0
-            eventOccurrences[eventBaseKey] = occurrence + 1
-            val eventKey = "$eventBaseKey:$occurrence"
             if (!processedUsageEvents.add(eventKey)) continue
             if (processedUsageEvents.size > MAX_REMEMBERED_USAGE_EVENTS) {
                 processedUsageEvents.remove(processedUsageEvents.firstOrNull())
