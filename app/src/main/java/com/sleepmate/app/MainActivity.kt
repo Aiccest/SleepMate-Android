@@ -282,8 +282,11 @@ class MainActivity : ComponentActivity() {
                 // until Activity teardown so an already-recorded Compose draw cannot
                 // race with Bitmap.recycle().
                 previousByPackage.values.forEach { retiredAppIconBitmaps += it.icon }
-                pendingApps = null
                 installedMonitorApps = publishedApps
+                // Transfer Bitmap ownership only after the new list is published.
+                // If state publication fails, pendingApps still owns every new icon
+                // and the finally block can release them.
+                pendingApps = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
