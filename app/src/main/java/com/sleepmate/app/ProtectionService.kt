@@ -675,7 +675,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun registerMotionSensor() {
-        if (sensorRegistered) return
+        // A failed unregister leaves the platform listener's ownership uncertain.
+        // Its callback admission has already been closed by clearing the registration
+        // timestamp, so retry detachment before attempting to register a fresh listener.
+        if (sensorRegistered) {
+            unregisterMotionSensor("重新注册前清理旧监听", "注册新监听")
+            if (sensorRegistered) {
+                SleepMateLog.record(
+                    this,
+                    "运动传感器重新注册跳过：旧监听注销仍失败；避免重复注册或保留失效监听"
+                )
+                return
+            }
+        }
         val sensor = try {
             sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         } catch (e: Exception) {
