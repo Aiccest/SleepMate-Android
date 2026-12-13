@@ -680,16 +680,20 @@ object SleepMateLog {
                 android.util.Log.e("SleepMateLog", "Unable to open diagnostic log storage", error)
                 null
             }
-            val persisted = persistedEntriesCache ?: try {
-                prefs?.getString(KEY_ENTRIES, "").orEmpty()
+            val persisted = persistedEntriesCache ?: if (prefs == null) {
+                null
+            } else try {
+                prefs.getString(KEY_ENTRIES, "").orEmpty()
                     .lines().filter { it.isNotBlank() }.toMutableList()
                     .also { persistedEntriesCache = it }
             } catch (error: Exception) {
                 android.util.Log.e("SleepMateLog", "Unable to read verbose diagnostic logs", error)
                 null
             }
-            val critical = persistedCriticalEntriesCache ?: try {
-                prefs?.getString(KEY_CRITICAL_ENTRIES, "").orEmpty()
+            val critical = persistedCriticalEntriesCache ?: if (prefs == null) {
+                null
+            } else try {
+                prefs.getString(KEY_CRITICAL_ENTRIES, "").orEmpty()
                     .lines().filter { it.isNotBlank() }.toMutableList()
                     .also { persistedCriticalEntriesCache = it }
             } catch (error: Exception) {
