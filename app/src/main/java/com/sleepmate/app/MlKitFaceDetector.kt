@@ -828,26 +828,50 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 finishInferenceTask()
                 throw error
             }
+            // Allocate the completion guard and cleanup closure before submitting
+            // work to ML Kit. If either allocation fails, no Task is left running
+            // without an owner capable of releasing its input bitmap and capacity.
+            val inferenceOwnershipReleased = try {
+                AtomicBoolean(false)
+            } catch (error: Throwable) {
+                try {
+                    inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
+                } finally {
+                    finishInferenceTask()
+                }
+                throw error
+            }
+            val releaseInferenceOwnership: () -> Unit = try {
+                {
+                    if (inferenceOwnershipReleased.compareAndSet(false, true)) {
+                        try {
+                            if (!inferenceBitmap.isRecycled) inferenceBitmap.recycle()
+                        } finally {
+                            finishInferenceTask()
+                        }
+                    }
+                }
+            } catch (error: Throwable) {
+                try {
+                    inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
+                } finally {
+                    finishInferenceTask()
+                }
+                throw error
+            }
             val inferenceTask = try {
                 detector.process(InputImage.fromBitmap(inferenceBitmap, 0))
             } catch (error: Throwable) {
-                inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
-                finishInferenceTask()
+                try {
+                    inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
+                } finally {
+                    finishInferenceTask()
+                }
                 throw error
             }
             // This listener follows the underlying Google Task, not the 3-second
-            // synchronous wait. The atomic guard also covers listener-registration
-            // failure, so the bitmap and reserved capacity are released exactly once.
-            val inferenceOwnershipReleased = AtomicBoolean(false)
-            val releaseInferenceOwnership = {
-                if (inferenceOwnershipReleased.compareAndSet(false, true)) {
-                    try {
-                        if (!inferenceBitmap.isRecycled) inferenceBitmap.recycle()
-                    } finally {
-                        finishInferenceTask()
-                    }
-                }
-            }
+            // synchronous wait, so a timed-out inference retains its input until
+            // ML Kit itself reaches a terminal state. The guard releases once.
             try {
                 // Use a direct completion executor: releasing the inference copy
                 // must not depend on a UI/default executor remaining available.
