@@ -33,6 +33,9 @@ private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
  * Verifies that a CameraX-normalized bitmap and MediaImage rotation describe
  * the same upright coordinate space before ML Kit boxes are consumed.
  */
+internal fun normalizeCameraRotationDegrees(rotationDegrees: Int): Int =
+    ((rotationDegrees % 360) + 360) % 360
+
 internal fun orientedFrameDimensions(
     sourceWidth: Int,
     sourceHeight: Int,
@@ -242,7 +245,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         bitmapForSidewaysRecovery: () -> Bitmap
     ): MlKitOrientedFrame {
         val started = System.nanoTime()
-        val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
+        val normalizedRotation = normalizeCameraRotationDegrees(rotationDegrees)
         val baseDimensions = orientedFrameDimensions(sourceWidth, sourceHeight, normalizedRotation)
         if (baseDimensions == null ||
             mediaImage.width != sourceWidth || mediaImage.height != sourceHeight
@@ -258,7 +261,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         val (baseWidth, baseHeight) = baseDimensions
         val lockedRotation = lockedUprightRotationDegrees.get()
         if (lockedRotation != 0) {
-            val combinedRotation = ((normalizedRotation + lockedRotation) % 360 + 360) % 360
+            val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + lockedRotation)
             val (lockedWidth, lockedHeight) = requireNotNull(
                 orientedFrameDimensions(sourceWidth, sourceHeight, combinedRotation)
             )
