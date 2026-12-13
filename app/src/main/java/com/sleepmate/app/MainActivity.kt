@@ -812,10 +812,21 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     }
     val timeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
     val filteredEntries = entries.filter { line ->
+        // Pending entries may still be in their original English form; the
+        // background writer translates them only when persisting. Recognize the
+        // source markers as well so category membership does not change on flush.
         val isEyeDiagnostic = line.contains("确认睁眼比例") ||
             line.contains("本轮检测已确认清醒") ||
             line.contains("双眼同时达到睁眼标准") ||
             line.contains("双眼睁开帧数") ||
+            line.contains("awake confirmed in window") ||
+            line.contains("openFrames=") ||
+            line.contains("validEyeFrames=") ||
+            line.contains("unknownEyeFrames=") ||
+            line.contains("awakeRatio=") ||
+            line.contains("awakePct=") ||
+            line.contains("lastLeft=") ||
+            line.contains("lastRight=") ||
             Regex("""\bclass=(?:OPEN|NOT_BOTH_OPEN|TECHNICAL_INVALID)\b""").containsMatchIn(line)
         val explicitFailure = listOf("异常", "失败", "错误", "无效")
             .any { line.contains(it) }
