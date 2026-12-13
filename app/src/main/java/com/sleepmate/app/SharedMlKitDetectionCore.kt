@@ -2,6 +2,7 @@ package com.sleepmate.app
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.Image
 import androidx.camera.core.ImageProxy
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
@@ -153,7 +154,22 @@ internal class SharedMlKitDetectionCore(
      * The caller retains ownership of [bitmap]. The returned oriented bitmap
      * is owned by the caller and must be recycled after all UI/diagnostic use.
      */
-    fun detectAndValidateAsync(bitmap: Bitmap): Task<MlKitRecognizedFrame> {
+    fun detectAndValidateAsync(bitmap: Bitmap): Task<MlKitRecognizedFrame> =
+        detectAndValidateAsync(bitmap) { detector.detectUprightAsync(bitmap) }
+
+    /** Formal monitoring feeds CameraX's YUV media image and rotation metadata directly to ML Kit. */
+    fun detectAndValidateAsync(
+        bitmap: Bitmap,
+        mediaImage: Image,
+        rotationDegrees: Int
+    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(bitmap) {
+        detector.detectUprightAsync(bitmap, mediaImage, rotationDegrees)
+    }
+
+    private fun detectAndValidateAsync(
+        bitmap: Bitmap,
+        detectUpright: () -> Task<MlKitOrientedFrame>
+    ): Task<MlKitRecognizedFrame> {
         val completion = TaskCompletionSource<MlKitRecognizedFrame>()
         val accepted = synchronized(lifecycleLock) {
             if (closed.get()) false else {
@@ -183,7 +199,7 @@ internal class SharedMlKitDetectionCore(
         }
 
         try {
-            detector.detectUprightAsync(bitmap)
+            detectUpright()
                 .addOnSuccessListener(validationExecutor) { orientedFrame ->
                     try {
                         val detection = orientedFrame.detection
