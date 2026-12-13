@@ -369,7 +369,20 @@ private fun SleepMateApp(activity: MainActivity) {
                         }
                     },
                     onStop = {
-                        ProtectionService.stop(activity)
+                        try {
+                            ProtectionService.stop(activity)
+                        } catch (error: Exception) {
+                            SleepMateLog.add(
+                                activity,
+                                "停止保护服务请求失败：${error.javaClass.simpleName}: ${error.message}"
+                            )
+                            android.util.Log.e("SleepMate", "Unable to stop protection service", error)
+                            android.widget.Toast.makeText(
+                                activity,
+                                "停止保护失败，请稍后重试",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 )
                 Screen.SETTINGS -> SettingsScreen(
