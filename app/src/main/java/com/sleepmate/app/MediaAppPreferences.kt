@@ -39,7 +39,9 @@ object MediaAppPreferences {
     fun initializeDefaultSelection(context: Context, packages: Set<String>): Set<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (prefs.contains(KEY_SELECTED_PACKAGES)) {
-            return prefs.getStringSet(KEY_SELECTED_PACKAGES, emptySet())?.toSet() ?: emptySet()
+            return prefs.getStringSet(KEY_SELECTED_PACKAGES, null)
+                ?.toSet()
+                ?: throw IllegalStateException("Saved selected-app preference is null")
         }
         val defaults = packages.toSet()
         prefs.edit().putStringSet(KEY_SELECTED_PACKAGES, defaults).apply()
