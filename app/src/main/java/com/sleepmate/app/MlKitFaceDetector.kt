@@ -613,23 +613,11 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             val detected = try {
                 Tasks.await(inferenceTask, 3, TimeUnit.SECONDS)
             } catch (timeout: java.util.concurrent.TimeoutException) {
-                if (waitForTaskAfterTimeout) {
-                    var interrupted = false
-                    try {
-                        while (!inferenceTask.isComplete) {
-                            try { Tasks.await(inferenceTask) }
-                            catch (_: InterruptedException) { interrupted = true }
-                            catch (_: java.util.concurrent.ExecutionException) { }
-                            catch (_: java.util.concurrent.CancellationException) { }
-                            catch (_: Throwable) {
-                                while (!inferenceTask.isComplete) {
-                                    try { Thread.sleep(10L) } catch (_: InterruptedException) { interrupted = true }
-                                }
-                            }
-                        }
-                    } finally { if (interrupted) Thread.currentThread().interrupt() }
-                }
+                if (waitForTaskAfterTimeout) awaitInferenceTaskTerminal(inferenceTask)
                 throw timeout
+            } catch (interrupted: InterruptedException) {
+                if (waitForTaskAfterTimeout) awaitInferenceTaskTerminal(inferenceTask)
+                throw interrupted
             }
             val mapped = detected.mapNotNull { face ->
                 val bounds = face.boundingBox
@@ -777,6 +765,29 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 0, 0, System.nanoTime() - started, emptyList(), emptyList(),
                 "OutOfMemoryError: " + (error.message ?: "ML Kit detection ran out of memory")
             )
+        }
+    }
+
+    private fun awaitInferenceTaskTerminal(task: Task<*>) {
+        var interrupted = false
+        try {
+            while (!task.isComplete) {
+                try {
+                    Tasks.await(task)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                } catch (_: java.util.concurrent.ExecutionException) {
+                    // Failure is terminal; the media buffer is no longer in use.
+                } catch (_: java.util.concurrent.CancellationException) {
+                    // Cancellation is also terminal.
+                } catch (_: Throwable) {
+                    while (!task.isComplete) {
+                        try { Thread.sleep(10L) } catch (_: InterruptedException) { interrupted = true }
+                    }
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 
