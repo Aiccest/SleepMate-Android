@@ -28,19 +28,8 @@ object SleepMateLog {
         false
     }
 
-    fun setLoggingEnabled(context: Context, enabled: Boolean): Boolean {
-        return try {
-            synchronized(stateLock) {
-                flushCameraBatchLocked(context)
-                context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-                    .edit().putBoolean(KEY_LOGGING_ENABLED, enabled).apply()
-            }
-            true
-        } catch (error: Exception) {
-            reportAppendFailure(error)
-            false
-        }
-    }
+    fun setLoggingEnabled(context: Context, enabled: Boolean): Boolean =
+        setDiagnosticBoolean(context, KEY_LOGGING_ENABLED, enabled, defaultValue = false, flushCameraBatch = true)
 
     fun isKeyLogsEnabled(context: Context): Boolean = try {
         context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
@@ -50,19 +39,8 @@ object SleepMateLog {
         false
     }
 
-    fun setKeyLogsEnabled(context: Context, enabled: Boolean): Boolean {
-        return try {
-            synchronized(stateLock) {
-                flushCameraBatchLocked(context)
-                context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-                    .edit().putBoolean(KEY_KEY_LOGS_ENABLED, enabled).apply()
-            }
-            true
-        } catch (error: Exception) {
-            reportAppendFailure(error)
-            false
-        }
-    }
+    fun setKeyLogsEnabled(context: Context, enabled: Boolean): Boolean =
+        setDiagnosticBoolean(context, KEY_KEY_LOGS_ENABLED, enabled, defaultValue = true, flushCameraBatch = true)
 
     fun add(context: Context, message: String) {
         try {
@@ -657,19 +635,8 @@ object SleepMateLog {
         false
     }
 
-    fun setVerboseCameraDiagnosticsEnabled(context: Context, enabled: Boolean): Boolean {
-        return try {
-            synchronized(stateLock) {
-                flushCameraBatchLocked(context)
-                context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-                    .edit().putBoolean(KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled).apply()
-            }
-            true
-        } catch (error: Exception) {
-            reportAppendFailure(error)
-            false
-        }
-    }
+    fun setVerboseCameraDiagnosticsEnabled(context: Context, enabled: Boolean): Boolean =
+        setDiagnosticBoolean(context, KEY_VERBOSE_CAMERA_DIAGNOSTICS, enabled, defaultValue = false, flushCameraBatch = true)
 
     fun addCameraVerbose(context: Context, message: String) {
         try {
@@ -705,18 +672,8 @@ object SleepMateLog {
         false
     }
 
-    fun setVerboseRuntimeDiagnosticsEnabled(context: Context, enabled: Boolean): Boolean {
-        return try {
-            synchronized(stateLock) {
-                context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
-                    .edit().putBoolean(KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled).apply()
-            }
-            true
-        } catch (error: Exception) {
-            reportAppendFailure(error)
-            false
-        }
-    }
+    fun setVerboseRuntimeDiagnosticsEnabled(context: Context, enabled: Boolean): Boolean =
+        setDiagnosticBoolean(context, KEY_VERBOSE_RUNTIME_DIAGNOSTICS, enabled, defaultValue = false, flushCameraBatch = false)
 
     fun addVerbose(context: Context, message: String) {
         try {
@@ -735,6 +692,61 @@ object SleepMateLog {
 
     // Diagnostic appends are observational: storage/settings failures must not
     // escape into camera callbacks, foreground-state transitions, or protection.
+    /**
+     * Persist diagnostic switches synchronously so the UI only publishes a new
+     * checked state after disk commit succeeds. On failure, restore the previous
+     * in-memory value; otherwise a later read could observe an uncommitted toggle.
+     */
+    private fun setDiagnosticBoolean(
+        context: Context,
+        key: String,
+        enabled: Boolean,
+        defaultValue: Boolean,
+        flushCameraBatch: Boolean
+    ): Boolean = synchronized(stateLock) {
+        var preferences: android.content.SharedPreferences? = null
+        var hadStoredValue = false
+        var previousValue = defaultValue
+        var previousValueRead = false
+        try {
+            if (flushCameraBatch) flushCameraBatchLocked(context)
+            preferences = context.getSharedPreferences(DIAGNOSTIC_PREFS, Context.MODE_PRIVATE)
+            hadStoredValue = preferences.contains(key)
+            previousValue = preferences.getBoolean(key, defaultValue)
+            previousValueRead = true
+            val committed = preferences.edit().putBoolean(key, enabled).commit()
+            if (committed) {
+                true
+            } else {
+                restoreDiagnosticBoolean(preferences, key, hadStoredValue, previousValue)
+                false
+            }
+        } catch (error: Exception) {
+            if (previousValueRead) {
+                preferences?.let {
+                    restoreDiagnosticBoolean(it, key, hadStoredValue, previousValue)
+                }
+            }
+            reportAppendFailure(error)
+            false
+        }
+    }
+
+    private fun restoreDiagnosticBoolean(
+        preferences: android.content.SharedPreferences,
+        key: String,
+        hadStoredValue: Boolean,
+        previousValue: Boolean
+    ) {
+        try {
+            val rollback = preferences.edit()
+            if (hadStoredValue) rollback.putBoolean(key, previousValue) else rollback.remove(key)
+            rollback.apply()
+        } catch (_: Throwable) {
+            // Preserve the original preference-write failure.
+        }
+    }
+
     private fun reportAppendFailure(error: Exception) {
         try {
             android.util.Log.e("SleepMateLog", "Unable to append diagnostic log entry", error)
