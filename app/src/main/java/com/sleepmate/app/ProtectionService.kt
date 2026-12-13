@@ -302,7 +302,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        super.onStartCommand(intent, flags, startI        lastStartAction = intent?.action ?: "系统重建（intent=null）"
+        super.onStartCommand(intent, flags, startId)
+        lastStartAction = intent?.action ?: "系统重建（intent=null）"
         lastStartId = startId
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
         val deliveredStartRequestId = intent
@@ -358,7 +359,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-ue
         if (!hasUsageAccess()) {
             // Permission can be revoked while the service is already running.
             // Do not retain a previously-confirmed foreground boolean or leave
@@ -2616,6 +2616,7 @@ ue
         private val lifecycleRequestLock = Any()
         private const val PREFERENCES_NAME = "sleepmate_protection_state"
         private const val KEY_PROTECTION_DESIRED = "protection_enabled"
+        private const val EXTRA_START_REQUEST_ID = "protection_start_request_id"
 
         private fun isProtectionDesired(context: Context): Boolean {
             return try {
