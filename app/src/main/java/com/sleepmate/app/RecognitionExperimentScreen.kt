@@ -2,6 +2,8 @@ package com.sleepmate.app
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.os.Handler
+import android.os.Looper
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import androidx.camera.core.CameraSelector
@@ -198,6 +200,7 @@ internal fun RecognitionExperimentScreen(
         val detectorClosed = AtomicBoolean(false)
         val analyzerDetached = AtomicBoolean(true)
         val activityDestroyed = AtomicBoolean(false)
+        val activityDestroyCleanupScheduled = AtomicBoolean(false)
         val analysisExecutorShutdown = AtomicBoolean(false)
         val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         val comparisonExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
@@ -206,6 +209,25 @@ internal fun RecognitionExperimentScreen(
         var lastStableOverlays = emptyList<LiveFaceOverlay>()
         var lastStableOverlayAtNanos = 0L
         cameraReady = false
+
+        fun handleActivityDestroyedAfterDispatch() {
+            if (!activityDestroyCleanupScheduled.compareAndSet(false, true)) return
+            // Wait until LifecycleRegistry has delivered ON_DESTROY to CameraX's
+            // own observers before treating Activity destruction as an analyzer
+            // detach boundary. A queued analyzer callback still needs its executor.
+            val posted = runCatching {
+                Handler(Looper.getMainLooper()).post {
+                    activityDestroyed.set(true)
+                    if (provider != null &&
+                        runCatching { provider?.unbindAll() }.isSuccess
+                    ) {
+                        analyzerDetached.set(true)
+                    }
+                    finishIfDrained()
+                }
+            }.getOrDefault(false)
+            if (!posted) activityDestroyCleanupScheduled.set(false)
+        }
 
         fun finishIfDrained() {
             val shouldClose = synchronized(frameAdmissionLock) {
@@ -713,23 +735,17 @@ internal fun RecognitionExperimentScreen(
                 // If CameraX rejects both detach attempts, the Activity lifecycle
                 // is the final ownership boundary. Keep the analyzer executor alive
                 // until DESTROYED so any late ImageProxy can still be closed.
-                val cleanupObserver = LifecycleEventObserver { _, event ->
+                lateinit var cleanupObserver: LifecycleEventObserver
+                cleanupObserver = LifecycleEventObserver { owner, event ->
                     if (event == Lifecycle.Event.ON_DESTROY) {
-                        activityDestroyed.set(true)
-                        if (provider != null) {
-                            if (runCatching { provider?.unbindAll() }.isSuccess) {
-                                analyzerDetached.set(true)
-                            }
-                        }
-                        finishIfDrained()
+                        owner.lifecycle.removeObserver(cleanupObserver)
+                        handleActivityDestroyedAfterDispatch()
                     }
                 }
                 runCatching { activity.lifecycle.addObserver(cleanupObserver) }
                 if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
-                    activityDestroyed.set(true)
-                    if (provider != null && runCatching { provider?.unbindAll() }.isSuccess) {
-                        analyzerDetached.set(true)
-                    }
+                    activity.lifecycle.removeObserver(cleanupObserver)
+                    handleActivityDestroyedAfterDispatch()
                 }
             }
             boundPreview = null
