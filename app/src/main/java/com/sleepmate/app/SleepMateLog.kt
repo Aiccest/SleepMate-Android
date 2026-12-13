@@ -439,11 +439,21 @@ object SleepMateLog {
 
     private val timestampFormatter = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat =
-            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
     }
 
     private fun formatTimestamp(timestampMs: Long): String =
         timestampFormatter.get()!!.format(Date(timestampMs))
+
+    /**
+     * Sort all diagnostic classes together using millisecond precision.
+     * Older persisted lines without milliseconds remain readable and sort as
+     * the start of their recorded second.
+     */
+    internal fun sortDiagnosticLogEntries(
+        entries: List<Pair<String, Boolean>>
+    ): List<Pair<String, Boolean>> =
+        entries.sortedBy { it.first.take(23) }.takeLast(MAX_ENTRIES)
 
     private fun trimPendingEntriesLocked() {
         if (pendingEntries.size <= MAX_ENTRIES) return
@@ -604,9 +614,9 @@ object SleepMateLog {
                 val line = "${formatTimestamp(entry.timestampMs)}  ${translatedById[entry.id].orEmpty()}"
                 if (entry.critical) criticalEntries.add(line) else verboseEntries.add(line)
             }
-            val combined = (verboseEntries.map { it to false } + criticalEntries.map { it to true })
-                .sortedBy { it.first.take(19) }
-                .takeLast(MAX_ENTRIES)
+            val combined = sortDiagnosticLogEntries(
+                verboseEntries.map { it to false } + criticalEntries.map { it to true }
+            )
             val retainedVerboseEntries = combined.filterNot { it.second }.map { it.first }
             val retainedCriticalEntries = combined.filter { it.second }.map { it.first }
 
@@ -810,9 +820,11 @@ object SleepMateLog {
             "${formatTimestamp(entry.timestampMs)}  $message"
         }
         // Both persisted classes and pending records share one global 300-entry window.
-        return (snapshot.first + snapshot.second + visiblePending)
-            .sortedBy { it.take(19) }
-            .takeLast(MAX_ENTRIES)
+        return sortDiagnosticLogEntries(
+            snapshot.first.map { it to false } +
+                snapshot.second.map { it to true } +
+                visiblePending.map { it to false }
+        ).map { it.first }
     }
 
     fun clear(context: Context) {
