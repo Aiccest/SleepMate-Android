@@ -21,7 +21,12 @@ object MediaAppPreferences {
     fun saveSelectedPackages(context: Context, packages: Set<String>) {
         val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val hadStoredValue = preferences.contains(KEY_SELECTED_PACKAGES)
-        val previousValue = preferences.getStringSet(KEY_SELECTED_PACKAGES, null)?.toSet()
+        val previousValue = try {
+            preferences.getStringSet(KEY_SELECTED_PACKAGES, null)?.toSet()
+        } catch (_: Exception) {
+            // A corrupt saved value must not prevent a new explicit selection.
+            null
+        }
         val committed = try {
             preferences.edit()
                 .putStringSet(KEY_SELECTED_PACKAGES, packages.toSet())
