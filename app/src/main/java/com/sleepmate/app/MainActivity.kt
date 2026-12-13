@@ -371,18 +371,33 @@ class MainActivity : ComponentActivity() {
             SleepMateLog.record(this, "notification permission request skipped reason=${if (Build.VERSION.SDK_INT < 33) "runtime_permission_not_required" else "already_granted"}")
         }
     }
-    fun openUsageAccess() = startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    private fun openSystemSettings(intent: Intent, failureMessage: String) {
+        try {
+            startActivity(intent)
+        } catch (error: Exception) {
+            android.widget.Toast.makeText(
+                this,
+                "$failureMessage：${error.javaClass.simpleName}",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    fun openUsageAccess() =
+        openSystemSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS), "无法打开使用情况访问设置")
+
     fun openOverlayPermission() {
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-        startActivity(intent)
+        openSystemSettings(intent, "无法打开悬浮窗权限设置")
     }
 
     fun openAdminActivation() {
         val component = ComponentName(this, SleepGuardAdminReceiver::class.java)
-        startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
             putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "允许 SleepMate 在确认符合睡眠条件后锁定屏幕。")
-        })
+        }
+        openSystemSettings(intent, "无法打开设备管理员激活页面")
     }
 }
 
