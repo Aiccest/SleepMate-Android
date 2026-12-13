@@ -342,8 +342,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val selected = MediaAppPreferences.getSelectedPackages(this)
         val now = System.currentTimeMillis()
         // Every new service instance starts with empty in-memory event state.
-        // Its first query rebuilds the foreground estimate from the original
-        // 10-second UsageEvents window; no persisted state is trusted.
+        // Replay a broad startup window so a selected app that has remained
+        // foreground longer than one polling interval can still be recovered.
+        // Subsequent polls use only the overlap needed to deduplicate boundary events.
         val eventWindowStart = if (lastUsageEventQueryAt == 0L) {
             now - INITIAL_USAGE_EVENT_WINDOW_MS
         } else {
@@ -396,6 +397,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Count concurrent resumed instances by package/class instead: one
             // PAUSED event must not erase another instance of the same class.
             val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                (event.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
+                    event.eventType == UsageEvents.Event.DEVICE_STARTUP)
+            ) {
+                // No Activity can remain resumed across a device shutdown/restart.
+                resumedActivities.clear()
+                latestResumedActivityKey = null
+            }
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     resumedActivities[activityKey] = (resumedActivities[activityKey] ?: 0) + 1
@@ -2092,7 +2101,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
         private const val MIN_AWAKE_RATIO = 0.30f
         private const val MAX_UNKNOWN_FRAME_RATIO = 0.50f
-        private const val INITIAL_USAGE_EVENT_WINDOW_MS = 10_000L
+        private const val INITIAL_USAGE_EVENT_WINDOW_MS = 24 * 60 * 60 * 1000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         private const val MAX_REMEMBERED_USAGE_EVENTS = 128
         const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
