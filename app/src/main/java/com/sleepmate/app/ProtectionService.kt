@@ -79,7 +79,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // UsageEvents activity lifecycle events are per-Activity, not per-package.
     // Keep every resumed Activity so one Activity pausing cannot hide another
     // still-resumed Activity belonging to the same selected app.
-    private val resumedActivities = LinkedHashMap<String, Long>()
+    private val resumedActivities = LinkedHashMap<String, Int>()
     // The most recently resumed Activity is the best available UsageStats proxy
     // for the currently foreground app. Older resumed records can become stale
     // when an OEM/force-stop path omits a matching PAUSED event.
@@ -392,29 +392,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 UsageEvents.Event.ACTIVITY_PAUSED -> "PAUSED"
                 else -> null
             }
-            // Android 10+ exposes a per-Activity instance ID. Class names alone
-            // are not unique when the same Activity class has multiple instances.
-            // Older Android versions expose package-level foreground events, so
-            // retain the best available class-based key on those releases.
-            val activityInstanceId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                event.instanceId.takeIf { it > 0 }
-            } else null
-            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}\u0000${activityInstanceId ?: "legacy"}"
+            // UsageEvents does not expose a stable Activity-instance identifier.
+            // Count concurrent resumed instances by package/class instead: one
+            // PAUSED event must not erase another instance of the same class.
+            val activityKey = "${event.packageName}\u0000${className ?: "<unknown-activity>"}"
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    resumedActivities[activityKey] = event.timeStamp
+                    resumedActivities[activityKey] = (resumedActivities[activityKey] ?: 0) + 1
                     latestResumedActivityKey = activityKey
                     if (event.timeStamp > lastForegroundEventTimestamp) {
                         lastForegroundEventTimestamp = event.timeStamp
                     }
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED -> {
-                    resumedActivities.remove(activityKey)
-                    // Do not fall back to an older RESUMED record here: it may be
-                    // stale if Android/OEM lifecycle events were missed. Wait for
-                    // the next RESUMED event to establish the foreground again.
-                    if (latestResumedActivityKey == activityKey) {
-                        latestResumedActivityKey = null
+                    val remainingInstances = (resumedActivities[activityKey] ?: 0) - 1
+                    if (remainingInstances > 0) {
+                        resumedActivities[activityKey] = remainingInstances
+                    } else {
+                        resumedActivities.remove(activityKey)
+                        // Do not fall back to a different older Activity record:
+                        // it may be stale if Android/OEM lifecycle events were missed.
+                        if (latestResumedActivityKey == activityKey) {
+                            latestResumedActivityKey = null
+                        }
                     }
                 }
             }
@@ -428,11 +428,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val activePages = resumedActivities.entries
                         .filter { it.key.substringBefore('\u0000') in selected }
                         .joinToString(",") { entry ->
-                            "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}@${entry.value}"
+                            "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}×${entry.value}"
                         }
                     SleepMateLog.add(
                         this,
-                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；instanceId=${activityInstanceId ?: "unavailable"}；timestamp=${event.timeStamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
+                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；timestamp=${event.timeStamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
                     )
                 }
             }
