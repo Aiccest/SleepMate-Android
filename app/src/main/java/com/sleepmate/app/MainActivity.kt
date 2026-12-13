@@ -172,50 +172,77 @@ class MainActivity : ComponentActivity() {
         appLoadJob?.cancel()
         appLoadJob = lifecycleScope.launch {
             appsLoading = true
+            // Keep ownership until the completed list is published to Activity state.
+            // withContext can finish its IO block and still report cancellation before
+            // returning the result to this coroutine.
+            var pendingApps: List<InstalledMonitorApp>? = null
             try {
                 val apps = withContext(Dispatchers.IO) {
-                    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    packageManager.queryIntentActivities(launcherIntent, 0)
-                        // Keep one launcher Activity per package before allocating native icon bitmaps.
-                        .distinctBy { it.activityInfo?.packageName }
-                        .mapNotNull { info ->
-                            val appPackage = info.activityInfo?.packageName ?: return@mapNotNull null
-                            if (appPackage == packageName) return@mapNotNull null
-                            var ownedBitmap: Bitmap? = null
-                            try {
-                                val drawable = info.loadIcon(packageManager)
-                                val width = 96
-                                val bitmap = Bitmap.createBitmap(width, width, Bitmap.Config.ARGB_8888)
-                                ownedBitmap = bitmap
-                                val canvas = Canvas(bitmap)
-                                drawable.setBounds(0, 0, width, width)
-                                drawable.draw(canvas)
-                                val appLabel = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage
-                                InstalledMonitorApp(
-                                    packageName = appPackage,
-                                    label = appLabel,
-                                    icon = bitmap
-                                ).also {
-                                    ownedBitmap = null
-                                }
-                            } catch (error: Throwable) {
+                    val ownedApps = ArrayList<InstalledMonitorApp>()
+                    try {
+                        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        packageManager.queryIntentActivities(launcherIntent, 0)
+                            // Keep one launcher Activity per package before allocating native icon bitmaps.
+                            .distinctBy { it.activityInfo?.packageName }
+                            .forEach { info ->
+                                val appPackage = info.activityInfo?.packageName ?: return@forEach
+                                if (appPackage == packageName) return@forEach
+                                var ownedBitmap: Bitmap? = null
                                 try {
-                                    ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
-                                } catch (_: Throwable) {
-                                    // Preserve the original icon-loading failure.
+                                    val drawable = info.loadIcon(packageManager)
+                                    val width = 96
+                                    val bitmap = Bitmap.createBitmap(width, width, Bitmap.Config.ARGB_8888)
+                                    ownedBitmap = bitmap
+                                    val canvas = Canvas(bitmap)
+                                    drawable.setBounds(0, 0, width, width)
+                                    drawable.draw(canvas)
+                                    val appLabel = info.loadLabel(packageManager)?.toString()?.ifBlank { appPackage } ?: appPackage
+                                    ownedApps += InstalledMonitorApp(
+                                        packageName = appPackage,
+                                        label = appLabel,
+                                        icon = bitmap
+                                    )
+                                    ownedBitmap = null
+                                } catch (error: Throwable) {
+                                    try {
+                                        ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
+                                    } catch (_: Throwable) {
+                                        // Preserve the original icon-loading failure.
+                                    }
+                                    if (error is Error) throw error
                                 }
-                                if (error is Error) throw error
-                                null
+                            }
+                        val sortedApps = ownedApps.sortedBy { it.label.lowercase() }
+                        pendingApps = sortedApps
+                        // Ownership has moved to pendingApps; the outer finally block
+                        // now handles cancellation before publication to Compose state.
+                        ownedApps.clear()
+                        sortedApps
+                    } catch (error: Throwable) {
+                        ownedApps.forEach { app ->
+                            try {
+                                app.icon.takeIf { !it.isRecycled }?.recycle()
+                            } catch (_: Throwable) {
+                                // Continue releasing the remaining icons.
                             }
                         }
-                        .sortedBy { it.label.lowercase() }
+                        throw error
+                    }
                 }
                 installedMonitorApps = apps
+                pendingApps = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 SleepMateLog.record(this@MainActivity, "launchable app loading FAILED error=${e.javaClass.simpleName}:${e.message ?: "no_message"}")
             } finally {
+                pendingApps?.forEach { app ->
+                    try {
+                        app.icon.takeIf { !it.isRecycled }?.recycle()
+                    } catch (_: Throwable) {
+                        // One failed recycle must not prevent releasing other icons.
+                    }
+                }
                 appsLoading = false
             }
         }
