@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
     var installedMonitorApps by mutableStateOf<List<InstalledMonitorApp>>(emptyList())
     var appsLoading by mutableStateOf(false)
     private var appLoadJob: Job? = null
+    private val appListRefreshRequests = AppListRefreshRequests()
     // Icons removed from the published app list stay owned until Activity teardown,
     // avoiding recycling a Bitmap that Compose may still be drawing from the previous frame.
     private val retiredAppIconBitmaps = ArrayList<Bitmap>()
@@ -187,6 +188,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        appListRefreshRequests.clear()
         appLoadJob?.cancel()
         appLoadJob = null
         try {
@@ -250,7 +252,12 @@ class MainActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun loadLaunchableApps() {
-        if (appsLoading) return
+        if (appsLoading) {
+            // Preserve refresh requests received during a slow package/icon query.
+            // Repeated requests coalesce into one follow-up query after publication.
+            appListRefreshRequests.markPending()
+            return
+        }
         appLoadJob?.cancel()
         appLoadJob = lifecycleScope.launch {
             appsLoading = true
@@ -352,6 +359,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 appsLoading = false
+                if (appListRefreshRequests.consumePending() &&
+                    !isFinishing && !isDestroyed && !isChangingConfigurations
+                ) {
+                    loadLaunchableApps()
+                }
             }
         }
     }
