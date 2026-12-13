@@ -1213,8 +1213,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } ?: false
             if (!tasksDrained) cameraTaskDrainTimedOutInWindow = true
             synchronized(cameraWindowStateLock) {
-                if (cameraWindowId == windowId) cameraWindowAcceptingFrames = false
-                        cameraWindowId++
+                if (cameraWindowId == windowId) {
+                    cameraWindowAcceptingFrames = false
+                    cameraWindowId++
+                }
             }
             val coverageMs = if (firstSuccessfulFrameArrivalElapsedMs > 0L) {
                 lastSuccessfulFrameArrivalElapsedMs - firstSuccessfulFrameArrivalElapsedMs
@@ -1272,8 +1274,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Normal completion invalidates before building the result. This guarded
             // fallback invalidates only when cancellation/exception bypassed that path.
             synchronized(cameraWindowStateLock) {
-                if (cameraWindowId == windowId) cameraWindowAcceptingFrames = false
-                        cameraWindowId++
+                if (cameraWindowId == windowId) {
+                    cameraWindowAcceptingFrames = false
+                    cameraWindowId++
+                }
             }
             withContext(NonCancellable + Dispatchers.Main) {
                 runCameraCleanupStep("close window exposure controller in finally") {
