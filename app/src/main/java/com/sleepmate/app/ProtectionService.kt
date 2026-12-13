@@ -2450,8 +2450,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         synchronized(detectorLock) {
             detectorClosing.set(true)
         }
-        closeDetectorIfIdle()
-        super.onDestroy()
+        // Let LifecycleService publish DESTROYED before the camera executor is
+        // shut down. CameraX may still be detaching lifecycle-bound use cases
+        // after an explicit clearAnalyzer/unbind failure; queued callbacks must
+        // retain a live executor long enough to close their ImageProxy instances.
+        try {
+            super.onDestroy()
+        } finally {
+            closeDetectorIfIdle()
+        }
     }
 
     private fun createNotificationChannel() {
