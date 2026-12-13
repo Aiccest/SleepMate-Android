@@ -406,10 +406,16 @@ internal class SharedMlKitDetectionCore(
          */
         fun prepareCameraFrame(
             proxy: ImageProxy,
-            includeRawSnapshot: Boolean = false
+            includeRawSnapshot: Boolean = false,
+            enableEnhancement: Boolean = false
         ): PreparedMlKitCameraFrame {
             val preparationStarted = System.nanoTime()
-            val enhancement = AdaptiveFrameEnhancer.enhance(proxy)
+            // Formal monitoring uses the unmodified camera frame by default.
+            // Enhancement remains explicitly available to the experiment and
+            // can later be invoked by a bounded low-light fallback.
+            val enhancement = if (enableEnhancement) {
+                AdaptiveFrameEnhancer.enhance(proxy)
+            } else null
             val source = enhancement?.bitmap ?: proxy.toBitmap()
             var normalized: Bitmap? = null
             var rawSnapshot: Bitmap? = null
