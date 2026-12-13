@@ -393,7 +393,7 @@ object SleepMateLog {
         (diagnosticTranslations + cameraDiagnosticTranslations).entries
             .sortedByDescending { it.key.length }
             .forEach { (source, target) ->
-                val pattern = Regex("(?<![A-Za-z0-9_])" + Regex.escape(source) + "(?![A-Za-z0-9_])", )
+                val pattern = Regex("(?<![A-Za-z0-9_])" + Regex.escape(source) + "(?![A-Za-z0-9_])")
                 translated = pattern.replace(translated) { target }
             }
         return translated + originalException
