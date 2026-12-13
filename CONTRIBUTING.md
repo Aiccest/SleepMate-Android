@@ -40,7 +40,11 @@ SleepMate 的目标是：当用户在播放媒体时睡着，尽可能低功耗�
 
 ## 测试要求
 
-提交前至少检查：
+提交前至少运行与 CI 一致的静态验证：
+- `gradle --no-daemon testDebugUnitTest`
+- `gradle --no-daemon lintRelease`
+
+并检查：
 - 是否能正常编译；
 - 没有媒体播放时是否保持摄像头关闭；
 - 用户停止保护后是否释放传感器和摄像头；
