@@ -25,29 +25,60 @@ class ProtectionLifecycleRequestCoordinatorTest {
     }
 
     @Test
-    fun explicitStartCanBeQueuedWhileStopIsPendingAndAcceptedStartClearsStopGate() {
+    fun explicitStartDeliveryClearsStopGateOnlyAfterPersistedDesiredStateIsAccepted() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
-
-        // A regular duplicate start is suppressed while running, except when a
-        // stop is pending: the explicit start must be allowed to supersede it.
-        assertFalse(coordinator.shouldSkipStart(isReconcile = false, running = true))
-        assertTrue(coordinator.isStopPending())
-
         val requestId = coordinator.tryMarkPending("START")
         assertNotNull(requestId)
-        assertTrue(coordinator.isPending())
+        var foregroundStarted = false
 
-        // This is the same transition performed by onStartCommand after it has
-        // re-read the persisted desired state and accepted the foreground start.
-        coordinator.withLock {
-            coordinator.clearStopPending()
-            coordinator.clearDelivered(requestId)
+        val accepted = coordinator.acceptStartDelivery(requestId, desiredEnabled = true) {
+            foregroundStarted = true
+        }
+
+        assertTrue(accepted)
+        assertTrue(foregroundStarted)
+        assertFalse(coordinator.isStopPending())
+        assertFalse(coordinator.isPending())
+        assertTrue(coordinator.shouldSkipStart(isReconcile = false, running = true))
+    }
+
+    @Test
+    fun staleStartDeliveryIsRejectedAndDoesNotReleaseStopGate() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.markStopPending()
+        val requestId = coordinator.tryMarkPending("START")
+        assertNotNull(requestId)
+        var foregroundStarted = false
+
+        val accepted = coordinator.acceptStartDelivery(requestId, desiredEnabled = false) {
+            foregroundStarted = true
+        }
+
+        assertFalse(accepted)
+        assertFalse(foregroundStarted)
+        assertTrue(coordinator.isStopPending())
+        assertFalse(coordinator.isPending())
+    }
+
+    @Test
+    fun failedForegroundTransitionPropagatesAndStillClearsDeliveredToken() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.markStopPending()
+        val requestId = coordinator.tryMarkPending("START")
+        assertNotNull(requestId)
+
+        try {
+            coordinator.acceptStartDelivery(requestId, desiredEnabled = true) {
+                throw IllegalStateException("foreground rejected")
+            }
+            throw AssertionError("Expected foreground startup failure")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message == "foreground rejected")
         }
 
         assertFalse(coordinator.isStopPending())
         assertFalse(coordinator.isPending())
-        assertTrue(coordinator.shouldSkipStart(isReconcile = false, running = true))
     }
 
     @Test
