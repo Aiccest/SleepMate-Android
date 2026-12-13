@@ -399,8 +399,15 @@ private fun SleepMateApp(activity: MainActivity) {
                     selected = themeMode,
                     onBack = { screen = Screen.SETTINGS.name },
                     onSelect = {
-                        themeMode = it
-                        ThemePreferences.saveMode(activity, it)
+                        if (ThemePreferences.saveMode(activity, it)) {
+                            themeMode = it
+                        } else {
+                            android.widget.Toast.makeText(
+                                activity,
+                                "主题设置保存失败，请稍后重试",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 )
             }
