@@ -7,8 +7,6 @@ import android.os.Looper
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
-import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -18,10 +16,6 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.face.FaceDetection
-import com.google.mlkit.vision.face.FaceDetector
-import com.google.mlkit.vision.face.FaceDetectorOptions
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
@@ -76,57 +70,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 
-/**
- * Do not release an input Bitmap merely because the waiting thread was interrupted.
- * ML Kit may still be reading it; wait for the Task's terminal state, then restore
- * the caller's interrupt flag so cancellation remains observable to its owner.
- */
-private fun <T> awaitTaskBeforeReleasingBitmap(task: Task<T>): T {
-    var interrupted = false
-    try {
-        while (true) {
-            try {
-                return Tasks.await(task)
-            } catch (_: InterruptedException) {
-                interrupted = true
-            }
-        }
-    } finally {
-        if (interrupted) Thread.currentThread().interrupt()
-    }
-}
-
-private fun formatAbEyeDiagnostics(frame: MlKitRecognizedFrame): String {
-    val detection = frame.detection
-    val quality = frame.quality
-    val accepted = frame.validation.acceptedIndexes.sorted()
-    val candidates = accepted.ifEmpty { detection.rawFaces.indices.toList() }
-    val details = candidates.joinToString("; ") { index ->
-        val pose = detection.poseData.getOrNull(index)
-        val face = detection.rawFaces.getOrNull(index)
-        val leftContour = pose?.leftEyeContour?.size ?: 0
-        val rightContour = pose?.rightEyeContour?.size ?: 0
-        val leftProbability = face?.leftEyeOpenProbability
-        val rightProbability = face?.rightEyeOpenProbability
-        val probabilityText = "${leftProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}/" +
-            "${rightProbability?.let { String.format(Locale.US, "%.2f", it) } ?: "--"}"
-        "#${index + 1} 轮廓L/R=${leftContour}/${rightContour}点，" +
-            "方向=${pose?.uprightOrderReason ?: "无姿态数据"}(${if (pose?.uprightOrderValid == true) "通过" else "未通过"})，" +
-            "MLKit原始概率=$probabilityText"
-    }.ifEmpty { "无可诊断人脸" }
-    val targetText = quality.targetIndex?.let { "#${it + 1}" } ?: "未锁定"
-    val cause = when (quality.unknownCause) {
-        "TRACKING_NO_TARGET" -> frame.targetSelectionDiagnostic
-        "EYE_PROBABILITY_INVALID" -> "已锁定目标，但ML Kit概率缺失或无效"
-        "FACE_REJECTED" -> "人脸未通过框校验"
-        "NO_FACE" -> "未检测到人脸"
-        "VALIDATION_ERROR" -> "人脸校验异常"
-        null -> "概率有效"
-        else -> quality.unknownCause
-    }
-    return "目标=$targetText；原因=$cause；跟踪=${frame.targetSelectionDiagnostic}；候选：$details"
-}
-
 private data class LiveEyeOverlay(
     val left: Float,
     val top: Float,
@@ -173,15 +116,10 @@ internal fun RecognitionExperimentScreen(
         }
     }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var rawSnapshotFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var enhancedSnapshotFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var snapshotComparisonReport by remember { mutableStateOf<String?>(null) }
-    val snapshotRequest = remember(activity) { AtomicBoolean(false) }
-    var snapshotPending by remember(activity) { mutableStateOf(false) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
     var liveFrameWidth by remember { mutableStateOf(1) }
     var liveFrameHeight by remember { mutableStateOf(1) }
-    var liveDiagnostic by remember { mutableStateOf("等待实验页摄像头分析帧与 ML Kit 结果……") }
+    var liveDiagnostic by remember { mutableStateOf("等待正式识别管道的首个分析帧……") }
     var exposureDiagnostic by remember { mutableStateOf("曝光反馈初始化中……") }
     var cameraReady by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -266,7 +204,6 @@ internal fun RecognitionExperimentScreen(
         val frameAdmissionLock = Any()
         // Permit at most one asynchronous ML Kit frame per experiment session.
         val detectInFlight = AtomicBoolean(false)
-        val comparisonInFlight = AtomicBoolean(false)
         val detectorClosed = AtomicBoolean(false)
         val analyzerDetached = AtomicBoolean(true)
         val activityDestroyed = AtomicBoolean(false)
@@ -283,7 +220,6 @@ internal fun RecognitionExperimentScreen(
                 command.run()
             }
         }
-        val comparisonExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
         var detector: SharedMlKitDetectionCore? = null
         val lastPreviewUpdate = AtomicLong(0L)
         var lastStableOverlays = emptyList<LiveFaceOverlay>()
@@ -299,7 +235,6 @@ internal fun RecognitionExperimentScreen(
                 // A failure in one owned-resource shutdown must not prevent the
                 // remaining independent resources from being released.
                 runCatching { detector?.close() }
-                runCatching { comparisonExecutor?.shutdown() }
             }
             // Never stop the analyzer executor while a bound ImageAnalysis may
             // still deliver frames. If both explicit detach paths fail, retain
@@ -335,8 +270,7 @@ internal fun RecognitionExperimentScreen(
         }
 
         fun tryBeginFrame(): Boolean = synchronized(frameAdmissionLock) {
-            if (disposed.get() || comparisonInFlight.get() ||
-                !detectInFlight.compareAndSet(false, true)
+            if (disposed.get() || !detectInFlight.compareAndSet(false, true)
             ) {
                 false
             } else {
@@ -349,7 +283,7 @@ internal fun RecognitionExperimentScreen(
             detector = try {
                 SharedMlKitDetectionCore(
                     activity.applicationContext,
-                    detectionProfile = MlKitDetectionProfile.EXPERIMENT
+                    detectionProfile = MlKitDetectionProfile.FORMAL_MONITORING
                 )
             } catch (error: Exception) {
                 status = "人脸识别器初始化失败：" + error.javaClass.simpleName + "：" +
@@ -635,7 +569,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                         cameraReady = true
-                        status = "实验摄像头已就绪：共用正式监测的识别核心与自动曝光反馈"
+                        status = "正式识别映像已就绪：与保护服务共用 MediaImage 分析入口（仅展示，不做睡眠判定）"
                     } catch (error: Exception) {
                         status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
                         liveDiagnostic = status
@@ -735,12 +669,8 @@ internal fun RecognitionExperimentScreen(
             boundAnalysis = null
             // Clear Compose references on disposal; do not recycle bitmaps that may
             // still be referenced by an in-progress Compose draw pass.
-            retiredDisplayBitmaps.addAll(
-                listOfNotNull(liveFrame, rawSnapshotFrame, enhancedSnapshotFrame)
-            )
+            retiredDisplayBitmaps.addAll(listOfNotNull(liveFrame))
             liveFrame = null
-            rawSnapshotFrame = null
-            enhancedSnapshotFrame = null
             // Compose is disposed now; give any already-submitted render work a
             // short grace period, then release every display bitmap still owned.
             val finalDisplayCleanup = Runnable {
@@ -750,9 +680,6 @@ internal fun RecognitionExperimentScreen(
             if (!runCatching { mainHandler.postDelayed(finalDisplayCleanup, 500L) }.getOrDefault(false)) {
                 finalDisplayCleanup.run()
             }
-            snapshotComparisonReport = null
-            snapshotRequest.set(false)
-            snapshotPending = false
             liveOverlays = emptyList()
             cameraReady = false
             finishIfDrained()
@@ -763,14 +690,14 @@ internal fun RecognitionExperimentScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("图像识别实验", style = MaterialTheme.typography.titleLarge)
+            Text("识别监视（正式管道）", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onBack) { Text("返回") }
         }
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("实时摄像头识别", style = MaterialTheme.typography.titleMedium)
+                Text("正式识别映像", style = MaterialTheme.typography.titleMedium)
                 when {
                     protectionRunning -> Text(
                         "正式保护正在运行。请先在首页主动停止保护，再进入实验；实验不会替你停止正式保护。",
@@ -781,54 +708,14 @@ internal fun RecognitionExperimentScreen(
                         Button(onClick = onRequestCamera) { Text("授权摄像头") }
                     }
                     else -> {
-                        // CameraX Preview runs independently of ImageAnalysis/ML Kit.
-                        // The large view therefore stays live even while detection is busy.
+                        // Optional CameraX preview only; it never submits a second detection.
                         AndroidView(
                             factory = { cameraPreviewView },
                             modifier = Modifier.fillMaxWidth().height(220.dp)
                         )
-                        Text("独立摄像头预览（不等待 ML Kit）", style = MaterialTheme.typography.labelMedium)
-                        Button(
-                            onClick = {
-                                if (snapshotRequest.compareAndSet(false, true)) {
-                                    snapshotPending = true
-                                    snapshotComparisonReport = "等待下一帧：将对同一帧原图 A 与增强图 B 分别执行检测。"
-                                    liveDiagnostic = "已请求同帧 A/B 检测；等待下一张分析帧……"
-                                }
-                            },
-                            enabled = cameraReady && !snapshotPending
-                        ) { Text(if (snapshotPending) "正在执行 A/B 检测对照……" else "同帧原图 / 增强图 A/B 检测") }
-                        val rawPairFrame = rawSnapshotFrame
-                        val enhancedPairFrame = enhancedSnapshotFrame
-                        if (rawPairFrame != null && enhancedPairFrame != null) {
-                            Text("同一帧 A/B 对照（已统一方向与尺寸）", style = MaterialTheme.typography.labelMedium)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("原始 YUV 转 Bitmap", style = MaterialTheme.typography.labelSmall)
-                                    Image(
-                                        bitmap = rawPairFrame.asImageBitmap(),
-                                        contentDescription = "同帧原始图像",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth().height(120.dp)
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text("Gamma + CLAHE 增强", style = MaterialTheme.typography.labelSmall)
-                                    Image(
-                                        bitmap = enhancedPairFrame.asImageBitmap(),
-                                        contentDescription = "同帧增强图像",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth().height(120.dp)
-                                    )
-                                }
-                            }
-                        }
-                        snapshotComparisonReport?.let { report ->
-                            Text(report, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
-                            Text("最近一次识别分析帧（含检测轮廓）", style = MaterialTheme.typography.labelMedium)
+                            Text("最近一次正式分析帧（检测框与目标标记）", style = MaterialTheme.typography.labelMedium)
                             Box(Modifier.fillMaxWidth().height(180.dp)) {
                                 Image(
                                     bitmap = currentFrame.asImageBitmap(),
