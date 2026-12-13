@@ -11,6 +11,7 @@ on:
       - experiment/build645-locked-roll-recovery
       - experiment/build1115-singleflight-early-stop
       - repair/build1216-resource-lifecycle
+      - repair/protection-start-request-gate
 
 permissions:
   contents: write
