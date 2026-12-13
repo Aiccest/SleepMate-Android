@@ -1603,20 +1603,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         val dropReason = admission.dropReason
         if (dropReason != null) {
-            if (dropReason == "stale_window") {
-                if (shouldCollectVerboseCameraDiagnostics()) {
+            try {
+                if (dropReason == "stale_window") {
+                    if (shouldCollectVerboseCameraDiagnostics()) {
+                        SleepMateLog.addCameraVerbose(
+                            this@ProtectionService,
+                            "camera analyzer stale callback: callbackWindow=$windowId activeWindow=${admission.activeWindowId} total=${admission.staleCallbackCount}"
+                        )
+                    }
+                } else if (shouldCollectVerboseCameraDiagnostics() && admission.frameEntryCount <= 3) {
                     SleepMateLog.addCameraVerbose(
                         this@ProtectionService,
-                        "camera analyzer stale callback: callbackWindow=$windowId activeWindow=${admission.activeWindowId} total=${admission.staleCallbackCount}"
+                        "camera analyzer frame dropped: window=$windowId frame=${admission.frameEntryCount} reason=$dropReason"
                     )
                 }
-            } else if (shouldCollectVerboseCameraDiagnostics() && admission.frameEntryCount <= 3) {
-                SleepMateLog.addCameraVerbose(
-                    this@ProtectionService,
-                    "camera analyzer frame dropped: window=$windowId frame=${admission.frameEntryCount} reason=$dropReason"
-                )
+            } finally {
+                // A diagnostic failure must never leak the rejected ImageProxy.
+                proxy.close()
             }
-            proxy.close()
             return
         }
         val frameArrivalElapsedMs = SystemClock.elapsedRealtime()
@@ -1629,10 +1633,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     detectorUnavailableCountInWindow
                 } else null
             }
-            if (unavailableCount != null && shouldCollectVerboseCameraDiagnostics() && unavailableCount <= 3) {
-                SleepMateLog.addCameraVerbose(this@ProtectionService, "camera analyzer frame rejected: window=$windowId reason=detector_unavailable_or_closing")
+            try {
+                if (unavailableCount != null && shouldCollectVerboseCameraDiagnostics() && unavailableCount <= 3) {
+                    SleepMateLog.addCameraVerbose(this@ProtectionService, "camera analyzer frame rejected: window=$windowId reason=detector_unavailable_or_closing")
+                }
+            } finally {
+                // The detector was not reserved; this callback still owns the proxy.
+                proxy.close()
             }
-            proxy.close()
             return
         }
         var enhancedBitmap: Bitmap? = null
