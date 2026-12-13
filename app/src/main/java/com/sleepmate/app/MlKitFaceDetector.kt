@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.RectF
+import android.media.Image
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
@@ -166,6 +167,25 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
      * use that same bitmap. Detection coordinates remain in its coordinates;
      * they are not mapped back and then re-rotated by later stages.
      */
+    fun detectUprightAsync(bitmap: Bitmap, mediaImage: Image, rotationDegrees: Int): Task<MlKitOrientedFrame> {
+        val completion = TaskCompletionSource<MlKitOrientedFrame>()
+        try {
+            recoveryExecutor.execute {
+                try { completion.setResult(detectUpright(bitmap, mediaImage, rotationDegrees)) }
+                catch (error: Exception) { completion.setException(error) }
+                catch (error: Throwable) {
+                    completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit media-image recovery failure", error))
+                    if (error is Error) throw error
+                }
+            }
+        } catch (error: Exception) { completion.trySetException(error) }
+        catch (error: Throwable) {
+            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit media-image submission failure", error))
+            if (error is Error) throw error
+        }
+        return completion.task
+    }
+
     fun detectUprightAsync(bitmap: Bitmap): Task<MlKitOrientedFrame> {
         val completion = TaskCompletionSource<MlKitOrientedFrame>()
         try {
@@ -191,6 +211,43 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             if (error is Error) throw error
         }
         return completion.task
+    }
+
+    private fun detectUpright(bitmap: Bitmap, mediaImage: Image, rotationDegrees: Int): MlKitOrientedFrame {
+        val started = System.nanoTime()
+        if (lockedUprightRotationDegrees.get() != 0) return detectUpright(bitmap)
+        val first = detectOnce(mediaImage, rotationDegrees, bitmap.width, bitmap.height)
+        if (first.errorMessage != null) return MlKitOrientedFrame(bitmap, first.copy(elapsedNanos = System.nanoTime() - started))
+        val correction = sideLyingRecoveryCorrection(first, bitmap.width, bitmap.height)
+            ?: return MlKitOrientedFrame(bitmap, first.copy(elapsedNanos = System.nanoTime() - started))
+        val now = System.nanoTime()
+        if (now - lastRecoveryNanos.get() < 700_000_000L) {
+            return MlKitOrientedFrame(bitmap, first.copy(elapsedNanos = System.nanoTime() - started))
+        }
+        lastRecoveryNanos.set(now)
+        var candidateBitmap: Bitmap? = null
+        try {
+            val rotated = rotateFrame(bitmap, correction)
+            candidateBitmap = rotated
+            val candidate = detectOnce(rotated)
+            if (candidate.errorMessage == null && eligibleFaceCount(candidate, rotated.width, rotated.height) == 1) {
+                lockedUprightRotationDegrees.set(correction)
+                lockedMissingFaceFrames.set(0)
+                candidateBitmap = null
+                return MlKitOrientedFrame(rotated, candidate.copy(
+                    elapsedNanos = System.nanoTime() - started,
+                    recoveryRotationDegrees = correction,
+                    recoveryAttempts = 1
+                ))
+            }
+            return MlKitOrientedFrame(bitmap, first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1))
+        } catch (_: Exception) {
+            return MlKitOrientedFrame(bitmap, first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1))
+        } catch (_: OutOfMemoryError) {
+            return MlKitOrientedFrame(bitmap, first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1))
+        } finally {
+            candidateBitmap?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
+        }
     }
 
     fun detectUpright(bitmap: Bitmap): MlKitOrientedFrame {
@@ -440,7 +497,27 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         return FaceOrientationRecoveryPolicy.quarterTurnForSideLying(roll)
     }
 
-    private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult {
+    private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult =
+        detectOnce(bitmap.width, bitmap.height, false) {
+            val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalStateException("Unable to create ML Kit inference bitmap")
+            try {
+                InputImage.fromBitmap(copy, 0) to { if (!copy.isRecycled) copy.recycle() }
+            } catch (error: Throwable) {
+                try { if (!copy.isRecycled) copy.recycle() } catch (_: Throwable) {}
+                throw error
+            }
+        }
+
+    private fun detectOnce(image: Image, rotation: Int, width: Int, height: Int): MlKitFaceDetectionResult =
+        detectOnce(width, height, true) { InputImage.fromMediaImage(image, rotation) to null }
+
+    private fun detectOnce(
+        frameWidth: Int,
+        frameHeight: Int,
+        waitForTaskAfterTimeout: Boolean,
+        inputFactory: () -> Pair<InputImage, (() -> Unit)?>
+    ): MlKitFaceDetectionResult {
         val started = System.nanoTime()
         return try {
             // Bound retained copies when ML Kit Tasks time out but keep running.
@@ -462,54 +539,25 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     "ML Kit inference capacity unavailable (pending=$pendingCount)"
                 )
             }
-            // Do not lend caller-owned/candidate bitmaps to ML Kit: a timed-out
-            // Task may continue reading its input after this method has returned.
-            val inferenceBitmap = try {
-                bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                    ?: throw IllegalStateException("Unable to create ML Kit inference bitmap")
+            val inputAndRelease = try {
+                inputFactory()
             } catch (error: Throwable) {
                 finishInferenceTask()
                 throw error
             }
-            // Allocate the completion guard and cleanup closure before submitting
-            // work to ML Kit. If either allocation fails, no Task is left running
-            // without an owner capable of releasing its input bitmap and capacity.
-            val inferenceOwnershipReleased = try {
-                AtomicBoolean(false)
-            } catch (error: Throwable) {
-                try {
-                    inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
-                } finally {
-                    finishInferenceTask()
-                }
+            val released = try { AtomicBoolean(false) } catch (error: Throwable) {
+                try { inputAndRelease.second?.invoke() } finally { finishInferenceTask() }
                 throw error
             }
-            val releaseInferenceOwnership: () -> Unit = try {
-                {
-                    if (inferenceOwnershipReleased.compareAndSet(false, true)) {
-                        try {
-                            if (!inferenceBitmap.isRecycled) inferenceBitmap.recycle()
-                        } finally {
-                            finishInferenceTask()
-                        }
-                    }
+            val releaseInferenceOwnership: () -> Unit = {
+                if (released.compareAndSet(false, true)) {
+                    try { inputAndRelease.second?.invoke() } finally { finishInferenceTask() }
                 }
-            } catch (error: Throwable) {
-                try {
-                    inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
-                } finally {
-                    finishInferenceTask()
-                }
-                throw error
             }
             val inferenceTask = try {
-                detector.process(InputImage.fromBitmap(inferenceBitmap, 0))
+                detector.process(inputAndRelease.first)
             } catch (error: Throwable) {
-                try {
-                    inferenceBitmap.takeIf { !it.isRecycled }?.recycle()
-                } finally {
-                    finishInferenceTask()
-                }
+                releaseInferenceOwnership()
                 throw error
             }
             // This listener follows the underlying Google Task, not the 3-second
@@ -562,7 +610,27 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 }
                 throw error
             }
-            val detected = Tasks.await(inferenceTask, 3, TimeUnit.SECONDS)
+            val detected = try {
+                Tasks.await(inferenceTask, 3, TimeUnit.SECONDS)
+            } catch (timeout: java.util.concurrent.TimeoutException) {
+                if (waitForTaskAfterTimeout) {
+                    var interrupted = false
+                    try {
+                        while (!inferenceTask.isComplete) {
+                            try { Tasks.await(inferenceTask) }
+                            catch (_: InterruptedException) { interrupted = true }
+                            catch (_: java.util.concurrent.ExecutionException) { }
+                            catch (_: java.util.concurrent.CancellationException) { }
+                            catch (_: Throwable) {
+                                while (!inferenceTask.isComplete) {
+                                    try { Thread.sleep(10L) } catch (_: InterruptedException) { interrupted = true }
+                                }
+                            }
+                        }
+                    } finally { if (interrupted) Thread.currentThread().interrupt() }
+                }
+                throw timeout
+            }
             val mapped = detected.mapNotNull { face ->
                 val bounds = face.boundingBox
                 if (bounds.width() <= 0 || bounds.height() <= 0) return@mapNotNull null
@@ -681,8 +749,8 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             MlKitFaceDetectionResult(
                 faceCount = faces.size,
                 eligibleFaceCount = faces.count {
-                    (it.right - it.left) / bitmap.width.toFloat() >= 0.05f &&
-                        faceVisibleAreaRatio(it, bitmap.width, bitmap.height) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
+                    (it.right - it.left) / frameWidth.toFloat() >= 0.05f &&
+                        faceVisibleAreaRatio(it, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
                 },
                 elapsedNanos = System.nanoTime() - started,
                 faces = faces,
