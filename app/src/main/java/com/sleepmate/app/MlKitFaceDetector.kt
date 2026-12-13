@@ -173,15 +173,15 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 } catch (error: Throwable) {
                     // A fatal/unexpected throwable must not leave the returned Task
                     // permanently pending: shared-core in-flight accounting is tied
-                    // to this Task's terminal state. Preserve fatal Error semantics.
-                    completion.trySetException(error)
+                    // to this Task's terminal state. TaskCompletionSource accepts Exception.
+                    completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit orientation recovery failure", error))
                     if (error is Error) throw error
                 }
             }
         } catch (error: Exception) {
             completion.trySetException(error)
         } catch (error: Throwable) {
-            completion.trySetException(error)
+            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit orientation submission failure", error))
             if (error is Error) throw error
         }
         return completion.task
@@ -542,12 +542,12 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     lastRecoveryNanos.set(0L)
                     completion.trySetResult(null)
                 } catch (error: Throwable) {
-                    completion.trySetException(error)
+                    completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit posture reset failure", error))
                     if (error is Error) throw error
                 }
             }
         } catch (error: Throwable) {
-            completion.trySetException(error)
+            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit posture reset submission failure", error))
             if (error is Error) throw error
         }
         return completion.task
