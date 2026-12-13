@@ -189,8 +189,8 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val started = System.nanoTime()
 
         // Once a face orientation has been resolved, apply that same single
-        // rotation to each new camera frame. Do not re-run the multi-angle
-        // search or send a later stage a differently oriented image.
+        // rotation to each new camera frame. Do not search additional angles
+        // or send a later stage a differently oriented image.
         val lockedRotation = lockedUprightRotationDegrees.get()
         if (lockedRotation != 0) {
             var lockedBitmap: Bitmap? = null
