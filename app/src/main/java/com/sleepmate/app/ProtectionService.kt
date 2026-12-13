@@ -385,7 +385,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return false
         }
 
-        val selected = MediaAppPreferences.getSelectedPackages(this)
+        val selected = try {
+            MediaAppPreferences.getSelectedPackages(this)
+        } catch (error: Exception) {
+            SleepMateLog.add(
+                this,
+                "所选应用配置读取失败：${error.javaClass.simpleName}: ${error.message}；前台状态转为未知，暂停检测并稍后重试"
+            )
+            Log.e(TAG, "读取所选监测应用配置失败", error)
+            markForegroundStateUnknown("所选应用配置读取异常")
+            return false
+        }
         val now = System.currentTimeMillis()
 
         data class UsageEventSnapshot(
