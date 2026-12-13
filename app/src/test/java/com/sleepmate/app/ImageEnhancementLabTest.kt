@@ -74,7 +74,9 @@ class ImageEnhancementLabTest {
 
     @Test
     fun strongLightAssessmentAndCompressionRespectRegionAndSourceOwnership() {
-        val pixels = ByteArray(16) { if (it < 4) 255.toByte() else 80.toByte() }
+        val pixels = ByteArray(16) { index ->
+            if (index / 4 < 2 && index % 4 < 2) 255.toByte() else 80.toByte()
+        }
         val original = pixels.copyOf()
         val frame = GrayFrame(30L, 4, 4, pixels)
         val region = HighlightRegion(left = 0, top = 0, right = 2, bottom = 2)
