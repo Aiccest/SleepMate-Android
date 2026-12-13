@@ -533,8 +533,9 @@ object SleepMateLog {
 
             try {
                 if (operation.clear) {
-                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .edit().remove(KEY_ENTRIES).remove(KEY_CRITICAL_ENTRIES).apply()
+                    val cleared = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().remove(KEY_ENTRIES).remove(KEY_CRITICAL_ENTRIES).commit()
+                    check(cleared) { "Unable to commit diagnostic log clear" }
                 } else {
                     persistBatch(context, operation.entries, operation.epoch)
                 }
