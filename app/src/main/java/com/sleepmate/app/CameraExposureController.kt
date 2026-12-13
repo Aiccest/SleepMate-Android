@@ -263,8 +263,9 @@ internal class CameraExposureController(
     private fun setAeLock(enabled: Boolean) {
         val control = camera2Control ?: return
         if (!aeLockAvailable || exposureDecisionCore.isHardwareRequestPending) return
-        if (!exposureDecisionCore.tryBeginHardwareRequest()) return
-        exposureDecisionCore.expectAeLockFeedback(enabled)
+        // Build immutable options before reserving either lifecycle counter. A
+        // synchronous builder failure (including allocation failure) must not
+        // strand the exposure core in a permanently pending hardware-request state.
         val builder = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, enabled)
         if (autoAntibandingSupported) {
@@ -273,6 +274,8 @@ internal class CameraExposureController(
                 CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO
             )
         }
+        if (!exposureDecisionCore.tryBeginHardwareRequest()) return
+        exposureDecisionCore.expectAeLockFeedback(enabled)
         if (!beginControlRequest()) {
             exposureDecisionCore.cancelExpectedCaptureFeedback()
             exposureDecisionCore.finishHardwareRequest()
