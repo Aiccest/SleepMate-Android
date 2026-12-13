@@ -921,7 +921,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var analysisDetached = false
         SleepMateLog.record(
             this,
-            "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=$shouldCollectVerboseCameraDiagnostics()"
+            "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()}"
         )
         try {
             val cameraPermissionGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -1072,7 +1072,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 !cameraTaskDrainTimedOutInWindow
             SleepMateLog.record(
                 this,
-                "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=$shouldCollectVerboseCameraDiagnostics() frames=$analyzedFrameCount " +
+                "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()} frames=$analyzedFrameCount " +
                     "analyzerCallbacks=$analyzerCallbackCountInWindow analyzeEntries=$analyzeFrameEntryCountInWindow " +
                     "drops(stale=$staleWindowDropCountInWindow,triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                     "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
