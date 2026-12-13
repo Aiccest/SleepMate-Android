@@ -557,6 +557,12 @@ object SleepMateLog {
                         }
                     }
                     writerScheduled = false
+                    // If a clear or newer-generation write was queued while the
+                    // failed operation was in flight, it must not depend on a
+                    // future UI read or log enqueue to restart the writer.
+                    if (operation.epoch != clearEpoch && writeOperations.isNotEmpty()) {
+                        scheduleWriterLocked(context)
+                    }
                 }
                 android.util.Log.e("SleepMateLog", "Diagnostic log persistence failed; queued data retained for retry", error)
                 return
