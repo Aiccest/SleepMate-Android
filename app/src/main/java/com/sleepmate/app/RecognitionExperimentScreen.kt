@@ -193,6 +193,10 @@ internal fun RecognitionExperimentScreen(
         var boundPreview: Preview? = null
         var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
+        // The global CameraX provider future may outlive this Compose effect.
+        // Store the Activity-capturing continuation behind a clearable reference
+        // so disposal releases it even if provider initialization never completes.
+        val providerInitCallbackRef = AtomicReference<(() -> Unit)?>(null)
         val mainHandler = Handler(Looper.getMainLooper())
         // Compose may still be drawing a just-replaced Bitmap. Retire display
         // images after two UI frames instead of leaking every preview forever
@@ -353,9 +357,9 @@ internal fun RecognitionExperimentScreen(
             if (activeCore != null) {
                 try {
                     val future = ProcessCameraProvider.getInstance(activity)
-                    future.addListener({
-                    if (disposed.get()) return@addListener
-                    try {
+                    providerInitCallbackRef.set {
+                        if (!disposed.get()) {
+                            try {
                         provider = future.get()
                         val targetRotation = displayRotation
                         val analysisBuilder = ImageAnalysis.Builder()
@@ -817,7 +821,16 @@ internal fun RecognitionExperimentScreen(
                         status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
                         liveDiagnostic = status
                     }
-                    }, ContextCompat.getMainExecutor(activity))
+                        }
+                    }
+                    try {
+                        future.addListener({
+                            providerInitCallbackRef.getAndSet(null)?.invoke()
+                        }, ContextCompat.getMainExecutor(activity))
+                    } catch (error: Throwable) {
+                        providerInitCallbackRef.set(null)
+                        throw error
+                    }
                 } catch (error: Exception) {
                     status = "摄像头服务初始化请求失败：" +
                         error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
@@ -831,6 +844,7 @@ internal fun RecognitionExperimentScreen(
             // has committed. Already admitted frames remain counted until their
             // completion callbacks release their resources.
             synchronized(frameAdmissionLock) { disposed.set(true) }
+            providerInitCallbackRef.set(null)
             runCatching { exposureController?.close() }
             exposureController = null
             // Analyzer detachment and provider unbinding are independent cleanup
