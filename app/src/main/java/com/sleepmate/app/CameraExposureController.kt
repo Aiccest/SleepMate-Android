@@ -130,6 +130,58 @@ internal class CameraExposureController(
         finishControlRequest()
     }
 
+    /**
+     * Register a completion callback without allowing listener-registration failure
+     * to strand a reserved hardware-request count. If registration fails, wait for
+     * the underlying CameraX request to reach a terminal state before releasing it.
+     */
+    private fun observeControlRequestCompletion(
+        future: com.google.common.util.concurrent.ListenableFuture<*>,
+        onComplete: () -> Unit
+    ) {
+        val delivered = AtomicBoolean(false)
+        val callback = Runnable {
+            if (delivered.compareAndSet(false, true)) onComplete()
+        }
+        try {
+            future.addListener(callback, completionExecutor)
+        } catch (registrationError: Throwable) {
+            var interrupted = false
+            try {
+                while (!future.isDone) {
+                    try {
+                        future.get()
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    } catch (_: java.util.concurrent.ExecutionException) {
+                        // The failed request is still terminal; its completion callback
+                        // must release the reserved request count and reconcile state.
+                    } catch (_: java.util.concurrent.CancellationException) {
+                        // Cancellation is also a terminal request state.
+                    } catch (_: Throwable) {
+                        // An unexpected wait failure does not prove that CameraX has
+                        // stopped applying the request. Retain ownership until isDone.
+                        while (!future.isDone) {
+                            try {
+                                Thread.sleep(10L)
+                            } catch (_: InterruptedException) {
+                                interrupted = true
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+                callback.run()
+            }
+            if (registrationError is Error) throw registrationError
+            emitDiagnostic(
+                "EXPOSURE_COMPLETION_LISTENER_REGISTRATION_FAILED error=" +
+                    "${registrationError.javaClass.simpleName}: ${registrationError.message}"
+            )
+        }
+    }
+
     // Logging is observational only; it must not abort camera/exposure callbacks
     // or strand a pending control request when a diagnostic sink fails.
     private fun emitDiagnostic(message: String) {
@@ -252,7 +304,7 @@ internal class CameraExposureController(
             return
         }
         interopOptionsApplied = true
-        future.addListener({
+        observeControlRequestCompletion(future) {
             try {
                 if (!closed.get()) {
                     runCatching { future.get() }
@@ -267,7 +319,7 @@ internal class CameraExposureController(
             } finally {
                 finishControlRequest()
             }
-        }, completionExecutor)
+        }
     }
 
     private fun setAeLock(enabled: Boolean) {
@@ -307,7 +359,7 @@ internal class CameraExposureController(
             return
         }
         interopOptionsApplied = true
-        future.addListener({
+        observeControlRequestCompletion(future) {
             try {
                 if (!closed.get()) {
                     try {
@@ -329,7 +381,7 @@ internal class CameraExposureController(
                 exposureDecisionCore.finishHardwareRequest()
                 finishControlRequest()
             }
-        }, completionExecutor)
+        }
     }
 
     private fun requestEvIndex(targetIndex: Int) {
@@ -353,7 +405,7 @@ internal class CameraExposureController(
                 }
                 return
             }
-        future.addListener({
+        observeControlRequestCompletion(future) {
             try {
                 if (!closed.get()) {
                     try {
@@ -377,7 +429,7 @@ internal class CameraExposureController(
                 exposureDecisionCore.finishHardwareRequest()
                 finishControlRequest()
             }
-        }, completionExecutor)
+        }
     }
 
     private fun adjustManualExposure(mean: Double) {
@@ -445,7 +497,7 @@ internal class CameraExposureController(
             return
         }
         interopOptionsApplied = true
-        future.addListener({
+        observeControlRequestCompletion(future) {
             try {
                 if (!closed.get()) {
                     try {
@@ -473,7 +525,7 @@ internal class CameraExposureController(
                 exposureDecisionCore.finishHardwareRequest()
                 finishControlRequest()
             }
-        }, completionExecutor)
+        }
     }
 
     fun summary(): String =
