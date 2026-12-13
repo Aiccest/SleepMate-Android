@@ -49,6 +49,9 @@ jobs:
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
+      - name: Run Android lint
+        run: gradle --no-daemon lintRelease
+
       - name: Decode signing keystore
         env:
           SLEEPMATE_KEYSTORE_BASE64: ${{ secrets.SLEEPMATE_KEYSTORE_BASE64 }}
