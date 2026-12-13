@@ -82,8 +82,8 @@ internal data class MlKitFaceBox(
 )
 
 /**
- * Per-face ML Kit pose and complete eye-contour data, in the exact input bitmap
- * coordinates. Contour centroids are retained for overlays and face alignment.
+ * Per-face ML Kit pose and complete eye-contour data, in the upright input-frame
+ * coordinates. Contour centroids are retained for experiment overlays and alignment.
  */
 internal data class MlKitFacePose(
     val eulerXDegrees: Float,
@@ -147,8 +147,9 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
     private val lastRecoveryNanos = AtomicLong(0L)
     private val lockedUprightRotationDegrees = AtomicInteger(0)
     private val lockedMissingFaceFrames = AtomicInteger(0)
-    // ML Kit Tasks cannot be cancelled by Tasks.await timeout. Each Task therefore
-    // receives an isolated input bitmap whose lifetime is tied to the real Task.
+    // ML Kit Tasks cannot be cancelled by Tasks.await timeout. Bitmap-backed tasks
+    // own an isolated copy; MediaImage-backed tasks retain the caller's ImageProxy
+    // until the underlying Google Task itself reaches a terminal state.
     private val inferenceLifecycleLock = Any()
     private var pendingInferenceTasks = 0
     private val maxPendingInferenceTasks = 3
