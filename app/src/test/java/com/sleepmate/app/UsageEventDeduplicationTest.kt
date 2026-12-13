@@ -34,3 +34,33 @@ class UsageEventDeduplicationTest {
         )
     }
 }
+
+    @Test
+    fun denseOverlapWindowRetainsAllEventsBeyondFormerCap() {
+        val base = "12345:RESUMED:com.example:MainActivity"
+        val keys = buildUsageEventDeduplicationKeys(List(256) { base })
+        val retained = LinkedHashSet(keys)
+
+        pruneUsageEventDeduplicationKeys(retained, 12345L)
+
+        assertEquals(256, retained.size)
+    }
+
+    @Test
+    fun pruningRemovesOnlyEventsOlderThanOverlapBoundary() {
+        val retained = linkedSetOf(
+            "999:RESUMED:com.example:MainActivity:0",
+            "1000:RESUMED:com.example:MainActivity:0",
+            "1001:PAUSED:com.example:MainActivity:0"
+        )
+
+        pruneUsageEventDeduplicationKeys(retained, 1000L)
+
+        assertEquals(
+            linkedSetOf(
+                "1000:RESUMED:com.example:MainActivity:0",
+                "1001:PAUSED:com.example:MainActivity:0"
+            ),
+            retained
+        )
+    }
