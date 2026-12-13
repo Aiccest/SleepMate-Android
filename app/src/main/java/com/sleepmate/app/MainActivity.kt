@@ -391,10 +391,12 @@ class MainActivity : ComponentActivity() {
         // app's notifications in system settings. A runtime permission dialog
         // cannot reverse that app-level switch, so route the user to its settings.
         if (!androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) {
-            openSystemSettings(
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
-                "无法打开应用通知设置"
-            )
+            val notificationSettingsIntent = if (Build.VERSION.SDK_INT >= 26) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            }
+            openSystemSettings(notificationSettingsIntent, "无法打开应用通知设置")
         } else {
             SleepMateLog.record(this, "notification settings request skipped reason=notifications_already_available")
         }
