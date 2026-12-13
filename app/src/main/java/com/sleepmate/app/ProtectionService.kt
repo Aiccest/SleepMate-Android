@@ -2619,43 +2619,36 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         private fun setProtectionDesired(context: Context, enabled: Boolean) {
             val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-            val hadStoredValue = preferences.contains(KEY_PROTECTION_DESIRED)
-            val previousValue = try {
-                preferences.getBoolean(KEY_PROTECTION_DESIRED, false)
-            } catch (error: Exception) {
-                // A wrong-typed/corrupt value must not prevent the user from
-                // repairing the desired state with a new explicit start/stop.
-                Log.w(TAG, "Stored protection state is invalid; rollback baseline defaults to disabled", error)
-                false
-            }
+            val writer = ProtectionDesiredStateWriter(
+                object : ProtectionDesiredStatePreferences {
+                    override fun contains(key: String): Boolean = preferences.contains(key)
 
-            fun restorePreviousValue() {
-                try {
-                    val rollback = preferences.edit()
-                    if (hadStoredValue) {
-                        rollback.putBoolean(KEY_PROTECTION_DESIRED, previousValue)
-                    } else {
-                        rollback.remove(KEY_PROTECTION_DESIRED)
+                    override fun getBoolean(key: String, defaultValue: Boolean): Boolean =
+                        preferences.getBoolean(key, defaultValue)
+
+                    override fun commitBoolean(key: String, value: Boolean): Boolean =
+                        preferences.edit().putBoolean(key, value).commit()
+
+                    override fun restoreBoolean(
+                        key: String,
+                        hadStoredValue: Boolean,
+                        previousValue: Boolean
+                    ) {
+                        val rollback = preferences.edit()
+                        if (hadStoredValue) {
+                            rollback.putBoolean(key, previousValue)
+                        } else {
+                            rollback.remove(key)
+                        }
+                        // apply() restores the in-memory value immediately even if
+                        // the underlying storage remains unavailable.
+                        rollback.apply()
                     }
-                    // apply() restores the in-memory value immediately even if the
-                    // underlying storage remains unavailable.
-                    rollback.apply()
-                } catch (_: Throwable) {
-                    // Preserve the original persistence failure.
-                }
-            }
-
-            val committed = try {
-                preferences.edit()
-                    .putBoolean(KEY_PROTECTION_DESIRED, enabled)
-                    .commit()
-            } catch (error: Throwable) {
-                restorePreviousValue()
-                throw error
-            }
-            if (!committed) {
-                restorePreviousValue()
-                throw IllegalStateException("Unable to persist protection desired state")
+                },
+                KEY_PROTECTION_DESIRED
+            )
+            writer.setDesired(enabled) { error ->
+                Log.w(TAG, "Stored protection state is invalid; rollback baseline defaults to disabled", error)
             }
         }
 
