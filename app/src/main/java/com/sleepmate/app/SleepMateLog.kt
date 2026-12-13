@@ -410,7 +410,7 @@ object SleepMateLog {
 
     private data class WriteOperation(
         val epoch: Long,
-        val entries: List<QueuedEntry> = emptyList(),
+        val entries: MutableList<QueuedEntry> = mutableListOf(),
         val clear: Boolean = false
     )
 
@@ -436,6 +436,11 @@ object SleepMateLog {
     private fun formatTimestamp(timestampMs: Long): String =
         timestampFormatter.get()!!.format(Date(timestampMs))
 
+    private fun trimPendingEntriesLocked() {
+        val excess = pendingEntries.size - MAX_ENTRIES
+        if (excess > 0) pendingEntries.subList(0, excess).clear()
+    }
+
     private fun enqueueEntryLocked(context: Context, message: String) {
         val entry = QueuedEntry(
             id = nextEntryId++,
@@ -443,6 +448,7 @@ object SleepMateLog {
             message = message
         )
         pendingEntries.add(entry)
+        trimPendingEntriesLocked()
         enqueueBatchLocked(context, listOf(entry))
     }
 
@@ -458,9 +464,9 @@ object SleepMateLog {
         val last = writeOperations.peekLast()
         if (last != null && !last.clear && last.epoch == clearEpoch) {
             writeOperations.removeLast()
-            writeOperations.addLast(last.copy(entries = last.entries + batch))
+            last.entries.addAll(batch)
         } else {
-            writeOperations.addLast(WriteOperation(epoch = clearEpoch, entries = batch))
+            writeOperations.addLast(WriteOperation(epoch = clearEpoch, entries = batch.toMutableList()))
         }
         scheduleWriterLocked(context)
     }
@@ -482,7 +488,7 @@ object SleepMateLog {
                 if (first.clear) {
                     first
                 } else {
-                    val combined = first.entries.toMutableList()
+                    val combined = first.entries
                     while (true) {
                         val next = writeOperations.peekFirst() ?: break
                         if (next.clear || next.epoch != first.epoch) break
@@ -568,6 +574,7 @@ object SleepMateLog {
                 message = message
             )
             pendingEntries.add(entry)
+            trimPendingEntriesLocked()
             pendingCameraEntries.add(entry)
             if (pendingCameraEntries.size >= CAMERA_LOG_BATCH_SIZE) {
                 flushCameraBatchLocked(context)
