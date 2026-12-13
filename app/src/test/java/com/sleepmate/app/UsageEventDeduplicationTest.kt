@@ -6,7 +6,7 @@ import org.junit.Test
 class UsageEventDeduplicationTest {
     @Test
     fun identicalTimestampEventsKeepTheirMultiplicity() {
-        val base = "12345:RESUMED:com.example:MainActivity:7"
+        val base = "12345:RESUMED:com.example:MainActivity"
         assertEquals(
             listOf("$base:0", "$base:1", "$base:2"),
             buildUsageEventDeduplicationKeys(listOf(base, base, base))
@@ -15,8 +15,8 @@ class UsageEventDeduplicationTest {
 
     @Test
     fun repeatedOverlappingBatchProducesStableKeys() {
-        val first = "12345:RESUMED:com.example:MainActivity:7"
-        val second = "12345:PAUSED:com.example:MainActivity:7"
+        val first = "12345:RESUMED:com.example:MainActivity"
+        val second = "12345:PAUSED:com.example:MainActivity"
         val batch = listOf(first, first, second)
         assertEquals(
             buildUsageEventDeduplicationKeys(batch),
@@ -25,9 +25,9 @@ class UsageEventDeduplicationTest {
     }
 
     @Test
-    fun distinctActivityInstanceIdsRemainDistinct() {
-        val first = "12345:RESUMED:com.example:MainActivity:7"
-        val second = "12345:RESUMED:com.example:MainActivity:8"
+    fun distinctEventMetadataRemainsDistinct() {
+        val first = "12345:RESUMED:com.example:MainActivity"
+        val second = "12345:RESUMED:com.example:DetailActivity"
         assertEquals(
             listOf("$first:0", "$second:0"),
             buildUsageEventDeduplicationKeys(listOf(first, second))
