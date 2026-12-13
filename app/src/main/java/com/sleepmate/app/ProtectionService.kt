@@ -2557,10 +2557,38 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         private fun setProtectionDesired(context: Context, enabled: Boolean) {
-            context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_PROTECTION_DESIRED, enabled)
-                .apply()
+            val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            val hadStoredValue = preferences.contains(KEY_PROTECTION_DESIRED)
+            val previousValue = preferences.getBoolean(KEY_PROTECTION_DESIRED, false)
+
+            fun restorePreviousValue() {
+                try {
+                    val rollback = preferences.edit()
+                    if (hadStoredValue) {
+                        rollback.putBoolean(KEY_PROTECTION_DESIRED, previousValue)
+                    } else {
+                        rollback.remove(KEY_PROTECTION_DESIRED)
+                    }
+                    // apply() restores the in-memory value immediately even if the
+                    // underlying storage remains unavailable.
+                    rollback.apply()
+                } catch (_: Throwable) {
+                    // Preserve the original persistence failure.
+                }
+            }
+
+            val committed = try {
+                preferences.edit()
+                    .putBoolean(KEY_PROTECTION_DESIRED, enabled)
+                    .commit()
+            } catch (error: Throwable) {
+                restorePreviousValue()
+                throw error
+            }
+            if (!committed) {
+                restorePreviousValue()
+                throw IllegalStateException("Unable to persist protection desired state")
+            }
         }
 
         const val ACTION_START = "com.sleepmate.app.START"
