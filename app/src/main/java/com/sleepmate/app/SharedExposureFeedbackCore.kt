@@ -172,14 +172,23 @@ internal class SharedExposureFeedbackCore {
             if (target != currentEvIndex) return Decision.SetEvIndex(target)
         }
 
-        // The original hand-off rule intentionally waits for two dark samples;
-        // bright-side manual fallback remains unchanged.
+        // Hand off only after the EV range is exhausted in the direction
+        // required by the current brightness condition. Dark and bright scenes
+        // must use their own consecutive-sample counters; otherwise overexposure
+        // can never reach manual control after EV hits its lower bound.
         val evAtLimit = !compensationSupported ||
             (mean < DARK_LUMA_THRESHOLD && currentEvIndex >= compensationUpper) ||
             (mean > BRIGHT_LUMA_THRESHOLD && currentEvIndex <= compensationLower)
-        return if (evAtLimit && lowBrightnessSamples >= REQUIRED_DARK_SAMPLES &&
-            manualSensorSupported
-        ) Decision.AdjustManualExposure else Decision.None
+        val handoffSamplesReady = when {
+            mean < DARK_LUMA_THRESHOLD -> lowBrightnessSamples >= REQUIRED_DARK_SAMPLES
+            mean > BRIGHT_LUMA_THRESHOLD -> highBrightnessSamples >= REQUIRED_BRIGHT_SAMPLES
+            else -> false
+        }
+        return if (evAtLimit && handoffSamplesReady && manualSensorSupported) {
+            Decision.AdjustManualExposure
+        } else {
+            Decision.None
+        }
     }
 
     /** Calculates bounded exposure-time/ISO targets without accessing camera hardware. */
