@@ -1,6 +1,8 @@
 package com.sleepmate.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.media.Image
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.tasks.Task
