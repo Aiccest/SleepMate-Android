@@ -108,6 +108,35 @@ class Nv21LowLightFrameTest {
     }
 
     @Test
+    fun respectsNonZeroPlaneBufferPositions() {
+        val y = ByteBuffer.wrap(byteArrayOf(99, 10, 11, 99, 12, 13, 99))
+            .apply { position(1) }
+        val u = ByteBuffer.wrap(byteArrayOf(99, 21, 99)).apply { position(1) }
+        val v = ByteBuffer.wrap(byteArrayOf(99, 31, 99)).apply { position(1) }
+
+        val result = Nv21LowLightFrame.build(
+            width = 2,
+            height = 2,
+            yBuffer = y,
+            yRowStride = 3,
+            yPixelStride = 1,
+            uBuffer = u,
+            uRowStride = 2,
+            uPixelStride = 1,
+            vBuffer = v,
+            vRowStride = 2,
+            vPixelStride = 1,
+            frameId = 4L,
+            enableEnhancement = false
+        )
+
+        assertNotNull(result)
+        val bytes = ByteArray(6)
+        result!!.buffer.get(bytes)
+        assertArrayEquals(byteArrayOf(10, 11, 12, 13, 31, 21), bytes)
+    }
+
+    @Test
     fun rejectsOddDimensionsAndTruncatedPlaneBuffers() {
         val one = ByteBuffer.wrap(byteArrayOf(1))
         assertNull(Nv21LowLightFrame.build(
