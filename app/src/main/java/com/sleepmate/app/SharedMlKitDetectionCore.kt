@@ -138,6 +138,9 @@ internal class SharedMlKitDetectionCore(
     private var detectorCloseStarted = false
     // Tracking boxes are expressed in the oriented-frame coordinate space.
     private var lastTrackingRotationDegrees: Int? = null
+    // The experiment page is a continuous camera session, not a single formal monitoring window.
+    // After a sustained empty scene, allow a returning single face to acquire a fresh track.
+    private var experimentConsecutiveNoFaceFrames = 0
 
     private fun finishInFlightTask() {
         val shouldCloseDetector = synchronized(lifecycleLock) {
@@ -299,6 +302,16 @@ internal class SharedMlKitDetectionCore(
                         // Validation is part of the technical recognition pipeline.
                         // Never turn a validation exception into a successful UNKNOWN frame:
                         // callers must route it through their technical-failure handling.
+                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                            if (detection.faces.isEmpty()) {
+                                experimentConsecutiveNoFaceFrames++
+                                if (experimentConsecutiveNoFaceFrames >= EXPERIMENT_TRACK_RESET_NO_FACE_FRAMES) {
+                                    validationEngine.resetTracking()
+                                }
+                            } else {
+                                experimentConsecutiveNoFaceFrames = 0
+                            }
+                        }
                         val validation = validationEngine.validateMlKitFrameDetailed(
                             detection.faces,
                             orientedFrame.frameWidth,
@@ -463,6 +476,7 @@ internal class SharedMlKitDetectionCore(
 
     companion object {
         const val DEFAULT_MINIMUM_VISIBLE_AREA_RATIO = 0.45f
+        private const val EXPERIMENT_TRACK_RESET_NO_FACE_FRAMES = 3
         const val LEFT_EYE_OPEN_THRESHOLD = 0.25f
         const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
 
