@@ -312,25 +312,24 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
      * Formal path: infer directly from CameraX MediaImage. A full-frame Bitmap is
      * created only when strong side-lying evidence authorizes the one retry.
      */
+    /**
+     * Formal path: MediaImage-only inference. Sideways recovery changes ML Kit's
+     * rotation metadata, then maps all image-space outputs back to CameraX space.
+     * No full-frame Bitmap is materialized or rotated.
+     */
     fun detectUprightAsync(
         mediaImage: Image,
         rotationDegrees: Int,
         sourceWidth: Int,
-        sourceHeight: Int,
-        bitmapForSidewaysRecovery: () -> Bitmap
+        sourceHeight: Int
     ): Task<MlKitOrientedFrame> {
         val completion = TaskCompletionSource<MlKitOrientedFrame>()
         try {
             recoveryExecutor.execute {
                 try {
-                    completion.setResult(
-                        detectUpright(
-                            mediaImage, rotationDegrees, sourceWidth, sourceHeight,
-                            bitmapForSidewaysRecovery
-                        )
-                    )
+                    completion.setResult(detectUpright(mediaImage, rotationDegrees, sourceWidth, sourceHeight))
                 } catch (error: Exception) {
-                    completion.setException(error)
+                    completion.trySetException(error)
                 } catch (error: Throwable) {
                     completion.trySetException(
                         error as? Exception ?: RuntimeException("Unexpected ML Kit MediaImage recovery failure", error)
@@ -349,180 +348,130 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         return completion.task
     }
 
+    private fun mapRecoveryDetection(
+        detection: MlKitFaceDetectionResult,
+        baseWidth: Int,
+        baseHeight: Int,
+        recoveryRotation: Int
+    ): MlKitFaceDetectionResult? {
+        val mappedFaces = detection.faces.map {
+            mapRecoveredFaceBoxToCameraX(it, baseWidth, baseHeight, recoveryRotation) ?: return null
+        }
+        val mappedPoses = detection.poseData.mapIndexed { index, pose ->
+            val mappedFace = mappedFaces.getOrNull(index) ?: return null
+            mapRecoveredFacePoseToCameraX(pose, mappedFace, baseWidth, baseHeight, recoveryRotation)
+                ?: return null
+        }
+        val eligible = mappedFaces.indices.count { index ->
+            val face = mappedFaces[index]
+            (face.right - face.left) / baseWidth.toFloat() >= 0.05f &&
+                faceVisibleAreaRatio(face, baseWidth, baseHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
+        }
+        return detection.copy(
+            faces = mappedFaces,
+            poseData = mappedPoses,
+            eligibleFaceCount = eligible,
+            recoveryRotationDegrees = recoveryRotation
+        )
+    }
+
     private fun detectUpright(
         mediaImage: Image,
         rotationDegrees: Int,
         sourceWidth: Int,
-        sourceHeight: Int,
-        bitmapForSidewaysRecovery: () -> Bitmap
+        sourceHeight: Int
     ): MlKitOrientedFrame {
         val started = System.nanoTime()
         val normalizedRotation = normalizeCameraRotationDegrees(rotationDegrees)
-        val baseDimensions = orientedFrameDimensions(sourceWidth, sourceHeight, normalizedRotation)
-        if (baseDimensions == null ||
-            mediaImage.width != sourceWidth || mediaImage.height != sourceHeight
-        ) {
+        val dimensions = orientedFrameDimensions(sourceWidth, sourceHeight, normalizedRotation)
+        if (dimensions == null || mediaImage.width != sourceWidth || mediaImage.height != sourceHeight) {
             return MlKitOrientedFrame(
                 null,
                 MlKitFaceDetectionResult(
                     0, 0, System.nanoTime() - started, emptyList(), emptyList(),
                     "Invalid CameraX MediaImage dimensions or rotation metadata"
-                )
+                ),
+                0, 0
             )
         }
-        val (baseWidth, baseHeight) = baseDimensions
+        val (baseWidth, baseHeight) = dimensions
         val lockedRotation = lockedUprightRotationDegrees.get()
         if (lockedRotation != 0) {
             val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + lockedRotation)
-            val (lockedWidth, lockedHeight) = requireNotNull(
+            val (rotatedWidth, rotatedHeight) = requireNotNull(
                 orientedFrameDimensions(sourceWidth, sourceHeight, combinedRotation)
             )
-            val lockedDetection = detectOnce(
-                mediaImage, combinedRotation, lockedWidth, lockedHeight
-            )
-            if (lockedDetection.errorMessage != null) {
+            val detection = detectOnce(mediaImage, combinedRotation, rotatedWidth, rotatedHeight)
+            if (detection.errorMessage != null) {
                 lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 lockedMissingFaceFrames.set(0)
-            } else if (lockedDetection.faces.isEmpty()) {
+                return MlKitOrientedFrame(null, detection.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
+            }
+            if (detection.faces.isEmpty()) {
                 if (lockedMissingFaceFrames.incrementAndGet() >= 3) {
                     lockedMissingFaceFrames.set(0)
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
             } else {
                 lockedMissingFaceFrames.set(0)
-                if (eligibleFaceCount(lockedDetection, lockedWidth, lockedHeight) != 1) {
+                if (eligibleFaceCount(detection, rotatedWidth, rotatedHeight) != 1) {
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
             }
-            // ML Kit now reports coordinates in the additionally rotated space.
-            // Materialize the matching display frame only while the posture-recovery
-            // lock is active; otherwise the UI would draw those coordinates over the
-            // pre-recovery bitmap and the face box would be displaced.
-            var normalizedBitmap: Bitmap? = null
-            try {
-                normalizedBitmap = bitmapForSidewaysRecovery()
-                require(normalizedBitmap.width == baseWidth && normalizedBitmap.height == baseHeight) {
-                    "Sideways recovery display frame dimensions do not match CameraX coordinates"
-                }
-                val alignedBitmap = rotateFrame(normalizedBitmap, lockedRotation)
-                if (alignedBitmap !== normalizedBitmap && !normalizedBitmap.isRecycled) {
-                    normalizedBitmap.recycle()
-                }
-                normalizedBitmap = null
-                return MlKitOrientedFrame(
-                    alignedBitmap,
-                    lockedDetection.copy(
-                        elapsedNanos = System.nanoTime() - started,
-                        recoveryRotationDegrees = lockedRotation,
-                        recoveryAttempts = 1
-                    ),
-                    lockedWidth,
-                    lockedHeight
-                )
-            } catch (error: Exception) {
-                return MlKitOrientedFrame(
+            val mapped = mapRecoveryDetection(detection, baseWidth, baseHeight, lockedRotation)
+                ?: return MlKitOrientedFrame(
                     null,
-                    lockedDetection.copy(
+                    detection.copy(
                         elapsedNanos = System.nanoTime() - started,
-                        recoveryRotationDegrees = lockedRotation,
-                        recoveryAttempts = 1,
-                        errorMessage = "Unable to align recovered display frame: ${error.message ?: error.javaClass.simpleName}"
+                        errorMessage = "Unable to map recovered ML Kit coordinates to CameraX space"
                     ),
-                    lockedWidth,
-                    lockedHeight
+                    baseWidth, baseHeight
                 )
-            } catch (error: OutOfMemoryError) {
-                return MlKitOrientedFrame(
-                    null,
-                    lockedDetection.copy(
-                        elapsedNanos = System.nanoTime() - started,
-                        recoveryRotationDegrees = lockedRotation,
-                        recoveryAttempts = 1,
-                        errorMessage = "Unable to align recovered display frame: out of memory"
-                    ),
-                    lockedWidth,
-                    lockedHeight
-                )
-            } finally {
-                normalizedBitmap?.takeIf { !it.isRecycled }?.recycle()
-            }
+            return MlKitOrientedFrame(
+                null,
+                mapped.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
+                baseWidth, baseHeight
+            )
         }
 
         val first = detectOnce(mediaImage, normalizedRotation, baseWidth, baseHeight)
         if (first.errorMessage != null) {
-            return MlKitOrientedFrame(
-                null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight
-            )
+            return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         }
         val correction = sideLyingRecoveryCorrection(first, baseWidth, baseHeight)
-            ?: return MlKitOrientedFrame(
-                null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight
-            )
+            ?: return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         val now = System.nanoTime()
         if (now - lastRecoveryNanos.get() < 700_000_000L) {
-            return MlKitOrientedFrame(
-                null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight
-            )
+            return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         }
         lastRecoveryNanos.set(now)
 
-        var recoveryBitmap: Bitmap? = null
-        var candidateBitmap: Bitmap? = null
-        try {
-            val normalizedBitmap = bitmapForSidewaysRecovery()
-            recoveryBitmap = normalizedBitmap
-            if (normalizedBitmap.width != baseWidth || normalizedBitmap.height != baseHeight) {
-                // A crop/geometry mismatch invalidates only the optional recovery
-                // probe. Preserve the already successful MediaImage detection.
+        val recoveryRotation = normalizeCameraRotationDegrees(correction)
+        val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + recoveryRotation)
+        val (recoveryWidth, recoveryHeight) = requireNotNull(
+            orientedFrameDimensions(sourceWidth, sourceHeight, combinedRotation)
+        )
+        val candidate = detectOnce(mediaImage, combinedRotation, recoveryWidth, recoveryHeight)
+        if (candidate.errorMessage == null && eligibleFaceCount(candidate, recoveryWidth, recoveryHeight) == 1) {
+            val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
+            if (mapped != null) {
+                lockedUprightRotationDegrees.set(recoveryRotation)
+                lockedMissingFaceFrames.set(0)
                 return MlKitOrientedFrame(
                     null,
-                    first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
-                    baseWidth,
-                    baseHeight
-                )
-            }
-            val rotated = rotateFrame(normalizedBitmap, correction)
-            candidateBitmap = rotated
-            val candidate = detectOnce(rotated)
-            if (candidate.errorMessage == null &&
-                eligibleFaceCount(candidate, rotated.width, rotated.height) == 1
-            ) {
-                lockedUprightRotationDegrees.set(correction)
-                lockedMissingFaceFrames.set(0)
-                candidateBitmap = null
-                return MlKitOrientedFrame(
-                    rotated,
-                    candidate.copy(
+                    mapped.copy(
                         elapsedNanos = System.nanoTime() - started,
-                        recoveryRotationDegrees = correction,
                         recoveryAttempts = 1
-                    )
+                    ),
+                    baseWidth, baseHeight
                 )
             }
-            return MlKitOrientedFrame(
-                null,
-                first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
-                baseWidth,
-                baseHeight
-            )
-        } catch (_: Exception) {
-            return MlKitOrientedFrame(
-                null,
-                first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
-                baseWidth,
-                baseHeight
-            )
-        } catch (_: OutOfMemoryError) {
-            return MlKitOrientedFrame(
-                null,
-                first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
-                baseWidth,
-                baseHeight
-            )
-        } finally {
-            candidateBitmap?.takeIf { it !== recoveryBitmap && !it.isRecycled }?.recycle()
-            recoveryBitmap?.takeIf { !it.isRecycled }?.recycle()
         }
+        return MlKitOrientedFrame(
+            null,
+            first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
+            baseWidth, baseHeight
+        )
     }
 
     fun detectUprightAsync(bitmap: Bitmap): Task<MlKitOrientedFrame> {
