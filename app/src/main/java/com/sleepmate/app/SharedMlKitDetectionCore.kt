@@ -172,13 +172,9 @@ internal class SharedMlKitDetectionCore(
         detectAndValidateAsync(bitmap) { detector.detectUprightAsync(bitmap) }
 
     /**
-     * The single formal camera-frame entry point used by both ProtectionService and
-     * the recognition monitor. Normal frames are inferred directly from CameraX's
-     * MediaImage. A Bitmap is materialized only for the bounded low-light fallback
-     * or lazily when the detector requests side-lying recovery.
-     *
-     * The caller retains ownership of proxy until task completion and owns any
-     * prepared fallback Bitmap returned in preparedFrame.
+     * The single formal camera-frame entry point used by both ProtectionService
+     * and the recognition monitor. Normal frames use MediaImage directly;
+     * low-light enhancement uses the independently owned NV21 buffer.
      */
     @androidx.annotation.OptIn(markerClass = [ExperimentalGetImage::class])
     @OptIn(ExperimentalGetImage::class)
@@ -232,32 +228,19 @@ internal class SharedMlKitDetectionCore(
                 proxy.imageInfo.rotationDegrees,
                 mediaImage.width,
                 mediaImage.height
-            ) {
-                val rawBitmap = proxy.toBitmap()
-                try {
-                    normalizeCameraFrame(rawBitmap, proxy.imageInfo.rotationDegrees).also { normalized ->
-                        if (normalized !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
-                    }
-                } catch (error: Throwable) {
-                    if (!rawBitmap.isRecycled) rawBitmap.recycle()
-                    throw error
-                }
-            }
+            )
         }
         return FormalFrameSubmission(task, prepared)
     }
 
-    /** Formal path: no Bitmap is created unless side-lying evidence requests recovery. */
+    /** Formal MediaImage inference; no Bitmap callback exists on this path. */
     fun detectAndValidateAsync(
         mediaImage: Image,
         rotationDegrees: Int,
         sourceWidth: Int,
-        sourceHeight: Int,
-        bitmapForSidewaysRecovery: () -> Bitmap
+        sourceHeight: Int
     ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(null) {
-        detector.detectUprightAsync(
-            mediaImage, rotationDegrees, sourceWidth, sourceHeight, bitmapForSidewaysRecovery
-        )
+        detector.detectUprightAsync(mediaImage, rotationDegrees, sourceWidth, sourceHeight)
     }
 
     /**
