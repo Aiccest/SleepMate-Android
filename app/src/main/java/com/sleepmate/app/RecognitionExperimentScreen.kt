@@ -1,7 +1,6 @@
 package com.sleepmate.app
 
-import android.graphics.Bitmap
-import android.graphics.Matrix
+import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.app.Activity
@@ -9,13 +8,18 @@ import android.app.Application
 import android.os.Bundle
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.view.PreviewView
+import androidx.camera.view.transform.CoordinateTransform
+import androidx.camera.view.transform.ImageProxyTransformFactory
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.compose.foundation.Image
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,9 +53,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,7 +83,7 @@ private data class LiveFaceOverlay(
     val rightEye: Pair<Float, Float>?,
 )
 
-@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
+@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class, androidx.camera.view.transform.TransformExperimental::class])
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RecognitionExperimentScreen(
@@ -94,10 +98,9 @@ internal fun RecognitionExperimentScreen(
     val currentConfiguration = LocalConfiguration.current
     val displayRotation = activity.windowManager.defaultDisplay.rotation
     val configurationOrientation = currentConfiguration.orientation
-    var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
+    val previewView = remember(activity) { PreviewView(activity).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
+    var previewViewSize by remember { mutableStateOf(IntSize.Zero) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
-    var liveFrameWidth by remember { mutableStateOf(1) }
-    var liveFrameHeight by remember { mutableStateOf(1) }
     var liveDiagnostic by remember { mutableStateOf("等待正式识别管道的首个分析帧……") }
     var exposureDiagnostic by remember { mutableStateOf("曝光反馈初始化中……") }
     var cameraReady by remember { mutableStateOf(false) }
@@ -105,9 +108,10 @@ internal fun RecognitionExperimentScreen(
     // Keep page and diagnostic viewport scroll states stable across per-frame updates.
     val experimentPageScrollState = rememberScrollState()
     val liveDiagnosticVerticalScrollState = rememberScrollState()
-    DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation, configurationOrientation) {
+    DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation, configurationOrientation, previewView, previewViewSize) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
+        var boundPreview: Preview? = null
         var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
         // The global CameraX provider future may outlive this Compose effect.
@@ -115,67 +119,7 @@ internal fun RecognitionExperimentScreen(
         // so disposal releases it even if provider initialization never completes.
         val providerInitCallbackRef = AtomicReference<(() -> Unit)?>(null)
         val mainHandler = Handler(Looper.getMainLooper())
-        // Compose may still be drawing a just-replaced Bitmap. Retire display
-        // images after two UI frames instead of leaking every preview forever
-        // or recycling memory while a draw pass can still reference it.
-        val retiredDisplayBitmaps = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<Bitmap, Boolean>()
-        )
-        fun recycleDisplayBitmap(bitmap: Bitmap?) {
-            try {
-                bitmap?.takeIf { !it.isRecycled }?.recycle()
-            } catch (_: Throwable) {
-                // One failed native recycle must not block other display resources.
-            }
-        }
-        fun scheduleDisplayBitmapFallback(bitmap: Bitmap) {
-            val posted = runCatching {
-                mainHandler.postDelayed({
-                    retiredDisplayBitmaps.remove(bitmap)
-                    recycleDisplayBitmap(bitmap)
-                }, 500L)
-            }.getOrDefault(false)
-            if (!posted) {
-                retiredDisplayBitmaps.remove(bitmap)
-                recycleDisplayBitmap(bitmap)
-            }
-        }
-        fun retireDisplayBitmap(bitmap: Bitmap?) {
-            if (bitmap == null || bitmap.isRecycled) return
-            retiredDisplayBitmaps.add(bitmap)
-            val choreographer = try {
-                android.view.Choreographer.getInstance()
-            } catch (_: Throwable) {
-                null
-            }
-            if (choreographer == null) {
-                scheduleDisplayBitmapFallback(bitmap)
-                return
-            }
-            var framesRemaining = 2
-            val callback = object : android.view.Choreographer.FrameCallback {
-                override fun doFrame(frameTimeNanos: Long) {
-                    if (disposed.get()) return
-                    framesRemaining--
-                    if (framesRemaining > 0) {
-                        try {
-                            choreographer.postFrameCallback(this)
-                        } catch (_: Throwable) {
-                            scheduleDisplayBitmapFallback(bitmap)
-                        }
-                    } else {
-                        retiredDisplayBitmaps.remove(bitmap)
-                        recycleDisplayBitmap(bitmap)
-                    }
-                }
-            }
-            try {
-                choreographer.postFrameCallback(callback)
-            } catch (_: Throwable) {
-                scheduleDisplayBitmapFallback(bitmap)
-            }
-        }
-        val inFlight = AtomicInteger(0)
+        val inFlight = AtomicInteger(0)        val inFlight = AtomicInteger(0)
         // Admission and disposal must share one lock: otherwise onDispose can
         // observe zero in-flight frames and close the detector just before an
         // analyzer callback registers its frame.
@@ -259,7 +203,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
 
-        if (cameraGranted && !protectionRunning && analysisExecutor != null) {
+        if (cameraGranted && !protectionRunning && analysisExecutor != null && previewViewSize.width > 0 && previewViewSize.height > 0) {
             detector = try {
                 SharedMlKitDetectionCore(
                     activity.applicationContext,
@@ -280,6 +224,9 @@ internal fun RecognitionExperimentScreen(
                             try {
                         provider = future.get()
                         val targetRotation = displayRotation
+                        val viewPort = previewView.viewPort ?: throw IllegalStateException("PreviewView ViewPort 尚未就绪")
+                        val preview = Preview.Builder().setTargetRotation(targetRotation).build()
+                        preview.setSurfaceProvider(previewView.surfaceProvider)
                         val analysisBuilder = ImageAnalysis.Builder()
                             .setTargetRotation(targetRotation)
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -315,42 +262,22 @@ internal fun RecognitionExperimentScreen(
                                 return@setAnalyzer
                             }
 
-                            var ownedBitmap: Bitmap? = null
                             val frameFinished = AtomicBoolean(false)
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
-                                try {
-                                    ownedBitmap?.takeIf { !it.isRecycled }?.let { bitmap ->
-                                        runCatching { bitmap.recycle() }
-                                    }
-                                    ownedBitmap = null
-                                } finally {
+                                try { Unit } finally {
                                     runCatching { proxy.close() }
                                     detectInFlight.set(false)
                                     inFlight.decrementAndGet()
                                     finishIfDrained()
                                 }
                             }
-
                             try {
-                                // This Bitmap is display-only. The sole inference below
-                                // consumes the original CameraX MediaImage through the same
-                                // formal entry point as ProtectionService.
-                                val rawDisplayBitmap = proxy.toBitmap()
-                                val displayBitmap = try {
-                                    normalizeCameraFrame(rawDisplayBitmap, proxy.imageInfo.rotationDegrees)
-                                        .also { normalized ->
-                                            if (normalized !== rawDisplayBitmap && !rawDisplayBitmap.isRecycled) {
-                                                rawDisplayBitmap.recycle()
-                                            }
-                                        }
-                                } catch (error: Throwable) {
-                                    if (!rawDisplayBitmap.isRecycled) rawDisplayBitmap.recycle()
-                                    throw error
-                                }
-                                ownedBitmap = displayBitmap
-
-                                val enableLowLightFallback =
+                                val rawWidth = proxy.width
+                                val rawHeight = proxy.height
+                                val rotationDegrees = proxy.imageInfo.rotationDegrees
+                                val sourceTransform = ImageProxyTransformFactory().apply { setUsingCropRect(false); setUsingRotationDegrees(true) }.getOutputTransform(proxy)
+                            val enableLowLightFallback =
                                     consecutiveNoFaceFrames.get() >= 3 &&
                                         !lowLightEnhancementUsed.get() &&
                                         exposureController?.isLowLightForRecognitionFallback == true &&
@@ -368,10 +295,8 @@ internal fun RecognitionExperimentScreen(
                                         }
 
                                         val recognizedFrame = completed.result
-                                        // The overlay and preview are the same ImageProxy frame.
-                                        // Formal detection returns geometry only, already mapped
-                                        // back into this CameraX-normalized display coordinate space.
-                                        val frameBitmap = displayBitmap
+                                        val frameWidth = recognizedFrame.frameWidth
+                                        val frameHeight = recognizedFrame.frameHeight
                                         val detection = recognizedFrame.detection
                                         val faces = detection.faces
                                         if (faces.isEmpty()) {
@@ -385,10 +310,10 @@ internal fun RecognitionExperimentScreen(
                                         val overlays = faces.mapIndexed { index, face ->
                                             fun normalizedEyePoint(point: MlKitFacePoint?): Pair<Float, Float>? {
                                                 if (point == null || !point.x.isFinite() || !point.y.isFinite()) return null
-                                                if (point.x !in 0f..frameBitmap.width.toFloat() ||
-                                                    point.y !in 0f..frameBitmap.height.toFloat()
+                                                if (point.x !in 0f..frameWidth.toFloat() ||
+                                                    point.y !in 0f..frameHeight.toFloat()
                                                 ) return null
-                                                return (point.x / frameBitmap.width) to (point.y / frameBitmap.height)
+                                                return point.x to point.y
                                             }
                                             // MlKitFaceBox.keypoints keeps the shared convention:
                                             // index 0 = right eye, index 1 = left eye. These are
@@ -398,10 +323,10 @@ internal fun RecognitionExperimentScreen(
                                             LiveFaceOverlay(
                                                 faceNumber = index + 1,
                                                 isTarget = index == targetIndex,
-                                                left = face.left / frameBitmap.width,
-                                                top = face.top / frameBitmap.height,
-                                                right = face.right / frameBitmap.width,
-                                                bottom = face.bottom / frameBitmap.height,
+                                                left = face.left,
+                                                top = face.top,
+                                                right = face.right,
+                                                bottom = face.bottom,
                                                 accepted = index in validation.acceptedIndexes,
                                                 leftEye = leftEye,
                                                 rightEye = rightEye,
@@ -441,10 +366,10 @@ internal fun RecognitionExperimentScreen(
                                         ) + "\n未知原因：${quality.unknownCause ?: "无"}" +
                                             "\n正式管道：CameraX MediaImage → ML Kit 正式配置 → 共用人脸校验与目标跟踪" +
                                             "\n方向链路：displayRotation=${displayRotation}；configurationOrientation=${configurationOrientation}" +
-                                            "；raw=${proxy.width}×${proxy.height}；CameraX rotationDegrees=${proxy.imageInfo.rotationDegrees}°" +
-                                            "；ML Kit base=${normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)}°" +
+                                            "；raw=${rawWidth}×${rawHeight}；CameraX rotationDegrees=${rotationDegrees}°" +
+                                            "；ML Kit base=${normalizeCameraRotationDegrees(rotationDegrees)}°" +
                                             "；recovery=${detection.recoveryRotationDegrees}°；combined=${normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees + detection.recoveryRotationDegrees)}°" +
-                                            "\n显示帧：${frameBitmap.width}×${frameBitmap.height}；检测坐标帧：${recognizedFrame.frameWidth}×${recognizedFrame.frameHeight}" +
+                                            "\n检测坐标帧：${frameWidth}×${frameHeight}" +
                                             "\n人脸坐标（显示帧像素）：\n" +
                                             (faces.mapIndexed { index, face ->
                                                 val eyes = face.keypoints.take(2).mapIndexed { eyeIndex, point ->
@@ -460,28 +385,26 @@ internal fun RecognitionExperimentScreen(
                                         val now = android.os.SystemClock.elapsedRealtime()
                                         if (now - lastPreviewUpdate.get() >= 250L) {
                                             lastPreviewUpdate.set(now)
-                                            val preview = scaleLivePreview(frameBitmap, 960)
-                                            if (preview !== frameBitmap && !frameBitmap.isRecycled) frameBitmap.recycle()
-                                            ownedBitmap = null
                                             ContextCompat.getMainExecutor(activity).execute {
-                                                if (disposed.get()) {
-                                                    runCatching { if (!preview.isRecycled) preview.recycle() }
-                                                    return@execute
+                                                if (disposed.get()) return@execute
+                                                val targetTransform = previewView.outputTransform ?: return@execute
+                                                try {
+                                                    val transform = CoordinateTransform(sourceTransform, targetTransform)
+                                                    liveOverlays = displayOverlays.map { face ->
+                                                        val rect = RectF(face.left, face.top, face.right, face.bottom); transform.mapRect(rect)
+                                                        fun mapEye(point: Pair<Float, Float>?): Pair<Float, Float>? {
+                                                            if (point == null) return null
+                                                            val xy = floatArrayOf(point.first, point.second); transform.mapPoints(xy)
+                                                            return xy[0] to xy[1]
+                                                        }
+                                                        face.copy(left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom,
+                                                            leftEye = mapEye(face.leftEye), rightEye = mapEye(face.rightEye))
+                                                    }
+                                                    liveDiagnostic = diagnostic + "\n预览坐标映射：CameraX CoordinateTransform"
+                                                } catch (mappingError: Throwable) {
+                                                    liveOverlays = emptyList(); liveDiagnostic = diagnostic + "\n预览坐标映射失败：" + mappingError.javaClass.simpleName
                                                 }
-                                                val previousLiveFrame = liveFrame
-                                                liveFrame = preview
-                                                retireDisplayBitmap(previousLiveFrame)
-                                                liveFrameWidth = preview.width
-                                                liveFrameHeight = preview.height
-                                                liveOverlays = displayOverlays
-                                                liveDiagnostic = diagnostic
                                             }
-                                        } else {
-                                            // Keep the last published image, overlays, and
-                                            // diagnostic as one immutable visual snapshot.
-                                            // Do not publish this frame's metadata without its image.
-                                            if (!frameBitmap.isRecycled) frameBitmap.recycle()
-                                            ownedBitmap = null
                                         }
                                     } catch (error: Throwable) {
                                         ContextCompat.getMainExecutor(activity).execute {
@@ -507,11 +430,11 @@ internal fun RecognitionExperimentScreen(
                         // Publish use-case ownership before binding: if CameraX
                         // throws after partially attaching a use case, onDispose still
                         // has the exact instances needed for targeted cleanup.
+                        boundPreview = preview
                         boundAnalysis = analysis
                         analyzerDetached.set(false)
-                        val boundCamera = provider!!.bindToLifecycle(
-                            activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis
-                        )
+                        val group = UseCaseGroup.Builder().setViewPort(viewPort).addUseCase(preview).addUseCase(analysis).build()
+                        val boundCamera = provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, group)
                         exposureController = CameraExposureController(boundCamera, analysisExecutor) { message ->
                             ContextCompat.getMainExecutor(activity).execute {
                                 if (!disposed.get()) exposureDiagnostic = message
@@ -558,7 +481,7 @@ internal fun RecognitionExperimentScreen(
             }
             if (analyzerClearSucceeded) analyzerDetached.set(true)
 
-            val useCases = listOfNotNull(boundAnalysis)
+            val useCases = listOfNotNull(boundPreview, boundAnalysis)
             var unbindSucceeded = useCases.isEmpty()
             if (useCases.isNotEmpty()) {
                 unbindSucceeded = runCatching {
@@ -614,21 +537,9 @@ internal fun RecognitionExperimentScreen(
                     handleActivityDestroyedAfterDispatch()
                 }
             }
+            boundPreview = null
             boundAnalysis = null
-            // Clear Compose references on disposal; do not recycle bitmaps that may
-            // still be referenced by an in-progress Compose draw pass.
-            retiredDisplayBitmaps.addAll(listOfNotNull(liveFrame))
-            liveFrame = null
-            // Compose is disposed now; give any already-submitted render work a
-            // short grace period, then release every display bitmap still owned.
-            val finalDisplayCleanup = Runnable {
-                retiredDisplayBitmaps.toList().forEach { recycleDisplayBitmap(it) }
-                retiredDisplayBitmaps.clear()
-            }
-            if (!runCatching { mainHandler.postDelayed(finalDisplayCleanup, 500L) }.getOrDefault(false)) {
-                finalDisplayCleanup.run()
-            }
-            liveOverlays = emptyList()
+            liveOverlays = emptyList()            liveOverlays = emptyList()
             cameraReady = false
             finishIfDrained()
         }
@@ -655,47 +566,16 @@ internal fun RecognitionExperimentScreen(
                         Button(onClick = onRequestCamera) { Text("授权摄像头") }
                     }
                     else -> {
-                        val currentFrame = liveFrame
-                        if (currentFrame != null) {
-                            Text("正式分析画面（人脸框与眼部轮廓示意）", style = MaterialTheme.typography.labelMedium)
-                            Box(Modifier.fillMaxWidth().height(280.dp)) {
-                                Image(
-                                    bitmap = currentFrame.asImageBitmap(),
-                                    contentDescription = "最近一次摄像头分析帧及正式人脸检测框",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                LiveFaceOverlayCanvas(
-                                    faces = liveOverlays,
-                                    frameWidth = liveFrameWidth,
-                                    frameHeight = liveFrameHeight,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (liveOverlays.isEmpty()) {
-                                    Text(
-                                        "当前帧未检测到人脸",
-                                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
-                                        color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
-                            Text(
-                                "框颜色：黄色=当前目标；绿色=通过校验；红色=未通过。",
-                                modifier = Modifier.fillMaxWidth(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                "眼部轮廓仅作位置示意，不参与识别判定。",
-                                modifier = Modifier.fillMaxWidth(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            Text("等待首个正式分析帧……")
+                        Text("实时预览（正式识别结果叠加）", style = MaterialTheme.typography.labelMedium)
+                        Box(Modifier.fillMaxWidth().height(280.dp)) {
+                            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().onSizeChanged { previewViewSize = it })
+                            LiveFaceOverlayCanvas(faces = liveOverlays, modifier = Modifier.fillMaxSize())
+                            if (!cameraReady) Text("等待摄像头预览启动……", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
+                            else if (liveOverlays.isEmpty()) Text("当前分析帧未检测到人脸", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp), color = MaterialTheme.colorScheme.error)
                         }
-                        // Frame diagnostics change frequently and can vary in line count. Keep them in a
+                        Text("框颜色：黄色=当前目标；绿色=通过校验；红色=未通过。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("眼部轮廓仅作位置示意，不参与识别判定。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // Frame diagnostics change frequently                        // Frame diagnostics change frequently and can vary in line count. Keep them in a
                         // bounded, independently scrollable viewport so they cannot resize the page and
                         // pull the outer parameter/page scroll position upward on every camera update.
                         Column(
@@ -811,23 +691,11 @@ internal fun estimateEyeOutlineSize(interocularDistance: Float): EyeOutlineSize?
 }
 
 @Composable
-private fun LiveFaceOverlayCanvas(
-    faces: List<LiveFaceOverlay>,
-    frameWidth: Int,
-    frameHeight: Int,
-    modifier: Modifier = Modifier
-) {
+private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, modifier: Modifier = Modifier) {
     Canvas(modifier) {
-        if (faces.isEmpty() || frameWidth <= 0 || frameHeight <= 0 ||
-            size.width <= 0f || size.height <= 0f
-        ) return@Canvas
+        if (faces.isEmpty() || size.width <= 0f || size.height <= 0f) return@Canvas
         val canvas = drawContext.canvas.nativeCanvas
-        val scale = minOf(size.width / frameWidth, size.height / frameHeight)
-        val offsetX = (size.width - frameWidth * scale) * 0.5f
-        val offsetY = (size.height - frameHeight * scale) * 0.5f
         val save = canvas.save()
-        canvas.translate(offsetX, offsetY)
-        canvas.scale(scale, scale)
 
         val facePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
@@ -855,10 +723,10 @@ private fun LiveFaceOverlayCanvas(
                 else -> android.graphics.Color.RED
             }
             facePaint.alpha = alpha
-            val left = face.left * frameWidth
-            val top = face.top * frameHeight
-            val right = face.right * frameWidth
-            val bottom = face.bottom * frameHeight
+            val left = face.left
+            val top = face.top
+            val right = face.right
+            val bottom = face.bottom
             canvas.drawRect(left, top, right, bottom, facePaint)
             labelPaint.color = facePaint.color
             labelPaint.alpha = alpha
@@ -868,8 +736,8 @@ private fun LiveFaceOverlayCanvas(
                 else -> "F${face.faceNumber} · 未通过"
             }
             canvas.drawText(label, left, (top - 10f).coerceAtLeast(34f), labelPaint)
-            val leftEye = face.leftEye?.let { it.first * frameWidth to it.second * frameHeight }
-            val rightEye = face.rightEye?.let { it.first * frameWidth to it.second * frameHeight }
+            val leftEye = face.leftEye?.let { it.first to it.second }
+            val rightEye = face.rightEye?.let { it.first to it.second }
             if (leftEye != null && rightEye != null) {
                 val dx = rightEye.first - leftEye.first
                 val dy = rightEye.second - leftEye.second
@@ -920,12 +788,6 @@ private fun LiveFaceOverlayCanvas(
     }
 }
 
-private fun scaleLivePreview(source: Bitmap, maxDimension: Int): Bitmap {
-    val largest = maxOf(source.width, source.height)
-    if (largest <= maxDimension) return source
-    val scale = maxDimension.toFloat() / largest
-    val width = (source.width * scale).toInt().coerceAtLeast(1)
-    val height = (source.height * scale).toInt().coerceAtLeast(1)
-    return Bitmap.createScaledBitmap(source, width, height, true)
+
 }
 
