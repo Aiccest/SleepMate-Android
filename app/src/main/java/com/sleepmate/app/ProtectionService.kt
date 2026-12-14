@@ -2059,7 +2059,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 }
                                 if (shouldCollectVerboseCameraDiagnostics() && unknownDiagnosticSamplesInWindow < 8) {
                                     unknownDiagnosticSamplesInWindow++
-                                    val targetBox = targetFace?.boundingBox?.toShortString() ?: "none"
+                                    val targetBox = targetFace?.let { "[${it.left.toInt()},${it.top.toInt()}-${it.right.toInt()},${it.bottom.toInt()}]" } ?: "none"
                                     deferredCameraLogMessages.add(
                                         "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${quality.acceptedFaceCount} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox leftProb=$left rightProb=$right validationFailed=$validationFailed"
                                     )
@@ -2080,7 +2080,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val eyeStateDuration = if (firstEyeStateFrameAtElapsedMs > 0L) now - firstEyeStateFrameAtElapsedMs else 0L
                         if (shouldCollectVerboseCameraDiagnostics()) {
                             val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
-                                "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=${face.boundingBox.toShortString()}"
+                                "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=[${face.left.toInt()},${face.top.toInt()}-${face.right.toInt()},${face.bottom.toInt()}]"
                             }.take(1000)
                             deferredCameraLogMessages.add(
                                 "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${quality.acceptedFaceCount} class=$frameState open=${bothEyesOpenFramesInWindow} validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
