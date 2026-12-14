@@ -269,6 +269,8 @@ internal data class MlKitFaceDetectionResult(
     val poseData: List<MlKitFacePose>,
     val errorMessage: String? = null,
     val recoveryRotationDegrees: Int = 0,
+    /** Rotation key for the coordinate space used by validation/tracking. */
+    val trackingOrientationDegrees: Int = 0,
     val recoveryAttempts: Int = 0,
 )
 
