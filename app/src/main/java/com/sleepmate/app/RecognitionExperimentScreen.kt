@@ -126,7 +126,7 @@ internal fun RecognitionExperimentScreen(
         // so disposal releases it even if provider initialization never completes.
         val providerInitCallbackRef = AtomicReference<(() -> Unit)?>(null)
         val mainHandler = Handler(Looper.getMainLooper())
-        val inFlight = AtomicInteger(0)        val inFlight = AtomicInteger(0)
+        val inFlight = AtomicInteger(0)
         // Admission and disposal must share one lock: otherwise onDispose can
         // observe zero in-flight frames and close the detector just before an
         // analyzer callback registers its frame.
