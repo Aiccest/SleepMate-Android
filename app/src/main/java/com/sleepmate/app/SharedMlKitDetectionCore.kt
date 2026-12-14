@@ -116,9 +116,9 @@ internal data class MlKitRecognizedFrame(
 }
 
 internal enum class MlKitDetectionProfile {
-    /** Lightweight production detection: face boxes and eye probabilities only. */
+    /** Shared production configuration: face boxes, landmarks, and eye probabilities. */
     FORMAL_MONITORING,
-    /** Full landmark and contour output for the recognition experiment. */
+    /** The experiment displays the same detector output; it does not enable contours or extra inference. */
     EXPERIMENT
 }
 
