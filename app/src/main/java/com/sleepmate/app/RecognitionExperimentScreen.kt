@@ -77,8 +77,6 @@ private data class LiveFaceOverlay(
     val accepted: Boolean,
     val leftEye: Pair<Float, Float>?,
     val rightEye: Pair<Float, Float>?,
-    val leftEyeOpenProbability: Float?,
-    val rightEyeOpenProbability: Float?,
     val eyeLineAngleDegrees: Float?,
 )
 
@@ -410,10 +408,6 @@ internal fun RecognitionExperimentScreen(
                                                 accepted = index in validation.acceptedIndexes,
                                                 leftEye = leftEye,
                                                 rightEye = rightEye,
-                                                leftEyeOpenProbability = face.leftEyeOpenProbability
-                                                    ?.takeIf { it.isFinite() && it in 0f..1f },
-                                                rightEyeOpenProbability = face.rightEyeOpenProbability
-                                                    ?.takeIf { it.isFinite() && it in 0f..1f },
                                                 eyeLineAngleDegrees = eyeLineAngle
                                             )
                                         }
@@ -686,7 +680,7 @@ internal fun RecognitionExperimentScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "眼睛标记：黄色=左眼 Landmark；紫红色=右眼 Landmark；青色连线旁显示双眼倾角。",
+                                "眼睛标记：黄色=左眼 Landmark；紫红色=右眼 Landmark；倾角数值保留显示。",
                                 modifier = Modifier.fillMaxWidth(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -830,11 +824,7 @@ private fun LiveFaceOverlayCanvas(
 
         val facePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 5f
-        }
-        val eyeLinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 3.5f
+            strokeWidth = 2.5f
         }
         val eyePointPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.FILL
@@ -877,9 +867,6 @@ private fun LiveFaceOverlayCanvas(
             val leftEye = face.leftEye?.let { it.first * frameWidth to it.second * frameHeight }
             val rightEye = face.rightEye?.let { it.first * frameWidth to it.second * frameHeight }
             if (leftEye != null && rightEye != null) {
-                eyeLinePaint.color = android.graphics.Color.CYAN
-                eyeLinePaint.alpha = alpha
-                canvas.drawLine(leftEye.first, leftEye.second, rightEye.first, rightEye.second, eyeLinePaint)
                 val dx = rightEye.first - leftEye.first
                 val dy = rightEye.second - leftEye.second
                 val interocularDistance = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
@@ -927,33 +914,11 @@ private fun LiveFaceOverlayCanvas(
                 eyePointPaint.color = android.graphics.Color.YELLOW
                 eyePointPaint.alpha = alpha
                 canvas.drawCircle(point.first, point.second, 8f, eyePointPaint)
-                face.leftEyeOpenProbability?.let { probability ->
-                    labelPaint.color = android.graphics.Color.YELLOW
-                    labelPaint.alpha = alpha
-                    labelPaint.textAlign = android.graphics.Paint.Align.CENTER
-                    canvas.drawText(
-                        String.format(Locale.US, "L %.2f", probability),
-                        point.first,
-                        point.second - 18f,
-                        labelPaint
-                    )
-                }
             }
             rightEye?.let { point ->
                 eyePointPaint.color = android.graphics.Color.MAGENTA
                 eyePointPaint.alpha = alpha
                 canvas.drawCircle(point.first, point.second, 8f, eyePointPaint)
-                face.rightEyeOpenProbability?.let { probability ->
-                    labelPaint.color = android.graphics.Color.MAGENTA
-                    labelPaint.alpha = alpha
-                    labelPaint.textAlign = android.graphics.Paint.Align.CENTER
-                    canvas.drawText(
-                        String.format(Locale.US, "R %.2f", probability),
-                        point.first,
-                        point.second + 34f,
-                        labelPaint
-                    )
-                }
             }
             labelPaint.textAlign = android.graphics.Paint.Align.LEFT
         }
