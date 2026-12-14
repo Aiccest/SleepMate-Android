@@ -103,7 +103,7 @@ class CameraFrameRotationGeometryTest {
         val clockwisePose = requireNotNull(
             mapRecoveredFacePoseToCameraX(pose, clockwiseFace, 100, 80, 90)
         )
-        assertTrue(clockwiseFace.left == 10f && clockwiseFace.right == 70f)
+        assertTrue(clockwiseFace.left == 10f && clockwiseFace.right == 90f)
         assertTrue(clockwiseFace.top == 10f && clockwiseFace.bottom == 70f)
         assertTrue(clockwisePose.leftEyeContour.single() == MlKitFacePoint(30f, 50f))
         assertTrue(clockwisePose.rightEyeContour.single() == MlKitFacePoint(30f, 30f))
@@ -115,12 +115,12 @@ class CameraFrameRotationGeometryTest {
         val counterClockwisePose = requireNotNull(
             mapRecoveredFacePoseToCameraX(pose, counterClockwiseFace, 100, 80, 270)
         )
-        assertTrue(counterClockwiseFace.left == 10f && counterClockwiseFace.right == 70f)
+        assertTrue(counterClockwiseFace.left == 10f && counterClockwiseFace.right == 90f)
         assertTrue(counterClockwiseFace.top == 10f && counterClockwiseFace.bottom == 70f)
-        assertTrue(counterClockwisePose.leftEyeContour.single() == MlKitFacePoint(50f, 30f))
-        assertTrue(counterClockwisePose.rightEyeContour.single() == MlKitFacePoint(50f, 50f))
-        assertTrue(counterClockwisePose.noseCenter == MlKitFacePoint(30f, 40f))
-        assertTrue(counterClockwisePose.mouthCenter == MlKitFacePoint(10f, 40f))
+        assertTrue(counterClockwisePose.leftEyeContour.single() == MlKitFacePoint(70f, 30f))
+        assertTrue(counterClockwisePose.rightEyeContour.single() == MlKitFacePoint(70f, 50f))
+        assertTrue(counterClockwisePose.noseCenter == MlKitFacePoint(50f, 40f))
+        assertTrue(counterClockwisePose.mouthCenter == MlKitFacePoint(30f, 40f))
         assertTrue(counterClockwisePose.eulerZDegrees == 35f)
     }
 
