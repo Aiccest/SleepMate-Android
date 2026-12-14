@@ -888,6 +888,18 @@ private fun LiveFaceOverlayCanvas(
                         canvas.drawPath(eyeOutlinePath, eyeOutlinePaint)
                         canvas.restoreToCount(eyeSave)
                     }
+
+                    // Diagnostic anchors expose the exact ML Kit eye-center coordinates
+                    // used by the illustrative outlines. They let us distinguish a bad
+                    // landmark from a preview/overlay transform mismatch.
+                    val anchorPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        style = android.graphics.Paint.Style.FILL
+                        color = android.graphics.Color.CYAN
+                        alpha = alpha
+                    }
+                    val anchorRadius = maxOf(4f, interocularDistance * 0.025f)
+                    canvas.drawCircle(leftEye.first, leftEye.second, anchorRadius, anchorPaint)
+                    canvas.drawCircle(rightEye.first, rightEye.second, anchorRadius, anchorPaint)
                 }
             }
             labelPaint.textAlign = android.graphics.Paint.Align.LEFT
