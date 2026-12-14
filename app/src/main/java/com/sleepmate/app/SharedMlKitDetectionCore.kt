@@ -1,6 +1,7 @@
 package com.sleepmate.app
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.media.Image
 import androidx.camera.core.ImageProxy
@@ -239,7 +240,7 @@ internal class SharedMlKitDetectionCore(
         width: Int,
         height: Int,
         rotationDegrees: Int
-    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(null) {
+    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync {
         detector.detectUprightAsync(nv21Buffer, width, height, rotationDegrees)
     }
 
