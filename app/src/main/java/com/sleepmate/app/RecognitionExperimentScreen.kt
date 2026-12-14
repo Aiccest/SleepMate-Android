@@ -439,7 +439,18 @@ internal fun RecognitionExperimentScreen(
                                             if (recognizedFrame.targetFace != null) "已锁定" else "未锁定"
                                         ) + "\n未知原因：${quality.unknownCause ?: "无"}" +
                                             "\n正式管道：CameraX MediaImage → ML Kit 正式配置 → 共用人脸校验与目标跟踪" +
-                                            "\nCameraX rotationDegrees：${proxy.imageInfo.rotationDegrees}°；显示帧：${frameBitmap.width}×${frameBitmap.height}" +
+                                            "\n方向链路：displayRotation=${displayRotation}；configurationOrientation=${currentConfiguration.orientation}" +
+                                            "；raw=${proxy.width}×${proxy.height}；CameraX rotationDegrees=${proxy.imageInfo.rotationDegrees}°" +
+                                            "；ML Kit base=${normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)}°" +
+                                            "；recovery=${detection.recoveryRotationDegrees}°；combined=${normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees + detection.recoveryRotationDegrees)}°" +
+                                            "\n显示帧：${frameBitmap.width}×${frameBitmap.height}；检测坐标帧：${recognizedFrame.frameWidth}×${recognizedFrame.frameHeight}" +
+                                            "\n人脸坐标（显示帧像素）：\n" +
+                                            (faces.mapIndexed { index, face ->
+                                                val eyes = face.keypoints.take(2).mapIndexed { eyeIndex, point ->
+                                                    "${if (eyeIndex == 0) "R" else "L"}=(${point.x.toInt()},${point.y.toInt()})"
+                                                }.joinToString(" ")
+                                                "F${index + 1} box=(${face.left.toInt()},${face.top.toInt()},${face.right.toInt()},${face.bottom.toInt()})；${eyes}"
+                                            }.ifEmpty { listOf("无") }.joinToString("\n")) +
                                             "\n人脸校验：\n${validationDetails}" +
                                             (detection.errorMessage?.let { "\n检测异常：$it" } ?: "") +
                                             (recognizedFrame.validationErrorMessage?.let { "\n校验异常：$it" } ?: "") +
