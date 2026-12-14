@@ -93,6 +93,7 @@ internal fun RecognitionExperimentScreen(
     @Suppress("UNUSED_VARIABLE")
     val currentConfiguration = LocalConfiguration.current
     val displayRotation = activity.windowManager.defaultDisplay.rotation
+    val configurationOrientation = currentConfiguration.orientation
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
     var liveFrameWidth by remember { mutableStateOf(1) }
@@ -104,7 +105,7 @@ internal fun RecognitionExperimentScreen(
     // Keep page and diagnostic viewport scroll states stable across per-frame updates.
     val experimentPageScrollState = rememberScrollState()
     val liveDiagnosticVerticalScrollState = rememberScrollState()
-    DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation) {
+    DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation, configurationOrientation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
         var exposureController: CameraExposureController? = null
@@ -439,7 +440,7 @@ internal fun RecognitionExperimentScreen(
                                             if (recognizedFrame.targetFace != null) "已锁定" else "未锁定"
                                         ) + "\n未知原因：${quality.unknownCause ?: "无"}" +
                                             "\n正式管道：CameraX MediaImage → ML Kit 正式配置 → 共用人脸校验与目标跟踪" +
-                                            "\n方向链路：displayRotation=${displayRotation}；configurationOrientation=${currentConfiguration.orientation}" +
+                                            "\n方向链路：displayRotation=${displayRotation}；configurationOrientation=${configurationOrientation}" +
                                             "；raw=${proxy.width}×${proxy.height}；CameraX rotationDegrees=${proxy.imageInfo.rotationDegrees}°" +
                                             "；ML Kit base=${normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)}°" +
                                             "；recovery=${detection.recoveryRotationDegrees}°；combined=${normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees + detection.recoveryRotationDegrees)}°" +
