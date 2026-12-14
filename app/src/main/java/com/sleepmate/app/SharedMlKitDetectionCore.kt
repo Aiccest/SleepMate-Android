@@ -8,7 +8,6 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.ExperimentalGetImage
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
-import com.google.mlkit.vision.face.Face
 import java.io.Closeable
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -481,7 +480,7 @@ internal class SharedMlKitDetectionCore(
     /** Start an isolated A/B run from clean detector and tracking state. */
     fun resetForIndependentComparison(): Task<Void> = resetSessionAsync()
 
-    fun diagnosticSnapshot(faces: List<Face>, frameWidth: Int, frameHeight: Int): String =
+    fun diagnosticSnapshot(faces: List<MlKitFaceBox>, frameWidth: Int, frameHeight: Int): String =
         validationEngine.diagnosticSnapshot(faces, frameWidth, frameHeight)
 
     override fun close() {
