@@ -51,6 +51,36 @@ class CameraFrameRotationGeometryTest {
     }
 
     @Test
+    fun recoveredPoseMapsContoursNoseMouthAndRecomputesFacialOrder() {
+        val face = MlKitFaceBox(
+            score = 1f,
+            left = 20f, top = 10f, right = 80f, bottom = 90f,
+            keypoints = listOf(MlKitFacePoint(60f, 30f), MlKitFacePoint(40f, 30f))
+        )
+        val pose = MlKitFacePose(
+            eulerXDegrees = 1f,
+            eulerYDegrees = 2f,
+            eulerZDegrees = 90f,
+            leftEyeContour = listOf(MlKitFacePoint(40f, 30f)),
+            rightEyeContour = listOf(MlKitFacePoint(60f, 30f)),
+            leftEyeCenterFromContour = true,
+            rightEyeCenterFromContour = true,
+            noseCenter = MlKitFacePoint(50f, 50f),
+            mouthCenter = MlKitFacePoint(50f, 70f)
+        )
+        val mappedFace = requireNotNull(mapRecoveredFaceBoxToCameraX(face, 100, 100, 180))
+        val mapped = requireNotNull(mapRecoveredFacePoseToCameraX(pose, mappedFace, 100, 100, 180))
+        assertTrue(mapped.leftEyeContour.single() == MlKitFacePoint(60f, 70f))
+        assertTrue(mapped.rightEyeContour.single() == MlKitFacePoint(40f, 70f))
+        assertTrue(mapped.noseCenter == MlKitFacePoint(50f, 50f))
+        assertTrue(mapped.mouthCenter == MlKitFacePoint(50f, 30f))
+        assertTrue(mapped.eulerXDegrees == 1f && mapped.eulerYDegrees == 2f && mapped.eulerZDegrees == 90f)
+        assertTrue(mapped.eyeLineAngleDegrees == 0f)
+        assertTrue(!mapped.uprightOrderValid)
+        assertTrue(mapped.uprightOrderReason == "嘴部未位于鼻部下方")
+    }
+
+    @Test
     fun recoveredCoordinateMappingRejectsInvalidRotationAndDimensions() {
         val point = MlKitFacePoint(1f, 2f)
         assertTrue(mapRecoveredPointToCameraX(point, 100, 80, 45) == null)
