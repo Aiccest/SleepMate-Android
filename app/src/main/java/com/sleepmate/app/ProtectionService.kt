@@ -844,7 +844,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // registration flag only on failure so a later lifecycle transition can retry.
         sensorRegistered = !unregisterSucceeded
         sensorRegisteredAtElapsedMs = 0L
-        postureCorrectionDegrees = null
         lastSensorEventAtElapsedMs = 0L
         stillSince = 0L
         try {
