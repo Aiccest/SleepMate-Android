@@ -77,7 +77,6 @@ private data class LiveFaceOverlay(
     val accepted: Boolean,
     val leftEye: Pair<Float, Float>?,
     val rightEye: Pair<Float, Float>?,
-    val eyeLineAngleDegrees: Float?,
 )
 
 @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
@@ -396,8 +395,6 @@ internal fun RecognitionExperimentScreen(
                                             // single Landmark centers when Contours are disabled.
                                             val rightEye = normalizedEyePoint(face.keypoints.getOrNull(0))
                                             val leftEye = normalizedEyePoint(face.keypoints.getOrNull(1))
-                                            val eyeLineAngle = pose?.eyeLineAngleDegrees
-                                                ?.takeIf { it.isFinite() && leftEye != null && rightEye != null }
                                             LiveFaceOverlay(
                                                 faceNumber = index + 1,
                                                 isTarget = index == targetIndex,
@@ -408,7 +405,6 @@ internal fun RecognitionExperimentScreen(
                                                 accepted = index in validation.acceptedIndexes,
                                                 leftEye = leftEye,
                                                 rightEye = rightEye,
-                                                eyeLineAngleDegrees = eyeLineAngle
                                             )
                                         }
 
@@ -650,7 +646,7 @@ internal fun RecognitionExperimentScreen(
                     else -> {
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
-                            Text("正式分析画面（人脸框、双眼 Landmark 与倾角）", style = MaterialTheme.typography.labelMedium)
+                            Text("正式分析画面（人脸框与眼部轮廓示意）", style = MaterialTheme.typography.labelMedium)
                             Box(Modifier.fillMaxWidth().height(280.dp)) {
                                 Image(
                                     bitmap = currentFrame.asImageBitmap(),
@@ -680,7 +676,7 @@ internal fun RecognitionExperimentScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "眼睛标记：黄色=左眼 Landmark；紫红色=右眼 Landmark；倾角数值保留显示。",
+                                "眼部轮廓仅作位置示意，不参与识别判定。",
                                 modifier = Modifier.fillMaxWidth(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -826,9 +822,6 @@ private fun LiveFaceOverlayCanvas(
             style = android.graphics.Paint.Style.STROKE
             strokeWidth = 2.5f
         }
-        val eyePointPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.FILL
-        }
         val eyeOutlinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
             strokeWidth = 2.5f
@@ -897,28 +890,6 @@ private fun LiveFaceOverlayCanvas(
                         canvas.restoreToCount(eyeSave)
                     }
                 }
-                val centerX = (leftEye.first + rightEye.first) * 0.5f
-                val centerY = (leftEye.second + rightEye.second) * 0.5f
-                face.eyeLineAngleDegrees?.let { angle ->
-                    labelPaint.color = android.graphics.Color.CYAN
-                    labelPaint.alpha = alpha
-                    canvas.drawText(
-                        String.format(Locale.US, "%.1f°", angle),
-                        centerX + 10f,
-                        centerY - 12f,
-                        labelPaint
-                    )
-                }
-            }
-            leftEye?.let { point ->
-                eyePointPaint.color = android.graphics.Color.YELLOW
-                eyePointPaint.alpha = alpha
-                canvas.drawCircle(point.first, point.second, 8f, eyePointPaint)
-            }
-            rightEye?.let { point ->
-                eyePointPaint.color = android.graphics.Color.MAGENTA
-                eyePointPaint.alpha = alpha
-                canvas.drawCircle(point.first, point.second, 8f, eyePointPaint)
             }
             labelPaint.textAlign = android.graphics.Paint.Align.LEFT
         }
