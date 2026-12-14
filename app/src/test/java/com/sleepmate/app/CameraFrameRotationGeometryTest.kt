@@ -160,9 +160,7 @@ class CameraFrameRotationGeometryTest {
                     )
                 )
 
-                val expectedMappedPoint = when (combinedRotation.let {
-                    normalizeCameraRotationDegrees(recoveryRotation)
-                }) {
+                val expectedMappedPoint = when (normalizeCameraRotationDegrees(recoveryRotation)) {
                     90 -> MlKitFacePoint(
                         pointInCombinedFrame.y,
                         baseDimensions.second - pointInCombinedFrame.x
