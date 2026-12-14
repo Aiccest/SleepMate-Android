@@ -207,17 +207,21 @@ internal class SharedMlKitDetectionCore(
                 enhancementNanos = converted.enhancementNanos
             )
         } else null
+        val inputRotationDegrees = combineCameraRotationDegrees(
+            proxy.imageInfo.rotationDegrees,
+            rotationCorrectionDegrees
+        )
         val task = if (prepared != null) {
             detectAndValidateAsync(
                 prepared.nv21Buffer,
                 proxy.width,
                 proxy.height,
-                combineCameraRotationDegrees(proxy.imageInfo.rotationDegrees, rotationCorrectionDegrees)
+                inputRotationDegrees
             )
         } else {
             detectAndValidateAsync(
                 mediaImage,
-                combineCameraRotationDegrees(proxy.imageInfo.rotationDegrees, rotationCorrectionDegrees),
+                inputRotationDegrees,
                 mediaImage.width,
                 mediaImage.height
             )
@@ -231,7 +235,7 @@ internal class SharedMlKitDetectionCore(
         rotationDegrees: Int,
         sourceWidth: Int,
         sourceHeight: Int
-    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync {
+    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(rotationDegrees) {
         detector.detectUprightAsync(mediaImage, rotationDegrees, sourceWidth, sourceHeight)
     }
 
@@ -244,11 +248,12 @@ internal class SharedMlKitDetectionCore(
         width: Int,
         height: Int,
         rotationDegrees: Int
-    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync {
+    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(rotationDegrees) {
         detector.detectUprightAsync(nv21Buffer, width, height, rotationDegrees)
     }
 
     private fun detectAndValidateAsync(
+        trackingOrientationDegrees: Int,
         detectUpright: () -> Task<MlKitOrientedFrame>
     ): Task<MlKitRecognizedFrame> {
         val completion = TaskCompletionSource<MlKitRecognizedFrame>()
@@ -283,7 +288,11 @@ internal class SharedMlKitDetectionCore(
             detectUpright()
                 .addOnSuccessListener(validationExecutor) { orientedFrame ->
                     try {
-                        val detection = orientedFrame.detection
+                        val detection = orientedFrame.detection.copy(
+                            trackingOrientationDegrees = normalizeCameraRotationDegrees(
+                                trackingOrientationDegrees + orientedFrame.detection.recoveryRotationDegrees
+                            )
+                        )
                         // A detector capacity/timeout/resource error is not a
                         // successful empty-face frame. Propagate it through the
                         // Task failure path so callers mark this frame technically invalid.
@@ -294,7 +303,7 @@ internal class SharedMlKitDetectionCore(
                         // When posture recovery changes that space, old IoU tracks and
                         // the selected face index are no longer comparable. Only a
                         // successful detection may advance this coordinate-space state.
-                        val currentRotationDegrees = detection.recoveryRotationDegrees
+                        val currentRotationDegrees = detection.trackingOrientationDegrees
                         if (lastTrackingRotationDegrees != currentRotationDegrees) {
                             validationEngine.resetTracking()
                             lastTrackingRotationDegrees = currentRotationDegrees
