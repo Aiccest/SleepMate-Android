@@ -382,7 +382,6 @@ internal fun RecognitionExperimentScreen(
                                         val targetIndex = recognizedFrame.targetIndex
 
                                         val overlays = faces.mapIndexed { index, face ->
-                                            val pose = detection.poseData.getOrNull(index)
                                             fun normalizedEyePoint(point: MlKitFacePoint?): Pair<Float, Float>? {
                                                 if (point == null || !point.x.isFinite() || !point.y.isFinite()) return null
                                                 if (point.x !in 0f..frameBitmap.width.toFloat() ||
