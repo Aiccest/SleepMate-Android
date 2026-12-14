@@ -1965,7 +1965,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "prepareMs=${preparedFrame.preparationNanos / 1_000_000.0} " +
                         "sampleMs=${preparedFrame.samplingNanos / 1_000_000.0} " +
                         "gammaClaheMs=${preparedFrame.enhancementNanos / 1_000_000.0} " +
-                        "nv21Ms=${preparedFrame.bitmapNanos / 1_000_000.0}"
+                        "nv21Ms=${preparedFrame.packingNanos / 1_000_000.0}"
                 )
             }
             // detectFormalFrame retains the CameraX frame until the same ML Kit
