@@ -49,4 +49,27 @@ class FaceOrientationRecoveryPolicyTest {
         assertNull(accelerometerPostureCorrectionDegrees(5f, 5f, 6f, 0))
         assertNull(accelerometerPostureCorrectionDegrees(Float.NaN, 0f, 9.8f, 0))
     }
+
+    @Test
+    fun accelerometerPostureDetectsUpsideDownHalfTurn() {
+        assertEquals(180, accelerometerPostureCorrectionDegrees(0f, -9.8f, 0f, 0))
+        assertEquals(180, accelerometerPostureCorrectionDegrees(0f, 9.8f, 0f, 180))
+        assertEquals(0, accelerometerPostureCorrectionDegrees(0f, -9.8f, 0f, 180))
+    }
+
+    @Test
+    fun halfTurnCorrectionCombinesWithEveryCameraXRotation() {
+        assertEquals(180, combineCameraRotationDegrees(0, 180))
+        assertEquals(270, combineCameraRotationDegrees(90, 180))
+        assertEquals(0, combineCameraRotationDegrees(180, 180))
+        assertEquals(90, combineCameraRotationDegrees(270, 180))
+    }
+
+    @Test
+    fun recoveredHalfTurnCoordinatesMapBackToCameraXSpace() {
+        assertEquals(
+            MlKitFacePoint(90f, 180f),
+            mapRecoveredPointToCameraX(MlKitFacePoint(10f, 20f), 100, 200, 180)
+        )
+    }
 }
