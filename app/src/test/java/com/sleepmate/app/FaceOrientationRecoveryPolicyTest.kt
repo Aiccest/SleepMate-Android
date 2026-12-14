@@ -37,35 +37,11 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
-    fun accelerometerPostureProducesCorrectionRelativeToDisplayRotation() {
-        assertEquals(90, accelerometerPostureCorrectionDegrees(-9.8f, 0f, 0f, 0))
-        assertEquals(0, accelerometerPostureCorrectionDegrees(-9.8f, 0f, 0f, 90))
-        assertEquals(270, accelerometerPostureCorrectionDegrees(9.8f, 0f, 0f, 0))
-    }
-
-    @Test
-    fun accelerometerPostureRejectsFlatAndAmbiguousSamples() {
-        assertNull(accelerometerPostureCorrectionDegrees(0f, 0f, 9.8f, 0))
-        assertNull(accelerometerPostureCorrectionDegrees(5f, 5f, 6f, 0))
-        assertNull(accelerometerPostureCorrectionDegrees(Float.NaN, 0f, 9.8f, 0))
-    }
-
-    @Test
-    fun upsideDownPostureUsesTheSameCanonicalZeroDegreeBaseline() {
-        assertEquals(0, accelerometerPostureCorrectionDegrees(0f, -9.8f, 0f, 0))
-        assertEquals(0, accelerometerPostureCorrectionDegrees(0f, 9.8f, 0f, 180))
-        assertEquals(0, accelerometerPostureCorrectionDegrees(0f, -9.8f, 0f, 180))
-    }
-
-    @Test
-    fun gravityPostureCorrectionOnlyUsesZeroOrQuarterTurns() {
-        val corrections = listOf(
-            accelerometerPostureCorrectionDegrees(-9.8f, 0f, 0f, 0),
-            accelerometerPostureCorrectionDegrees(9.8f, 0f, 0f, 0),
-            accelerometerPostureCorrectionDegrees(0f, 9.8f, 0f, 0),
-            accelerometerPostureCorrectionDegrees(0f, -9.8f, 0f, 0)
-        )
-        assertEquals(listOf(90, 270, 0, 0), corrections)
-        assertEquals(false, corrections.contains(180))
+    fun cameraXRotationIsUsedAsTheOnlyBaseOrientation() {
+        assertEquals(0, normalizeCameraRotationDegrees(0))
+        assertEquals(90, normalizeCameraRotationDegrees(90))
+        assertEquals(270, normalizeCameraRotationDegrees(-90))
+        assertEquals(180, normalizeCameraRotationDegrees(180))
+        assertEquals(0, normalizeCameraRotationDegrees(360))
     }
 }
