@@ -1,7 +1,6 @@
 package com.sleepmate.app
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.media.Image
 import androidx.camera.core.ImageProxy
@@ -160,17 +159,6 @@ internal class SharedMlKitDetectionCore(
     }
 
     /**
-     * Runs orientation recovery, ML Kit inference, face validation and stable
-     * target selection as one ordered asynchronous operation.
-     *
-     * Bitmap callers retain ownership of their input; any returned oriented
-     * bitmap is owned by the caller and must be recycled after UI/diagnostic use.
-     * MediaImage callers receive frame dimensions and usually no Bitmap at all.
-     */
-    fun detectAndValidateAsync(bitmap: Bitmap): Task<MlKitRecognizedFrame> =
-        detectAndValidateAsync(bitmap) { detector.detectUprightAsync(bitmap) }
-
-    /**
      * The single formal camera-frame entry point used by both ProtectionService
      * and the recognition monitor. Normal frames use MediaImage directly;
      * low-light enhancement uses the independently owned NV21 buffer.
@@ -238,7 +226,7 @@ internal class SharedMlKitDetectionCore(
         rotationDegrees: Int,
         sourceWidth: Int,
         sourceHeight: Int
-    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(null) {
+    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync {
         detector.detectUprightAsync(mediaImage, rotationDegrees, sourceWidth, sourceHeight)
     }
 
@@ -256,7 +244,6 @@ internal class SharedMlKitDetectionCore(
     }
 
     private fun detectAndValidateAsync(
-        callerBitmap: Bitmap?,
         detectUpright: () -> Task<MlKitOrientedFrame>
     ): Task<MlKitRecognizedFrame> {
         val completion = TaskCompletionSource<MlKitRecognizedFrame>()
@@ -335,44 +322,13 @@ internal class SharedMlKitDetectionCore(
                             )
                         )
                     } catch (error: Exception) {
-                        // A rotated frame is allocated and owned by the detector
-                        // until this callback succeeds. If validation/post-processing
-                        // fails, ownership never reaches the caller. Cleanup is best
-                        // effort: even a recycle failure must not strand the Task or
-                        // its in-flight lifecycle reference.
-                        try {
-                            orientedFrame.bitmap?.let { owned ->
-                                if (owned !== callerBitmap && !owned.isRecycled) owned.recycle()
-                            }
-                        } catch (_: Throwable) {
-                            // Preserve the original validation failure.
-                        } finally {
-                            completion.trySetException(error)
-                        }
+                        completion.trySetException(error)
                     } catch (error: OutOfMemoryError) {
-                        try {
-                            orientedFrame.bitmap?.let { owned ->
-                                if (owned !== callerBitmap && !owned.isRecycled) owned.recycle()
-                            }
-                        } catch (_: Throwable) {
-                            // Preserve the original allocation failure.
-                        } finally {
-                            completion.trySetException(
-                                RuntimeException("Shared ML Kit validation ran out of memory", error)
-                            )
-                        }
+                        completion.trySetException(
+                            RuntimeException("Shared ML Kit validation ran out of memory", error)
+                        )
                     } catch (error: Throwable) {
-                        // Do not strand the shared-core in-flight reference or an
-                        // oriented bitmap if post-processing fails outside Exception.
-                        try {
-                            orientedFrame.bitmap?.let { owned ->
-                                if (owned !== callerBitmap && !owned.isRecycled) owned.recycle()
-                            }
-                        } catch (_: Throwable) {
-                            // Preserve the original unexpected failure.
-                        } finally {
-                            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit validation failure", error))
-                        }
+                        completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit validation failure", error))
                         if (error is Error) throw error
                     }
                 }
