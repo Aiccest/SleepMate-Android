@@ -395,28 +395,36 @@ internal fun RecognitionExperimentScreen(
                                             (recognizedFrame.validationErrorMessage?.let { "\n校验异常：$it" } ?: "") +
                                             "\n本页只映像正式识别结果，不执行睡眠判定"
 
-                                        val now = android.os.SystemClock.elapsedRealtime()
-                                        if (now - lastPreviewUpdate.get() >= 250L) {
-                                            lastPreviewUpdate.set(now)
-                                            ContextCompat.getMainExecutor(activity).execute {
-                                                if (disposed.get()) return@execute
-                                                val targetTransform = previewView.outputTransform ?: return@execute
-                                                try {
-                                                    val transform = CoordinateTransform(sourceTransform, targetTransform)
-                                                    liveOverlays = displayOverlays.map { face ->
-                                                        val rect = RectF(face.left, face.top, face.right, face.bottom); transform.mapRect(rect)
-                                                        fun mapEye(point: Pair<Float, Float>?): Pair<Float, Float>? {
-                                                            if (point == null) return null
-                                                            val xy = floatArrayOf(point.first, point.second); transform.mapPoints(xy)
-                                                            return xy[0] to xy[1]
-                                                        }
-                                                        face.copy(left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom,
-                                                            leftEye = mapEye(face.leftEye), rightEye = mapEye(face.rightEye))
+                                        ContextCompat.getMainExecutor(activity).execute {
+                                            if (disposed.get()) return@execute
+                                            val targetTransform = previewView.outputTransform
+                                            if (targetTransform == null) {
+                                                liveOverlays = emptyList()
+                                                liveDiagnostic = diagnostic + "\n预览坐标映射：等待 PreviewView 变换信息"
+                                                return@execute
+                                            }
+                                            try {
+                                                val transform = CoordinateTransform(sourceTransform, targetTransform)
+                                                liveOverlays = displayOverlays.map { face ->
+                                                    val rect = RectF(face.left, face.top, face.right, face.bottom)
+                                                    transform.mapRect(rect)
+                                                    fun mapEye(point: Pair<Float, Float>?): Pair<Float, Float>? {
+                                                        if (point == null) return null
+                                                        val xy = floatArrayOf(point.first, point.second)
+                                                        transform.mapPoints(xy)
+                                                        return xy[0] to xy[1]
                                                     }
-                                                    liveDiagnostic = diagnostic + "\n预览坐标映射：CameraX CoordinateTransform"
-                                                } catch (mappingError: Throwable) {
-                                                    liveOverlays = emptyList(); liveDiagnostic = diagnostic + "\n预览坐标映射失败：" + mappingError.javaClass.simpleName
+                                                    face.copy(left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom,
+                                                        leftEye = mapEye(face.leftEye), rightEye = mapEye(face.rightEye))
                                                 }
+                                                val now = android.os.SystemClock.elapsedRealtime()
+                                                if (now - lastPreviewUpdate.get() >= 250L) {
+                                                    lastPreviewUpdate.set(now)
+                                                    liveDiagnostic = diagnostic + "\n预览坐标映射：CameraX CoordinateTransform"
+                                                }
+                                            } catch (mappingError: Throwable) {
+                                                liveOverlays = emptyList()
+                                                liveDiagnostic = diagnostic + "\n预览坐标映射失败：" + mappingError.javaClass.simpleName
                                             }
                                         }
                                     } catch (error: Throwable) {
