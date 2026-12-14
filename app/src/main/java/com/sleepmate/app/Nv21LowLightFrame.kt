@@ -1,0 +1,123 @@
+package com.sleepmate.app
+
+import java.nio.ByteBuffer
+
+/**
+ * Builds an owned, tightly packed NV21 frame from CameraX YUV_420_888 planes.
+ * Only the luma plane is enhanced; chroma is copied unchanged in NV21 VU order.
+ * The source buffers are duplicated and never modified.
+ */
+internal object Nv21LowLightFrame {
+    data class Result(
+        val buffer: ByteBuffer,
+        val width: Int,
+        val height: Int,
+        val rawMeanLuma: Float,
+        val enhancedMeanLuma: Float,
+        val methodsApplied: List<String>,
+        val conversionNanos: Long,
+        val enhancementNanos: Long
+    ) {
+        val diagnostic: String
+            get() = "Ymean=${"%.1f".format(java.util.Locale.US, rawMeanLuma)}->" +
+                "${"%.1f".format(java.util.Locale.US, enhancedMeanLuma)} " +
+                "methods=${methodsApplied.joinToString("+")}"
+    }
+
+    fun build(
+        width: Int,
+        height: Int,
+        yBuffer: ByteBuffer,
+        yRowStride: Int,
+        yPixelStride: Int,
+        uBuffer: ByteBuffer,
+        uRowStride: Int,
+        uPixelStride: Int,
+        vBuffer: ByteBuffer,
+        vRowStride: Int,
+        vPixelStride: Int,
+        frameId: Long,
+        enableEnhancement: Boolean
+    ): Result? {
+        if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) return null
+        if (yRowStride < width || yPixelStride <= 0 ||
+            uRowStride < width / 2 || vRowStride < width / 2 ||
+            uPixelStride <= 0 || vPixelStride <= 0
+        ) return null
+
+        val started = System.nanoTime()
+        val y = yBuffer.duplicate()
+        val u = uBuffer.duplicate()
+        val v = vBuffer.duplicate()
+        val lumaSize = width.toLong() * height
+        val chromaSize = lumaSize / 2L
+        val totalSize = lumaSize + chromaSize
+        if (totalSize > Int.MAX_VALUE) return null
+
+        val luma = ByteArray(lumaSize.toInt())
+        var sum = 0L
+        for (row in 0 until height) {
+            val rowStart = row.toLong() * yRowStride
+            for (column in 0 until width) {
+                val offset = rowStart + column.toLong() * yPixelStride
+                if (offset < 0L || offset >= y.limit().toLong()) return null
+                val value = y.get(offset.toInt())
+                luma[row * width + column] = value
+                sum += value.toInt() and 0xff
+            }
+        }
+
+        val conversionNanos = System.nanoTime() - started
+        val rawMean = sum.toFloat() / luma.size
+        var outputLuma = luma
+        var enhancedMean = rawMean
+        var methods = emptyList<String>()
+        var enhancementNanos = 0L
+        if (enableEnhancement) {
+            val enhancementStarted = System.nanoTime()
+            val enhanced = LowLightEnhancementLab.enhance(
+                GrayFrame(frameId, width, height, luma),
+                LowLightEnhancementConfig(
+                    enableClahe = true,
+                    enableBilateral = false,
+                    enableTemporalDenoise = false,
+                    claheTileSize = 32,
+                    claheClipLimit = 2.0f
+                )
+            )
+            outputLuma = enhanced.frame.pixels
+            enhancedMean = enhanced.diagnostics.outputMean
+            methods = enhanced.diagnostics.methodsApplied
+            enhancementNanos = System.nanoTime() - enhancementStarted
+        }
+
+        val output = ByteArray(totalSize.toInt())
+        System.arraycopy(outputLuma, 0, output, 0, outputLuma.size)
+        var chromaOffset = lumaSize.toInt()
+        for (row in 0 until height / 2) {
+            val uRowStart = row.toLong() * uRowStride
+            val vRowStart = row.toLong() * vRowStride
+            for (column in 0 until width / 2) {
+                val uOffset = uRowStart + column.toLong() * uPixelStride
+                val vOffset = vRowStart + column.toLong() * vPixelStride
+                if (uOffset < 0L || uOffset >= u.limit().toLong() ||
+                    vOffset < 0L || vOffset >= v.limit().toLong()
+                ) return null
+                // NV21 stores each chroma pair as V then U.
+                output[chromaOffset++] = v.get(vOffset.toInt())
+                output[chromaOffset++] = u.get(uOffset.toInt())
+            }
+        }
+
+        return Result(
+            buffer = ByteBuffer.wrap(output),
+            width = width,
+            height = height,
+            rawMeanLuma = rawMean,
+            enhancedMeanLuma = enhancedMean,
+            methodsApplied = methods,
+            conversionNanos = conversionNanos,
+            enhancementNanos = enhancementNanos
+        )
+    }
+}
