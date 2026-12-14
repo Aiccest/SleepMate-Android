@@ -34,6 +34,34 @@ private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
 internal fun normalizeCameraRotationDegrees(rotationDegrees: Int): Int =
     ((rotationDegrees % 360) + 360) % 360
 
+/**
+ * Estimates device posture from gravity projected onto the phone's screen plane.
+ * Returns null when gravity is predominantly perpendicular to the screen (for
+ * example, a phone lying screen-up), because an accelerometer cannot observe
+ * rotation around the gravity axis in that posture.
+ */
+internal fun accelerometerPostureCorrectionDegrees(
+    x: Float,
+    y: Float,
+    z: Float,
+    displayRotationDegrees: Int
+): Int? {
+    if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return null
+    val horizontalMagnitude = kotlin.math.sqrt(x * x + y * y)
+    if (horizontalMagnitude < 4.0f) return null
+    // Reject diagonal/unstable postures instead of guessing between quarter-turns.
+    val major = max(kotlin.math.abs(x), kotlin.math.abs(y))
+    val minor = min(kotlin.math.abs(x), kotlin.math.abs(y))
+    if (major < minor * 1.25f) return null
+    val postureAngle = Math.toDegrees(kotlin.math.atan2(-x.toDouble(), y.toDouble())).toFloat()
+    val postureRotation = normalizeCameraRotationDegrees(
+        (kotlin.math.round(postureAngle / 90f) * 90f).toInt()
+    )
+    return normalizeCameraRotationDegrees(
+        postureRotation - normalizeCameraRotationDegrees(displayRotationDegrees)
+    )
+}
+
 internal fun orientedFrameDimensions(
     sourceWidth: Int,
     sourceHeight: Int,
