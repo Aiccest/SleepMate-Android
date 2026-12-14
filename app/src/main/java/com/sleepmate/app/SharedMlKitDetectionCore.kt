@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.Image
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.ExperimentalGetImage
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.mlkit.vision.face.Face
@@ -178,6 +179,7 @@ internal class SharedMlKitDetectionCore(
      * The caller retains ownership of proxy until task completion and owns any
      * prepared fallback Bitmap returned in preparedFrame.
      */
+    @OptIn(ExperimentalGetImage::class)
     fun detectFormalFrame(
         proxy: ImageProxy,
         enableLowLightEnhancement: Boolean = false
@@ -479,9 +481,9 @@ internal class SharedMlKitDetectionCore(
 
         /**
          * Shared camera-frame preparation for formal monitoring and the experiment.
-         * The default path preserves the original camera pixels and only normalizes
-         * CameraX rotation. Adaptive Gamma + CLAHE is opt-in for experiment or a
-         * separately bounded low-light fallback; it is never a per-frame default.
+         * This preparation path is reserved for the formal low-light fallback.
+         * Ordinary formal frames are submitted as CameraX MediaImage through
+         * detectFormalFrame(), avoiding a per-frame Bitmap conversion.
          *
          * The returned bitmap belongs to the caller; temporary storage is recycled
          * here. Callers must sample raw ImageProxy exposure/luma before preparation.
