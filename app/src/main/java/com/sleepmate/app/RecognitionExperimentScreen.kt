@@ -272,7 +272,9 @@ internal fun RecognitionExperimentScreen(
                             val frameFinished = AtomicBoolean(false)
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
-                                try { Unit } finally {
+                                try {
+                                // PreviewView owns display rendering; no frame bitmap is retained.
+                            } finally {
                                     runCatching { proxy.close() }
                                     detectInFlight.set(false)
                                     inFlight.decrementAndGet()
@@ -283,8 +285,12 @@ internal fun RecognitionExperimentScreen(
                                 val rawWidth = proxy.width
                                 val rawHeight = proxy.height
                                 val rotationDegrees = proxy.imageInfo.rotationDegrees
-                                val sourceTransform = ImageProxyTransformFactory().apply { setUsingCropRect(false); setUsingRotationDegrees(false) }.getOutputTransform(proxy)
-                            val enableLowLightFallback =
+                                val sourceTransform = ImageProxyTransformFactory().apply {
+                                    setUsingCropRect(false)
+                                    // ML Kit coordinates already include CameraX rotationDegrees.
+                                    setUsingRotationDegrees(false)
+                                }.getOutputTransform(proxy)
+                                val enableLowLightFallback =
                                     consecutiveNoFaceFrames.get() >= 3 &&
                                         !lowLightEnhancementUsed.get() &&
                                         exposureController?.isLowLightForRecognitionFallback == true &&
@@ -794,7 +800,3 @@ private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, modifier: Modifi
         canvas.restoreToCount(save)
     }
 }
-
-
-}
-
