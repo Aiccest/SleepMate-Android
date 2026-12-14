@@ -262,7 +262,7 @@ internal fun RecognitionExperimentScreen(
             detector = try {
                 SharedMlKitDetectionCore(
                     activity.applicationContext,
-                    detectionProfile = MlKitDetectionProfile.FORMAL_MONITORING
+                    detectionProfile = MlKitDetectionProfile.EXPERIMENT
                 )
             } catch (error: Exception) {
                 status = "人脸识别器初始化失败：" + error.javaClass.simpleName + "：" +
