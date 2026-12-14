@@ -527,43 +527,41 @@ internal class SharedMlKitDetectionCore(
         const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
 
         /**
-         * Shared camera-frame preparation for formal monitoring and the experiment.
-         * This preparation path is reserved for the formal low-light fallback.
-         * Ordinary formal frames are submitted as CameraX MediaImage through
-         * detectFormalFrame(), avoiding a per-frame Bitmap conversion.
-         *
-         * The returned bitmap belongs to the caller; temporary storage is recycled
-         * here. Callers must sample raw ImageProxy exposure/luma before preparation.
+         * Shared low-light frame preparation. The output is a compact NV21 buffer;
+         * the camera's source YUV planes remain untouched.
          */
         fun prepareCameraFrame(
             proxy: ImageProxy,
             enableEnhancement: Boolean = false
         ): PreparedMlKitCameraFrame {
-            val preparationStarted = System.nanoTime()
-            val enhancement = if (enableEnhancement) {
-                AdaptiveFrameEnhancer.enhance(proxy)
-            } else null
-            val source = enhancement?.bitmap ?: proxy.toBitmap()
-            var normalized: Bitmap? = null
-            return try {
-                val normalizationStarted = System.nanoTime()
-                normalized = normalizeCameraFrame(source, proxy.imageInfo.rotationDegrees)
-                val normalizationNanos = System.nanoTime() - normalizationStarted
-                if (normalized !== source && !source.isRecycled) source.recycle()
-                PreparedMlKitCameraFrame(
-                    bitmap = normalized!!,
-                    enhancementDiagnostic = enhancement?.diagnostic(),
-                    preparationNanos = System.nanoTime() - preparationStarted,
-                    normalizationNanos = normalizationNanos,
-                    samplingNanos = enhancement?.samplingNanos ?: 0L,
-                    enhancementNanos = enhancement?.enhancementNanos ?: 0L,
-                    bitmapNanos = enhancement?.bitmapNanos ?: 0L
-                ).also { normalized = null }
-            } catch (error: Throwable) {
-                try { source.takeIf { !it.isRecycled }?.recycle() } catch (_: Throwable) {}
-                try { normalized?.takeIf { it !== source && !it.isRecycled }?.recycle() } catch (_: Throwable) {}
-                throw error
+            require(proxy.format == ImageFormat.YUV_420_888 && proxy.planes.size == 3) {
+                "Camera frame preparation requires YUV_420_888 with three planes"
             }
+            val planes = proxy.planes
+            val converted = requireNotNull(
+                Nv21LowLightFrame.build(
+                    width = proxy.width,
+                    height = proxy.height,
+                    yBuffer = planes[0].buffer,
+                    yRowStride = planes[0].rowStride,
+                    yPixelStride = planes[0].pixelStride,
+                    uBuffer = planes[1].buffer,
+                    uRowStride = planes[1].rowStride,
+                    uPixelStride = planes[1].pixelStride,
+                    vBuffer = planes[2].buffer,
+                    vRowStride = planes[2].rowStride,
+                    vPixelStride = planes[2].pixelStride,
+                    frameId = System.nanoTime(),
+                    enableEnhancement = enableEnhancement
+                )
+            ) { "Unable to pack CameraX YUV planes into NV21" }
+            return PreparedMlKitCameraFrame(
+                nv21Buffer = converted.buffer,
+                enhancementDiagnostic = converted.diagnostic.takeIf { enableEnhancement },
+                preparationNanos = converted.conversionNanos + converted.enhancementNanos,
+                samplingNanos = converted.conversionNanos,
+                enhancementNanos = converted.enhancementNanos
+            )
         }
     }
 }
