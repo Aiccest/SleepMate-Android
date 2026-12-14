@@ -27,4 +27,19 @@ class EyeLandmarkGeometryTest {
         assertNull(eyeLineAngleDegrees(MlKitFacePoint(Float.NaN, 0f), MlKitFacePoint(1f, 1f)))
         assertNull(eyeLineAngleDegrees(MlKitFacePoint(1f, 1f), MlKitFacePoint(1f, 1f)))
     }
+    @Test
+    fun eyeOutlineDimensionsScaleWithInterocularDistance() {
+        val size = estimateEyeOutlineSize(100f)!!
+        assertEquals(18f, size.halfWidth, 0.001f)
+        assertEquals(6.5f, size.halfHeight, 0.001f)
+    }
+
+    @Test
+    fun invalidInterocularDistanceDoesNotProduceEyeOutline() {
+        assertNull(estimateEyeOutlineSize(0f))
+        assertNull(estimateEyeOutlineSize(-1f))
+        assertNull(estimateEyeOutlineSize(Float.NaN))
+        assertNull(estimateEyeOutlineSize(Float.POSITIVE_INFINITY))
+    }
+
 }
