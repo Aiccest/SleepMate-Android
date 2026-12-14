@@ -46,6 +46,8 @@ internal class FaceValidationEngine(
 
     fun trackingDiagnostic(): String = lastTrackingDiagnostic
 
+    fun isTargetLockLost(): Boolean = targetLockLost
+
     fun resetTracking() {
         pendingBox = null
         pendingHits = 0
