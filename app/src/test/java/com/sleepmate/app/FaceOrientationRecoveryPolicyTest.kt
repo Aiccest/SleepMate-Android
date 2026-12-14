@@ -35,4 +35,18 @@ class FaceOrientationRecoveryPolicyTest {
         assertEquals(-90, FaceOrientationRecoveryPolicy.quarterTurnForSideLying(60f))
         assertEquals(90, FaceOrientationRecoveryPolicy.quarterTurnForSideLying(-90f))
     }
+
+    @Test
+    fun accelerometerPostureProducesCorrectionRelativeToDisplayRotation() {
+        assertEquals(90, accelerometerPostureCorrectionDegrees(-9.8f, 0f, 0f, 0))
+        assertEquals(0, accelerometerPostureCorrectionDegrees(-9.8f, 0f, 0f, 90))
+        assertEquals(270, accelerometerPostureCorrectionDegrees(9.8f, 0f, 0f, 0))
+    }
+
+    @Test
+    fun accelerometerPostureRejectsFlatAndAmbiguousSamples() {
+        assertNull(accelerometerPostureCorrectionDegrees(0f, 0f, 9.8f, 0))
+        assertNull(accelerometerPostureCorrectionDegrees(5f, 5f, 6f, 0))
+        assertNull(accelerometerPostureCorrectionDegrees(Float.NaN, 0f, 9.8f, 0))
+    }
 }
