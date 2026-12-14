@@ -212,12 +212,12 @@ internal class SharedMlKitDetectionCore(
                 prepared.nv21Buffer,
                 proxy.width,
                 proxy.height,
-                normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees + rotationCorrectionDegrees)
+                combineCameraRotationDegrees(proxy.imageInfo.rotationDegrees, rotationCorrectionDegrees)
             )
         } else {
             detectAndValidateAsync(
                 mediaImage,
-                normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees + rotationCorrectionDegrees),
+                combineCameraRotationDegrees(proxy.imageInfo.rotationDegrees, rotationCorrectionDegrees),
                 mediaImage.width,
                 mediaImage.height
             )
