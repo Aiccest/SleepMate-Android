@@ -363,31 +363,17 @@ internal fun RecognitionExperimentScreen(
                                 )
                                 formalSubmission.task.addOnCompleteListener(detectionCompletionExecutor) { completed ->
                                     try {
-                                        if (disposed.get()) {
-                                            if (completed.isSuccessful) {
-                                                completed.result.bitmap?.takeIf {
-                                                    it !== displayBitmap && !it.isRecycled
-                                                }?.let { runCatching { it.recycle() } }
-                                            }
-                                            return@addOnCompleteListener
-                                        }
+                                        if (disposed.get()) return@addOnCompleteListener
                                         if (!completed.isSuccessful) {
                                             throw completed.exception
                                                 ?: IllegalStateException("Formal ML Kit detection failed")
                                         }
 
                                         val recognizedFrame = completed.result
-                                        val recoveredDisplayBitmap = recognizedFrame.bitmap
-                                        val frameBitmap = if (
-                                            recoveredDisplayBitmap != null &&
-                                            recoveredDisplayBitmap !== displayBitmap
-                                        ) {
-                                            if (!displayBitmap.isRecycled) displayBitmap.recycle()
-                                            ownedBitmap = recoveredDisplayBitmap
-                                            recoveredDisplayBitmap
-                                        } else {
-                                            displayBitmap
-                                        }
+                                        // The overlay and preview are the same ImageProxy frame.
+                                        // Formal detection returns geometry only, already mapped
+                                        // back into this CameraX-normalized display coordinate space.
+                                        val frameBitmap = displayBitmap
                                         val detection = recognizedFrame.detection
                                         val faces = detection.faces
                                         if (faces.isEmpty()) {
