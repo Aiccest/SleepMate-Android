@@ -2261,9 +2261,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             try {
                 releaseFrameResources?.invoke() ?: run {
                     try { if (proxyClosed.compareAndSet(false, true)) proxy.close() } catch (_: Throwable) {}
-                    fun recycle(bitmap: Bitmap?) { try { bitmap?.takeIf { !it.isRecycled }?.recycle() } catch (_: Throwable) {} }
-                    recycle(enhancedBitmap); recycle(cameraOrientedBitmap); recycle(recoveredBitmap)
-                    ownedBitmaps?.forEach { recycle(it) }
                 }
                 try {
                     synchronized(cameraWindowStateLock) {
