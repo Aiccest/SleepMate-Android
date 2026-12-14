@@ -560,7 +560,7 @@ internal fun RecognitionExperimentScreen(
             }
             boundPreview = null
             boundAnalysis = null
-            liveOverlays = emptyList()            liveOverlays = emptyList()
+            liveOverlays = emptyList()
             cameraReady = false
             finishIfDrained()
         }
