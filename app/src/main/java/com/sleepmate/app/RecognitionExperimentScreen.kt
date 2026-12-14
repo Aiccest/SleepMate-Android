@@ -80,7 +80,6 @@ private data class LiveFaceOverlay(
     val leftEyeOpenProbability: Float?,
     val rightEyeOpenProbability: Float?,
     val eyeLineAngleDegrees: Float?,
-    val stale: Boolean = false
 )
 
 @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
@@ -203,8 +202,6 @@ internal fun RecognitionExperimentScreen(
         }
         var detector: SharedMlKitDetectionCore? = null
         val lastPreviewUpdate = AtomicLong(0L)
-        var lastStableOverlays = emptyList<LiveFaceOverlay>()
-        var lastStableOverlayAtNanos = 0L
         cameraReady = false
 
         fun finishIfDrained() {
@@ -680,7 +677,7 @@ internal fun RecognitionExperimentScreen(
                                 }
                             }
                             Text(
-                                "框颜色：黄色=当前目标；绿色=通过校验；红色=未通过；灰色=上一帧短暂保留。",
+                                "框颜色：黄色=当前目标；绿色=通过校验；红色=未通过。",
                                 modifier = Modifier.fillMaxWidth(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -854,9 +851,8 @@ private fun LiveFaceOverlayCanvas(
             )
         }
         faces.forEach { face ->
-            val alpha = if (face.stale) 115 else 255
+            val alpha = 255
             facePaint.color = when {
-                face.stale -> android.graphics.Color.LTGRAY
                 face.isTarget -> android.graphics.Color.YELLOW
                 face.accepted -> android.graphics.Color.GREEN
                 else -> android.graphics.Color.RED
@@ -870,7 +866,6 @@ private fun LiveFaceOverlayCanvas(
             labelPaint.color = facePaint.color
             labelPaint.alpha = alpha
             val label = when {
-                face.stale -> "F${face.faceNumber} · 上一帧"
                 face.isTarget -> "F${face.faceNumber} · 目标"
                 face.accepted -> "F${face.faceNumber} · 合格"
                 else -> "F${face.faceNumber} · 未通过"
