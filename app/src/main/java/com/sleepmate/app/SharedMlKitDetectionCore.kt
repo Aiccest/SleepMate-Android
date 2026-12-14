@@ -320,6 +320,14 @@ internal class SharedMlKitDetectionCore(
                         // A validated face box is sufficient for identity tracking.
                         // Eye probabilities are evaluated independently below; missing
                         // contours/landmarks must not suppress an otherwise valid face.
+                        // If a face returns before the three-empty-frame reset threshold but
+                        // its box no longer matches the old lock, do not strand the experiment
+                        // page in TRACKING_NO_TARGET. Reacquire from a clean single-face sequence.
+                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT &&
+                            detection.faces.isNotEmpty() && validationEngine.isTargetLockLost()
+                        ) {
+                            validationEngine.resetTracking()
+                        }
                         val targetIndex = validationEngine.targetMlKitIndexForFrame(
                             detection.faces,
                             validation.acceptedIndexes,
