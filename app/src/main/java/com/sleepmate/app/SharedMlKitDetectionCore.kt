@@ -305,7 +305,7 @@ internal class SharedMlKitDetectionCore(
                         if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
                             if (detection.faces.isEmpty()) {
                                 experimentConsecutiveNoFaceFrames++
-                                if (experimentConsecutiveNoFaceFrames >= EXPERIMENT_TRACK_RESET_NO_FACE_FRAMES) {
+                                if (experimentConsecutiveNoFaceFrames == EXPERIMENT_TRACK_RESET_NO_FACE_FRAMES) {
                                     validationEngine.resetTracking()
                                 }
                             } else {
