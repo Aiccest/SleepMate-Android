@@ -168,7 +168,8 @@ internal class SharedMlKitDetectionCore(
     @OptIn(ExperimentalGetImage::class)
     fun detectFormalFrame(
         proxy: ImageProxy,
-        enableLowLightEnhancement: Boolean = false
+        enableLowLightEnhancement: Boolean = false,
+        rotationCorrectionDegrees: Int = 0
     ): FormalFrameSubmission {
         val mediaImage = requireNotNull(proxy.image) {
             "CameraX ImageProxy has no MediaImage"
@@ -208,12 +209,12 @@ internal class SharedMlKitDetectionCore(
                 prepared.nv21Buffer,
                 proxy.width,
                 proxy.height,
-                proxy.imageInfo.rotationDegrees
+                normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees + rotationCorrectionDegrees)
             )
         } else {
             detectAndValidateAsync(
                 mediaImage,
-                proxy.imageInfo.rotationDegrees,
+                normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees + rotationCorrectionDegrees),
                 mediaImage.width,
                 mediaImage.height
             )
