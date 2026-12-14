@@ -72,4 +72,11 @@ class FaceOrientationRecoveryPolicyTest {
             mapRecoveredPointToCameraX(MlKitFacePoint(10f, 20f), 100, 200, 180)
         )
     }
+
+    @Test
+    fun halfTurnRetryIsOnlyRequestedForAnEmptyDetection() {
+        assertEquals(180, emptyFrameHalfTurnRecoveryCorrection(0))
+        assertNull(emptyFrameHalfTurnRecoveryCorrection(1))
+        assertNull(emptyFrameHalfTurnRecoveryCorrection(2))
+    }
 }
