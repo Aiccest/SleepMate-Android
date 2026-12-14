@@ -273,8 +273,8 @@ internal fun RecognitionExperimentScreen(
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
                                 try {
-                                // PreviewView owns display rendering; no frame bitmap is retained.
-                            } finally {
+                                    // PreviewView owns display rendering; no frame bitmap is retained.
+                                } finally {
                                     runCatching { proxy.close() }
                                     detectInFlight.set(false)
                                     inFlight.decrementAndGet()
