@@ -160,20 +160,27 @@ class CameraFrameRotationGeometryTest {
                     )
                 )
 
-                // A recovered point must land inside the base CameraX-normalized
-                // frame regardless of whether the base frame was already quarter-turned.
+                val expectedMappedPoint = when (combinedRotation.let {
+                    normalizeCameraRotationDegrees(recoveryRotation)
+                }) {
+                    90 -> MlKitFacePoint(
+                        pointInCombinedFrame.y,
+                        baseDimensions.second - pointInCombinedFrame.x
+                    )
+                    270 -> MlKitFacePoint(
+                        baseDimensions.first - pointInCombinedFrame.y,
+                        pointInCombinedFrame.x
+                    )
+                    else -> error("Quarter-turn recovery expected")
+                }
                 assertTrue(
-                    "base=$baseRotation recovery=$recoveryRotation point=$mappedToBase",
-                    mappedToBase.x in 0f..baseDimensions.first.toFloat() &&
-                        mappedToBase.y in 0f..baseDimensions.second.toFloat()
+                    "base=$baseRotation recovery=$recoveryRotation expected=$expectedMappedPoint actual=$mappedToBase",
+                    mappedToBase == expectedMappedPoint
                 )
                 assertTrue(
                     "base=$baseRotation recovery=$recoveryRotation dimensions=$combinedDimensions",
-                    combinedDimensions == orientedFrameDimensions(
-                        sourceWidth,
-                        sourceHeight,
-                        combinedRotation
-                    )
+                    combinedDimensions.first == baseDimensions.second &&
+                        combinedDimensions.second == baseDimensions.first
                 )
             }
         }
