@@ -97,6 +97,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastStartId: Int = 0
     private var sensorRegistered = false
     private var sensorRegisteredAtElapsedMs = 0L
+    @Volatile private var postureCorrectionDegrees: Int? = null
     @Volatile private var lastSensorEventAtElapsedMs = 0L
     @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
@@ -800,6 +801,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             false
         }
         sensorRegisteredAtElapsedMs = if (sensorRegistered) SystemClock.elapsedRealtime() else 0L
+        postureCorrectionDegrees = null
         lastSensorEventAtElapsedMs = 0L
         stillSince = 0L
         SleepMateLog.record(this, "motion sensor register result=$sensorRegistered")
@@ -844,6 +846,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // registration flag only on failure so a later lifecycle transition can retry.
         sensorRegistered = !unregisterSucceeded
         sensorRegisteredAtElapsedMs = 0L
+        postureCorrectionDegrees = null
         lastSensorEventAtElapsedMs = 0L
         stillSince = 0L
         try {
@@ -908,6 +911,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "motion sensor sample invalid: expected 3 finite accelerometer axes")
             return
         }
+        val displayRotationDegrees = try {
+            @Suppress("DEPRECATION")
+            ((getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.rotation * 90)
+        } catch (_: Exception) {
+            0
+        }
+        // Keep the latest reliable gravity-derived posture available to the
+        // formal detector. Null means this accelerometer sample cannot resolve
+        // an in-plane quarter-turn without guessing.
+        postureCorrectionDegrees = accelerometerPostureCorrectionDegrees(
+            values[0], values[1], values[2], displayRotationDegrees
+        )
         val magnitude = kotlin.math.sqrt(
             values[0] * values[0] +
             values[1] * values[1] +
@@ -1926,7 +1941,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // rotation metadata and maps results, without materializing a Bitmap.
             // Both the formal service and the recognition monitor enter the
             // exact same frame-preparation/inference path here.
-            val formalSubmission = activeDetector.detectFormalFrame(proxy, enableLowLightFallback)
+            val formalSubmission = activeDetector.detectFormalFrame(
+                proxy,
+                enableLowLightFallback,
+                postureCorrectionDegrees ?: 0
+            )
             val preparedFrame = formalSubmission.preparedFrame
             if (shouldCollectVerboseCameraDiagnostics() &&
                 preparedFrame?.enhancementDiagnostic != null &&
