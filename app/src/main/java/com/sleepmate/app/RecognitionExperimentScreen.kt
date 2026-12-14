@@ -809,6 +809,17 @@ internal fun RecognitionExperimentScreen(
 
 }
 
+internal data class EyeOutlineSize(val halfWidth: Float, val halfHeight: Float)
+
+internal fun estimateEyeOutlineSize(interocularDistance: Float): EyeOutlineSize? {
+    if (!interocularDistance.isFinite() || interocularDistance <= 0f) return null
+    // A restrained geometric cue, not a measured eyelid boundary.
+    return EyeOutlineSize(
+        halfWidth = interocularDistance * 0.18f,
+        halfHeight = interocularDistance * 0.065f
+    )
+}
+
 @Composable
 private fun LiveFaceOverlayCanvas(
     faces: List<LiveFaceOverlay>,
@@ -839,6 +850,13 @@ private fun LiveFaceOverlayCanvas(
         val eyePointPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.FILL
         }
+        val eyeOutlinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 2.5f
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        val eyeOutlinePath = android.graphics.Path()
         val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.FILL
             textSize = 34f
@@ -875,6 +893,36 @@ private fun LiveFaceOverlayCanvas(
                 eyeLinePaint.color = android.graphics.Color.CYAN
                 eyeLinePaint.alpha = alpha
                 canvas.drawLine(leftEye.first, leftEye.second, rightEye.first, rightEye.second, eyeLinePaint)
+                val dx = rightEye.first - leftEye.first
+                val dy = rightEye.second - leftEye.second
+                val interocularDistance = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                val outlineSize = estimateEyeOutlineSize(interocularDistance)
+                if (outlineSize != null) {
+                    val rotationDegrees = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                    eyeOutlinePaint.color = android.graphics.Color.WHITE
+                    eyeOutlinePaint.alpha = alpha
+                    listOf(leftEye, rightEye).forEach { eye ->
+                        val eyeSave = canvas.save()
+                        canvas.rotate(rotationDegrees, eye.first, eye.second)
+                        val rx = outlineSize.halfWidth
+                        val ry = outlineSize.halfHeight
+                        eyeOutlinePath.reset()
+                        eyeOutlinePath.moveTo(eye.first - rx, eye.second)
+                        eyeOutlinePath.cubicTo(
+                            eye.first - rx * 0.45f, eye.second - ry * 1.15f,
+                            eye.first + rx * 0.45f, eye.second - ry * 1.15f,
+                            eye.first + rx, eye.second
+                        )
+                        eyeOutlinePath.cubicTo(
+                            eye.first + rx * 0.45f, eye.second + ry * 1.15f,
+                            eye.first - rx * 0.45f, eye.second + ry * 1.15f,
+                            eye.first - rx, eye.second
+                        )
+                        eyeOutlinePath.close()
+                        canvas.drawPath(eyeOutlinePath, eyeOutlinePaint)
+                        canvas.restoreToCount(eyeSave)
+                    }
+                }
                 val centerX = (leftEye.first + rightEye.first) * 0.5f
                 val centerY = (leftEye.second + rightEye.second) * 0.5f
                 face.eyeLineAngleDegrees?.let { angle ->
