@@ -67,14 +67,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 
-private data class LiveEyeOverlay(
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-    val contour: List<Pair<Float, Float>>
-)
-
 private data class LiveFaceOverlay(
     val faceNumber: Int,
     val isTarget: Boolean,
@@ -83,9 +75,9 @@ private data class LiveFaceOverlay(
     val right: Float,
     val bottom: Float,
     val accepted: Boolean,
-    val eyeRegion: LiveEyeOverlay?,
-    val leftEye: LiveEyeOverlay?,
-    val rightEye: LiveEyeOverlay?,
+    val leftEye: Pair<Float, Float>?,
+    val rightEye: Pair<Float, Float>?,
+    val eyeLineAngleDegrees: Float?,
     val stale: Boolean = false
 )
 
@@ -392,40 +384,20 @@ internal fun RecognitionExperimentScreen(
 
                                         val overlays = faces.mapIndexed { index, face ->
                                             val pose = detection.poseData.getOrNull(index)
-                                            fun eyeOverlay(points: List<MlKitFacePoint>): LiveEyeOverlay? {
-                                                if (points.size < 4 || points.any { !it.x.isFinite() || !it.y.isFinite() }) {
-                                                    return null
-                                                }
-                                                val minX = points.minOf { it.x }.coerceIn(0f, frameBitmap.width.toFloat())
-                                                val maxX = points.maxOf { it.x }.coerceIn(0f, frameBitmap.width.toFloat())
-                                                val minY = points.minOf { it.y }.coerceIn(0f, frameBitmap.height.toFloat())
-                                                val maxY = points.maxOf { it.y }.coerceIn(0f, frameBitmap.height.toFloat())
-                                                if (maxX - minX < 2f || maxY - minY < 2f) return null
-                                                return LiveEyeOverlay(
-                                                    minX / frameBitmap.width, minY / frameBitmap.height,
-                                                    maxX / frameBitmap.width, maxY / frameBitmap.height,
-                                                    points.map { (it.x / frameBitmap.width) to (it.y / frameBitmap.height) }
-                                                )
+                                            fun normalizedEyePoint(point: MlKitFacePoint?): Pair<Float, Float>? {
+                                                if (point == null || !point.x.isFinite() || !point.y.isFinite()) return null
+                                                if (point.x !in 0f..frameBitmap.width.toFloat() ||
+                                                    point.y !in 0f..frameBitmap.height.toFloat()
+                                                ) return null
+                                                return (point.x / frameBitmap.width) to (point.y / frameBitmap.height)
                                             }
-                                            val leftEye = eyeOverlay(pose?.leftEyeContour.orEmpty())
-                                            val rightEye = eyeOverlay(pose?.rightEyeContour.orEmpty())
-                                            val allEyePoints = pose?.let { it.leftEyeContour + it.rightEyeContour }.orEmpty()
-                                            val eyeRegion = if (
-                                                leftEye != null && rightEye != null && allEyePoints.isNotEmpty()
-                                            ) {
-                                                val corners = listOf(
-                                                    allEyePoints.minOf { it.x } to allEyePoints.minOf { it.y },
-                                                    allEyePoints.maxOf { it.x } to allEyePoints.minOf { it.y },
-                                                    allEyePoints.maxOf { it.x } to allEyePoints.maxOf { it.y },
-                                                    allEyePoints.minOf { it.x } to allEyePoints.maxOf { it.y }
-                                                ).map { (x, y) ->
-                                                    (x / frameBitmap.width) to (y / frameBitmap.height)
-                                                }
-                                                LiveEyeOverlay(
-                                                    corners.minOf { it.first }, corners.minOf { it.second },
-                                                    corners.maxOf { it.first }, corners.maxOf { it.second }, corners
-                                                )
-                                            } else null
+                                            // MlKitFaceBox.keypoints keeps the shared convention:
+                                            // index 0 = right eye, index 1 = left eye. These are
+                                            // single Landmark centers when Contours are disabled.
+                                            val rightEye = normalizedEyePoint(face.keypoints.getOrNull(0))
+                                            val leftEye = normalizedEyePoint(face.keypoints.getOrNull(1))
+                                            val eyeLineAngle = pose?.eyeLineAngleDegrees
+                                                ?.takeIf { it.isFinite() && leftEye != null && rightEye != null }
                                             LiveFaceOverlay(
                                                 faceNumber = index + 1,
                                                 isTarget = index == targetIndex,
@@ -434,9 +406,9 @@ internal fun RecognitionExperimentScreen(
                                                 right = face.right / frameBitmap.width,
                                                 bottom = face.bottom / frameBitmap.height,
                                                 accepted = index in validation.acceptedIndexes,
-                                                eyeRegion = eyeRegion,
                                                 leftEye = leftEye,
-                                                rightEye = rightEye
+                                                rightEye = rightEye,
+                                                eyeLineAngleDegrees = eyeLineAngle
                                             )
                                         }
 
@@ -695,7 +667,7 @@ internal fun RecognitionExperimentScreen(
                     else -> {
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
-                            Text("正式分析画面（检测框与眼部轮廓）", style = MaterialTheme.typography.labelMedium)
+                            Text("正式分析画面（人脸框、双眼 Landmark 与倾角）", style = MaterialTheme.typography.labelMedium)
                             Box(Modifier.fillMaxWidth().height(280.dp)) {
                                 Image(
                                     bitmap = currentFrame.asImageBitmap(),
@@ -854,9 +826,12 @@ private fun LiveFaceOverlayCanvas(
             style = android.graphics.Paint.Style.STROKE
             strokeWidth = 5f
         }
-        val contourPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        val eyeLinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 1.2f
+            strokeWidth = 3.5f
+        }
+        val eyePointPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL
         }
         val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.FILL
@@ -864,19 +839,6 @@ private fun LiveFaceOverlayCanvas(
             typeface = android.graphics.Typeface.create(
                 android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD
             )
-        }
-        fun drawContour(roi: LiveEyeOverlay, color: Int, alpha: Int) {
-            if (roi.contour.size < 3) return
-            contourPaint.color = color
-            contourPaint.alpha = alpha
-            val path = android.graphics.Path().apply {
-                moveTo(roi.contour.first().first * frameWidth, roi.contour.first().second * frameHeight)
-                roi.contour.drop(1).forEach { point ->
-                    lineTo(point.first * frameWidth, point.second * frameHeight)
-                }
-                close()
-            }
-            canvas.drawPath(path, contourPaint)
         }
         faces.forEach { face ->
             val alpha = if (face.stale) 115 else 255
@@ -901,9 +863,35 @@ private fun LiveFaceOverlayCanvas(
                 else -> "F${face.faceNumber} · 未通过"
             }
             canvas.drawText(label, left, (top - 10f).coerceAtLeast(34f), labelPaint)
-            face.eyeRegion?.let { drawContour(it, android.graphics.Color.CYAN, alpha) }
-            face.leftEye?.let { drawContour(it, android.graphics.Color.YELLOW, alpha) }
-            face.rightEye?.let { drawContour(it, android.graphics.Color.MAGENTA, alpha) }
+            val leftEye = face.leftEye?.let { it.first * frameWidth to it.second * frameHeight }
+            val rightEye = face.rightEye?.let { it.first * frameWidth to it.second * frameHeight }
+            if (leftEye != null && rightEye != null) {
+                eyeLinePaint.color = android.graphics.Color.CYAN
+                eyeLinePaint.alpha = alpha
+                canvas.drawLine(leftEye.first, leftEye.second, rightEye.first, rightEye.second, eyeLinePaint)
+                val centerX = (leftEye.first + rightEye.first) * 0.5f
+                val centerY = (leftEye.second + rightEye.second) * 0.5f
+                face.eyeLineAngleDegrees?.let { angle ->
+                    labelPaint.color = android.graphics.Color.CYAN
+                    labelPaint.alpha = alpha
+                    canvas.drawText(
+                        String.format(Locale.US, "%.1f°", angle),
+                        centerX + 10f,
+                        centerY - 12f,
+                        labelPaint
+                    )
+                }
+            }
+            leftEye?.let { point ->
+                eyePointPaint.color = android.graphics.Color.YELLOW
+                eyePointPaint.alpha = alpha
+                canvas.drawCircle(point.first, point.second, 8f, eyePointPaint)
+            }
+            rightEye?.let { point ->
+                eyePointPaint.color = android.graphics.Color.MAGENTA
+                eyePointPaint.alpha = alpha
+                canvas.drawCircle(point.first, point.second, 8f, eyePointPaint)
+            }
         }
         canvas.restoreToCount(save)
     }
