@@ -269,16 +269,58 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
             }
-            return MlKitOrientedFrame(
-                null,
-                lockedDetection.copy(
-                    elapsedNanos = System.nanoTime() - started,
-                    recoveryRotationDegrees = lockedRotation,
-                    recoveryAttempts = 1
-                ),
-                lockedWidth,
-                lockedHeight
-            )
+            // ML Kit now reports coordinates in the additionally rotated space.
+            // Materialize the matching display frame only while the posture-recovery
+            // lock is active; otherwise the UI would draw those coordinates over the
+            // pre-recovery bitmap and the face box would be displaced.
+            var normalizedBitmap: Bitmap? = null
+            try {
+                normalizedBitmap = bitmapForSidewaysRecovery()
+                require(normalizedBitmap.width == baseWidth && normalizedBitmap.height == baseHeight) {
+                    "Sideways recovery display frame dimensions do not match CameraX coordinates"
+                }
+                val alignedBitmap = rotateFrame(normalizedBitmap, lockedRotation)
+                if (alignedBitmap !== normalizedBitmap && !normalizedBitmap.isRecycled) {
+                    normalizedBitmap.recycle()
+                }
+                normalizedBitmap = null
+                return MlKitOrientedFrame(
+                    alignedBitmap,
+                    lockedDetection.copy(
+                        elapsedNanos = System.nanoTime() - started,
+                        recoveryRotationDegrees = lockedRotation,
+                        recoveryAttempts = 1
+                    ),
+                    lockedWidth,
+                    lockedHeight
+                )
+            } catch (error: Exception) {
+                return MlKitOrientedFrame(
+                    null,
+                    lockedDetection.copy(
+                        elapsedNanos = System.nanoTime() - started,
+                        recoveryRotationDegrees = lockedRotation,
+                        recoveryAttempts = 1,
+                        errorMessage = "Unable to align recovered display frame: ${error.message ?: error.javaClass.simpleName}"
+                    ),
+                    lockedWidth,
+                    lockedHeight
+                )
+            } catch (error: OutOfMemoryError) {
+                return MlKitOrientedFrame(
+                    null,
+                    lockedDetection.copy(
+                        elapsedNanos = System.nanoTime() - started,
+                        recoveryRotationDegrees = lockedRotation,
+                        recoveryAttempts = 1,
+                        errorMessage = "Unable to align recovered display frame: out of memory"
+                    ),
+                    lockedWidth,
+                    lockedHeight
+                )
+            } finally {
+                normalizedBitmap?.takeIf { !it.isRecycled }?.recycle()
+            }
         }
 
         val first = detectOnce(mediaImage, normalizedRotation, baseWidth, baseHeight)
