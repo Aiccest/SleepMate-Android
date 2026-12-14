@@ -34,7 +34,7 @@ internal data class PreparedMlKitCameraFrame(
     val normalizationNanos: Long = 0L,
     val samplingNanos: Long = 0L,
     val enhancementNanos: Long = 0L,
-    val bitmapNanos: Long = 0L
+    val packingNanos: Long = 0L
 )
 
 internal data class FormalFrameSubmission(
