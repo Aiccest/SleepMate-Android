@@ -34,6 +34,12 @@ private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
 internal fun normalizeCameraRotationDegrees(rotationDegrees: Int): Int =
     ((rotationDegrees % 360) + 360) % 360
 
+/** Combines CameraX's image rotation with a device-posture correction. */
+internal fun combineCameraRotationDegrees(
+    imageRotationDegrees: Int,
+    postureCorrectionDegrees: Int
+): Int = normalizeCameraRotationDegrees(imageRotationDegrees + postureCorrectionDegrees)
+
 /**
  * Estimates device posture from gravity projected onto the phone's screen plane.
  * Returns null when gravity is predominantly perpendicular to the screen (for
