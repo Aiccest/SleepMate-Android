@@ -70,6 +70,23 @@ private fun faceVisibleAreaRatio(face: MlKitFaceBox, frameWidth: Int, frameHeigh
 
 internal data class MlKitFacePoint(val x: Float, val y: Float)
 
+/** Returns the eye-line roll normalized to the upright/sideways range [-90, 90]. */
+internal fun eyeLineAngleDegrees(
+    leftEye: MlKitFacePoint,
+    rightEye: MlKitFacePoint
+): Float? {
+    if (!leftEye.x.isFinite() || !leftEye.y.isFinite() ||
+        !rightEye.x.isFinite() || !rightEye.y.isFinite()
+    ) return null
+    val dx = rightEye.x - leftEye.x
+    val dy = rightEye.y - leftEye.y
+    if (dx == 0f && dy == 0f) return null
+    var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+    if (angle > 90f) angle -= 180f
+    if (angle < -90f) angle += 180f
+    return angle
+}
+
 internal data class MlKitFaceBox(
     val score: Float,
     val left: Float,
@@ -160,13 +177,11 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
     init {
         val options = FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-            .setLandmarkMode(
-                if (profile == MlKitDetectionProfile.EXPERIMENT) {
-                    FaceDetectorOptions.LANDMARK_MODE_ALL
-                } else {
-                    FaceDetectorOptions.LANDMARK_MODE_NONE
-                }
-            )
+            // ML Kit exposes eye landmarks as part of LANDMARK_MODE_ALL; it
+            // has no eye-only landmark switch. Keep contours disabled: the eye
+            // centers are sufficient for overlays and roll estimation, while
+            // classification remains the independent source of eye-open probability.
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             // Contour extraction is intentionally disabled in the shared formal
             // pipeline: it adds work to every frame, while sleep decisions use the
             // independent eye-open classification probabilities below. The monitor
@@ -862,19 +877,17 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     ?: if (mouthLeft != null && mouthRight != null) {
                         MlKitFacePoint((mouthLeft.x + mouthRight.x) / 2f, (mouthLeft.y + mouthRight.y) / 2f)
                     } else mouthBottom?.let { MlKitFacePoint(it.x, it.y) }
-                val eyeLineAngle = if (leftContourCenter != null && rightContourCenter != null) {
-                    var angle = Math.toDegrees(atan2(
-                        (rightContourCenter.y - leftContourCenter.y).toDouble(),
-                        (rightContourCenter.x - leftContourCenter.x).toDouble()
-                    )).toFloat()
-                    if (angle > 90f) angle -= 180f
-                    if (angle < -90f) angle += 180f
-                    angle
-                } else null
-                val eyeCenter = if (leftContourCenter != null && rightContourCenter != null) {
+                // Prefer contour centers when present, otherwise use the lighter
+                // landmark eye centers. The formal profile disables contours, so
+                // its side-lying roll estimate is derived from the two landmarks.
+                val eyeLineAngle = eyeLineAngleDegrees(leftCenter, rightCenter)
+                val eyeCenter = if (
+                    leftCenter.x.isFinite() && leftCenter.y.isFinite() &&
+                    rightCenter.x.isFinite() && rightCenter.y.isFinite()
+                ) {
                     MlKitFacePoint(
-                        (leftContourCenter.x + rightContourCenter.x) / 2f,
-                        (leftContourCenter.y + rightContourCenter.y) / 2f
+                        (leftCenter.x + rightCenter.x) / 2f,
+                        (leftCenter.y + rightCenter.y) / 2f
                     )
                 } else null
                 val faceHeight = (bounds.bottom - bounds.top).toFloat()
