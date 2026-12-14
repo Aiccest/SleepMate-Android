@@ -65,7 +65,7 @@ internal data class MlKitRecognizedFrame(
     val orientedFrame: MlKitOrientedFrame,
     val validation: FaceFrameValidation,
     val targetIndex: Int?,
-    val targetFace: Face?,
+    val targetFace: MlKitFaceBox?,
     val validationErrorMessage: String? = null,
     val targetSelectionDiagnostic: String = "未提供目标跟踪诊断"
 ) {
@@ -85,7 +85,7 @@ internal data class MlKitRecognizedFrame(
     /** Identical per-frame recognition-quality classification for every caller. */
     val quality: MlKitFrameQuality
         get() {
-            val faces = detection.rawFaces
+            val faces = detection.faces
             val acceptedCount = validation.acceptedIndexes.size
             val left = targetFace?.leftEyeOpenProbability
             val right = targetFace?.rightEyeOpenProbability
@@ -325,7 +325,7 @@ internal class SharedMlKitDetectionCore(
                             detection.poseData,
                             requireCompleteContours = false
                         )
-                        val targetFace = targetIndex?.let { detection.rawFaces.getOrNull(it) }
+                        val targetFace = targetIndex?.let { detection.faces.getOrNull(it) }
                         completion.setResult(
                             MlKitRecognizedFrame(
                                 orientedFrame = orientedFrame,
