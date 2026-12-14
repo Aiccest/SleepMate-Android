@@ -28,8 +28,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.view.KeyEvent
 import android.view.Surface
@@ -1114,7 +1112,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
         // The previous window invalidates its ID before draining. Do not start
         // a new session reset while any admitted old-window callback can still
-        // be preparing a bitmap or submitting its detector task.
+        // be preparing an NV21 frame or submitting its detector task.
         val previousTasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
             while (inFlightDetectorTasks.get() != 0) delay(25L)
             true
@@ -1247,7 +1245,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.addCameraVerbose(
                     this,
                     "ML Kit face detector config: shared MlKitFaceDetector; performance=FAST landmark=NONE classification=ALL contour=NONE " +
-                        "input=CameraX MediaImage; one bounded low-light Y-plane Bitmap fallback per window; CameraX rotation metadata; evidence-gated quarter-turn recovery"
+                        "input=CameraX MediaImage or bounded low-light NV21; rotation metadata; evidence-gated quarter-turn recovery"
                 )
             }
             SleepMateLog.record(this, "waiting for ProcessCameraProvider; timeout=${CAMERA_PROVIDER_TIMEOUT_MS}ms")
@@ -1835,10 +1833,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             return
         }
-        var enhancedBitmap: Bitmap? = null
-        var cameraOrientedBitmap: Bitmap? = null
-        var recoveredBitmap: Bitmap? = null
-        var ownedBitmaps: MutableList<Bitmap>? = null
         var releaseFrameResources: (() -> Unit)? = null
         var finishDetectorTaskOnce: (() -> Unit)? = null
         var closeProxyOnce: (() -> Unit)? = null
@@ -1853,11 +1847,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             finishDetectorTaskOnce = {
                 if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
             }
-            ownedBitmaps = mutableListOf()
-            fun trackBitmap(bitmap: Bitmap) {
-                val list = ownedBitmaps ?: return
-                if (list.none { it === bitmap }) list += bitmap
-            }
             // Resource cleanup is independent for every owned resource.
             releaseFrameResources = {
                 try {
@@ -1865,21 +1854,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } catch (_: Throwable) {
                     // Continue releasing every other owned resource.
                 }
-                fun recycleIfOwned(bitmap: Bitmap?) {
-                    try {
-                        bitmap?.takeIf { !it.isRecycled }?.recycle()
-                    } catch (_: Throwable) {
-                        // Continue releasing every other owned bitmap.
-                    }
-                }
-                recycleIfOwned(enhancedBitmap)
-                recycleIfOwned(cameraOrientedBitmap)
-                recycleIfOwned(recoveredBitmap)
-                ownedBitmaps?.forEach { recycleIfOwned(it) }
-                ownedBitmaps?.clear()
-                enhancedBitmap = null
-                cameraOrientedBitmap = null
-                recoveredBitmap = null
             }
             val mediaImage = proxy.image
             if (mediaImage == null) {
@@ -1947,9 +1921,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     true
                 } else false
             }
-            // Normal formal frames stay in CameraX YUV form. Materialize a full
-            // Bitmap only for bounded low-light enhancement or the detector's
-            // evidence-gated single side-lying recovery callback.
+            // Normal formal frames stay on the direct MediaImage path; low-light
+            // enhancement uses an owned NV21 buffer. Sideways recovery changes
+            // rotation metadata and maps results, without materializing a Bitmap.
             // Both the formal service and the recognition monitor enter the
             // exact same frame-preparation/inference path here.
             val formalSubmission = activeDetector.detectFormalFrame(proxy, enableLowLightFallback)
@@ -1978,8 +1952,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
-                    recoveredBitmap = recognizedFrame.bitmap
-                    recognizedFrame.bitmap?.let(::trackBitmap)
                     val detection = recognizedFrame.detection
                     val orientedWidth = recognizedFrame.frameWidth
                     val orientedHeight = recognizedFrame.frameHeight
@@ -2238,9 +2210,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 releaseFrameResources?.invoke() ?: run {
                     // Initialization itself may have failed; use allocation-free guards.
                     try { if (proxyClosed.compareAndSet(false, true)) proxy.close() } catch (_: Throwable) {}
-                    fun recycle(bitmap: Bitmap?) { try { bitmap?.takeIf { !it.isRecycled }?.recycle() } catch (_: Throwable) {} }
-                    recycle(enhancedBitmap); recycle(cameraOrientedBitmap); recycle(recoveredBitmap)
-                    ownedBitmaps?.forEach { recycle(it) }
                 }
             } finally {
                 finishDetectorTaskOnce?.invoke() ?: run {
@@ -2343,7 +2312,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 } catch (_: Throwable) {
                     // Retain resources and the in-flight reference rather than
-                    // risk recycling a bitmap still used by the underlying Task.
+                    // risk releasing the ImageProxy while the underlying Task still uses it.
                 }
             } else {
                 // No ML Kit Task owns the frame yet, so all frame resources can
@@ -2351,13 +2320,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 try {
                     releaseFrameResources?.invoke() ?: run {
                         try { if (proxyClosed.compareAndSet(false, true)) proxy.close() } catch (_: Throwable) {}
-                        fun recycle(bitmap: Bitmap?) {
-                            try { bitmap?.takeIf { !it.isRecycled }?.recycle() } catch (_: Throwable) {}
-                        }
-                        recycle(enhancedBitmap)
-                        recycle(cameraOrientedBitmap)
-                        recycle(recoveredBitmap)
-                        ownedBitmaps?.forEach { recycle(it) }
                     }
                 } finally {
                     finishDetectorTaskOnce?.invoke() ?: run {
