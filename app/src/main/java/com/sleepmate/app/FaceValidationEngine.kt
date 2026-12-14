@@ -198,13 +198,14 @@ internal class FaceValidationEngine(
         return FaceFrameValidation(accepted, reports)
     }
 
-    fun diagnosticSnapshot(candidates: List<Face>, frameWidth: Int, frameHeight: Int): String {
+    fun diagnosticSnapshot(candidates: List<MlKitFaceBox>, frameWidth: Int, frameHeight: Int): String {
         if (candidates.isEmpty()) return "candidates=0"
         return candidates.take(4).mapIndexed { index, face ->
-            val box = face.boundingBox
-            val ratio = if (frameWidth > 0) box.width().toFloat() / frameWidth else null
-            "face$index{box=[${box.left},${box.top},${box.right},${box.bottom}]," +
-                "size=${box.width()}x${box.height()},widthPct=${ratio?.let { String.format(java.util.Locale.US, "%.2f", it * 100f) } ?: "n/a"}}"
+            val width = (face.right - face.left).toInt()
+            val height = (face.bottom - face.top).toInt()
+            val ratio = if (frameWidth > 0) width.toFloat() / frameWidth else null
+            "face$index{box=[${face.left.toInt()},${face.top.toInt()},${face.right.toInt()},${face.bottom.toInt()}]," +
+                "size=${width}x${height},widthPct=${ratio?.let { String.format(java.util.Locale.US, "%.2f", it * 100f) } ?: "n/a"}}"
         }.joinToString(";")
     }
 
