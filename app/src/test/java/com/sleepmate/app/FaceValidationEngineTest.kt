@@ -140,8 +140,11 @@ class FaceValidationEngineTest {
             )
         }
 
+        assertTrue(engine.isTargetLockLost())
+
         // A caller-defined monitoring-window reset permits a fresh stable acquisition.
         engine.resetTracking()
+        assertFalse(engine.isTargetLockLost())
         assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
