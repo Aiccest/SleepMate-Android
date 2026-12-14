@@ -99,8 +99,9 @@ internal data class MlKitFaceBox(
 )
 
 /**
- * Per-face ML Kit pose and complete eye-contour data, in the upright input-frame
- * coordinates. Contour centroids are retained for experiment overlays and alignment.
+ * Per-face ML Kit pose and optional contour data, in upright input-frame
+ * coordinates. Eye centers and roll remain available from Landmarks when
+ * contour extraction is disabled.
  */
 internal data class MlKitFacePose(
     val eulerXDegrees: Float,
