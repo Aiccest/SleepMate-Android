@@ -40,10 +40,6 @@ internal fun combineCameraRotationDegrees(
     postureCorrectionDegrees: Int
 ): Int = normalizeCameraRotationDegrees(imageRotationDegrees + postureCorrectionDegrees)
 
-/** A single half-turn retry is allowed only after ML Kit reports no faces. */
-internal fun emptyFrameHalfTurnRecoveryCorrection(faceCount: Int): Int? =
-    180.takeIf { faceCount == 0 }
-
 /**
  * Estimates device posture from gravity projected onto the phone's screen plane.
  * Returns null when gravity is predominantly perpendicular to the screen (for
@@ -67,9 +63,12 @@ internal fun accelerometerPostureCorrectionDegrees(
     val postureRotation = normalizeCameraRotationDegrees(
         (kotlin.math.round(postureAngle / 90f) * 90f).toInt()
     )
-    return normalizeCameraRotationDegrees(
+    val relativeRotation = normalizeCameraRotationDegrees(
         postureRotation - normalizeCameraRotationDegrees(displayRotationDegrees)
     )
+    // Treat opposite edges pointing down as the same canonical upright baseline.
+    // Only quarter-turn posture corrections remain meaningful: 0, +90 or -90.
+    return if (relativeRotation == 180) 0 else relativeRotation
 }
 
 internal fun orientedFrameDimensions(
@@ -475,7 +474,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         }
         val correction = sideLyingRecoveryCorrection(first, baseWidth, baseHeight)
-            ?: emptyFrameHalfTurnRecoveryCorrection(first.faces.size)
             ?: return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         val now = System.nanoTime()
         if (now - lastRecoveryNanos.get() < 700_000_000L) {
@@ -666,7 +664,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         }
         val correction = sideLyingRecoveryCorrection(first, baseWidth, baseHeight)
-            ?: emptyFrameHalfTurnRecoveryCorrection(first.faces.size)
             ?: return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         val now = System.nanoTime()
         if (now - lastRecoveryNanos.get() < 700_000_000L) {
