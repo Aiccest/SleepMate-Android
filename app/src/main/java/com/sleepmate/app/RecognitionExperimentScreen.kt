@@ -9,8 +9,6 @@ import android.app.Application
 import android.os.Bundle
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.view.PreviewView
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import android.hardware.camera2.CameraCaptureSession
@@ -45,7 +43,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,17 +103,6 @@ internal fun RecognitionExperimentScreen(
     @Suppress("UNUSED_VARIABLE")
     val currentConfiguration = LocalConfiguration.current
     val displayRotation = activity.windowManager.defaultDisplay.rotation
-    val cameraPreviewView = remember(activity) {
-        PreviewView(activity).apply {
-            // TextureView avoids SurfaceView overlay/clipping glitches in a scrolling Compose page.
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-            // Preserve aspect ratio rather than stretching/cropping the camera frame.
-            scaleType = PreviewView.ScaleType.FIT_CENTER
-            isClickable = false
-            isFocusable = false
-            isFocusableInTouchMode = false
-        }
-    }
     var liveFrame by remember { mutableStateOf<Bitmap?>(null) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
     var liveFrameWidth by remember { mutableStateOf(1) }
@@ -131,7 +117,6 @@ internal fun RecognitionExperimentScreen(
     DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
-        var boundPreview: Preview? = null
         var exposureController: CameraExposureController? = null
         val disposed = AtomicBoolean(false)
         // The global CameraX provider future may outlive this Compose effect.
@@ -317,10 +302,6 @@ internal fun RecognitionExperimentScreen(
                             }
                         )
                         val analysis = analysisBuilder.build()
-                        val preview = Preview.Builder()
-                            .setTargetRotation(targetRotation)
-                            .build()
-                        preview.setSurfaceProvider(cameraPreviewView.surfaceProvider)
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
                             // Match formal monitoring: sample untouched camera exposure first;
                             // exposure feedback failure must not suppress face recognition.
@@ -564,11 +545,10 @@ internal fun RecognitionExperimentScreen(
                         // Publish use-case ownership before binding: if CameraX
                         // throws after partially attaching a use case, onDispose still
                         // has the exact instances needed for targeted cleanup.
-                        boundPreview = preview
                         boundAnalysis = analysis
                         analyzerDetached.set(false)
                         val boundCamera = provider!!.bindToLifecycle(
-                            activity, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis
+                            activity, CameraSelector.DEFAULT_FRONT_CAMERA, analysis
                         )
                         exposureController = CameraExposureController(boundCamera, analysisExecutor) { message ->
                             ContextCompat.getMainExecutor(activity).execute {
@@ -616,7 +596,7 @@ internal fun RecognitionExperimentScreen(
             }
             if (analyzerClearSucceeded) analyzerDetached.set(true)
 
-            val useCases = listOfNotNull(boundPreview, boundAnalysis)
+            val useCases = listOfNotNull(boundAnalysis)
             var unbindSucceeded = useCases.isEmpty()
             if (useCases.isNotEmpty()) {
                 unbindSucceeded = runCatching {
@@ -672,7 +652,6 @@ internal fun RecognitionExperimentScreen(
                     handleActivityDestroyedAfterDispatch()
                 }
             }
-            boundPreview = null
             boundAnalysis = null
             // Clear Compose references on disposal; do not recycle bitmaps that may
             // still be referenced by an in-progress Compose draw pass.
@@ -704,7 +683,6 @@ internal fun RecognitionExperimentScreen(
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("正式识别映像", style = MaterialTheme.typography.titleMedium)
                 when {
                     protectionRunning -> Text(
                         "正式保护正在运行。请先在首页主动停止保护，再进入实验；实验不会替你停止正式保护。",
@@ -715,15 +693,10 @@ internal fun RecognitionExperimentScreen(
                         Button(onClick = onRequestCamera) { Text("授权摄像头") }
                     }
                     else -> {
-                        // Optional CameraX preview only; it never submits a second detection.
-                        AndroidView(
-                            factory = { cameraPreviewView },
-                            modifier = Modifier.fillMaxWidth().height(220.dp)
-                        )
                         val currentFrame = liveFrame
                         if (currentFrame != null) {
-                            Text("最近一次正式分析帧（检测框与目标标记）", style = MaterialTheme.typography.labelMedium)
-                            Box(Modifier.fillMaxWidth().height(180.dp)) {
+                            Text("正式分析画面（检测框与眼部轮廓）", style = MaterialTheme.typography.labelMedium)
+                            Box(Modifier.fillMaxWidth().height(280.dp)) {
                                 Image(
                                     bitmap = currentFrame.asImageBitmap(),
                                     contentDescription = "最近一次摄像头分析帧及正式人脸检测框",
@@ -752,7 +725,7 @@ internal fun RecognitionExperimentScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
-                            Text("等待首个识别结果；上方摄像头预览不受检测等待影响。")
+                            Text("等待首个正式分析帧……")
                         }
                         // Frame diagnostics change frequently and can vary in line count. Keep them in a
                         // bounded, independently scrollable viewport so they cannot resize the page and
