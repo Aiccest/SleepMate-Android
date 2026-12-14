@@ -8,7 +8,6 @@ import android.media.Image
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
-import com.google.mlkit.vision.face.Face
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -238,7 +237,6 @@ internal data class MlKitFaceDetectionResult(
     val errorMessage: String? = null,
     val recoveryRotationDegrees: Int = 0,
     val recoveryAttempts: Int = 0,
-    val rawFaces: List<Face> = emptyList()
 )
 
 /**
@@ -1118,7 +1116,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 Triple(face, box, pose)
             }
 
-            val rawFaces = mapped.map { it.first }
             val faces = mapped.map { it.second }
             val poseData = mapped.map { it.third }
             MlKitFaceDetectionResult(
@@ -1130,7 +1127,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 elapsedNanos = System.nanoTime() - started,
                 faces = faces,
                 poseData = poseData,
-                rawFaces = rawFaces
             )
         } catch (error: InterruptedException) {
             // Tasks.await clears the interrupt when it throws. Preserve the
