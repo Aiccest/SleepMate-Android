@@ -1955,7 +1955,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val detection = recognizedFrame.detection
                     val orientedWidth = recognizedFrame.frameWidth
                     val orientedHeight = recognizedFrame.frameHeight
-                    val faces = detection.rawFaces
+                    val faces = detection.faces
                     val deferredCameraLogMessages = mutableListOf<String>()
                     var deferredAwakeConfirmationLog: String? = null
                     synchronized(cameraWindowStateLock) {
