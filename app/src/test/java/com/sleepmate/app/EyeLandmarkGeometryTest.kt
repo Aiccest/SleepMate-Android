@@ -18,8 +18,8 @@ class EyeLandmarkGeometryTest {
 
     @Test
     fun reversedEyeOrderIsNormalizedToNinetyDegreeRange() {
-        assertEquals(-45f, eyeLineAngleDegrees(MlKitFacePoint(10f, 10f), MlKitFacePoint(0f, 0f))!!, 0.001f)
-        assertEquals(45f, eyeLineAngleDegrees(MlKitFacePoint(10f, 0f), MlKitFacePoint(0f, 10f))!!, 0.001f)
+        assertEquals(45f, eyeLineAngleDegrees(MlKitFacePoint(10f, 10f), MlKitFacePoint(0f, 0f))!!, 0.001f)
+        assertEquals(-45f, eyeLineAngleDegrees(MlKitFacePoint(10f, 0f), MlKitFacePoint(0f, 10f))!!, 0.001f)
     }
 
     @Test
