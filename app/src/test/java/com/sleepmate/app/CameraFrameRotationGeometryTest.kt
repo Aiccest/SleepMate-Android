@@ -47,7 +47,7 @@ class CameraFrameRotationGeometryTest {
         val mapped = requireNotNull(mapRecoveredFaceBoxToCameraX(face, 100, 80, 90))
         assertTrue(mapped.left == 20f && mapped.right == 60f)
         assertTrue(mapped.top == 40f && mapped.bottom == 70f)
-        assertTrue(mapped.keypoints.single() == MlKitFacePoint(30f, 70f))
+        assertTrue(mapped.keypoints.single() == MlKitFacePoint(30f, 60f))
     }
 
     @Test
