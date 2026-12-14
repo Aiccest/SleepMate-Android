@@ -54,13 +54,16 @@ internal object Nv21LowLightFrame {
         val totalSize = lumaSize + chromaSize
         if (totalSize > Int.MAX_VALUE) return null
 
+        val yBase = y.position()
+        val uBase = u.position()
+        val vBase = v.position()
         val luma = ByteArray(lumaSize.toInt())
         var sum = 0L
         for (row in 0 until height) {
-            val rowStart = row.toLong() * yRowStride
+            val rowStart = yBase.toLong() + row.toLong() * yRowStride
             for (column in 0 until width) {
                 val offset = rowStart + column.toLong() * yPixelStride
-                if (offset < 0L || offset >= y.limit().toLong()) return null
+                if (offset < yBase.toLong() || offset >= y.limit().toLong()) return null
                 val value = y.get(offset.toInt())
                 luma[row * width + column] = value
                 sum += value.toInt() and 0xff
@@ -95,13 +98,13 @@ internal object Nv21LowLightFrame {
         System.arraycopy(outputLuma, 0, output, 0, outputLuma.size)
         var chromaOffset = lumaSize.toInt()
         for (row in 0 until height / 2) {
-            val uRowStart = row.toLong() * uRowStride
-            val vRowStart = row.toLong() * vRowStride
+            val uRowStart = uBase.toLong() + row.toLong() * uRowStride
+            val vRowStart = vBase.toLong() + row.toLong() * vRowStride
             for (column in 0 until width / 2) {
                 val uOffset = uRowStart + column.toLong() * uPixelStride
                 val vOffset = vRowStart + column.toLong() * vPixelStride
-                if (uOffset < 0L || uOffset >= u.limit().toLong() ||
-                    vOffset < 0L || vOffset >= v.limit().toLong()
+                if (uOffset < uBase.toLong() || uOffset >= u.limit().toLong() ||
+                    vOffset < vBase.toLong() || vOffset >= v.limit().toLong()
                 ) return null
                 // NV21 stores each chroma pair as V then U.
                 output[chromaOffset++] = v.get(vOffset.toInt())
