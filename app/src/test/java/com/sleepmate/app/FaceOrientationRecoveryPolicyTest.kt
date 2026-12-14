@@ -51,32 +51,21 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
-    fun accelerometerPostureDetectsUpsideDownHalfTurn() {
-        assertEquals(180, accelerometerPostureCorrectionDegrees(0f, -9.8f, 0f, 0))
-        assertEquals(180, accelerometerPostureCorrectionDegrees(0f, 9.8f, 0f, 180))
+    fun upsideDownPostureUsesTheSameCanonicalZeroDegreeBaseline() {
+        assertEquals(0, accelerometerPostureCorrectionDegrees(0f, -9.8f, 0f, 0))
+        assertEquals(0, accelerometerPostureCorrectionDegrees(0f, 9.8f, 0f, 180))
         assertEquals(0, accelerometerPostureCorrectionDegrees(0f, -9.8f, 0f, 180))
     }
 
     @Test
-    fun halfTurnCorrectionCombinesWithEveryCameraXRotation() {
-        assertEquals(180, combineCameraRotationDegrees(0, 180))
-        assertEquals(270, combineCameraRotationDegrees(90, 180))
-        assertEquals(0, combineCameraRotationDegrees(180, 180))
-        assertEquals(90, combineCameraRotationDegrees(270, 180))
-    }
-
-    @Test
-    fun recoveredHalfTurnCoordinatesMapBackToCameraXSpace() {
-        assertEquals(
-            MlKitFacePoint(90f, 180f),
-            mapRecoveredPointToCameraX(MlKitFacePoint(10f, 20f), 100, 200, 180)
+    fun gravityPostureCorrectionOnlyUsesZeroOrQuarterTurns() {
+        val corrections = listOf(
+            accelerometerPostureCorrectionDegrees(-9.8f, 0f, 0f, 0),
+            accelerometerPostureCorrectionDegrees(9.8f, 0f, 0f, 0),
+            accelerometerPostureCorrectionDegrees(0f, 9.8f, 0f, 0),
+            accelerometerPostureCorrectionDegrees(0f, -9.8f, 0f, 0)
         )
-    }
-
-    @Test
-    fun halfTurnRetryIsOnlyRequestedForAnEmptyDetection() {
-        assertEquals(180, emptyFrameHalfTurnRecoveryCorrection(0))
-        assertNull(emptyFrameHalfTurnRecoveryCorrection(1))
-        assertNull(emptyFrameHalfTurnRecoveryCorrection(2))
+        assertEquals(listOf(90, 270, 0, 0), corrections)
+        assertEquals(false, corrections.contains(180))
     }
 }
