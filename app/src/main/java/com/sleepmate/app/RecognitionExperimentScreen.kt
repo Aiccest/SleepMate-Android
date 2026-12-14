@@ -83,7 +83,7 @@ private data class LiveFaceOverlay(
     val rightEye: Pair<Float, Float>?,
 )
 
-@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class, androidx.camera.view.transform.TransformExperimental::class])
+@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class, androidx.camera.view.TransformExperimental::class])
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RecognitionExperimentScreen(
@@ -283,7 +283,7 @@ internal fun RecognitionExperimentScreen(
                                 val rawWidth = proxy.width
                                 val rawHeight = proxy.height
                                 val rotationDegrees = proxy.imageInfo.rotationDegrees
-                                val sourceTransform = ImageProxyTransformFactory().apply { setUsingCropRect(false); setUsingRotationDegrees(true) }.getOutputTransform(proxy)
+                                val sourceTransform = ImageProxyTransformFactory().apply { setUsingCropRect(false); setUsingRotationDegrees(false) }.getOutputTransform(proxy)
                             val enableLowLightFallback =
                                     consecutiveNoFaceFrames.get() >= 3 &&
                                         !lowLightEnhancementUsed.get() &&
