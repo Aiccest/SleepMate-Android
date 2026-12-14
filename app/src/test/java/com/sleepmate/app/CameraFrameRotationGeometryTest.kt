@@ -81,6 +81,50 @@ class CameraFrameRotationGeometryTest {
     }
 
     @Test
+    fun recoveredQuarterTurnPoseGeometryMapsBackForBothDirections() {
+        val face = MlKitFaceBox(
+            score = 1f,
+            left = 10f, top = 10f, right = 70f, bottom = 90f,
+            keypoints = listOf(MlKitFacePoint(50f, 30f), MlKitFacePoint(30f, 30f))
+        )
+        val pose = MlKitFacePose(
+            eulerXDegrees = 3f,
+            eulerYDegrees = 4f,
+            eulerZDegrees = 35f,
+            leftEyeContour = listOf(MlKitFacePoint(30f, 30f)),
+            rightEyeContour = listOf(MlKitFacePoint(50f, 30f)),
+            leftEyeCenterFromContour = false,
+            rightEyeCenterFromContour = false,
+            noseCenter = MlKitFacePoint(40f, 50f),
+            mouthCenter = MlKitFacePoint(40f, 70f)
+        )
+
+        val clockwiseFace = requireNotNull(mapRecoveredFaceBoxToCameraX(face, 100, 80, 90))
+        val clockwisePose = requireNotNull(
+            mapRecoveredFacePoseToCameraX(pose, clockwiseFace, 100, 80, 90)
+        )
+        assertTrue(clockwiseFace.left == 10f && clockwiseFace.right == 70f)
+        assertTrue(clockwiseFace.top == 10f && clockwiseFace.bottom == 70f)
+        assertTrue(clockwisePose.leftEyeContour.single() == MlKitFacePoint(30f, 50f))
+        assertTrue(clockwisePose.rightEyeContour.single() == MlKitFacePoint(30f, 30f))
+        assertTrue(clockwisePose.noseCenter == MlKitFacePoint(50f, 40f))
+        assertTrue(clockwisePose.mouthCenter == MlKitFacePoint(70f, 40f))
+        assertTrue(clockwisePose.eulerZDegrees == 35f)
+
+        val counterClockwiseFace = requireNotNull(mapRecoveredFaceBoxToCameraX(face, 100, 80, 270))
+        val counterClockwisePose = requireNotNull(
+            mapRecoveredFacePoseToCameraX(pose, counterClockwiseFace, 100, 80, 270)
+        )
+        assertTrue(counterClockwiseFace.left == 10f && counterClockwiseFace.right == 70f)
+        assertTrue(counterClockwiseFace.top == 10f && counterClockwiseFace.bottom == 70f)
+        assertTrue(counterClockwisePose.leftEyeContour.single() == MlKitFacePoint(50f, 30f))
+        assertTrue(counterClockwisePose.rightEyeContour.single() == MlKitFacePoint(50f, 50f))
+        assertTrue(counterClockwisePose.noseCenter == MlKitFacePoint(30f, 40f))
+        assertTrue(counterClockwisePose.mouthCenter == MlKitFacePoint(10f, 40f))
+        assertTrue(counterClockwisePose.eulerZDegrees == 35f)
+    }
+
+    @Test
     fun recoveredCoordinateMappingRejectsInvalidRotationAndDimensions() {
         val point = MlKitFacePoint(1f, 2f)
         assertTrue(mapRecoveredPointToCameraX(point, 100, 80, 45) == null)
