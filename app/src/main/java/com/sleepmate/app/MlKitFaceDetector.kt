@@ -1,9 +1,6 @@
 package com.sleepmate.app
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Matrix
-import android.graphics.RectF
 import android.media.Image
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.tasks.Task
@@ -240,9 +237,8 @@ internal data class MlKitFaceDetectionResult(
 )
 
 /**
- * ML Kit results in upright-frame coordinates. Bitmap materialization is optional
- * on the formal path and occurs only for a side-lying recovery probe; any returned
- * bitmap is owned by the caller and must be recycled after use.
+ * ML Kit results in CameraX-normalized coordinates. Formal inference never
+ * materializes or rotates a Bitmap; the nullable field remains for compatibility.
  */
 internal data class MlKitOrientedFrame(
     val bitmap: Bitmap?,
@@ -255,7 +251,7 @@ internal data class MlKitOrientedFrame(
  * ML Kit face-detection adapter shared by formal monitoring and the recognition
  * experiment. It returns face boxes, eye probabilities, pose and contour data in
  * upright-frame coordinates. The formal MediaImage path avoids a full-frame Bitmap
- * except for an evidence-gated side-lying recovery probe. Stable target tracking
+ * and uses rotation metadata for side-lying recovery. Stable target tracking
  * and identity protection are applied downstream by FaceValidationEngine.
  */
 internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfile) : Closeable {
@@ -472,205 +468,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         )
     }
 
-    fun detectUprightAsync(bitmap: Bitmap): Task<MlKitOrientedFrame> {
-        val completion = TaskCompletionSource<MlKitOrientedFrame>()
-        try {
-            recoveryExecutor.execute {
-                try {
-                    completion.setResult(detectUpright(bitmap))
-                } catch (error: Exception) {
-                    completion.setException(error)
-                } catch (error: OutOfMemoryError) {
-                    completion.trySetException(RuntimeException("ML Kit orientation recovery ran out of memory", error))
-                } catch (error: Throwable) {
-                    // A fatal/unexpected throwable must not leave the returned Task
-                    // permanently pending: shared-core in-flight accounting is tied
-                    // to this Task's terminal state. TaskCompletionSource accepts Exception.
-                    completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit orientation recovery failure", error))
-                    if (error is Error) throw error
-                }
-            }
-        } catch (error: Exception) {
-            completion.trySetException(error)
-        } catch (error: Throwable) {
-            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit orientation submission failure", error))
-            if (error is Error) throw error
-        }
-        return completion.task
-    }
-
-    fun detectUpright(bitmap: Bitmap): MlKitOrientedFrame {
-        val started = System.nanoTime()
-
-        // Once a face orientation has been resolved, apply that same single
-        // rotation to each new camera frame. Do not search additional angles
-        // or send a later stage a differently oriented image.
-        val lockedRotation = lockedUprightRotationDegrees.get()
-        if (lockedRotation != 0) {
-            var lockedBitmap: Bitmap? = null
-            try {
-                val rotatedFrame = rotateFrame(bitmap, lockedRotation)
-                lockedBitmap = rotatedFrame
-                val lockedDetection = detectOnce(rotatedFrame)
-                val frameResult = MlKitOrientedFrame(
-                    rotatedFrame,
-                    lockedDetection.copy(
-                        elapsedNanos = System.nanoTime() - started,
-                        recoveryRotationDegrees = lockedRotation,
-                        recoveryAttempts = 1
-                    )
-                )
-
-                if (lockedDetection.errorMessage != null) {
-                    lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                    lockedMissingFaceFrames.set(0)
-                    return frameResult
-                }
-
-                if (lockedDetection.faces.isEmpty()) {
-                    val missingFrames = lockedMissingFaceFrames.incrementAndGet()
-                    if (missingFrames >= 3) {
-                        // Clear the stale lock for the next frame. This frame has
-                        // already used its one inference; never launch another scan.
-                        lockedMissingFaceFrames.set(0)
-                        lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                    }
-                    return frameResult
-                }
-
-                lockedMissingFaceFrames.set(0)
-                // A detected, eligible face keeps the orientation lock. Missing
-                // contours/landmarks are not identity loss and must not trigger a
-                // second search path or make an otherwise usable eye-probability frame UNKNOWN.
-                val lockedFaceCount = eligibleFaceCount(
-                    lockedDetection, rotatedFrame.width, rotatedFrame.height
-                )
-                if (lockedFaceCount == 1) {
-                    return frameResult
-                }
-
-                // Ambiguous/missing face: release the stale lock and let the next
-                // frame perform at most one evidence-based quarter-turn retry.
-                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                return frameResult
-            } catch (error: Exception) {
-                lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
-                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                return MlKitOrientedFrame(
-                    bitmap,
-                    MlKitFaceDetectionResult(
-                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
-                        "Locked orientation recovery failed: " +
-                            error.javaClass.simpleName + ": " + (error.message ?: "no message")
-                    )
-                )
-            } catch (_: OutOfMemoryError) {
-                lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
-                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                return MlKitOrientedFrame(
-                    bitmap,
-                    MlKitFaceDetectionResult(
-                        0, 0, System.nanoTime() - started, emptyList(), emptyList(),
-                        "OutOfMemoryError while applying the locked upright rotation"
-                    )
-                )
-            } catch (error: Throwable) {
-                lockedBitmap?.takeIf { !it.isRecycled }?.recycle()
-                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                throw error
-            }
-        }
-
-        val first = detectOnce(bitmap)
-        // A detector/resource failure is not evidence that the frame contains no face.
-        // Return it as a technical failure instead of launching orientation probes.
-        if (first.errorMessage != null) {
-            return MlKitOrientedFrame(
-                bitmap,
-                first.copy(elapsedNanos = System.nanoTime() - started)
-            )
-        }
-        val sidewaysCorrection = sideLyingRecoveryCorrection(first, bitmap.width, bitmap.height)
-        if (sidewaysCorrection == null) {
-            // No face, incomplete eye evidence, or no strong side-lying angle:
-            // keep this frame to the single normal inference. In particular,
-            // NO_FACE is never used as a reason to launch blind rotation scans.
-            return MlKitOrientedFrame(
-                bitmap,
-                first.copy(elapsedNanos = System.nanoTime() - started)
-            )
-        }
-
-        val now = System.nanoTime()
-        val previous = lastRecoveryNanos.get()
-        if (now - previous < 700_000_000L) {
-            return MlKitOrientedFrame(
-                bitmap,
-                first.copy(elapsedNanos = System.nanoTime() - started)
-            )
-        }
-        lastRecoveryNanos.set(now)
-
-        // Strong image-space evidence of a sideways face permits exactly one
-        // quarter-turn retry. No diagonal, 180-degree, or blind no-face sweep.
-        var candidateBitmap: Bitmap? = null
-        try {
-            val rotated = rotateFrame(bitmap, sidewaysCorrection)
-            candidateBitmap = rotated
-            val candidate = detectOnce(rotated)
-            // The retry only discovers and locks the upright face box. Eye
-            // contour completeness and facial landmark order are not discovery gates;
-            // eye probabilities are evaluated by the shared core independently.
-            val reliableUprightCandidate = candidate.errorMessage == null &&
-                eligibleFaceCount(candidate, rotated.width, rotated.height) == 1
-
-            if (reliableUprightCandidate) {
-                lockedUprightRotationDegrees.set(sidewaysCorrection)
-                lockedMissingFaceFrames.set(0)
-                val result = MlKitOrientedFrame(
-                    rotated,
-                    candidate.copy(
-                        elapsedNanos = System.nanoTime() - started,
-                        recoveryRotationDegrees = sidewaysCorrection,
-                        recoveryAttempts = 1
-                    )
-                )
-                // Transfer the candidate bitmap to the caller.
-                candidateBitmap = null
-                return result
-            }
-
-            // The first inference remains valid evidence even if the optional
-            // orientation retry fails or cannot prove an upright face.
-            return MlKitOrientedFrame(
-                bitmap,
-                first.copy(
-                    elapsedNanos = System.nanoTime() - started,
-                    recoveryAttempts = 1
-                )
-            )
-        } catch (_: Exception) {
-            return MlKitOrientedFrame(
-                bitmap,
-                first.copy(
-                    elapsedNanos = System.nanoTime() - started,
-                    recoveryAttempts = 1
-                )
-            )
-        } catch (_: OutOfMemoryError) {
-            // A failed optional retry must not discard the successful first pass.
-            return MlKitOrientedFrame(
-                bitmap,
-                first.copy(
-                    elapsedNanos = System.nanoTime() - started,
-                    recoveryAttempts = 1
-                )
-            )
-        } finally {
-            candidateBitmap?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
-        }
-    }
-
     /** Queue posture-state reset behind all previously submitted detector work. */
     fun resetOrientationRecoveryAsync(): Task<Void> {
         val completion = TaskCompletionSource<Void>()
@@ -698,18 +495,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         lockedUprightRotationDegrees.set(0)
         lockedMissingFaceFrames.set(0)
         lastRecoveryNanos.set(0L)
-    }
-
-    private fun rotateFrame(source: Bitmap, degrees: Int): Bitmap {
-        val normalized = ((degrees % 360) + 360) % 360
-        if (normalized == 0) return source
-        val matrix = Matrix().apply { setRotate(degrees.toFloat()) }
-        val bounds = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
-        matrix.mapRect(bounds)
-        matrix.postTranslate(-bounds.left, -bounds.top)
-        return Bitmap.createBitmap(
-            source, 0, 0, source.width, source.height, matrix, true
-        )
     }
 
     private fun eligibleFaceCount(
@@ -745,18 +530,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             ?: return null
         return FaceOrientationRecoveryPolicy.quarterTurnForSideLying(roll)
     }
-
-    private fun detectOnce(bitmap: Bitmap): MlKitFaceDetectionResult =
-        detectOnce(bitmap.width, bitmap.height, false) {
-            val copy = bitmap.copy(Bitmap.Config.ARGB_8888, false)
-                ?: throw IllegalStateException("Unable to create ML Kit inference bitmap")
-            try {
-                InputImage.fromBitmap(copy, 0) to { if (!copy.isRecycled) copy.recycle() }
-            } catch (error: Throwable) {
-                try { if (!copy.isRecycled) copy.recycle() } catch (_: Throwable) {}
-                throw error
-            }
-        }
 
     private fun detectOnce(image: Image, rotation: Int, width: Int, height: Int): MlKitFaceDetectionResult =
         detectOnce(width, height, true) { InputImage.fromMediaImage(image, rotation) to null }
