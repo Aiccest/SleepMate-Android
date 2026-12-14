@@ -179,6 +179,7 @@ internal class SharedMlKitDetectionCore(
      * The caller retains ownership of proxy until task completion and owns any
      * prepared fallback Bitmap returned in preparedFrame.
      */
+    @androidx.annotation.OptIn(markerClass = [ExperimentalGetImage::class])
     @OptIn(ExperimentalGetImage::class)
     fun detectFormalFrame(
         proxy: ImageProxy,
