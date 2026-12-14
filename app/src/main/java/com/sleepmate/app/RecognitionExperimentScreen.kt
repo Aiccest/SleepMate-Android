@@ -98,7 +98,14 @@ internal fun RecognitionExperimentScreen(
     val currentConfiguration = LocalConfiguration.current
     val displayRotation = activity.windowManager.defaultDisplay.rotation
     val configurationOrientation = currentConfiguration.orientation
-    val previewView = remember(activity) { PreviewView(activity).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
+    var previewViewLayoutVersion by remember { mutableStateOf(0) }
+    val previewView = remember(activity) {
+        PreviewView(activity).apply {
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> previewViewLayoutVersion++ }
+        }
+    }
     var previewViewSize by remember { mutableStateOf(IntSize.Zero) }
     var liveOverlays by remember { mutableStateOf(emptyList<LiveFaceOverlay>()) }
     var liveDiagnostic by remember { mutableStateOf("等待正式识别管道的首个分析帧……") }
@@ -108,7 +115,7 @@ internal fun RecognitionExperimentScreen(
     // Keep page and diagnostic viewport scroll states stable across per-frame updates.
     val experimentPageScrollState = rememberScrollState()
     val liveDiagnosticVerticalScrollState = rememberScrollState()
-    DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation, configurationOrientation, previewView, previewViewSize) {
+    DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation, configurationOrientation, previewView, previewViewSize, previewViewLayoutVersion) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
         var boundPreview: Preview? = null
@@ -575,7 +582,7 @@ internal fun RecognitionExperimentScreen(
                         }
                         Text("框颜色：黄色=当前目标；绿色=通过校验；红色=未通过。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("眼部轮廓仅作位置示意，不参与识别判定。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        // Frame diagnostics change frequently                        // Frame diagnostics change frequently and can vary in line count. Keep them in a
+                        // Frame diagnostics change frequently and can vary in line count. Keep them in a
                         // bounded, independently scrollable viewport so they cannot resize the page and
                         // pull the outer parameter/page scroll position upward on every camera update.
                         Column(
