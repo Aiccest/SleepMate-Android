@@ -167,13 +167,10 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     FaceDetectorOptions.LANDMARK_MODE_NONE
                 }
             )
-            .setContourMode(
-                if (profile == MlKitDetectionProfile.EXPERIMENT) {
-                    FaceDetectorOptions.CONTOUR_MODE_ALL
-                } else {
-                    FaceDetectorOptions.CONTOUR_MODE_NONE
-                }
-            )
+            // Eye contours are part of the shared formal recognition output so the
+            // monitor can visualize the same single inference used by ProtectionService.
+            // Keep this identical across profiles; never run a second contour-only pass.
+            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             // Match the downstream 5% face-width gate instead of ML Kit's
             // larger default minimum, allowing smaller distant faces to be
