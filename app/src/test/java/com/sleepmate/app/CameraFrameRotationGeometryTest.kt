@@ -77,7 +77,7 @@ class CameraFrameRotationGeometryTest {
         assertTrue(mapped.eulerXDegrees == 1f && mapped.eulerYDegrees == 2f && mapped.eulerZDegrees == 90f)
         assertTrue(mapped.eyeLineAngleDegrees == 0f)
         assertTrue(!mapped.uprightOrderValid)
-        assertTrue(mapped.uprightOrderReason == "嘴部未位于鼻部下方")
+        assertTrue(mapped.uprightOrderReason == "鼻部未位于双眼下方")
     }
 
     @Test
