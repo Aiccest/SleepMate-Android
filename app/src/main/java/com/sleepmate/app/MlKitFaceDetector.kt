@@ -87,6 +87,58 @@ internal fun eyeLineAngleDegrees(
     return angle
 }
 
+/**
+ * Maps ML Kit coordinates produced with an additional clockwise quarter-turn
+ * back into the CameraX-normalized preview coordinate space.
+ *
+ * The supplied dimensions describe the unrotated CameraX-normalized frame.
+ */
+internal fun mapRecoveredPointToCameraX(
+    point: MlKitFacePoint,
+    baseWidth: Int,
+    baseHeight: Int,
+    recoveryRotationDegrees: Int
+): MlKitFacePoint? {
+    if (baseWidth <= 0 || baseHeight <= 0 ||
+        !point.x.isFinite() || !point.y.isFinite()
+    ) return null
+    return when (normalizeCameraRotationDegrees(recoveryRotationDegrees)) {
+        0 -> point
+        90 -> MlKitFacePoint(point.y, baseHeight.toFloat() - point.x)
+        180 -> MlKitFacePoint(baseWidth.toFloat() - point.x, baseHeight.toFloat() - point.y)
+        270 -> MlKitFacePoint(baseWidth.toFloat() - point.y, point.x)
+        else -> null
+    }
+}
+
+internal fun mapRecoveredFaceBoxToCameraX(
+    face: MlKitFaceBox,
+    baseWidth: Int,
+    baseHeight: Int,
+    recoveryRotationDegrees: Int
+): MlKitFaceBox? {
+    val corners = listOf(
+        MlKitFacePoint(face.left, face.top),
+        MlKitFacePoint(face.right, face.top),
+        MlKitFacePoint(face.left, face.bottom),
+        MlKitFacePoint(face.right, face.bottom)
+    ).map {
+        mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees)
+            ?: return null
+    }
+    val mappedKeys = face.keypoints.map {
+        mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees)
+            ?: return null
+    }
+    return face.copy(
+        left = corners.minOf { it.x },
+        top = corners.minOf { it.y },
+        right = corners.maxOf { it.x },
+        bottom = corners.maxOf { it.y },
+        keypoints = mappedKeys
+    )
+}
+
 internal data class MlKitFaceBox(
     val score: Float,
     val left: Float,
