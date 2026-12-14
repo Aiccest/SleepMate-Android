@@ -131,4 +131,53 @@ class CameraFrameRotationGeometryTest {
         assertTrue(mapRecoveredPointToCameraX(point, 0, 80, 90) == null)
     }
 
+
+    @Test
+    fun baseCameraRotationAndAdditionalRecoveryKeepOneCoordinateSpace() {
+        val sourceWidth = 640
+        val sourceHeight = 480
+        for (baseRotation in listOf(0, 90, 180, 270)) {
+            val baseDimensions = requireNotNull(
+                orientedFrameDimensions(sourceWidth, sourceHeight, baseRotation)
+            )
+            for (recoveryRotation in listOf(-90, 90)) {
+                val combinedRotation = normalizeCameraRotationDegrees(
+                    baseRotation + recoveryRotation
+                )
+                val combinedDimensions = requireNotNull(
+                    orientedFrameDimensions(sourceWidth, sourceHeight, combinedRotation)
+                )
+                val pointInCombinedFrame = MlKitFacePoint(
+                    combinedDimensions.first * 0.25f,
+                    combinedDimensions.second * 0.25f
+                )
+                val mappedToBase = requireNotNull(
+                    mapRecoveredPointToCameraX(
+                        pointInCombinedFrame,
+                        baseDimensions.first,
+                        baseDimensions.second,
+                        recoveryRotation
+                    )
+                )
+
+                // A recovered point must land inside the base CameraX-normalized
+                // frame regardless of whether the base frame was already quarter-turned.
+                assertTrue(
+                    "base=$baseRotation recovery=$recoveryRotation point=$mappedToBase",
+                    mappedToBase.x in 0f..baseDimensions.first.toFloat() &&
+                        mappedToBase.y in 0f..baseDimensions.second.toFloat()
+                )
+                assertTrue(
+                    "base=$baseRotation recovery=$recoveryRotation dimensions=$combinedDimensions",
+                    combinedDimensions == orientedFrameDimensions(
+                        sourceWidth,
+                        sourceHeight,
+                        combinedRotation
+                    )
+                )
+            }
+        }
+    }
+
+
 }
