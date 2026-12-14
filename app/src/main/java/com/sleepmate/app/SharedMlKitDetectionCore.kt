@@ -172,8 +172,7 @@ internal class SharedMlKitDetectionCore(
     @OptIn(ExperimentalGetImage::class)
     fun detectFormalFrame(
         proxy: ImageProxy,
-        enableLowLightEnhancement: Boolean = false,
-        rotationCorrectionDegrees: Int = 0
+        enableLowLightEnhancement: Boolean = false
     ): FormalFrameSubmission {
         val mediaImage = requireNotNull(proxy.image) {
             "CameraX ImageProxy has no MediaImage"
@@ -208,10 +207,10 @@ internal class SharedMlKitDetectionCore(
                 enhancementNanos = converted.enhancementNanos
             )
         } else null
-        val inputRotationDegrees = combineCameraRotationDegrees(
-            proxy.imageInfo.rotationDegrees,
-            rotationCorrectionDegrees
-        )
+        // CameraX owns camera-to-analysis orientation. Device posture must not
+        // be added again: doing so can double-rotate frames when display rotation
+        // and physical handset orientation differ.
+        val inputRotationDegrees = normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)
         val task = if (prepared != null) {
             detectAndValidateAsync(
                 prepared.nv21Buffer,
