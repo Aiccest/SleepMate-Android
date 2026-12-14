@@ -139,6 +139,65 @@ internal fun mapRecoveredFaceBoxToCameraX(
     )
 }
 
+/**
+ * Maps the pose geometry accompanying a recovered face back to CameraX space.
+ * Euler angles remain ML Kit head-pose values; only image-space points and the
+ * derived eye-line angle are transformed. Facial order is recalculated in the
+ * destination coordinate space rather than copied from the rotated frame.
+ */
+internal fun mapRecoveredFacePoseToCameraX(
+    pose: MlKitFacePose,
+    mappedFace: MlKitFaceBox,
+    baseWidth: Int,
+    baseHeight: Int,
+    recoveryRotationDegrees: Int
+): MlKitFacePose? {
+    fun mapPoints(points: List<MlKitFacePoint>): List<MlKitFacePoint>? =
+        points.map { mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null }
+
+    val leftContour = mapPoints(pose.leftEyeContour) ?: return null
+    val rightContour = mapPoints(pose.rightEyeContour) ?: return null
+    val nose = pose.noseCenter?.let {
+        mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null
+    }
+    val mouth = pose.mouthCenter?.let {
+        mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null
+    }
+    val leftEye = mappedFace.keypoints.getOrNull(1)
+    val rightEye = mappedFace.keypoints.getOrNull(0)
+    val eyeCenter = if (leftEye != null && rightEye != null) {
+        MlKitFacePoint((leftEye.x + rightEye.x) / 2f, (leftEye.y + rightEye.y) / 2f)
+    } else null
+    val eyeAngle = if (leftEye != null && rightEye != null) {
+        eyeLineAngleDegrees(leftEye, rightEye)
+    } else null
+    val faceHeight = mappedFace.bottom - mappedFace.top
+    val upright = eyeCenter != null && nose != null && mouth != null &&
+        faceHeight > 0f &&
+        (nose.y - eyeCenter.y) / faceHeight >= 0.025f &&
+        (mouth.y - nose.y) / faceHeight >= 0.015f &&
+        eyeAngle != null && eyeAngle.isFinite()
+    val reason = when {
+        eyeCenter == null -> "缺少双眼中心"
+        nose == null -> "缺少鼻部关键点"
+        mouth == null -> "缺少嘴部关键点"
+        faceHeight <= 0f -> "人脸框高度无效"
+        (nose.y - eyeCenter.y) / faceHeight < 0.025f -> "鼻部未位于双眼下方"
+        (mouth.y - nose.y) / faceHeight < 0.015f -> "嘴部未位于鼻部下方"
+        eyeAngle == null || !eyeAngle.isFinite() -> "双眼连线角度无效"
+        else -> "五官顺序正常（倾角另行校正）"
+    }
+    return pose.copy(
+        leftEyeContour = leftContour,
+        rightEyeContour = rightContour,
+        noseCenter = nose,
+        mouthCenter = mouth,
+        eyeLineAngleDegrees = eyeAngle,
+        uprightOrderValid = upright,
+        uprightOrderReason = reason
+    )
+}
+
 internal data class MlKitFaceBox(
     val score: Float,
     val left: Float,
