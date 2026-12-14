@@ -895,7 +895,7 @@ private fun LiveFaceOverlayCanvas(
                     val anchorPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                         style = android.graphics.Paint.Style.FILL
                         color = android.graphics.Color.CYAN
-                        alpha = alpha
+                        this.alpha = alpha
                     }
                     val anchorRadius = maxOf(4f, interocularDistance * 0.025f)
                     canvas.drawCircle(leftEye.first, leftEye.second, anchorRadius, anchorPaint)
