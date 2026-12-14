@@ -418,24 +418,10 @@ internal fun RecognitionExperimentScreen(
                                             )
                                         }
 
-                                        // Formal monitoring selects targets by validated face box;
-                                        // contour availability is not an acceptance requirement.
-                                        val nowNanos = System.nanoTime()
-                                        val currentAcceptedOverlays = overlays.filter { it.accepted }
-                                        if (currentAcceptedOverlays.isNotEmpty()) {
-                                            lastStableOverlays = currentAcceptedOverlays
-                                            lastStableOverlayAtNanos = nowNanos
-                                        }
-                                        // Show every face returned by the one formal inference.
-                                        // The selected target is highlighted; other detected faces
-                                        // remain visible so an empty contour list cannot hide detection.
-                                        val displayOverlays = when {
-                                            overlays.isNotEmpty() -> overlays
-                                            lastStableOverlays.isNotEmpty() &&
-                                                nowNanos - lastStableOverlayAtNanos <= 400_000_000L ->
-                                                lastStableOverlays.map { it.copy(stale = true) }
-                                            else -> emptyList()
-                                        }
+                                        // This is a frame-mirroring window: never carry an
+                                        // older frame's face boxes onto a newer camera image.
+                                        // Empty current-frame detections therefore render no overlays.
+                                        val displayOverlays = overlays
 
                                         val quality = recognizedFrame.quality
                                         val leftProbabilityText = quality.leftEyeProbability
@@ -490,14 +476,11 @@ internal fun RecognitionExperimentScreen(
                                                 liveDiagnostic = diagnostic
                                             }
                                         } else {
+                                            // Keep the last published image, overlays, and
+                                            // diagnostic as one immutable visual snapshot.
+                                            // Do not publish this frame's metadata without its image.
                                             if (!frameBitmap.isRecycled) frameBitmap.recycle()
                                             ownedBitmap = null
-                                            ContextCompat.getMainExecutor(activity).execute {
-                                                if (!disposed.get()) {
-                                                    liveOverlays = displayOverlays
-                                                    liveDiagnostic = diagnostic
-                                                }
-                                            }
                                         }
                                     } catch (error: Throwable) {
                                         ContextCompat.getMainExecutor(activity).execute {
