@@ -79,6 +79,8 @@ private data class LiveEyeOverlay(
 )
 
 private data class LiveFaceOverlay(
+    val faceNumber: Int,
+    val isTarget: Boolean,
     val left: Float,
     val top: Float,
     val right: Float,
@@ -444,27 +446,32 @@ internal fun RecognitionExperimentScreen(
                                                 )
                                             } else null
                                             LiveFaceOverlay(
-                                                face.left / frameBitmap.width,
-                                                face.top / frameBitmap.height,
-                                                face.right / frameBitmap.width,
-                                                face.bottom / frameBitmap.height,
-                                                index in validation.acceptedIndexes,
-                                                eyeRegion, leftEye, rightEye
+                                                faceNumber = index + 1,
+                                                isTarget = index == targetIndex,
+                                                left = face.left / frameBitmap.width,
+                                                top = face.top / frameBitmap.height,
+                                                right = face.right / frameBitmap.width,
+                                                bottom = face.bottom / frameBitmap.height,
+                                                accepted = index in validation.acceptedIndexes,
+                                                eyeRegion = eyeRegion,
+                                                leftEye = leftEye,
+                                                rightEye = rightEye
                                             )
                                         }
 
                                         // Formal monitoring selects targets by validated face box;
                                         // contour availability is not an acceptance requirement.
-                                        val targetOverlay = targetIndex?.let { overlays.getOrNull(it) }
-                                            ?.takeIf { it.accepted }
                                         val nowNanos = System.nanoTime()
-                                        val currentValidOverlays = targetOverlay?.let { listOf(it) }.orEmpty()
-                                        if (currentValidOverlays.isNotEmpty()) {
-                                            lastStableOverlays = currentValidOverlays
+                                        val currentAcceptedOverlays = overlays.filter { it.accepted }
+                                        if (currentAcceptedOverlays.isNotEmpty()) {
+                                            lastStableOverlays = currentAcceptedOverlays
                                             lastStableOverlayAtNanos = nowNanos
                                         }
+                                        // Show every face returned by the one formal inference.
+                                        // The selected target is highlighted; other detected faces
+                                        // remain visible so an empty contour list cannot hide detection.
                                         val displayOverlays = when {
-                                            targetOverlay != null -> listOf(targetOverlay)
+                                            overlays.isNotEmpty() -> overlays
                                             lastStableOverlays.isNotEmpty() &&
                                                 nowNanos - lastStableOverlayAtNanos <= 400_000_000L ->
                                                 lastStableOverlays.map { it.copy(stale = true) }
@@ -719,7 +726,7 @@ internal fun RecognitionExperimentScreen(
                             Box(Modifier.fillMaxWidth().height(180.dp)) {
                                 Image(
                                     bitmap = currentFrame.asImageBitmap(),
-                                    contentDescription = "最近一次摄像头分析帧及识别轮廓",
+                                    contentDescription = "最近一次摄像头分析帧及正式人脸检测框",
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -864,6 +871,13 @@ private fun LiveFaceOverlayCanvas(
             style = android.graphics.Paint.Style.STROKE
             strokeWidth = 1.2f
         }
+        val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL
+            textSize = 34f
+            typeface = android.graphics.Typeface.create(
+                android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD
+            )
+        }
         fun drawContour(roi: LiveEyeOverlay, color: Int, alpha: Int) {
             if (roi.contour.size < 3) return
             contourPaint.color = color
@@ -879,13 +893,27 @@ private fun LiveFaceOverlayCanvas(
         }
         faces.forEach { face ->
             val alpha = if (face.stale) 115 else 255
-            facePaint.color = if (face.stale) android.graphics.Color.LTGRAY
-                else if (face.accepted) android.graphics.Color.GREEN else android.graphics.Color.RED
+            facePaint.color = when {
+                face.stale -> android.graphics.Color.LTGRAY
+                face.isTarget -> android.graphics.Color.YELLOW
+                face.accepted -> android.graphics.Color.GREEN
+                else -> android.graphics.Color.RED
+            }
             facePaint.alpha = alpha
-            canvas.drawRect(
-                face.left * frameWidth, face.top * frameHeight,
-                face.right * frameWidth, face.bottom * frameHeight, facePaint
-            )
+            val left = face.left * frameWidth
+            val top = face.top * frameHeight
+            val right = face.right * frameWidth
+            val bottom = face.bottom * frameHeight
+            canvas.drawRect(left, top, right, bottom, facePaint)
+            labelPaint.color = facePaint.color
+            labelPaint.alpha = alpha
+            val label = when {
+                face.stale -> "F${face.faceNumber} · 上一帧"
+                face.isTarget -> "F${face.faceNumber} · 目标"
+                face.accepted -> "F${face.faceNumber} · 合格"
+                else -> "F${face.faceNumber} · 未通过"
+            }
+            canvas.drawText(label, left, (top - 10f).coerceAtLeast(34f), labelPaint)
             face.eyeRegion?.let { drawContour(it, android.graphics.Color.CYAN, alpha) }
             face.leftEye?.let { drawContour(it, android.graphics.Color.YELLOW, alpha) }
             face.rightEye?.let { drawContour(it, android.graphics.Color.MAGENTA, alpha) }
