@@ -2,6 +2,7 @@ package com.sleepmate.app
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ImageFormat
 import android.media.Image
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.ExperimentalGetImage
@@ -27,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * sessions, while both screens execute identical recognition logic.
  */
 internal data class PreparedMlKitCameraFrame(
-    val bitmap: Bitmap,
+    val nv21Buffer: java.nio.ByteBuffer,
     val enhancementDiagnostic: String?,
     val preparationNanos: Long = 0L,
     val normalizationNanos: Long = 0L,
@@ -185,14 +186,46 @@ internal class SharedMlKitDetectionCore(
         proxy: ImageProxy,
         enableLowLightEnhancement: Boolean = false
     ): FormalFrameSubmission {
-        val prepared = if (enableLowLightEnhancement) {
-            prepareCameraFrame(proxy, enableEnhancement = true)
-        } else null
         val mediaImage = requireNotNull(proxy.image) {
             "CameraX ImageProxy has no MediaImage"
         }
+        val prepared = if (enableLowLightEnhancement) {
+            require(proxy.format == ImageFormat.YUV_420_888 && proxy.planes.size == 3) {
+                "Low-light NV21 preparation requires CameraX YUV_420_888 with three planes"
+            }
+            val planes = proxy.planes
+            val converted = requireNotNull(
+                Nv21LowLightFrame.build(
+                    width = proxy.width,
+                    height = proxy.height,
+                    yBuffer = planes[0].buffer,
+                    yRowStride = planes[0].rowStride,
+                    yPixelStride = planes[0].pixelStride,
+                    uBuffer = planes[1].buffer,
+                    uRowStride = planes[1].rowStride,
+                    uPixelStride = planes[1].pixelStride,
+                    vBuffer = planes[2].buffer,
+                    vRowStride = planes[2].rowStride,
+                    vPixelStride = planes[2].pixelStride,
+                    frameId = System.nanoTime(),
+                    enableEnhancement = true
+                )
+            ) { "Unable to pack CameraX YUV planes into NV21" }
+            PreparedMlKitCameraFrame(
+                nv21Buffer = converted.buffer,
+                enhancementDiagnostic = converted.diagnostic,
+                preparationNanos = converted.conversionNanos + converted.enhancementNanos,
+                samplingNanos = converted.conversionNanos,
+                enhancementNanos = converted.enhancementNanos
+            )
+        } else null
         val task = if (prepared != null) {
-            detectAndValidateAsync(prepared.bitmap)
+            detectAndValidateAsync(
+                prepared.nv21Buffer,
+                proxy.width,
+                proxy.height,
+                proxy.imageInfo.rotationDegrees
+            )
         } else {
             detectAndValidateAsync(
                 mediaImage,
