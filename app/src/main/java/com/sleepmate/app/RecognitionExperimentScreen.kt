@@ -202,6 +202,10 @@ internal fun RecognitionExperimentScreen(
         }
         var detector: SharedMlKitDetectionCore? = null
         val lastPreviewUpdate = AtomicLong(0L)
+        // Mirror the formal camera-window fallback: only one enhanced frame after
+        // three consecutive successful no-face results and a fresh low-light sample.
+        val consecutiveNoFaceFrames = AtomicInteger(0)
+        val lowLightEnhancementUsed = AtomicBoolean(false)
         cameraReady = false
 
         fun finishIfDrained() {
@@ -348,7 +352,15 @@ internal fun RecognitionExperimentScreen(
                                 }
                                 ownedBitmap = displayBitmap
 
-                                val formalSubmission = activeCore.detectFormalFrame(proxy)
+                                val enableLowLightFallback =
+                                    consecutiveNoFaceFrames.get() >= 3 &&
+                                        !lowLightEnhancementUsed.get() &&
+                                        exposureController?.isLowLightForRecognitionFallback == true &&
+                                        lowLightEnhancementUsed.compareAndSet(false, true)
+                                val formalSubmission = activeCore.detectFormalFrame(
+                                    proxy,
+                                    enableLowLightEnhancement = enableLowLightFallback
+                                )
                                 formalSubmission.task.addOnCompleteListener(detectionCompletionExecutor) { completed ->
                                     try {
                                         if (disposed.get()) {
@@ -378,6 +390,11 @@ internal fun RecognitionExperimentScreen(
                                         }
                                         val detection = recognizedFrame.detection
                                         val faces = detection.faces
+                                        if (faces.isEmpty()) {
+                                            consecutiveNoFaceFrames.incrementAndGet()
+                                        } else {
+                                            consecutiveNoFaceFrames.set(0)
+                                        }
                                         val validation = recognizedFrame.validation
                                         val targetIndex = recognizedFrame.targetIndex
 
