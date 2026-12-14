@@ -696,6 +696,12 @@ internal fun RecognitionExperimentScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                "眼睛标记：黄色=左眼 Landmark；紫红色=右眼 Landmark；青色连线旁显示双眼倾角。",
+                                modifier = Modifier.fillMaxWidth(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         } else {
                             Text("等待首个正式分析帧……")
                         }
