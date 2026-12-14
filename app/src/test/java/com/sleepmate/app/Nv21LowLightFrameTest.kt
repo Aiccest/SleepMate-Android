@@ -75,8 +75,8 @@ class Nv21LowLightFrameTest {
     @Test
     fun enhancementChangesOnlyLumaAndReturnsNv21SizedBuffer() {
         val y = ByteBuffer.wrap(ByteArray(16) { 20 })
-        val u = ByteBuffer.wrap(byteArrayOf(70, 71, 72, 73))
-        val v = ByteBuffer.wrap(byteArrayOf(80, 81, 82, 83))
+        val u = ByteBuffer.wrap(byteArrayOf(70, 99, 71, 99, 72, 99, 73, 99))
+        val v = ByteBuffer.wrap(byteArrayOf(80, 99, 81, 99, 82, 99, 83, 99))
 
         val result = Nv21LowLightFrame.build(
             width = 4,
