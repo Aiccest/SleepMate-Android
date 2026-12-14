@@ -736,7 +736,21 @@ internal fun RecognitionExperimentScreen(
                                     frameHeight = liveFrameHeight,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                if (liveOverlays.isEmpty()) {
+                                    Text(
+                                        "当前帧未检测到人脸",
+                                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
                             }
+                            Text(
+                                "框颜色：黄色=当前目标；绿色=通过校验；红色=未通过；灰色=上一帧短暂保留。",
+                                modifier = Modifier.fillMaxWidth(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         } else {
                             Text("等待首个识别结果；上方摄像头预览不受检测等待影响。")
                         }
