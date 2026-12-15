@@ -153,6 +153,90 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun recoveredBoxesAndPoseMapBackToOneCameraXSpaceForAllRecoveryTurns() {
+        val width = 640
+        val height = 480
+        val canonicalFace = MlKitFaceBox(
+            score = 1f,
+            left = 100f,
+            top = 80f,
+            right = 300f,
+            bottom = 380f,
+            keypoints = listOf(
+                MlKitFacePoint(230f, 150f), // right eye, shared index 0
+                MlKitFacePoint(170f, 150f)  // left eye, shared index 1
+            )
+        )
+        val canonicalPose = MlKitFacePose(
+            eulerXDegrees = 0f,
+            eulerYDegrees = 0f,
+            eulerZDegrees = 0f,
+            leftEyeContour = listOf(MlKitFacePoint(160f, 145f), MlKitFacePoint(180f, 155f)),
+            rightEyeContour = listOf(MlKitFacePoint(220f, 145f), MlKitFacePoint(240f, 155f)),
+            leftEyeCenterFromContour = false,
+            rightEyeCenterFromContour = false,
+            noseCenter = MlKitFacePoint(200f, 220f),
+            mouthCenter = MlKitFacePoint(200f, 280f),
+            eyeLineAngleDegrees = 0f
+        )
+
+        fun rotate(point: MlKitFacePoint, degrees: Int): MlKitFacePoint = when (degrees) {
+            90 -> MlKitFacePoint(height - point.y, point.x)
+            180 -> MlKitFacePoint(width - point.x, height - point.y)
+            270 -> MlKitFacePoint(point.y, width - point.x)
+            else -> error("Unsupported test rotation")
+        }
+
+        for (rotation in listOf(90, 180, 270)) {
+            val rotatedCorners = listOf(
+                MlKitFacePoint(canonicalFace.left, canonicalFace.top),
+                MlKitFacePoint(canonicalFace.right, canonicalFace.top),
+                MlKitFacePoint(canonicalFace.left, canonicalFace.bottom),
+                MlKitFacePoint(canonicalFace.right, canonicalFace.bottom)
+            ).map { rotate(it, rotation) }
+            val rotatedFace = canonicalFace.copy(
+                left = rotatedCorners.minOf { it.x },
+                top = rotatedCorners.minOf { it.y },
+                right = rotatedCorners.maxOf { it.x },
+                bottom = rotatedCorners.maxOf { it.y },
+                keypoints = canonicalFace.keypoints.map { rotate(it, rotation) }
+            )
+            val rotatedPose = canonicalPose.copy(
+                leftEyeContour = canonicalPose.leftEyeContour.map { rotate(it, rotation) },
+                rightEyeContour = canonicalPose.rightEyeContour.map { rotate(it, rotation) },
+                noseCenter = rotate(requireNotNull(canonicalPose.noseCenter), rotation),
+                mouthCenter = rotate(requireNotNull(canonicalPose.mouthCenter), rotation)
+            )
+            val mapped = requireNotNull(
+                mapRecoveryDetection(
+                    MlKitFaceDetectionResult(
+                        faceCount = 1,
+                        eligibleFaceCount = 1,
+                        elapsedNanos = 0L,
+                        faces = listOf(rotatedFace),
+                        poseData = listOf(rotatedPose)
+                    ),
+                    width,
+                    height,
+                    rotation
+                )
+            )
+
+            assertEquals("face box rotation=$rotation", canonicalFace.left, mapped.faces.single().left)
+            assertEquals("face box rotation=$rotation", canonicalFace.top, mapped.faces.single().top)
+            assertEquals("face box rotation=$rotation", canonicalFace.right, mapped.faces.single().right)
+            assertEquals("face box rotation=$rotation", canonicalFace.bottom, mapped.faces.single().bottom)
+            assertEquals("keypoints rotation=$rotation", canonicalFace.keypoints, mapped.faces.single().keypoints)
+            assertEquals("left contour rotation=$rotation", canonicalPose.leftEyeContour, mapped.poseData.single().leftEyeContour)
+            assertEquals("right contour rotation=$rotation", canonicalPose.rightEyeContour, mapped.poseData.single().rightEyeContour)
+            assertEquals("nose rotation=$rotation", canonicalPose.noseCenter, mapped.poseData.single().noseCenter)
+            assertEquals("mouth rotation=$rotation", canonicalPose.mouthCenter, mapped.poseData.single().mouthCenter)
+            assertEquals("upright order rotation=$rotation", true, mapped.poseData.single().uprightOrderValid)
+            assertEquals("eye angle rotation=$rotation", 0f, mapped.poseData.single().eyeLineAngleDegrees)
+        }
+    }
+
+    @Test
     fun recoveredHalfTurnPointsMapBackToCameraXCoordinates() {
         val width = 640
         val height = 480
