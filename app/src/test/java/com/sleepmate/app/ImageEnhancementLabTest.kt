@@ -62,6 +62,96 @@ class ImageEnhancementLabTest {
     }
 
     @Test
+    fun claheInPlaceMatchesThePreviousOutOfPlacePixelMappingExactly() {
+        val width = 37
+        val height = 29
+        val pixels = ByteArray(width * height) { index ->
+            ((index * 73 + index / 7 * 19 + 23) % 256).toByte()
+        }
+        val original = pixels.copyOf()
+        val gammaOnly = LowLightEnhancementLab.enhance(
+            GrayFrame(12L, width, height, pixels.copyOf()),
+            LowLightEnhancementConfig(enableClahe = false)
+        ).frame.pixels
+        val expected = referenceClahe(gammaOnly.copyOf(), width, height, 16, 2.0f)
+
+        val actual = LowLightEnhancementLab.enhance(
+            GrayFrame(12L, width, height, pixels),
+            LowLightEnhancementConfig(
+                enableClahe = true,
+                claheTileSize = 16,
+                claheClipLimit = 2.0f,
+                enableBilateral = false,
+                enableTemporalDenoise = false
+            )
+        )
+
+        assertArrayEquals(expected, actual.frame.pixels)
+        assertArrayEquals(original, pixels)
+    }
+
+    private fun referenceClahe(
+        input: ByteArray,
+        width: Int,
+        height: Int,
+        tileSize: Int,
+        clipLimit: Float
+    ): ByteArray {
+        val tilesX = (width - 1) / tileSize + 1
+        val tilesY = (height - 1) / tileSize + 1
+        val maps = Array(tilesY) { Array(tilesX) { IntArray(256) } }
+
+        for (ty in 0 until tilesY) for (tx in 0 until tilesX) {
+            val x0 = tx * tileSize
+            val y0 = ty * tileSize
+            val x1 = kotlin.math.min(width, x0 + tileSize)
+            val y1 = kotlin.math.min(height, y0 + tileSize)
+            val histogram = IntArray(256)
+            var count = 0
+            for (y in y0 until y1) for (x in x0 until x1) {
+                histogram[input[y * width + x].toInt() and 0xff]++
+                count++
+            }
+            val limit = kotlin.math.max(1, (clipLimit * count / 256.0f).roundToInt())
+            var excess = 0
+            for (i in histogram.indices) if (histogram[i] > limit) {
+                excess += histogram[i] - limit
+                histogram[i] = limit
+            }
+            val each = excess / 256
+            val remainder = excess % 256
+            for (i in histogram.indices) histogram[i] += each + if (i < remainder) 1 else 0
+            var cumulative = 0
+            val map = maps[ty][tx]
+            for (i in histogram.indices) {
+                cumulative += histogram[i]
+                map[i] = ((cumulative * 255L) / kotlin.math.max(1, count))
+                    .toInt().coerceIn(0, 255)
+            }
+        }
+
+        val output = ByteArray(input.size)
+        for (y in 0 until height) {
+            val gy = (y + 0.5f) / tileSize - 0.5f
+            val ty0 = gy.toInt().coerceIn(0, tilesY - 1)
+            val ty1 = kotlin.math.min(tilesY - 1, ty0 + 1)
+            val fy = (gy - ty0).coerceIn(0f, 1f)
+            for (x in 0 until width) {
+                val gx = (x + 0.5f) / tileSize - 0.5f
+                val tx0 = gx.toInt().coerceIn(0, tilesX - 1)
+                val tx1 = kotlin.math.min(tilesX - 1, tx0 + 1)
+                val fx = (gx - tx0).coerceIn(0f, 1f)
+                val value = input[y * width + x].toInt() and 0xff
+                val top = maps[ty0][tx0][value] * (1f - fx) + maps[ty0][tx1][value] * fx
+                val bottom = maps[ty1][tx0][value] * (1f - fx) + maps[ty1][tx1][value] * fx
+                output[y * width + x] = (top * (1f - fy) + bottom * fy)
+                    .roundToInt().coerceIn(0, 255).toByte()
+            }
+        }
+        return output
+    }
+
+    @Test
     fun lowLightTemporalDenoiseAcceptsAnEarlierAlignedEnhancedFrame() {
         val source = ByteArray(16 * 16) { index -> ((index * 17) % 220).toByte() }
         val config = LowLightEnhancementConfig(
