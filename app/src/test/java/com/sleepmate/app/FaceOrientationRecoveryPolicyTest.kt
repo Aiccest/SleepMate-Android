@@ -46,13 +46,8 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
-    fun noFaceRecoveryUsesOneQuarterTurnPerCycleAndAlternatesDirections() {
-        assertEquals(listOf(270), FaceOrientationRecoveryPolicy.recoveryRotations(0, null))
-        assertEquals(listOf(90), FaceOrientationRecoveryPolicy.recoveryRotations(0, null, 90))
-        assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(0, null, 180))
-        assertEquals(90, FaceOrientationRecoveryPolicy.nextNoFaceRecoveryRotation(270))
-        assertEquals(270, FaceOrientationRecoveryPolicy.nextNoFaceRecoveryRotation(90))
-        assertEquals(270, FaceOrientationRecoveryPolicy.nextNoFaceRecoveryRotation(180))
+    fun noFaceRecoveryChecksBothQuarterTurnsInOneCycle() {
+        assertEquals(listOf(270, 90), FaceOrientationRecoveryPolicy.recoveryRotations(0, null))
     }
 
     @Test
