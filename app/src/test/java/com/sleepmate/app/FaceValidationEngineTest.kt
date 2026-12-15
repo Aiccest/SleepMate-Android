@@ -589,6 +589,67 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun lockedTargetRejectsStrongMatchWhenSecondFaceIsJustBelowStrongThreshold() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        // Relative to the original 120x120 box, these produce IoU values
+        // of approximately 0.38 and 0.30 respectively. The second candidate
+        // is below the 0.35 continuation threshold but remains plausible.
+        val barelyStrongMatch = face(154f, 100f, 274f, 220f)
+        val nearThresholdCompetitor = face(165f, 100f, 285f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(barelyStrongMatch, nearThresholdCompetitor),
+                acceptedIndexes = setOf(0, 1),
+                poseData = emptyList()
+            )
+        )
+        assertFalse(engine.isTargetLockLost())
+
+        // Candidate order must not affect the ambiguity decision.
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(nearThresholdCompetitor, barelyStrongMatch),
+                acceptedIndexes = setOf(0, 1),
+                poseData = emptyList()
+            )
+        )
+        assertFalse(engine.isTargetLockLost())
+    }
+
+    @Test
+    fun rejectedNearThresholdFaceAlsoMakesStrongLockedMatchAmbiguous() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val barelyStrongMatch = face(154f, 100f, 274f, 220f)
+        val rejectedCompetitor = face(165f, 100f, 285f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(barelyStrongMatch, rejectedCompetitor),
+                acceptedIndexes = setOf(0),
+                poseData = emptyList(),
+                reacquisitionAmbiguousIndexes = setOf(1)
+            )
+        )
+        assertFalse(engine.isTargetLockLost())
+    }
+
+    @Test
     fun lockedTargetReturnsUnknownWhenMultipleFacesMatchItsBox() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
