@@ -62,9 +62,10 @@ internal object FaceOrientationRecoveryPolicy {
      */
     fun uniqueSuccessfulRotation(
         rotations: List<Int>,
-        hasTechnicalError: Boolean = false
+        hasTechnicalError: Boolean = false,
+        hasAmbiguousResult: Boolean = false
     ): Int? {
-        if (hasTechnicalError || rotations.size != 1) return null
+        if (hasTechnicalError || hasAmbiguousResult || rotations.size != 1) return null
         return rotations.single()
             .let(::normalizeCameraRotationDegrees)
             .takeIf { it == 90 || it == 180 || it == 270 }
