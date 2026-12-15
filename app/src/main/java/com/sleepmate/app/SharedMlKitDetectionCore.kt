@@ -202,9 +202,11 @@ internal class SharedMlKitDetectionCore(
             PreparedMlKitCameraFrame(
                 nv21Buffer = converted.buffer,
                 enhancementDiagnostic = converted.diagnostic,
-                preparationNanos = converted.conversionNanos + converted.enhancementNanos,
+                preparationNanos = converted.conversionNanos + converted.enhancementNanos +
+                    converted.packingNanos,
                 samplingNanos = converted.conversionNanos,
-                enhancementNanos = converted.enhancementNanos
+                enhancementNanos = converted.enhancementNanos,
+                packingNanos = converted.packingNanos
             )
         } else null
         // CameraX owns camera-to-analysis orientation. Device posture must not
