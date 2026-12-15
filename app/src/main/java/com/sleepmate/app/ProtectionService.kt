@@ -439,6 +439,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             markForegroundStateUnknown("所选应用配置读取异常")
             return false
         }
+        // With no selected targets there is nothing to monitor. Avoid querying
+        // and replaying UsageEvents until the user selects an app again.
+        if (selected.isEmpty()) {
+            lastUsageEventQueryAt = 0L
+            lastInitialUsageRecoveryAttemptElapsedMs = 0L
+            lastForegroundEventTimestamp = 0L
+            resumedActivities.clear()
+            latestResumedActivityKey = null
+            processedUsageEvents.clear()
+            lastForegroundPackage = null
+            lastLoggedForegroundPackage = null
+            setTargetAppForeground(false)
+            return true
+        }
         // UsageEvents timestamps use wall-clock time, but retry throttling must
         // use the monotonic elapsed-realtime clock so clock corrections cannot
         // postpone foreground-state recovery or trigger a rapid retry loop.
