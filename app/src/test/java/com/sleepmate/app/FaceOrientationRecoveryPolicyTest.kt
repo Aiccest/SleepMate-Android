@@ -89,6 +89,16 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun technicalFailureInEitherDirectionPreventsLockingTheOtherDirection() {
+        assertNull(
+            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
+                listOf(270),
+                hasTechnicalError = true
+            )
+        )
+    }
+
+    @Test
     fun cameraBaseRotationChangeInvalidatesPreviousRecoveryLock() {
         assertEquals(false, FaceOrientationRecoveryPolicy.shouldResetLockedRotation(0, 0))
         assertEquals(false, FaceOrientationRecoveryPolicy.shouldResetLockedRotation(180, 540))
