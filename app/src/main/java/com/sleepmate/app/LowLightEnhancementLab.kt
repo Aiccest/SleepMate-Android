@@ -73,7 +73,7 @@ internal object LowLightEnhancementLab {
     ): LowLightEnhancementResult {
         val started = System.nanoTime()
         val source = input.pixels
-        var working = source.copyOf()
+        var working = source
         val methods = mutableListOf<String>()
 
         when (config.illuminationCorrection) {
