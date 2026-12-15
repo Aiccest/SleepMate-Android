@@ -2149,18 +2149,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val hasMinimumAwakeEvidence =
                             reliableEyeFramesInWindow >= MIN_VALID_EYE_FRAMES &&
                             eyeStateDuration >= MIN_AWAKE_OBSERVATION_DURATION_MS
-                        val originalAwakeRule = awakeRatio >= MIN_AWAKE_RATIO &&
-                            unknownRatio <= MAX_UNKNOWN_FRAME_RATIO
-                        // Alternative rule: when open-eye evidence is at least as common
-                        // as UNKNOWN frames, do not reject awake confirmation solely because
-                        // the UNKNOWN ratio exceeds the original 50% ceiling.
-                        val openEvidenceDominatesUnknown = awakeRatio >= unknownRatio
-                        val awakeConfirmationReason = when {
-                            !hasMinimumAwakeEvidence -> null
-                            originalAwakeRule -> "original_thresholds"
-                            openEvidenceDominatesUnknown -> "open_ratio_gte_unknown_ratio"
-                            else -> null
-                        }
+                        val awakeConfirmationReason = evaluateAwakeConfirmationReason(
+                            hasMinimumEvidence = hasMinimumAwakeEvidence,
+                            awakeRatio = awakeRatio,
+                            unknownRatio = unknownRatio,
+                            minimumAwakeRatio = MIN_AWAKE_RATIO,
+                            maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
+                        )
                         val awakeConfirmedNow = awakeConfirmationReason != null
                         if (awakeConfirmedNow && !awakeConfirmedInWindow) {
                             awakeConfirmedInWindow = true
