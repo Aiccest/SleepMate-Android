@@ -302,11 +302,12 @@ internal fun RecognitionExperimentScreen(
                                 val rawHeight = proxy.height
                                 val rotationDegrees = proxy.imageInfo.rotationDegrees
                                 val sourceTransform = ImageProxyTransformFactory().apply {
-                                    // ML Kit receives rotationDegrees in InputImage and returns
-                                    // face coordinates in the rotated image space. The source
-                                    // transform must therefore use the same rotation, plus the
-                                    // ImageAnalysis crop rect used by the shared CameraX ViewPort.
-                                    setUsingCropRect(true)
+                                    // InputImage.fromMediaImage receives the full MediaImage buffer;
+                                    // ML Kit returns coordinates in that full buffer after applying
+                                    // rotationDegrees. Respect rotation, but do not crop the source
+                                    // transform: cropRect-relative coordinates would shift/scale
+                                    // full-buffer ML Kit boxes a second time.
+                                    setUsingCropRect(false)
                                     setUsingRotationDegrees(true)
                                 }.getOutputTransform(proxy)
                                 val enableLowLightFallback =
