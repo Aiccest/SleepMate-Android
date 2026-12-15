@@ -170,10 +170,22 @@ internal class FaceValidationEngine(
                 .filter { it.second >= MIN_LOCKED_TRACK_IOU }
                 .sortedByDescending { it.second }
 
+            // A rejected-but-visible face can still be a competing person.
+            // During locked tracking, consider it only when its geometry overlaps
+            // the old target strongly enough; distant rejected detections must not
+            // suppress an otherwise clear target match.
+            val rejectedCompetitors = reacquisitionAmbiguousIndexes.mapNotNull { index ->
+                boxes.getOrNull(index)?.takeIf { box ->
+                    box.width > 0 && box.height > 0 &&
+                        overlap(currentLockedBox, box) >= MIN_LOCKED_TRACK_IOU
+                }
+            }
+
             // A single-subject monitor must not guess when multiple accepted
-            // faces overlap the locked box. Treat an ambiguous frame like a miss:
-            // preserve the old box for the one-frame tolerance, but emit UNKNOWN.
-            if (matches.size > 1) {
+            // faces match the locked box, or when a rejected visible face could
+            // be the old target competing with the sole accepted match.
+            // Treat the frame like a miss and emit UNKNOWN.
+            if (matches.size > 1 || (matches.size == 1 && rejectedCompetitors.isNotEmpty())) {
                 lockedMisses++
                 if (lockedMisses > MAX_LOCKED_MISSES) {
                     lockedBox = null
