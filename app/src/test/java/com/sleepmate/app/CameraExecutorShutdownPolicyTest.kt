@@ -48,4 +48,15 @@ class CameraExecutorShutdownPolicyTest {
             )
         )
     }
+
+    @Test
+    fun lifecycleDestroyedProviderStateCanConfirmDetachmentAfterUnbindFailure() {
+        assertTrue(isCameraAnalysisDetached(unbindSucceeded = false, providerReportsDetached = true))
+        assertFalse(isCameraAnalysisDetached(unbindSucceeded = false, providerReportsDetached = false))
+    }
+
+    @Test
+    fun successfulUnbindRemainsSufficientDetachmentProof() {
+        assertTrue(isCameraAnalysisDetached(unbindSucceeded = true, providerReportsDetached = false))
+    }
 }
