@@ -135,7 +135,7 @@ internal class FaceValidationEngine(
                 if (lockedMisses > MAX_LOCKED_MISSES) {
                     lockedBox = null
                     targetLockLost = true
-                    lastTrackingDiagnostic = "原锁定目标连续丢失或匹配存在歧义；等待监测窗口重置"
+                    lastTrackingDiagnostic = "原锁定目标连续丢失或匹配存在歧义；等待单一合格人脸稳定重新获取"
                 } else {
                     lastTrackingDiagnostic = "已锁定目标匹配存在歧义；本帧不选择人脸（missed=$lockedMisses）"
                 }
@@ -148,7 +148,7 @@ internal class FaceValidationEngine(
                 if (lockedMisses > MAX_LOCKED_MISSES) {
                     lockedBox = null
                     targetLockLost = true
-                    lastTrackingDiagnostic = "原锁定目标连续丢失；等待监测窗口重置"
+                    lastTrackingDiagnostic = "原锁定目标连续丢失；等待单一合格人脸稳定重新获取"
                 } else {
                     lastTrackingDiagnostic = "已锁定目标本帧未能匹配（missed=$lockedMisses）"
                 }
