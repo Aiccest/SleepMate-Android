@@ -1454,7 +1454,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 if (activeExposureController === exposureController) activeExposureController = null
                 analysisDetached = analysis?.let { useCase ->
-                    val analyzerCleared = runCameraCleanupStep("clear window analyzer") {
+                    runCameraCleanupStep("clear window analyzer") {
                         useCase.clearAnalyzer()
                     }
                     val analysisUnbound = runCameraCleanupStep("unbind window analysis") {
@@ -1573,7 +1573,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (activeExposureController === exposureController) activeExposureController = null
                 if (!analysisDetached) {
                     analysis?.let { useCase ->
-                        val analyzerCleared = runCameraCleanupStep("clear window analyzer in finally") { useCase.clearAnalyzer() }
+                        runCameraCleanupStep("clear window analyzer in finally") { useCase.clearAnalyzer() }
                         val analysisUnbound = runCameraCleanupStep("unbind window analysis in finally") {
                             provider?.unbind(useCase)
                                 ?: throw IllegalStateException("Window camera provider reference is unavailable")
