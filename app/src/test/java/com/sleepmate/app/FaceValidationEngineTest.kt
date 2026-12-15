@@ -222,6 +222,24 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun lockedTargetDoesNotSwitchToAContainingFaceWithWeakOverlap() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        // A much larger, differently scaled face can contain the old box and
+        // still exceed the old 0.20 IoU threshold (IoU = 0.25).
+        val competingFace = face(70f, 70f, 310f, 310f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+
+        // Weak geometric overlap is not enough to transfer the locked identity.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(competingFace), setOf(0), emptyList()))
+        assertFalse(engine.isTargetLockLost())
+    }
+
+    @Test
     fun lockedTargetDoesNotSwitchToASeparateAcceptedFaceDuringMissTolerance() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
