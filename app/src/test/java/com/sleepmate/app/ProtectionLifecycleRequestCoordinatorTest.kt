@@ -108,6 +108,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
     fun failedForegroundTransitionPropagatesAndStillClearsDeliveredToken() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
+        coordinator.beginExplicitStart()
         val requestId = coordinator.tryMarkPending("START")
         assertNotNull(requestId)
 
