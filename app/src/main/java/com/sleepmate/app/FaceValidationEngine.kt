@@ -42,6 +42,9 @@ internal class FaceValidationEngine(
     private var lockedBox: TrackBox? = null
     private var lockedMisses = 0
     private var targetLockLost = false
+    // Remains true throughout the three-frame reacquisition gate, so rejected
+    // but visible competing faces are checked on every candidate frame.
+    private var targetReacquisitionInProgress = false
     private var targetTrackingGeneration = 0L
     private var lastTrackingDiagnostic: String = "尚无跟踪帧"
 
@@ -58,6 +61,7 @@ internal class FaceValidationEngine(
         lockedBox = null
         lockedMisses = 0
         targetLockLost = false
+        targetReacquisitionInProgress = false
         lastTrackingDiagnostic = "跟踪状态已重置"
     }
 
@@ -127,6 +131,7 @@ internal class FaceValidationEngine(
                 return null
             }
             targetLockLost = false
+            targetReacquisitionInProgress = true
             lockedBox = null
             lockedMisses = 0
             pendingBox = null
@@ -177,6 +182,16 @@ internal class FaceValidationEngine(
             return best.first
         }
 
+        // During reacquisition, keep checking rejected-but-visible competitors
+        // until the returning target has passed all three stable-hit frames.
+        // The ambiguity gate must not disappear after the first candidate frame.
+        if (targetReacquisitionInProgress && reacquisitionAmbiguousIndexes.isNotEmpty()) {
+            pendingBox = null
+            pendingHits = 0
+            lastTrackingDiagnostic = "目标重新获取中出现未通过门槛但仍可见的竞争人脸；重新开始稳定确认"
+            return null
+        }
+
         // Before lock, refuse multi-face scenes rather than maintaining several
         // competing tracks and trying to infer which person should win.
         if (eligible.size != 1) {
@@ -208,6 +223,7 @@ internal class FaceValidationEngine(
         // Start a fresh evidence epoch only when a subject is actually locked.
         // Pre-lock UNKNOWN frames must not affect this subject's awake ratio.
         targetTrackingGeneration++
+        targetReacquisitionInProgress = false
         lockedBox = candidateBox
         lockedMisses = 0
         pendingBox = null
