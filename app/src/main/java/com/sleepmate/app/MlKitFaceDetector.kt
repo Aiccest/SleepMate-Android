@@ -401,8 +401,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             )
             val detection = detectOnce(mediaImage, combinedRotation, rotatedWidth, rotatedHeight)
             if (detection.errorMessage != null) {
-                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                lockedMissingFaceFrames.set(0)
+                releaseLockedRotation(lockedRotation)
                 return MlKitOrientedFrame(null, detection.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
             }
             if (detection.faces.isEmpty()) {
@@ -421,18 +420,21 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     )
                 )
                 if (eligibleFaceCount(detection, rotatedWidth, rotatedHeight) != 1) {
-                    lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                    releaseLockedRotation(lockedRotation)
                 }
             }
             val mapped = mapRecoveryDetection(detection, baseWidth, baseHeight, lockedRotation)
-                ?: return MlKitOrientedFrame(
-                    null,
-                    detection.copy(
-                        elapsedNanos = System.nanoTime() - started,
-                        errorMessage = "Unable to map recovered ML Kit coordinates to CameraX space"
-                    ),
-                    baseWidth, baseHeight
-                )
+                ?: run {
+                    releaseLockedRotation(lockedRotation)
+                    return MlKitOrientedFrame(
+                        null,
+                        detection.copy(
+                            elapsedNanos = System.nanoTime() - started,
+                            errorMessage = "Unable to map recovered ML Kit coordinates to CameraX space"
+                        ),
+                        baseWidth, baseHeight
+                    )
+                }
             return MlKitOrientedFrame(
                 null,
                 mapped.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
@@ -539,6 +541,12 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         return completion.task
     }
 
+    /** Release a stale posture lock and its consecutive-miss history together. */
+    private fun releaseLockedRotation(expectedRotation: Int) {
+        lockedUprightRotationDegrees.compareAndSet(expectedRotation, 0)
+        lockedMissingFaceFrames.set(0)
+    }
+
     private fun eligibleFaceCount(
         result: MlKitFaceDetectionResult,
         frameWidth: Int,
@@ -634,8 +642,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             val (rotatedWidth, rotatedHeight) = requireNotNull(orientedFrameDimensions(width, height, combined))
             val detection = detectOnce(nv21Buffer, width, height, combined)
             if (detection.errorMessage != null) {
-                lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
-                lockedMissingFaceFrames.set(0)
+                releaseLockedRotation(lockedRotation)
                 return MlKitOrientedFrame(null, detection.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
             }
             if (detection.faces.isEmpty()) {
@@ -654,14 +661,17 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     )
                 )
                 if (eligibleFaceCount(detection, rotatedWidth, rotatedHeight) != 1) {
-                    lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
+                    releaseLockedRotation(lockedRotation)
                 }
             }
             val mapped = mapRecoveryDetection(detection, baseWidth, baseHeight, lockedRotation)
-                ?: return MlKitOrientedFrame(null, detection.copy(
-                    elapsedNanos = System.nanoTime() - started,
-                    errorMessage = "Unable to map recovered NV21 coordinates to CameraX space"
-                ), baseWidth, baseHeight)
+                ?: run {
+                    releaseLockedRotation(lockedRotation)
+                    return MlKitOrientedFrame(null, detection.copy(
+                        elapsedNanos = System.nanoTime() - started,
+                        errorMessage = "Unable to map recovered NV21 coordinates to CameraX space"
+                    ), baseWidth, baseHeight)
+                }
             return MlKitOrientedFrame(null, mapped.copy(
                 elapsedNanos = System.nanoTime() - started,
                 recoveryAttempts = 1
