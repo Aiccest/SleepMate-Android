@@ -8,6 +8,7 @@ import kotlin.math.abs
  */
 internal object FaceOrientationRecoveryPolicy {
     private const val MIN_SIDEWAYS_ROLL_DEGREES = 60f
+    private const val MAX_HALF_TURN_EYE_LINE_ANGLE_DEGREES = 25f
 
     fun quarterTurnForSideLying(eyeLineAngleDegrees: Float?): Int? {
         val angle = eyeLineAngleDegrees?.takeIf { it.isFinite() } ?: return null
@@ -25,8 +26,11 @@ internal object FaceOrientationRecoveryPolicy {
         eyeCenterY: Float?,
         noseY: Float?,
         mouthY: Float?,
-        faceHeight: Float?
+        faceHeight: Float?,
+        eyeLineAngleDegrees: Float?
     ): Int? {
+        val eyeLineAngle = eyeLineAngleDegrees?.takeIf { it.isFinite() } ?: return null
+        if (abs(eyeLineAngle) > MAX_HALF_TURN_EYE_LINE_ANGLE_DEGREES) return null
         val eyeY = eyeCenterY?.takeIf { it.isFinite() } ?: return null
         val nose = noseY?.takeIf { it.isFinite() } ?: return null
         val mouth = mouthY?.takeIf { it.isFinite() } ?: return null
