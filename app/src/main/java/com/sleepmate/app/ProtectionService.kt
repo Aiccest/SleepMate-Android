@@ -102,7 +102,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var maxSuccessfulFrameGapMs = 0L
     @Volatile private var awakeConfirmedInWindow = false
-    @Volatile private var firstEyeStateFrameAtElapsedMs = 0L
+    @Volatile private var firstReliableEyeFrameAtElapsedMs = 0L
     @Volatile private var faceMissingFramesInWindow = 0
     @Volatile private var consecutiveNoFaceFramesInWindow = 0
     @Volatile private var lowLightEnhancementUsedInWindow = false
@@ -1220,7 +1220,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitResultDiagnosticSamplesInWindow.set(0)
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
-            firstEyeStateFrameAtElapsedMs = 0L
+            firstReliableEyeFrameAtElapsedMs = 0L
             firstSuccessfulFrameArrivalElapsedMs = 0L
             lastSuccessfulFrameArrivalElapsedMs = 0L
             maxSuccessfulFrameGapMs = 0L
@@ -2110,10 +2110,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val unknownRatio = if (eyeStateFrames > 0) {
                             unknownEyeFramesInWindow.toFloat() / eyeStateFrames
                         } else 1f
-                        if (frameState != "TECHNICAL_INVALID" && firstEyeStateFrameAtElapsedMs == 0L) {
-                            firstEyeStateFrameAtElapsedMs = now
+                        if ((frameState == "OPEN" || frameState == "NOT_BOTH_OPEN") &&
+                            firstReliableEyeFrameAtElapsedMs == 0L
+                        ) {
+                            firstReliableEyeFrameAtElapsedMs = now
                         }
-                        val eyeStateDuration = if (firstEyeStateFrameAtElapsedMs > 0L) now - firstEyeStateFrameAtElapsedMs else 0L
+                        val eyeStateDuration = if (firstReliableEyeFrameAtElapsedMs > 0L) now - firstReliableEyeFrameAtElapsedMs else 0L
                         if (shouldCollectVerboseCameraDiagnostics()) {
                             val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
                                 "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=[${face.left.toInt()},${face.top.toInt()}-${face.right.toInt()},${face.bottom.toInt()}]"
