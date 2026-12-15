@@ -342,10 +342,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
     }
 
     /**
-     * Formal path: infer directly from CameraX MediaImage. A full-frame Bitmap is
-     * created only when strong side-lying evidence authorizes the one retry.
-     */
-    /**
      * Formal path: MediaImage-only inference. Sideways recovery changes ML Kit's
      * rotation metadata, then maps all image-space outputs back to CameraX space.
      * No full-frame Bitmap is materialized or rotated.
