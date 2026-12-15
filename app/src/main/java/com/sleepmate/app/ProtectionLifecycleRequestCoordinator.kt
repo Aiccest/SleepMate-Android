@@ -33,6 +33,11 @@ internal class ProtectionLifecycleRequestCoordinator {
         stopPending.set(false)
     }
 
+    /** Called only for a fresh, explicit user start—not for recovery or stale delivery. */
+    fun beginExplicitStart() {
+        clearStopPending()
+    }
+
     fun shouldRestore(desiredEnabled: Boolean): Boolean =
         !stopPending.get() && desiredEnabled
 
@@ -46,11 +51,10 @@ internal class ProtectionLifecycleRequestCoordinator {
         desiredEnabled: () -> Boolean,
         startForeground: () -> Unit
     ): Boolean = withLock {
-        if (!desiredEnabled()) {
+        if (isStopPending() || !desiredEnabled()) {
             clearDelivered(requestId)
             false
         } else {
-            clearStopPending()
             try {
                 startForeground()
                 true
