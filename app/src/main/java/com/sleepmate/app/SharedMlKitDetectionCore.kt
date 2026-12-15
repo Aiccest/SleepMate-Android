@@ -66,7 +66,8 @@ internal data class MlKitRecognizedFrame(
     val targetIndex: Int?,
     val targetFace: MlKitFaceBox?,
     val validationErrorMessage: String? = null,
-    val targetSelectionDiagnostic: String = "未提供目标跟踪诊断"
+    val targetSelectionDiagnostic: String = "未提供目标跟踪诊断",
+    val targetTrackingGeneration: Long = 0L
 ) {
     /** Present for experiment/bitmap fallback frames; null on normal formal MediaImage frames. */
     val bitmap: Bitmap?
@@ -336,7 +337,8 @@ internal class SharedMlKitDetectionCore(
                                 validation = validation,
                                 targetIndex = targetIndex,
                                 targetFace = targetFace,
-                                targetSelectionDiagnostic = validationEngine.trackingDiagnostic()
+                                targetSelectionDiagnostic = validationEngine.trackingDiagnostic(),
+                                targetTrackingGeneration = validationEngine.trackingGeneration()
                             )
                         )
                     } catch (error: Exception) {
