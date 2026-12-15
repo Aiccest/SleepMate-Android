@@ -1470,8 +1470,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     analysisUnbound
                 } ?: true
             }
-            // Every detach operation is attempted independently. A failed
-            // clearAnalyzer/unbind is retried in finally and cannot skip the drain.
+            // Both detach operations are attempted independently. A failed
+            // unbind is retried in finally and cannot skip the in-flight task drain.
             val tasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
                 while (inFlightDetectorTasks.get() != 0) delay(25L)
                 true
