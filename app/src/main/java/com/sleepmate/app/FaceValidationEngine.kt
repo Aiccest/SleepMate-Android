@@ -253,6 +253,35 @@ internal class FaceValidationEngine(
         return FaceFrameValidation(accepted, reports)
     }
 
+    /**
+     * During reacquisition, visible detections rejected only by target-size or strict
+     * frame-boundary gates still indicate a possible competing person. Ignore invalid
+     * geometry and boxes wholly outside the image; they cannot establish competition.
+     */
+    fun reacquisitionAmbiguousIndexes(
+        candidates: List<MlKitFaceBox>,
+        validation: FaceFrameValidation,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Set<Int> = validation.candidates.asSequence()
+        .filter { report ->
+            if (report.accepted) return@filter false
+            val isPlausibleRejection = when (report.rejectionReason) {
+                "face_too_small", "face_bounds_exceed_image" -> true
+                else -> false
+            }
+            if (!isPlausibleRejection) return@filter false
+            candidates.getOrNull(report.index)?.let { face ->
+                face.left.isFinite() && face.top.isFinite() &&
+                    face.right.isFinite() && face.bottom.isFinite() &&
+                    face.right > face.left && face.bottom > face.top &&
+                    face.right > 0f && face.bottom > 0f &&
+                    face.left < frameWidth && face.top < frameHeight
+            } == true
+        }
+        .map { it.index }
+        .toSet()
+
     fun diagnosticSnapshot(candidates: List<MlKitFaceBox>, frameWidth: Int, frameHeight: Int): String {
         if (candidates.isEmpty()) return "candidates=0"
         return candidates.take(4).mapIndexed { index, face ->
