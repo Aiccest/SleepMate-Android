@@ -132,6 +132,14 @@ internal class SharedMlKitDetectionCore(
     // Tracking boxes are expressed in the oriented-frame coordinate space.
     private var lastTrackingRotationDegrees: Int? = null
 
+    private fun interruptPendingTargetOnValidationExecutor() {
+        try {
+            validationExecutor.execute { validationEngine.onTechnicalFailure() }
+        } catch (_: Throwable) {
+            // The core may already be shutting down; no later frame can use this tracker.
+        }
+    }
+
     private fun finishInFlightTask() {
         val shouldCloseDetector = synchronized(lifecycleLock) {
             inFlightTasks = (inFlightTasks - 1).coerceAtLeast(0)
@@ -164,58 +172,68 @@ internal class SharedMlKitDetectionCore(
         enableLowLightEnhancement: Boolean = false,
         onTaskSubmitted: ((Task<MlKitRecognizedFrame>) -> Unit)? = null
     ): FormalFrameSubmission {
-        val prepared = if (enableLowLightEnhancement) {
-            require(proxy.format == ImageFormat.YUV_420_888 && proxy.planes.size == 3) {
-                "Low-light NV21 preparation requires CameraX YUV_420_888 with three planes"
-            }
-            val planes = proxy.planes
-            val converted = requireNotNull(
-                Nv21LowLightFrame.build(
-                    width = proxy.width,
-                    height = proxy.height,
-                    yBuffer = planes[0].buffer,
-                    yRowStride = planes[0].rowStride,
-                    yPixelStride = planes[0].pixelStride,
-                    uBuffer = planes[1].buffer,
-                    uRowStride = planes[1].rowStride,
-                    uPixelStride = planes[1].pixelStride,
-                    vBuffer = planes[2].buffer,
-                    vRowStride = planes[2].rowStride,
-                    vPixelStride = planes[2].pixelStride,
-                    enableEnhancement = true
+        val prepared = try {
+            if (enableLowLightEnhancement) {
+                require(proxy.format == ImageFormat.YUV_420_888 && proxy.planes.size == 3) {
+                    "Low-light NV21 preparation requires CameraX YUV_420_888 with three planes"
+                }
+                val planes = proxy.planes
+                val converted = requireNotNull(
+                    Nv21LowLightFrame.build(
+                        width = proxy.width,
+                        height = proxy.height,
+                        yBuffer = planes[0].buffer,
+                        yRowStride = planes[0].rowStride,
+                        yPixelStride = planes[0].pixelStride,
+                        uBuffer = planes[1].buffer,
+                        uRowStride = planes[1].rowStride,
+                        uPixelStride = planes[1].pixelStride,
+                        vBuffer = planes[2].buffer,
+                        vRowStride = planes[2].rowStride,
+                        vPixelStride = planes[2].pixelStride,
+                        enableEnhancement = true
+                    )
+                ) { "Unable to pack CameraX YUV planes into NV21" }
+                PreparedMlKitCameraFrame(
+                    nv21Buffer = converted.buffer,
+                    enhancementDiagnostic = converted.diagnostic,
+                    preparationNanos = converted.conversionNanos + converted.enhancementNanos +
+                        converted.packingNanos,
+                    samplingNanos = converted.conversionNanos,
+                    enhancementNanos = converted.enhancementNanos,
+                    packingNanos = converted.packingNanos
                 )
-            ) { "Unable to pack CameraX YUV planes into NV21" }
-            PreparedMlKitCameraFrame(
-                nv21Buffer = converted.buffer,
-                enhancementDiagnostic = converted.diagnostic,
-                preparationNanos = converted.conversionNanos + converted.enhancementNanos +
-                    converted.packingNanos,
-                samplingNanos = converted.conversionNanos,
-                enhancementNanos = converted.enhancementNanos,
-                packingNanos = converted.packingNanos
-            )
-        } else null
+            } else null
+        } catch (error: Throwable) {
+            interruptPendingTargetOnValidationExecutor()
+            throw error
+        }
         // CameraX owns camera-to-analysis orientation. Device posture must not
         // be added again: doing so can double-rotate frames when display rotation
         // and physical handset orientation differ.
         val inputRotationDegrees = normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)
-        val task = if (prepared != null) {
-            detectAndValidateAsync(
-                prepared.nv21Buffer,
-                proxy.width,
-                proxy.height,
-                inputRotationDegrees
-            )
-        } else {
-            val mediaImage = requireNotNull(proxy.image) {
-                "CameraX ImageProxy has no MediaImage"
+        val task = try {
+            if (prepared != null) {
+                detectAndValidateAsync(
+                    prepared.nv21Buffer,
+                    proxy.width,
+                    proxy.height,
+                    inputRotationDegrees
+                )
+            } else {
+                val mediaImage = requireNotNull(proxy.image) {
+                    "CameraX ImageProxy has no MediaImage"
+                }
+                detectAndValidateAsync(
+                    mediaImage,
+                    inputRotationDegrees,
+                    mediaImage.width,
+                    mediaImage.height
+                )
             }
-            detectAndValidateAsync(
-                mediaImage,
-                inputRotationDegrees,
-                mediaImage.width,
-                mediaImage.height
-            )
+        } catch (error: Throwable) {
+            interruptPendingTargetOnValidationExecutor()
+            throw error
         }
         // Publish task ownership before allocating the wrapper returned to callers.
         // If that allocation fails (for example under OOM), the caller can still
@@ -272,9 +290,7 @@ internal class SharedMlKitDetectionCore(
             // Listener registration itself can fail (for example under memory
             // pressure). This frame never reaches validation, so break any
             // unconfirmed consecutive-hit sequence on the validation executor.
-            try {
-                validationExecutor.execute { validationEngine.onTechnicalFailure() }
-            } catch (_: Throwable) {}
+            interruptPendingTargetOnValidationExecutor()
             try { finishInFlightTask() } catch (_: Throwable) {}
             completion.trySetException(
                 error as? Exception ?: RuntimeException("Unable to register detection completion accounting", error)
@@ -371,7 +387,7 @@ internal class SharedMlKitDetectionCore(
         } catch (error: Exception) {
             // Synchronous detector submission failure bypasses the Task failure
             // listener. Serialize the state break with all validation callbacks.
-            try { validationExecutor.execute { validationEngine.onTechnicalFailure() } } catch (_: Throwable) {}
+            interruptPendingTargetOnValidationExecutor()
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
             try { validationExecutor.execute { validationEngine.onTechnicalFailure() } } catch (_: Throwable) {}
