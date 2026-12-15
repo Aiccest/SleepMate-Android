@@ -10,3 +10,12 @@ internal fun shouldShutdownCameraExecutor(
     inFlightDetectorTasks: Int,
     cameraAnalysisDetached: Boolean
 ): Boolean = detectorClosing && inFlightDetectorTasks == 0 && cameraAnalysisDetached
+
+/**
+ * A destroyed LifecycleOwner also detaches its CameraX use cases. A provider
+ * query returning false is an independent confirmation when explicit unbind fails.
+ */
+internal fun isCameraAnalysisDetached(
+    unbindSucceeded: Boolean,
+    providerReportsDetached: Boolean
+): Boolean = unbindSucceeded || providerReportsDetached
