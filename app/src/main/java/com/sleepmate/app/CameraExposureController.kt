@@ -258,33 +258,14 @@ internal class CameraExposureController(
         val width = proxy.width
         val height = proxy.height
         if (width <= 0 || height <= 0 || plane.rowStride <= 0 || plane.pixelStride <= 0) return null
-        val buffer = plane.buffer.duplicate()
-        val xStep = max(1, width / 16)
-        val yStep = max(1, height / 12)
-        val expectedColumns = (width - 1) / xStep + 1
-        val expectedRows = (height - 1) / yStep + 1
-        val expectedSamples = expectedColumns.toLong() * expectedRows.toLong()
-        var minimum = 255
-        var maximum = 0
-        var sum = 0L
-        var count = 0L
-        for (y in 0 until height step yStep) {
-            for (x in 0 until width step xStep) {
-                // Use Long for stride arithmetic and reject the whole sample if
-                // any requested point is outside the plane. Partial luma grids
-                // can bias exposure feedback toward whichever rows remain.
-                val offset = y.toLong() * plane.rowStride.toLong() +
-                    x.toLong() * plane.pixelStride.toLong()
-                if (offset < 0L || offset >= buffer.limit().toLong()) return null
-                val value = buffer.get(offset.toInt()).toInt() and 0xFF
-                minimum = min(minimum, value)
-                maximum = max(maximum, value)
-                sum += value.toLong()
-                count++
-            }
-        }
-        if (count != expectedSamples || count == 0L) return null
-        return LumaSample(sum.toDouble() / count.toDouble(), minimum, maximum)
+        val sample = sampleLumaPlane(
+            buffer = plane.buffer,
+            width = width,
+            height = height,
+            rowStride = plane.rowStride,
+            pixelStride = plane.pixelStride
+        ) ?: return null
+        return LumaSample(sample.mean, sample.minimum, sample.maximum)
     }
 
     private fun adaptToBrightness(mean: Double, now: Long) {
