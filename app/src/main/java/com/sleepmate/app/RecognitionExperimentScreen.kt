@@ -103,7 +103,6 @@ internal fun RecognitionExperimentScreen(
         PreviewView(activity).apply {
             scaleType = PreviewView.ScaleType.FIT_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> previewViewLayoutVersion++ }
             addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(view: android.view.View) {
                     previewViewLayoutVersion++
@@ -240,7 +239,9 @@ internal fun RecognitionExperimentScreen(
                             try {
                         provider = future.get()
                         val targetRotation = displayRotation
-                        val viewPort = previewView.viewPort ?: throw IllegalStateException("PreviewView ViewPort 尚未就绪")
+                        // PreviewView may be measured before CameraX publishes its ViewPort.
+                        // Keep camera startup alive; use a shared viewport when available.
+                        val viewPort = previewView.viewPort
                         val preview = Preview.Builder().setTargetRotation(targetRotation).build()
                         preview.setSurfaceProvider(previewView.surfaceProvider)
                         val analysisBuilder = ImageAnalysis.Builder()
@@ -463,8 +464,21 @@ internal fun RecognitionExperimentScreen(
                         boundPreview = preview
                         boundAnalysis = analysis
                         analyzerDetached.set(false)
-                        val group = UseCaseGroup.Builder().setViewPort(viewPort).addUseCase(preview).addUseCase(analysis).build()
-                        val boundCamera = provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, group)
+                        val boundCamera = if (viewPort != null) {
+                            val group = UseCaseGroup.Builder()
+                                .setViewPort(viewPort)
+                                .addUseCase(preview)
+                                .addUseCase(analysis)
+                                .build()
+                            provider!!.bindToLifecycle(activity, CameraSelector.DEFAULT_FRONT_CAMERA, group)
+                        } else {
+                            provider!!.bindToLifecycle(
+                                activity,
+                                CameraSelector.DEFAULT_FRONT_CAMERA,
+                                preview,
+                                analysis
+                            )
+                        }
                         exposureController = CameraExposureController(boundCamera, analysisExecutor) { message ->
                             ContextCompat.getMainExecutor(activity).execute {
                                 if (!disposed.get()) exposureDiagnostic = message
