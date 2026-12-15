@@ -186,76 +186,88 @@ class CameraFrameRotationGeometryTest {
 
     @Test
     fun completeRecoveryDetectionMapsBoxLandmarksAndPoseToOneBaseSpaceForBothQuarterTurns() {
-        val baseWidth = 640
-        val baseHeight = 480
-        val baseBox = listOf(
-            MlKitFacePoint(120f, 80f),
-            MlKitFacePoint(400f, 80f),
-            MlKitFacePoint(120f, 400f),
-            MlKitFacePoint(400f, 400f)
-        )
-        val baseEyes = listOf(MlKitFacePoint(220f, 180f), MlKitFacePoint(300f, 180f))
-        val baseLeftContour = listOf(MlKitFacePoint(205f, 180f), MlKitFacePoint(235f, 180f))
-        val baseRightContour = listOf(MlKitFacePoint(285f, 180f), MlKitFacePoint(315f, 180f))
-        val baseNose = MlKitFacePoint(260f, 260f)
-        val baseMouth = MlKitFacePoint(260f, 330f)
+        for (baseRotation in listOf(0, 90, 180, 270)) {
+            val (baseWidth, baseHeight) = requireNotNull(
+                orientedFrameDimensions(640, 480, baseRotation)
+            )
+            val baseBox = listOf(
+                MlKitFacePoint(baseWidth * 0.2f, baseHeight * 0.15f),
+                MlKitFacePoint(baseWidth * 0.8f, baseHeight * 0.15f),
+                MlKitFacePoint(baseWidth * 0.2f, baseHeight * 0.85f),
+                MlKitFacePoint(baseWidth * 0.8f, baseHeight * 0.85f)
+            )
+            val baseEyes = listOf(
+                MlKitFacePoint(baseWidth * 0.38f, baseHeight * 0.35f),
+                MlKitFacePoint(baseWidth * 0.62f, baseHeight * 0.35f)
+            )
+            val baseLeftContour = listOf(
+                MlKitFacePoint(baseWidth * 0.34f, baseHeight * 0.35f),
+                MlKitFacePoint(baseWidth * 0.42f, baseHeight * 0.35f)
+            )
+            val baseRightContour = listOf(
+                MlKitFacePoint(baseWidth * 0.58f, baseHeight * 0.35f),
+                MlKitFacePoint(baseWidth * 0.66f, baseHeight * 0.35f)
+            )
+            val baseNose = MlKitFacePoint(baseWidth * 0.5f, baseHeight * 0.55f)
+            val baseMouth = MlKitFacePoint(baseWidth * 0.5f, baseHeight * 0.7f)
 
-        for (rotation in listOf(90, 270)) {
-            fun toRecovered(point: MlKitFacePoint): MlKitFacePoint = when (rotation) {
-                90 -> MlKitFacePoint(baseHeight - point.y, point.x)
-                else -> MlKitFacePoint(point.y, baseWidth - point.x)
+            for (rotation in listOf(90, 270)) {
+                fun toRecovered(point: MlKitFacePoint): MlKitFacePoint = when (rotation) {
+                    90 -> MlKitFacePoint(baseHeight - point.y, point.x)
+                    else -> MlKitFacePoint(point.y, baseWidth - point.x)
+                }
+
+                val recoveredCorners = baseBox.map(::toRecovered)
+                val recoveredFace = MlKitFaceBox(
+                    score = 0.99f,
+                    left = recoveredCorners.minOf { it.x },
+                    top = recoveredCorners.minOf { it.y },
+                    right = recoveredCorners.maxOf { it.x },
+                    bottom = recoveredCorners.maxOf { it.y },
+                    keypoints = baseEyes.map(::toRecovered)
+                )
+                val recoveredPose = MlKitFacePose(
+                    eulerXDegrees = 2f,
+                    eulerYDegrees = -3f,
+                    eulerZDegrees = 42f,
+                    leftEyeContour = baseLeftContour.map(::toRecovered),
+                    rightEyeContour = baseRightContour.map(::toRecovered),
+                    leftEyeCenterFromContour = true,
+                    rightEyeCenterFromContour = true,
+                    noseCenter = toRecovered(baseNose),
+                    mouthCenter = toRecovered(baseMouth)
+                )
+                val recovered = MlKitFaceDetectionResult(
+                    faceCount = 1,
+                    eligibleFaceCount = 1,
+                    elapsedNanos = 123L,
+                    faces = listOf(recoveredFace),
+                    poseData = listOf(recoveredPose)
+                )
+
+                val mapped = requireNotNull(
+                    mapRecoveryDetection(recovered, baseWidth, baseHeight, rotation)
+                )
+                val face = mapped.faces.single()
+                val pose = mapped.poseData.single()
+
+                assertTrue(face.left == baseBox.minOf { it.x })
+                assertTrue(face.top == baseBox.minOf { it.y })
+                assertTrue(face.right == baseBox.maxOf { it.x })
+                assertTrue(face.bottom == baseBox.maxOf { it.y })
+                assertTrue(face.right - face.left == baseWidth * 0.6f)
+                assertTrue(face.bottom - face.top == baseHeight * 0.7f)
+                assertTrue(face.keypoints == baseEyes)
+                assertTrue(pose.leftEyeContour == baseLeftContour)
+                assertTrue(pose.rightEyeContour == baseRightContour)
+                assertTrue(pose.noseCenter == baseNose)
+                assertTrue(pose.mouthCenter == baseMouth)
+                assertTrue(pose.eyeLineAngleDegrees == 0f)
+                assertTrue(pose.uprightOrderValid)
+                assertTrue(mapped.eligibleFaceCount == 1)
+                assertTrue(mapped.recoveryRotationDegrees == rotation)
+                assertTrue(mapped.elapsedNanos == 123L)
             }
-
-            val recoveredCorners = baseBox.map(::toRecovered)
-            val recoveredFace = MlKitFaceBox(
-                score = 0.99f,
-                left = recoveredCorners.minOf { it.x },
-                top = recoveredCorners.minOf { it.y },
-                right = recoveredCorners.maxOf { it.x },
-                bottom = recoveredCorners.maxOf { it.y },
-                keypoints = baseEyes.map(::toRecovered)
-            )
-            val recoveredPose = MlKitFacePose(
-                eulerXDegrees = 2f,
-                eulerYDegrees = -3f,
-                eulerZDegrees = 42f,
-                leftEyeContour = baseLeftContour.map(::toRecovered),
-                rightEyeContour = baseRightContour.map(::toRecovered),
-                leftEyeCenterFromContour = true,
-                rightEyeCenterFromContour = true,
-                noseCenter = toRecovered(baseNose),
-                mouthCenter = toRecovered(baseMouth)
-            )
-            val recovered = MlKitFaceDetectionResult(
-                faceCount = 1,
-                eligibleFaceCount = 1,
-                elapsedNanos = 123L,
-                faces = listOf(recoveredFace),
-                poseData = listOf(recoveredPose)
-            )
-
-            val mapped = requireNotNull(
-                mapRecoveryDetection(recovered, baseWidth, baseHeight, rotation)
-            )
-            val face = mapped.faces.single()
-            val pose = mapped.poseData.single()
-
-            assertTrue(face.left == 120f)
-            assertTrue(face.top == 80f)
-            assertTrue(face.right == 400f)
-            assertTrue(face.bottom == 400f)
-            assertTrue(face.right - face.left == 280f)
-            assertTrue(face.bottom - face.top == 320f)
-            assertTrue(face.keypoints == baseEyes)
-            assertTrue(pose.leftEyeContour == baseLeftContour)
-            assertTrue(pose.rightEyeContour == baseRightContour)
-            assertTrue(pose.noseCenter == baseNose)
-            assertTrue(pose.mouthCenter == baseMouth)
-            assertTrue(pose.eyeLineAngleDegrees == 0f)
-            assertTrue(pose.uprightOrderValid)
-            assertTrue(mapped.eligibleFaceCount == 1)
-            assertTrue(mapped.recoveryRotationDegrees == rotation)
-            assertTrue(mapped.elapsedNanos == 123L)
         }
     }
 
