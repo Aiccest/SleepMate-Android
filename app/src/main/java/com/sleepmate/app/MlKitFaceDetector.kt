@@ -123,9 +123,16 @@ internal fun mapRecoveredFaceBoxToCameraX(
         mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees)
             ?: return null
     }
-    val mappedKeys = face.keypoints.map {
-        mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees)
-            ?: return null
+    // Missing ML Kit landmarks are represented by non-finite sentinel points.
+    // Preserve those sentinels: an unavailable optional eye landmark must not
+    // invalidate an otherwise mappable face box and its remaining geometry.
+    val mappedKeys = face.keypoints.map { point ->
+        if (!point.x.isFinite() || !point.y.isFinite()) {
+            point
+        } else {
+            mapRecoveredPointToCameraX(point, baseWidth, baseHeight, recoveryRotationDegrees)
+                ?: return null
+        }
     }
     return face.copy(
         left = corners.minOf { it.x },
