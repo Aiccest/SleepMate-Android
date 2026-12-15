@@ -333,14 +333,17 @@ internal fun RecognitionExperimentScreen(
                                         val frameWidth = recognizedFrame.frameWidth
                                         val frameHeight = recognizedFrame.frameHeight
                                         val detection = recognizedFrame.detection
-                                        val coordinateSpace = detection.trackingOrientationDegrees to
-                                            detection.recoveryRotationDegrees
-                                        val previousCoordinateSpace = lastNoFaceCoordinateSpace.getAndSet(coordinateSpace)
+                                        // Recovery detections are mapped back into the
+                                        // CameraX-normalized base frame. A different recovery
+                                        // angle therefore does not create a new coordinate space
+                                        // and must not reset the low-light no-face streak.
+                                        val coordinateSpace = detection.trackingOrientationDegrees
+                                        val previousCoordinateSpace = lastNoFaceCoordinateSpace.getAndSet(
+                                            coordinateSpace to coordinateSpace
+                                        )
                                         if (previousCoordinateSpace != null &&
-                                            previousCoordinateSpace != coordinateSpace
+                                            previousCoordinateSpace.first != coordinateSpace
                                         ) {
-                                            // Do not carry pre-recovery empty-frame evidence into
-                                            // the new oriented coordinate space / low-light trigger.
                                             consecutiveNoFaceFrames.set(0)
                                         }
                                         val faces = detection.faces
