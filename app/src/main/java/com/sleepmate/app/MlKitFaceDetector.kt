@@ -683,15 +683,21 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         }
         lastRecoveryNanos.set(now)
         val successfulRotations = mutableListOf<Int>()
-        val uprightCandidates = mutableListOf<Boolean>()
         val recoveredByRotation = linkedMapOf<Int, MlKitFaceDetectionResult>()
+        var recoveryHadTechnicalError = false
         for (recoveryRotation in recoveryRotations) {
             val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + recoveryRotation)
             val (recoveryWidth, recoveryHeight) = requireNotNull(
                 orientedFrameDimensions(baseWidth, baseHeight, recoveryRotation)
             )
             val candidate = detect(combinedRotation, recoveryWidth, recoveryHeight)
-            if (candidate.errorMessage == null &&
+            if (candidate.errorMessage != null) {
+                // An inference failure is UNKNOWN evidence, not a failed direction.
+                // Never lock the other direction while this comparison is incomplete.
+                recoveryHadTechnicalError = true
+                continue
+            }
+            if (
                 eligibleFaceCount(candidate, recoveryWidth, recoveryHeight) == 1
             ) {
                 val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
@@ -702,17 +708,12 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                             faceVisibleAreaRatio(face, baseWidth, baseHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
                     }
                     successfulRotations += recoveryRotation
-                    uprightCandidates += eligibleIndex
-                        ?.let { mapped.poseData.getOrNull(it)?.uprightOrderValid }
-                        ?: false
                     recoveredByRotation[recoveryRotation] = mapped
                 }
             }
         }
-        val uniqueRotation = FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
-            successfulRotations,
-            uprightCandidates
-        )
+        val uniqueRotation = if (recoveryHadTechnicalError) null else
+            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(successfulRotations)
         if (uniqueRotation != null) {
             lockedCameraRotationDegrees.set(normalizedRotation)
             lockedUprightRotationDegrees.set(uniqueRotation)
