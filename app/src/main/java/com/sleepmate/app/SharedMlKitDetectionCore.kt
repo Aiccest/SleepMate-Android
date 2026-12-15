@@ -115,19 +115,11 @@ internal data class MlKitRecognizedFrame(
         }
 }
 
-internal enum class MlKitDetectionProfile {
-    /** Shared production configuration: face boxes, landmarks, and eye probabilities. */
-    FORMAL_MONITORING,
-    /** The experiment displays the same detector output; it does not enable contours or extra inference. */
-    EXPERIMENT
-}
-
 internal class SharedMlKitDetectionCore(
     context: Context,
-    minimumVisibleAreaRatio: Float = DEFAULT_MINIMUM_VISIBLE_AREA_RATIO,
-    private val detectionProfile: MlKitDetectionProfile = MlKitDetectionProfile.FORMAL_MONITORING
+    minimumVisibleAreaRatio: Float = DEFAULT_MINIMUM_VISIBLE_AREA_RATIO
 ) : Closeable {
-    private val detector = MlKitFaceDetector(context.applicationContext, detectionProfile)
+    private val detector = MlKitFaceDetector(context.applicationContext)
     private val validationEngine = FaceValidationEngine(
         minimumVisibleAreaRatio = minimumVisibleAreaRatio
     )
