@@ -42,13 +42,17 @@ internal class FaceValidationEngine(
     private var lockedBox: TrackBox? = null
     private var lockedMisses = 0
     private var targetLockLost = false
+    private var targetTrackingGeneration = 0L
     private var lastTrackingDiagnostic: String = "尚无跟踪帧"
 
     fun trackingDiagnostic(): String = lastTrackingDiagnostic
 
     fun isTargetLockLost(): Boolean = targetLockLost
 
+    fun trackingGeneration(): Long = targetTrackingGeneration
+
     fun resetTracking() {
+        targetTrackingGeneration++
         pendingBox = null
         pendingHits = 0
         lockedBox = null
@@ -135,6 +139,7 @@ internal class FaceValidationEngine(
                 if (lockedMisses > MAX_LOCKED_MISSES) {
                     lockedBox = null
                     targetLockLost = true
+                    targetTrackingGeneration++
                     lastTrackingDiagnostic = "原锁定目标连续丢失或匹配存在歧义；等待单一合格人脸稳定重新获取"
                 } else {
                     lastTrackingDiagnostic = "已锁定目标匹配存在歧义；本帧不选择人脸（missed=$lockedMisses）"
@@ -148,6 +153,7 @@ internal class FaceValidationEngine(
                 if (lockedMisses > MAX_LOCKED_MISSES) {
                     lockedBox = null
                     targetLockLost = true
+                    targetTrackingGeneration++
                     lastTrackingDiagnostic = "原锁定目标连续丢失；等待单一合格人脸稳定重新获取"
                 } else {
                     lastTrackingDiagnostic = "已锁定目标本帧未能匹配（missed=$lockedMisses）"
