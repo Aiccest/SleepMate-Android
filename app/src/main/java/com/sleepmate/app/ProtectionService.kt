@@ -1770,6 +1770,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             detectorTaskFinished = AtomicBoolean(false)
         } catch (error: OutOfMemoryError) {
             try {
+                synchronized(cameraWindowStateLock) {
+                    if (windowId == cameraWindowId) {
+                        mlKitFailureCountInWindow++
+                        detectorFailureFramesInWindow++
+                        consecutiveNoFaceFramesInWindow = 0
+                        resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Preserve proxy cleanup even if failure accounting is unavailable.
+            }
+            try {
                 proxy.close()
             } catch (_: Throwable) {
                 // Best-effort release when even the once-guards cannot be allocated.
@@ -1833,6 +1845,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 try { finishDetectorTask() } catch (_: Throwable) {}
             }
             try { proxy.close() } catch (_: Throwable) {}
+            try {
+                synchronized(cameraWindowStateLock) {
+                    if (windowId == cameraWindowId) {
+                        mlKitFailureCountInWindow++
+                        detectorFailureFramesInWindow++
+                        consecutiveNoFaceFramesInWindow = 0
+                        resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Failure accounting must not prevent propagation or frame cleanup.
+            }
             if (error is Error) throw error
             try {
                 SleepMateLog.record(
