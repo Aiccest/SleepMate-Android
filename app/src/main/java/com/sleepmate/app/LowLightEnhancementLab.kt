@@ -12,9 +12,9 @@ import kotlin.math.sqrt
  * Camera-independent grayscale enhancement algorithms.
  *
  * The algorithm object operates only on owned byte arrays and never mutates an
- * ImageProxy. AdaptiveFrameEnhancer reuses adaptive Gamma + CLAHE from this
- * engine for the shared formal/experiment ML Kit input path. Bilateral filtering
- * and temporal denoising remain disabled in that runtime adapter; the separate
+ * ImageProxy. Nv21LowLightFrame uses adaptive Gamma + CLAHE from this
+ * engine for the bounded formal low-light fallback. Bilateral filtering and
+ * temporal denoising remain disabled on that path; the separate
  * tone-mapping and highlight experiments remain offline-only.
  */
 internal data class GrayFrame(
