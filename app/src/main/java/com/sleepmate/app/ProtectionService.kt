@@ -2130,7 +2130,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         // Alternative rule: when open-eye evidence is at least as common
                         // as UNKNOWN frames, do not reject awake confirmation solely because
                         // the UNKNOWN ratio exceeds the original 50% ceiling.
-                        val openEvidenceDominatesUnknown = awakeRatio >= unknownRatio
+                        val openEvidenceDominatesUnknown = AwakeConfirmationPolicy.openEvidenceAtLeastAsCommonAsUnknown(
+                            bothEyesOpenFramesInWindow,
+                            unknownEyeFramesInWindow
+                        )
                         val awakeConfirmationReason = when {
                             !hasMinimumAwakeEvidence -> null
                             originalAwakeRule -> "original_thresholds"
