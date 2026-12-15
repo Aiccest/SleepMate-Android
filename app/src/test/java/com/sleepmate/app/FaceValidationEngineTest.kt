@@ -176,6 +176,65 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun technicalFailureDoesNotConsumeLockedTargetMissTolerance() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val otherPerson = face(380f, 100f, 500f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        val lockedGeneration = engine.trackingGeneration()
+
+        // One genuine no-match frame consumes the single tolerated miss.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0), emptyList()))
+        assertFalse(engine.isTargetLockLost())
+        engine.onTechnicalFailure()
+
+        // A technical failure is neither a match nor another miss. The next
+        // genuine no-match frame is therefore the second consecutive miss.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0), emptyList()))
+        assertTrue(engine.isTargetLockLost())
+        assertTrue(engine.trackingGeneration() > lockedGeneration)
+    }
+
+    @Test
+    fun lockedTargetReturnsAfterOneMissWithoutChangingEvidenceGeneration() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val otherPerson = face(380f, 100f, 500f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        val lockedGeneration = engine.trackingGeneration()
+
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertFalse(engine.isTargetLockLost())
+        assertEquals(lockedGeneration, engine.trackingGeneration())
+    }
+
+    @Test
+    fun lockedTargetDoesNotSwitchToASeparateAcceptedFaceDuringMissTolerance() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val otherPerson = face(380f, 100f, 500f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+
+        // The other person's face is accepted, but does not geometrically match
+        // the locked target; it must not be returned as the current target.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0), emptyList()))
+        assertFalse(engine.isTargetLockLost())
+    }
+
+    @Test
     fun targetTrackingGenerationChangesWhenTrackIsLostAndWhenTrackingResets() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
