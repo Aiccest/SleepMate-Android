@@ -1461,8 +1461,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         provider?.unbind(useCase)
                     }
                     // Unbind is the decisive CameraX detachment boundary. A
-                    // clearAnalyzer failure is logged and retried in finally, but
-                    // cannot keep an already-unbound use case marked as active.
+                    // clearAnalyzer failure is logged, but cannot keep an already-
+                    // unbound use case marked as active or block executor shutdown.
                     if (analysisUnbound) {
                         if (activeImageAnalysis === useCase) activeImageAnalysis = null
                         if (activeCameraProvider === provider) activeCameraProvider = null
