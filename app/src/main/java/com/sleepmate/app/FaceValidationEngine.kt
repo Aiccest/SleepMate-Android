@@ -195,6 +195,9 @@ internal class FaceValidationEngine(
             return null
         }
 
+        // Start a fresh evidence epoch only when a subject is actually locked.
+        // Pre-lock UNKNOWN frames must not affect this subject's awake ratio.
+        targetTrackingGeneration++
         lockedBox = candidateBox
         lockedMisses = 0
         pendingBox = null
