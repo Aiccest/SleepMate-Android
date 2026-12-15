@@ -2256,6 +2256,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val awakeConfirmedNow = awakeConfirmationReason != null
                             if (awakeConfirmedNow && !awakeConfirmedInWindow) {
                                 awakeConfirmedInWindow = true
+                                // Close frame admission immediately. Already-submitted
+                                // tasks are drained by the normal window cleanup, but no
+                                // additional camera frames are admitted after confirmation.
+                                cameraWindowAcceptingFrames = false
                                 deferredAwakeConfirmationLog =
                                     "awake confirmed in window #$windowId: rule=$awakeConfirmationReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
                             }
