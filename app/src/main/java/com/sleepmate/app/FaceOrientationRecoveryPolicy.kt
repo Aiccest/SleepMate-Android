@@ -15,4 +15,14 @@ internal object FaceOrientationRecoveryPolicy {
         if (magnitude < MIN_SIDEWAYS_ROLL_DEGREES || magnitude > 90f) return null
         return if (angle > 0f) -90 else 90
     }
+
+    /** Lock only when exactly one recovery direction produced a valid candidate. */
+    fun uniqueSuccessfulRotation(rotations: List<Int>): Int? =
+        rotations.singleOrNull()?.let(::normalizeCameraRotationDegrees)
+
+    /** Count consecutive no-face frames; a detected face resets the sequence. */
+    fun nextMissingFaceFrameCount(current: Int, faceDetected: Boolean, releaseAfter: Int = 3): Int {
+        if (releaseAfter <= 0) return 0
+        return if (faceDetected) 0 else (current + 1).coerceAtMost(releaseAfter)
+    }
 }
