@@ -46,6 +46,21 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun noFaceRecoveryAlwaysKeepsBothQuarterTurnDirections() {
+        assertEquals(listOf(270, 90), FaceOrientationRecoveryPolicy.recoveryRotations(0, null))
+        assertEquals(listOf(270, 90), FaceOrientationRecoveryPolicy.recoveryRotations(0, 90))
+    }
+
+    @Test
+    fun detectedFaceUsesOnlyItsEvidenceBasedQuarterTurn() {
+        assertEquals(listOf(270), FaceOrientationRecoveryPolicy.recoveryRotations(1, -90))
+        assertEquals(listOf(90), FaceOrientationRecoveryPolicy.recoveryRotations(1, 90))
+        assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(1, null))
+        assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(1, 180))
+        assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(2, 45))
+    }
+
+    @Test
     fun onlyOneSuccessfulDirectionCanBeLocked() {
         assertEquals(270, FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(270)))
         assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(emptyList()))
