@@ -1855,30 +1855,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Continue releasing every other owned resource.
                 }
             }
-            val mediaImage = proxy.image
-            if (mediaImage == null) {
-                val belongsToCurrentWindow = synchronized(cameraWindowStateLock) {
-                    if (windowId == cameraWindowId) {
-                        imageNullCountInWindow++
-                        true
-                    } else false
-                }
-                if (belongsToCurrentWindow && shouldCollectVerboseCameraDiagnostics() &&
-                    cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)
-                ) {
-                    SleepMateLog.addCameraVerbose(
-                        this@ProtectionService,
-                        "camera input diagnostic: ImageProxy.image=null size=${proxy.width}x${proxy.height} " +
-                            "format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} planes=${proxy.planes.size}"
-                    )
-                }
-                synchronized(cameraWindowStateLock) {
-                    if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
-                }
-                closeProxyOnce?.invoke()
-                finishDetectorTaskOnce?.invoke()
-                return
-            }
             if (shouldCollectVerboseCameraDiagnostics() &&
                 cameraInputDiagnosticFramesLoggedInWindow.getAndIncrement() == 0
             ) {
@@ -1920,6 +1896,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     lowLightEnhancementUsedInWindow = true
                     true
                 } else false
+            }
+            if (!enableLowLightFallback && proxy.image == null) {
+                val belongsToCurrentWindow = synchronized(cameraWindowStateLock) {
+                    if (windowId == cameraWindowId) {
+                        imageNullCountInWindow++
+                        true
+                    } else false
+                }
+                if (belongsToCurrentWindow && shouldCollectVerboseCameraDiagnostics() &&
+                    cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)
+                ) {
+                    SleepMateLog.addCameraVerbose(
+                        this@ProtectionService,
+                        "camera input diagnostic: ImageProxy.image=null size=${proxy.width}x${proxy.height} " +
+                            "format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} planes=${proxy.planes.size}"
+                    )
+                }
+                synchronized(cameraWindowStateLock) {
+                    if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                }
+                closeProxyOnce?.invoke()
+                finishDetectorTaskOnce?.invoke()
+                return
             }
             // Normal formal frames stay on the direct MediaImage path; low-light
             // enhancement uses an owned NV21 buffer. Sideways recovery changes
