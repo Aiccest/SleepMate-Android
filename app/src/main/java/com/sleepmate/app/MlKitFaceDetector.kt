@@ -299,7 +299,7 @@ internal data class MlKitOrientedFrame(
  * and uses rotation metadata for side-lying recovery. Stable target tracking
  * and identity protection are applied downstream by FaceValidationEngine.
  */
-internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfile) : Closeable {
+internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
     private val recoveryExecutor: ExecutorService = object : ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue()
