@@ -1870,6 +1870,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val unavailableCount = synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) {
                     detectorUnavailableCountInWindow++
+                    consecutiveNoFaceFramesInWindow = 0
                     resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                     detectorUnavailableCountInWindow
                 } else null
@@ -1952,6 +1953,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val belongsToCurrentWindow = synchronized(cameraWindowStateLock) {
                     if (windowId == cameraWindowId) {
                         imageNullCountInWindow++
+                        consecutiveNoFaceFramesInWindow = 0
+                        resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         true
                     } else false
                 }
@@ -1963,9 +1966,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "camera input diagnostic: ImageProxy.image=null size=${proxy.width}x${proxy.height} " +
                             "format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} planes=${proxy.planes.size}"
                     )
-                }
-                synchronized(cameraWindowStateLock) {
-                    if (windowId == cameraWindowId) resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                 }
                 closeProxyOnce?.invoke()
                 finishDetectorTaskOnce?.invoke()
