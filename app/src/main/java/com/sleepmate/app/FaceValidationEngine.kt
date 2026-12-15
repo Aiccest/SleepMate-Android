@@ -54,6 +54,24 @@ internal class FaceValidationEngine(
 
     fun trackingGeneration(): Long = targetTrackingGeneration
 
+    /**
+     * A technical failure is not a NO_FACE frame, but it breaks any pending
+     * consecutive-hit sequence. Keep an already locked target and its miss
+     * tolerance intact; only an unconfirmed initial/reacquisition candidate
+     * must start its stability gate again.
+     */
+    fun onTechnicalFailure() {
+        if (lockedBox == null) {
+            pendingBox = null
+            pendingHits = 0
+            lastTrackingDiagnostic = if (targetReacquisitionInProgress || targetLockLost) {
+                "目标重新获取被技术失败中断；等待重新开始连续稳定确认"
+            } else {
+                "初始目标确认被技术失败中断；等待重新开始连续稳定确认"
+            }
+        }
+    }
+
     fun resetTracking() {
         targetTrackingGeneration++
         pendingBox = null
