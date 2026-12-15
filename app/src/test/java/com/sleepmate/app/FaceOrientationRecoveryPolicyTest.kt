@@ -44,4 +44,37 @@ class FaceOrientationRecoveryPolicyTest {
         assertEquals(180, normalizeCameraRotationDegrees(180))
         assertEquals(0, normalizeCameraRotationDegrees(360))
     }
+
+    @Test
+    fun recoveredQuarterTurnPointsMapBackToCameraXCoordinates() {
+        val width = 640
+        val height = 480
+        val original = MlKitFacePoint(120f, 90f)
+
+        // A clockwise 90-degree recovery frame has dimensions height x width.
+        val clockwise = MlKitFacePoint(height - original.y, original.x)
+        assertEquals(original, mapRecoveredPointToCameraX(clockwise, width, height, 90))
+
+        // A counter-clockwise 90-degree recovery frame has dimensions height x width.
+        val counterClockwise = MlKitFacePoint(original.y, width - original.x)
+        assertEquals(original, mapRecoveredPointToCameraX(counterClockwise, width, height, 270))
+    }
+
+    @Test
+    fun recoveredHalfTurnPointsMapBackToCameraXCoordinates() {
+        val width = 640
+        val height = 480
+        val original = MlKitFacePoint(120f, 90f)
+        val rotated = MlKitFacePoint(width - original.x, height - original.y)
+
+        assertEquals(original, mapRecoveredPointToCameraX(rotated, width, height, 180))
+    }
+
+    @Test
+    fun recoveredPointMappingRejectsInvalidDimensionsAndCoordinates() {
+        assertNull(mapRecoveredPointToCameraX(MlKitFacePoint(1f, 2f), 0, 480, 90))
+        assertNull(mapRecoveredPointToCameraX(MlKitFacePoint(Float.NaN, 2f), 640, 480, 90))
+        assertNull(mapRecoveredPointToCameraX(MlKitFacePoint(1f, 2f), 640, 480, 45))
+    }
+
 }
