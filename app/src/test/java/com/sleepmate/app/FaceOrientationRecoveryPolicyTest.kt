@@ -120,6 +120,14 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun cameraBaseRotationChangeInvalidatesPreviousRecoveryLock() {
+        assertEquals(false, FaceOrientationRecoveryPolicy.shouldResetLockedRotation(0, 0))
+        assertEquals(false, FaceOrientationRecoveryPolicy.shouldResetLockedRotation(180, 540))
+        assertEquals(true, FaceOrientationRecoveryPolicy.shouldResetLockedRotation(0, 180))
+        assertEquals(true, FaceOrientationRecoveryPolicy.shouldResetLockedRotation(-1, 90))
+    }
+
+    @Test
     fun directionLockMissingFaceCounterReleasesOnlyAfterThreeConsecutiveMisses() {
         var missing = 0
         missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
