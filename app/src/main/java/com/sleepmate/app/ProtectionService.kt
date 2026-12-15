@@ -2033,167 +2033,167 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
                     try {
-                    val detection = recognizedFrame.detection
-                    val orientedWidth = recognizedFrame.frameWidth
-                    val orientedHeight = recognizedFrame.frameHeight
-                    val faces = detection.faces
-                    val deferredCameraLogMessages = mutableListOf<String>()
-                    var deferredAwakeConfirmationLog: String? = null
-                    synchronized(cameraWindowStateLock) {
-                        if (windowId != cameraWindowId ||
-                            frameOrientationGeneration != cameraOrientationGeneration.get()
-                        ) return@synchronized
-                        // All callback diagnostics are attributed to the window that
-                        // submitted this task, never whichever window is currently active.
-                        totalMlKitNanosInWindow += detection.elapsedNanos
-                        if (detection.recoveryAttempts > 0) {
-                            recoveryFramesInWindow++
-                            totalRecoveryAttemptsInWindow += detection.recoveryAttempts.toLong()
-                        }
-                        mlKitSuccessCountInWindow++
-                        if (!screenInteractive || !targetAppForeground || triggered.get()) return@synchronized
-
-                        if (faces.isEmpty()) {
-                            faceMissingFramesInWindow++
-                            consecutiveNoFaceFramesInWindow++
-                        } else {
-                            consecutiveNoFaceFramesInWindow = 0
-                        }
-                        if (analyzedFrameCount == 0) {
-                            firstSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
-                        } else {
-                            val frameGap = frameArrivalElapsedMs - lastSuccessfulFrameArrivalElapsedMs
-                            if (frameGap > maxSuccessfulFrameGapMs) maxSuccessfulFrameGapMs = frameGap
-                        }
-                        lastSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
-                        validFrameAnalyzedInWindow = true
-                        analyzedFrameCount++
-                        if (shouldCollectVerboseCameraDiagnostics() &&
-                            (mlKitResultDiagnosticSamplesInWindow.getAndIncrement() < 3 || analyzedFrameCount % 30 == 0)
-                        ) {
-                            deferredCameraLogMessages.add(
-                                "ML Kit face result: window=$windowId frame=$analyzedFrameCount faces=${faces.size} " +
-                                    "input=${proxy.width}x${proxy.height} format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} " +
-                                    "configOrientation=${resources.configuration.orientation} displayRotation=${(getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay?.rotation ?: -1}"
-                            )
-                        }
-
-                        val rotation = proxy.imageInfo.rotationDegrees
-
-                        if (shouldCollectVerboseCameraDiagnostics() && faces.isNotEmpty() &&
-                            eyeDiagnosticSamplesInWindow < 3 &&
-                            (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)
-                        ) {
-                            eyeDiagnosticSamplesInWindow++
-                            val snapshot = activeDetector.diagnosticSnapshot(faces, orientedWidth, orientedHeight)
-                            deferredCameraLogMessages.add(
-                                "FACE_BOX window=$windowId sample=$eyeDiagnosticSamplesInWindow frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation $snapshot"
-                            )
-                        }
-
-                        // Validation and stable complete-eye target selection are
-                        // performed once by the shared recognition core.
-                        val quality = recognizedFrame.quality
-                        val validationFailed = recognizedFrame.validationErrorMessage != null
-                        if (validationFailed && shouldCollectVerboseCameraDiagnostics()) {
-                            deferredCameraLogMessages.add(
-                                "face validation exception: ${recognizedFrame.validationErrorMessage}"
-                            )
-                        }
-                        recognizedFrame.validation.candidates.forEach { candidate ->
-                            faceCandidatesInWindow++
-                            when (candidate.rejectionReason) {
-                                "invalid_frame_dimensions" -> rejectedInvalidFrameDimensionsInWindow++
-                                "invalid_face_bounds" -> rejectedInvalidFaceBoundsInWindow++
-                                "face_bounds_outside_image" -> rejectedFaceBoundsOutsideImageInWindow++
-                                "face_bounds_exceed_image" -> rejectedFaceBoundsExceedImageInWindow++
-                                "face_too_small" -> rejectedFaceTooSmallInWindow++
+                        val detection = recognizedFrame.detection
+                        val orientedWidth = recognizedFrame.frameWidth
+                        val orientedHeight = recognizedFrame.frameHeight
+                        val faces = detection.faces
+                        val deferredCameraLogMessages = mutableListOf<String>()
+                        var deferredAwakeConfirmationLog: String? = null
+                        synchronized(cameraWindowStateLock) {
+                            if (windowId != cameraWindowId ||
+                                frameOrientationGeneration != cameraOrientationGeneration.get()
+                            ) return@synchronized
+                            // All callback diagnostics are attributed to the window that
+                            // submitted this task, never whichever window is currently active.
+                            totalMlKitNanosInWindow += detection.elapsedNanos
+                            if (detection.recoveryAttempts > 0) {
+                                recoveryFramesInWindow++
+                                totalRecoveryAttemptsInWindow += detection.recoveryAttempts.toLong()
                             }
-                        }
-                        if (faces.isNotEmpty() && quality.acceptedFaceCount == 0) validationRejectedFramesInWindow++
-                        if (quality.acceptedFaceCount > 0) framesWithFaceInWindow++
-                        val targetIndex = quality.targetIndex
-                        val targetFace = recognizedFrame.targetFace
-                        val left = quality.leftEyeProbability
-                        val right = quality.rightEyeProbability
-                        val probabilitiesValid = quality.probabilitiesValid
-                        val bothOpen = quality.bothEyesOpen
-                        val frameState = quality.frameState
-                        val unknownCause = quality.unknownCause
-                        val faceEvidence = if (targetFace != null) {
-                            listOf(Triple(targetIndex!!, targetFace, frameState))
-                        } else emptyList()
-                        lastLeftEyeProbabilityInWindow = if (probabilitiesValid) left else null
-                        lastRightEyeProbabilityInWindow = if (probabilitiesValid) right else null
-                        when (frameState) {
-                            "OPEN" -> {
-                                bothEyesOpenFramesInWindow++
-                                reliableEyeFramesInWindow++
+                            mlKitSuccessCountInWindow++
+                            if (!screenInteractive || !targetAppForeground || triggered.get()) return@synchronized
+    
+                            if (faces.isEmpty()) {
+                                faceMissingFramesInWindow++
+                                consecutiveNoFaceFramesInWindow++
+                            } else {
+                                consecutiveNoFaceFramesInWindow = 0
                             }
-                            "NOT_BOTH_OPEN" -> reliableEyeFramesInWindow++
-                            else -> {
-                                unknownEyeFramesInWindow++
-                                when (unknownCause) {
-                                    "NO_FACE" -> unknownNoFaceFramesInWindow++
-                                    "FACE_REJECTED" -> unknownFaceRejectedFramesInWindow++
-                                    "TRACKING_NO_TARGET" -> unknownTrackingNoTargetFramesInWindow++
-                                    "EYE_PROBABILITY_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
-                                    else -> unknownValidationErrorFramesInWindow++
-                                }
-                                if (shouldCollectVerboseCameraDiagnostics() && unknownDiagnosticSamplesInWindow < 8) {
-                                    unknownDiagnosticSamplesInWindow++
-                                    val targetBox = targetFace?.let { "[${it.left.toInt()},${it.top.toInt()}-${it.right.toInt()},${it.bottom.toInt()}]" } ?: "none"
-                                    deferredCameraLogMessages.add(
-                                        "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${quality.acceptedFaceCount} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox leftProb=$left rightProb=$right validationFailed=$validationFailed"
-                                    )
+                            if (analyzedFrameCount == 0) {
+                                firstSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
+                            } else {
+                                val frameGap = frameArrivalElapsedMs - lastSuccessfulFrameArrivalElapsedMs
+                                if (frameGap > maxSuccessfulFrameGapMs) maxSuccessfulFrameGapMs = frameGap
+                            }
+                            lastSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
+                            validFrameAnalyzedInWindow = true
+                            analyzedFrameCount++
+                            if (shouldCollectVerboseCameraDiagnostics() &&
+                                (mlKitResultDiagnosticSamplesInWindow.getAndIncrement() < 3 || analyzedFrameCount % 30 == 0)
+                            ) {
+                                deferredCameraLogMessages.add(
+                                    "ML Kit face result: window=$windowId frame=$analyzedFrameCount faces=${faces.size} " +
+                                        "input=${proxy.width}x${proxy.height} format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} " +
+                                        "configOrientation=${resources.configuration.orientation} displayRotation=${(getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay?.rotation ?: -1}"
+                                )
+                            }
+    
+                            val rotation = proxy.imageInfo.rotationDegrees
+    
+                            if (shouldCollectVerboseCameraDiagnostics() && faces.isNotEmpty() &&
+                                eyeDiagnosticSamplesInWindow < 3 &&
+                                (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)
+                            ) {
+                                eyeDiagnosticSamplesInWindow++
+                                val snapshot = activeDetector.diagnosticSnapshot(faces, orientedWidth, orientedHeight)
+                                deferredCameraLogMessages.add(
+                                    "FACE_BOX window=$windowId sample=$eyeDiagnosticSamplesInWindow frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation $snapshot"
+                                )
+                            }
+    
+                            // Validation and stable complete-eye target selection are
+                            // performed once by the shared recognition core.
+                            val quality = recognizedFrame.quality
+                            val validationFailed = recognizedFrame.validationErrorMessage != null
+                            if (validationFailed && shouldCollectVerboseCameraDiagnostics()) {
+                                deferredCameraLogMessages.add(
+                                    "face validation exception: ${recognizedFrame.validationErrorMessage}"
+                                )
+                            }
+                            recognizedFrame.validation.candidates.forEach { candidate ->
+                                faceCandidatesInWindow++
+                                when (candidate.rejectionReason) {
+                                    "invalid_frame_dimensions" -> rejectedInvalidFrameDimensionsInWindow++
+                                    "invalid_face_bounds" -> rejectedInvalidFaceBoundsInWindow++
+                                    "face_bounds_outside_image" -> rejectedFaceBoundsOutsideImageInWindow++
+                                    "face_bounds_exceed_image" -> rejectedFaceBoundsExceedImageInWindow++
+                                    "face_too_small" -> rejectedFaceTooSmallInWindow++
                                 }
                             }
-                        }
-                        val now = SystemClock.elapsedRealtime()
-                        val eyeStateFrames = reliableEyeFramesInWindow + unknownEyeFramesInWindow
-                        val awakeRatio = if (reliableEyeFramesInWindow > 0) {
-                            bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow
-                        } else 0f
-                        val unknownRatio = if (eyeStateFrames > 0) {
-                            unknownEyeFramesInWindow.toFloat() / eyeStateFrames
-                        } else 1f
-                        if ((frameState == "OPEN" || frameState == "NOT_BOTH_OPEN") &&
-                            firstReliableEyeFrameAtElapsedMs == 0L
-                        ) {
-                            firstReliableEyeFrameAtElapsedMs = now
-                        }
-                        val eyeStateDuration = if (firstReliableEyeFrameAtElapsedMs > 0L) now - firstReliableEyeFrameAtElapsedMs else 0L
-                        if (shouldCollectVerboseCameraDiagnostics()) {
-                            val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
-                                "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=[${face.left.toInt()},${face.top.toInt()}-${face.right.toInt()},${face.bottom.toInt()}]"
-                            }.take(1000)
-                            deferredCameraLogMessages.add(
-                                "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${quality.acceptedFaceCount} class=$frameState open=${bothEyesOpenFramesInWindow} validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
+                            if (faces.isNotEmpty() && quality.acceptedFaceCount == 0) validationRejectedFramesInWindow++
+                            if (quality.acceptedFaceCount > 0) framesWithFaceInWindow++
+                            val targetIndex = quality.targetIndex
+                            val targetFace = recognizedFrame.targetFace
+                            val left = quality.leftEyeProbability
+                            val right = quality.rightEyeProbability
+                            val probabilitiesValid = quality.probabilitiesValid
+                            val bothOpen = quality.bothEyesOpen
+                            val frameState = quality.frameState
+                            val unknownCause = quality.unknownCause
+                            val faceEvidence = if (targetFace != null) {
+                                listOf(Triple(targetIndex!!, targetFace, frameState))
+                            } else emptyList()
+                            lastLeftEyeProbabilityInWindow = if (probabilitiesValid) left else null
+                            lastRightEyeProbabilityInWindow = if (probabilitiesValid) right else null
+                            when (frameState) {
+                                "OPEN" -> {
+                                    bothEyesOpenFramesInWindow++
+                                    reliableEyeFramesInWindow++
+                                }
+                                "NOT_BOTH_OPEN" -> reliableEyeFramesInWindow++
+                                else -> {
+                                    unknownEyeFramesInWindow++
+                                    when (unknownCause) {
+                                        "NO_FACE" -> unknownNoFaceFramesInWindow++
+                                        "FACE_REJECTED" -> unknownFaceRejectedFramesInWindow++
+                                        "TRACKING_NO_TARGET" -> unknownTrackingNoTargetFramesInWindow++
+                                        "EYE_PROBABILITY_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
+                                        else -> unknownValidationErrorFramesInWindow++
+                                    }
+                                    if (shouldCollectVerboseCameraDiagnostics() && unknownDiagnosticSamplesInWindow < 8) {
+                                        unknownDiagnosticSamplesInWindow++
+                                        val targetBox = targetFace?.let { "[${it.left.toInt()},${it.top.toInt()}-${it.right.toInt()},${it.bottom.toInt()}]" } ?: "none"
+                                        deferredCameraLogMessages.add(
+                                            "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${quality.acceptedFaceCount} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox leftProb=$left rightProb=$right validationFailed=$validationFailed"
+                                        )
+                                    }
+                                }
+                            }
+                            val now = SystemClock.elapsedRealtime()
+                            val eyeStateFrames = reliableEyeFramesInWindow + unknownEyeFramesInWindow
+                            val awakeRatio = if (reliableEyeFramesInWindow > 0) {
+                                bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow
+                            } else 0f
+                            val unknownRatio = if (eyeStateFrames > 0) {
+                                unknownEyeFramesInWindow.toFloat() / eyeStateFrames
+                            } else 1f
+                            if ((frameState == "OPEN" || frameState == "NOT_BOTH_OPEN") &&
+                                firstReliableEyeFrameAtElapsedMs == 0L
+                            ) {
+                                firstReliableEyeFrameAtElapsedMs = now
+                            }
+                            val eyeStateDuration = if (firstReliableEyeFrameAtElapsedMs > 0L) now - firstReliableEyeFrameAtElapsedMs else 0L
+                            if (shouldCollectVerboseCameraDiagnostics()) {
+                                val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
+                                    "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=[${face.left.toInt()},${face.top.toInt()}-${face.right.toInt()},${face.bottom.toInt()}]"
+                                }.take(1000)
+                                deferredCameraLogMessages.add(
+                                    "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${quality.acceptedFaceCount} class=$frameState open=${bothEyesOpenFramesInWindow} validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
+                                )
+                            }
+                            val hasMinimumAwakeEvidence =
+                                reliableEyeFramesInWindow >= MIN_VALID_EYE_FRAMES &&
+                                eyeStateDuration >= MIN_AWAKE_OBSERVATION_DURATION_MS
+                            val awakeConfirmationReason = evaluateAwakeConfirmationReason(
+                                hasMinimumEvidence = hasMinimumAwakeEvidence,
+                                awakeRatio = awakeRatio,
+                                unknownRatio = unknownRatio,
+                                minimumAwakeRatio = MIN_AWAKE_RATIO,
+                                maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
                             )
+                            val awakeConfirmedNow = awakeConfirmationReason != null
+                            if (awakeConfirmedNow && !awakeConfirmedInWindow) {
+                                awakeConfirmedInWindow = true
+                                deferredAwakeConfirmationLog =
+                                    "awake confirmed in window #$windowId: rule=$awakeConfirmationReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
+                            }
                         }
-                        val hasMinimumAwakeEvidence =
-                            reliableEyeFramesInWindow >= MIN_VALID_EYE_FRAMES &&
-                            eyeStateDuration >= MIN_AWAKE_OBSERVATION_DURATION_MS
-                        val awakeConfirmationReason = evaluateAwakeConfirmationReason(
-                            hasMinimumEvidence = hasMinimumAwakeEvidence,
-                            awakeRatio = awakeRatio,
-                            unknownRatio = unknownRatio,
-                            minimumAwakeRatio = MIN_AWAKE_RATIO,
-                            maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
-                        )
-                        val awakeConfirmedNow = awakeConfirmationReason != null
-                        if (awakeConfirmedNow && !awakeConfirmedInWindow) {
-                            awakeConfirmedInWindow = true
-                            deferredAwakeConfirmationLog =
-                                "awake confirmed in window #$windowId: rule=$awakeConfirmationReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
+                        deferredCameraLogMessages.forEach { message ->
+                            SleepMateLog.addCameraVerbose(this@ProtectionService, message)
                         }
-                    }
-                    deferredCameraLogMessages.forEach { message ->
-                        SleepMateLog.addCameraVerbose(this@ProtectionService, message)
-                    }
-                    deferredAwakeConfirmationLog?.let { message ->
-                        SleepMateLog.record(this@ProtectionService, message)
-                    }
+                        deferredAwakeConfirmationLog?.let { message ->
+                            SleepMateLog.record(this@ProtectionService, message)
+                        }
                     } catch (error: Throwable) {
                         try {
                             synchronized(cameraWindowStateLock) {
