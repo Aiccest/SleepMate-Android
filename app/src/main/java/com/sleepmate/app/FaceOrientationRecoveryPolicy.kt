@@ -60,8 +60,11 @@ internal object FaceOrientationRecoveryPolicy {
      * Zero or multiple successful directions remain unresolved; facial ordering
      * must not be used to break a dual-success tie.
      */
-    fun uniqueSuccessfulRotation(rotations: List<Int>): Int? {
-        if (rotations.size != 1) return null
+    fun uniqueSuccessfulRotation(
+        rotations: List<Int>,
+        hasTechnicalError: Boolean = false
+    ): Int? {
+        if (hasTechnicalError || rotations.size != 1) return null
         return rotations.single()
             .let(::normalizeCameraRotationDegrees)
             .takeIf { it == 90 || it == 180 || it == 270 }
