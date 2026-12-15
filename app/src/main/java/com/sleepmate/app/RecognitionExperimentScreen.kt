@@ -265,7 +265,13 @@ internal fun RecognitionExperimentScreen(
                             try {
                                 exposureController?.onImageFrame(proxy)
                             } catch (error: Throwable) {
-                                if (error is Error) throw error
+                                if (error is Error) {
+                                    // Exposure sampling runs before frame admission transfers
+                                    // proxy ownership to finishFrame(); close it before propagating
+                                    // a fatal error so this early exit cannot leak CameraX buffers.
+                                    runCatching { proxy.close() }
+                                    throw error
+                                }
                                 runCatching {
                                     ContextCompat.getMainExecutor(activity).execute {
                                         if (!disposed.get()) {
