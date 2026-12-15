@@ -2625,7 +2625,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.add(this, "已向默认桌面发送明确组件跳转请求；等待确认前台切换")
 
             var previousCheckAt = 0L
-            for (checkAtMs in listOf(500L, 1500L, 3000L)) {
+            for (checkAtMs in listOf(500L, 1500L)) {
                 delay(checkAtMs - previousCheckAt)
                 previousCheckAt = checkAtMs
                 if (!screenInteractive || !power.isInteractive) break
