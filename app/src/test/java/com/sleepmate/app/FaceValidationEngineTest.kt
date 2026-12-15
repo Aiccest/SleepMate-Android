@@ -245,6 +245,44 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun reacquisitionKeepsCheckingRejectedCompetitorsUntilStableLock() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val returningFace = face(350f, 120f, 470f, 240f)
+        val smallCompetitor = face(500f, 100f, 520f, 130f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+        }
+        assertTrue(engine.isTargetLockLost())
+
+        // The first returning frame starts reacquisition but cannot lock yet.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertFalse(engine.isTargetLockLost())
+
+        // A rejected but visible competitor appears during the stability gate.
+        // It must invalidate the partial hit sequence instead of being ignored.
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                listOf(returningFace, smallCompetitor),
+                setOf(0),
+                emptyList(),
+                reacquisitionAmbiguousIndexes = setOf(1)
+            )
+        )
+
+        // The returning face must now complete a fresh three-frame sequence.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+    }
+
+    @Test
     fun lostTargetDoesNotReacquireWhenARejectedButVisibleFaceRemains() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
