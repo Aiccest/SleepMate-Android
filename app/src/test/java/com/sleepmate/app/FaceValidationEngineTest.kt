@@ -562,6 +562,7 @@ class FaceValidationEngineTest {
             assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        val lockedGeneration = engine.trackingGeneration()
 
         val validation = engine.validateMlKitFrameDetailed(
             listOf(original, distantRejectedFace),
@@ -602,6 +603,7 @@ class FaceValidationEngineTest {
             assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        val lockedGeneration = engine.trackingGeneration()
 
         assertEquals(
             null,
@@ -612,11 +614,13 @@ class FaceValidationEngineTest {
             )
         )
         assertFalse(engine.isTargetLockLost())
+        assertEquals(lockedGeneration, engine.trackingGeneration())
 
         // A clear frame resets the one-frame miss tolerance before checking
         // the same ambiguous pair in reversed ML Kit candidate order.
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         assertFalse(engine.isTargetLockLost())
+        assertEquals(lockedGeneration, engine.trackingGeneration())
 
         // Candidate order must not affect the ambiguity decision.
         assertEquals(
@@ -668,6 +672,7 @@ class FaceValidationEngineTest {
             )
         )
         assertFalse(engine.isTargetLockLost())
+        assertEquals(lockedGeneration, engine.trackingGeneration())
     }
 
     @Test
