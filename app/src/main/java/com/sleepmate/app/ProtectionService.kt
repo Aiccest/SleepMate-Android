@@ -104,6 +104,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var awakeConfirmedInWindow = false
     @Volatile private var firstReliableEyeFrameAtElapsedMs = 0L
     @Volatile private var lastReliableEyeFrameAtElapsedMs = 0L
+    // Decision evidence is scoped to one tracked target generation; diagnostic totals remain window-wide.
+    @Volatile private var lastTargetTrackingGenerationInWindow: Long? = null
+    @Volatile private var awakeEvidenceReliableFramesInWindow = 0
+    @Volatile private var awakeEvidenceUnknownFramesInWindow = 0
+    @Volatile private var awakeEvidenceOpenFramesInWindow = 0
+    @Volatile private var firstAwakeEvidenceFrameAtElapsedMs = 0L
+    @Volatile private var lastAwakeEvidenceFrameAtElapsedMs = 0L
     @Volatile private var faceMissingFramesInWindow = 0
     @Volatile private var consecutiveNoFaceFramesInWindow = 0
     @Volatile private var lowLightEnhancementUsedInWindow = false
@@ -1244,6 +1251,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             lastRightEyeProbabilityInWindow = null
             firstReliableEyeFrameAtElapsedMs = 0L
             lastReliableEyeFrameAtElapsedMs = 0L
+            lastTargetTrackingGenerationInWindow = null
+            awakeEvidenceReliableFramesInWindow = 0
+            awakeEvidenceUnknownFramesInWindow = 0
+            awakeEvidenceOpenFramesInWindow = 0
+            firstAwakeEvidenceFrameAtElapsedMs = 0L
+            lastAwakeEvidenceFrameAtElapsedMs = 0L
             firstSuccessfulFrameArrivalElapsedMs = 0L
             lastSuccessfulFrameArrivalElapsedMs = 0L
             maxSuccessfulFrameGapMs = 0L
@@ -2064,6 +2077,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
                     try {
                         val detection = recognizedFrame.detection
+                        val currentTargetTrackingGeneration = recognizedFrame.targetTrackingGeneration
                         val orientedWidth = recognizedFrame.frameWidth
                         val orientedHeight = recognizedFrame.frameHeight
                         val faces = detection.faces
@@ -2073,6 +2087,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (windowId != cameraWindowId ||
                                 frameOrientationGeneration != cameraOrientationGeneration.get()
                             ) return@synchronized
+                            if (lastTargetTrackingGenerationInWindow != currentTargetTrackingGeneration) {
+                                // Never combine eye evidence from two tracked subjects or coordinate spaces.
+                                lastTargetTrackingGenerationInWindow = currentTargetTrackingGeneration
+                                awakeConfirmedInWindow = false
+                                awakeEvidenceReliableFramesInWindow = 0
+                                awakeEvidenceUnknownFramesInWindow = 0
+                                awakeEvidenceOpenFramesInWindow = 0
+                                firstAwakeEvidenceFrameAtElapsedMs = 0L
+                                lastAwakeEvidenceFrameAtElapsedMs = 0L
+                            }
                             // All callback diagnostics are attributed to the window that
                             // submitted this task, never whichever window is currently active.
                             totalMlKitNanosInWindow += detection.elapsedNanos
@@ -2161,9 +2185,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 "OPEN" -> {
                                     bothEyesOpenFramesInWindow++
                                     reliableEyeFramesInWindow++
+                                    awakeEvidenceOpenFramesInWindow++
+                                    awakeEvidenceReliableFramesInWindow++
                                 }
-                                "NOT_BOTH_OPEN" -> reliableEyeFramesInWindow++
+                                "NOT_BOTH_OPEN" -> {
+                                    reliableEyeFramesInWindow++
+                                    awakeEvidenceReliableFramesInWindow++
+                                }
                                 else -> {
+                                    awakeEvidenceUnknownFramesInWindow++
                                     unknownEyeFramesInWindow++
                                     when (unknownCause) {
                                         "NO_FACE" -> unknownNoFaceFramesInWindow++
@@ -2181,12 +2211,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     }
                                 }
                             }
-                            val eyeStateFrames = reliableEyeFramesInWindow + unknownEyeFramesInWindow
-                            val awakeRatio = if (reliableEyeFramesInWindow > 0) {
-                                bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow
+                            val eyeStateFrames = awakeEvidenceReliableFramesInWindow + awakeEvidenceUnknownFramesInWindow
+                            val awakeRatio = if (awakeEvidenceReliableFramesInWindow > 0) {
+                                awakeEvidenceOpenFramesInWindow.toFloat() / awakeEvidenceReliableFramesInWindow
                             } else 0f
                             val unknownRatio = if (eyeStateFrames > 0) {
-                                unknownEyeFramesInWindow.toFloat() / eyeStateFrames
+                                awakeEvidenceUnknownFramesInWindow.toFloat() / eyeStateFrames
                             } else 1f
                             if (frameState == "OPEN" || frameState == "NOT_BOTH_OPEN") {
                                 // Observation duration follows capture timestamps, not callback
@@ -2199,12 +2229,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 if (frameArrivalElapsedMs > lastReliableEyeFrameAtElapsedMs) {
                                     lastReliableEyeFrameAtElapsedMs = frameArrivalElapsedMs
                                 }
+                                if (firstAwakeEvidenceFrameAtElapsedMs == 0L ||
+                                    frameArrivalElapsedMs < firstAwakeEvidenceFrameAtElapsedMs
+                                ) firstAwakeEvidenceFrameAtElapsedMs = frameArrivalElapsedMs
+                                if (frameArrivalElapsedMs > lastAwakeEvidenceFrameAtElapsedMs) {
+                                    lastAwakeEvidenceFrameAtElapsedMs = frameArrivalElapsedMs
+                                }
                             }
                             val eyeStateDuration = if (
-                                firstReliableEyeFrameAtElapsedMs > 0L &&
-                                lastReliableEyeFrameAtElapsedMs >= firstReliableEyeFrameAtElapsedMs
+                                firstAwakeEvidenceFrameAtElapsedMs > 0L &&
+                                lastAwakeEvidenceFrameAtElapsedMs >= firstAwakeEvidenceFrameAtElapsedMs
                             ) {
-                                lastReliableEyeFrameAtElapsedMs - firstReliableEyeFrameAtElapsedMs
+                                lastAwakeEvidenceFrameAtElapsedMs - firstAwakeEvidenceFrameAtElapsedMs
                             } else 0L
                             if (shouldCollectVerboseCameraDiagnostics()) {
                                 val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
@@ -2215,7 +2251,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 )
                             }
                             val hasMinimumAwakeEvidence =
-                                reliableEyeFramesInWindow >= MIN_VALID_EYE_FRAMES &&
+                                awakeEvidenceReliableFramesInWindow >= MIN_VALID_EYE_FRAMES &&
                                 eyeStateDuration >= MIN_AWAKE_OBSERVATION_DURATION_MS
                             val awakeConfirmationReason = evaluateAwakeConfirmationReason(
                                 hasMinimumEvidence = hasMinimumAwakeEvidence,
