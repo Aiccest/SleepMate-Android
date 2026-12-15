@@ -89,6 +89,16 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun multipleFacesInEitherDirectionPreventAnOtherwiseUniqueLock() {
+        assertNull(
+            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
+                listOf(270),
+                hasAmbiguousResult = true
+            )
+        )
+    }
+
+    @Test
     fun technicalFailureInEitherDirectionPreventsLockingTheOtherDirection() {
         assertNull(
             FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
