@@ -133,6 +133,24 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun technicalFailureDoesNotDiscardAnAlreadyLockedTarget() {
+        val engine = FaceValidationEngine()
+        val candidate = face(100f, 100f, 220f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        val lockedGeneration = engine.trackingGeneration()
+
+        engine.onTechnicalFailure()
+
+        assertEquals(lockedGeneration, engine.trackingGeneration())
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        assertEquals(lockedGeneration, engine.trackingGeneration())
+    }
+
+    @Test
     fun technicalFailureBreaksReacquisitionSequenceAndKeepsGateActive() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
