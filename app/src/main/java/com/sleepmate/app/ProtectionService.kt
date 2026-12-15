@@ -2028,7 +2028,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     !lowLightEnhancementUsedInWindow &&
                     activeExposureController?.isLowLightForRecognitionFallback == true
                 ) {
-                    lowLightEnhancementUsedInWindow = true
+                    // Reserve this fallback decision for the current analyzer callback.
+                    // Commit the one-shot flag only after detectFormalFrame actually submits
+                    // an ML Kit task; preparation failures must not consume the fallback.
                     true
                 } else false
             }
@@ -2067,6 +2069,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // Capture ownership inside the core before it allocates the
                 // FormalFrameSubmission wrapper that returns to this analyzer.
                 submittedMlKitTask = task
+                if (enableLowLightFallback) {
+                    synchronized(cameraWindowStateLock) {
+                        if (windowId == cameraWindowId) lowLightEnhancementUsedInWindow = true
+                    }
+                }
             }
             val preparedFrame = formalSubmission.preparedFrame
             if (shouldCollectVerboseCameraDiagnostics() &&
