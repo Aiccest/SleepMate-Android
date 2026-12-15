@@ -162,8 +162,8 @@ internal fun RecognitionExperimentScreen(
         // Mirror the formal camera-window fallback: only one enhanced frame after
         // three consecutive successful no-face results and a fresh low-light sample.
         val consecutiveNoFaceFrames = AtomicInteger(0)
-        // The streak is valid only within one ML Kit coordinate space. Posture
-        // recovery may change that space without recreating this Compose effect.
+        // The streak is valid only within one CameraX-normalized coordinate space.
+        // Recovery angles do not change that space because their results are mapped back.
         val lastNoFaceCoordinateSpace = AtomicReference<Int?>(null)
         val lowLightEnhancementUsed = AtomicBoolean(false)
         cameraReady = false
