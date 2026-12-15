@@ -17,14 +17,34 @@ internal object FaceOrientationRecoveryPolicy {
     }
 
     /**
-     * Preserve bidirectional recovery when no face is found. Once a face exists,
-     * only try the quarter-turn supported by its measured eye-line evidence.
+     * Detect an upside-down face from the reversed eye → nose → mouth order.
+     * Both separations must be meaningful relative to face height so missing,
+     * noisy, or nearly horizontal landmarks cannot trigger a half-turn.
      */
-    fun recoveryRotations(firstFaceCount: Int, sideLyingCorrection: Int?): List<Int> {
+    fun halfTurnForUpsideDown(
+        eyeCenterY: Float?,
+        noseY: Float?,
+        mouthY: Float?,
+        faceHeight: Float?
+    ): Int? {
+        val eyeY = eyeCenterY?.takeIf { it.isFinite() } ?: return null
+        val nose = noseY?.takeIf { it.isFinite() } ?: return null
+        val mouth = mouthY?.takeIf { it.isFinite() } ?: return null
+        val height = faceHeight?.takeIf { it.isFinite() && it > 0f } ?: return null
+        val noseAboveEyes = (eyeY - nose) / height
+        val mouthAboveNose = (nose - mouth) / height
+        return if (noseAboveEyes >= 0.025f && mouthAboveNose >= 0.015f) 180 else null
+    }
+
+    /**
+     * Preserve bidirectional recovery when no face is found. Once a face exists,
+     * only try a correction supported by its measured facial geometry.
+     */
+    fun recoveryRotations(firstFaceCount: Int, postureCorrection: Int?): List<Int> {
         if (firstFaceCount == 0) return listOf(270, 90)
-        val correction = sideLyingCorrection
+        val correction = postureCorrection
             ?.let(::normalizeCameraRotationDegrees)
-            ?.takeIf { it == 90 || it == 270 }
+            ?.takeIf { it == 90 || it == 180 || it == 270 }
         return correction?.let(::listOf) ?: emptyList()
     }
 
@@ -32,7 +52,7 @@ internal object FaceOrientationRecoveryPolicy {
     fun uniqueSuccessfulRotation(rotations: List<Int>): Int? =
         rotations.singleOrNull()
             ?.let(::normalizeCameraRotationDegrees)
-            ?.takeIf { it == 90 || it == 270 }
+            ?.takeIf { it == 90 || it == 180 || it == 270 }
 
     /** Count consecutive no-face frames; a detected face resets the sequence. */
     fun nextMissingFaceFrameCount(current: Int, faceDetected: Boolean, releaseAfter: Int = 3): Int {
