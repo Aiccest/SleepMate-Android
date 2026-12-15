@@ -613,6 +613,11 @@ class FaceValidationEngineTest {
         )
         assertFalse(engine.isTargetLockLost())
 
+        // A clear frame resets the one-frame miss tolerance before checking
+        // the same ambiguous pair in reversed ML Kit candidate order.
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertFalse(engine.isTargetLockLost())
+
         // Candidate order must not affect the ambiguity decision.
         assertEquals(
             null,
