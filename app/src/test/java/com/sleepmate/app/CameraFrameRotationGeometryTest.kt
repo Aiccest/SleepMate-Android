@@ -290,6 +290,21 @@ class CameraFrameRotationGeometryTest {
             poseData = listOf(pose)
         )
         assertTrue(mapRecoveryDetection(mismatched, 100, 100, 90) == null)
+
+        val faceWithoutPose = MlKitFaceBox(
+            score = 1f,
+            left = 10f,
+            top = 10f,
+            right = 60f,
+            bottom = 70f,
+            keypoints = listOf(MlKitFacePoint(25f, 30f), MlKitFacePoint(45f, 30f))
+        )
+        val missingPose = mismatched.copy(
+            faceCount = 1,
+            faces = listOf(faceWithoutPose),
+            poseData = emptyList()
+        )
+        assertTrue(mapRecoveryDetection(missingPose, 100, 100, 90) == null)
     }
 
 
