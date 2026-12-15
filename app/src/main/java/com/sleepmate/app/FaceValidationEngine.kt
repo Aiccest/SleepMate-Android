@@ -100,8 +100,24 @@ internal class FaceValidationEngine(
         }
 
         if (targetLockLost) {
-            lastTrackingDiagnostic = "原锁定目标已丢失；禁止自动切换到其他人脸"
-            return null
+            // Losing the old box must not permanently disable recognition. A new
+            // target may be acquired only from a single accepted face, and it must
+            // pass the same three-consecutive-frame stability gate as initial lock.
+            // Multi-face scenes remain ambiguous and cannot trigger reacquisition.
+            if (eligible.size != 1) {
+                lastTrackingDiagnostic = if (eligible.isEmpty()) {
+                    "原锁定目标已丢失；等待单一合格人脸重新出现"
+                } else {
+                    "原锁定目标已丢失；当前存在多张人脸，拒绝重新锁定"
+                }
+                return null
+            }
+            targetLockLost = false
+            lockedBox = null
+            lockedMisses = 0
+            pendingBox = null
+            pendingHits = 0
+            lastTrackingDiagnostic = "原锁定目标已丢失；单一人脸重新获取中"
         }
 
         val currentLockedBox = lockedBox
