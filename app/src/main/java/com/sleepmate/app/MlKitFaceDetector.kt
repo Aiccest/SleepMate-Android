@@ -306,9 +306,9 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         }
     }
     private val lastRecoveryNanos = AtomicLong(0L)
-    // A no-face frame cannot reveal which quarter-turn is correct. Probe one
-    // direction per recovery cycle and alternate, bounding inference to 1+1.
-    private val nextNoFaceRecoveryRotation = AtomicInteger(270)
+    // Detection runs on the single-threaded recovery executor, so this direction
+    // can be advanced without an API-24-only atomic update operation.
+    private var nextNoFaceRecoveryRotation = 270
     private val lockedUprightRotationDegrees = AtomicInteger(0)
     // A recovery correction is relative to the CameraX-normalized frame. It
     // must not survive a change in CameraX's base rotation.
@@ -666,12 +666,13 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             )
         }
         val recoveryRotations = if (first.faces.isEmpty()) {
+            val noFaceRotation = nextNoFaceRecoveryRotation
+            nextNoFaceRecoveryRotation =
+                FaceOrientationRecoveryPolicy.nextNoFaceRecoveryRotation(noFaceRotation)
             FaceOrientationRecoveryPolicy.recoveryRotations(
                 firstFaceCount = 0,
                 postureCorrection = null,
-                noFaceRotation = nextNoFaceRecoveryRotation.getAndUpdate { current ->
-                    FaceOrientationRecoveryPolicy.nextNoFaceRecoveryRotation(current)
-                }
+                noFaceRotation = noFaceRotation
             )
         } else {
             FaceOrientationRecoveryPolicy.recoveryRotations(
