@@ -259,7 +259,7 @@ internal class CameraExposureController(
         val height = proxy.height
         if (width <= 0 || height <= 0 || plane.rowStride <= 0 || plane.pixelStride <= 0) return null
         val sample = sampleLumaPlane(
-            buffer = plane.buffer,
+            source = plane.buffer,
             width = width,
             height = height,
             rowStride = plane.rowStride,
