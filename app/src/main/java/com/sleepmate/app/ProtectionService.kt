@@ -1852,6 +1852,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         triggered.get() -> "protection_triggered"
                         !screenInteractive -> "screen_off"
                         !targetAppForeground -> "target_not_foreground"
+                        // Match the experiment mirror's single-flight sampling:
+                        // do not queue stale camera frames behind an unfinished inference.
+                        inFlightDetectorTasks.get() > 0 -> "detector_busy"
                         else -> null
                     }
                     if (dropReason != null) {
