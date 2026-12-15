@@ -40,9 +40,16 @@ internal object Nv21LowLightFrame {
         enableEnhancement: Boolean
     ): Result? {
         if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) return null
-        if (yRowStride < width || yPixelStride <= 0 ||
-            uRowStride < width / 2 || vRowStride < width / 2 ||
-            uPixelStride <= 0 || vPixelStride <= 0
+        if (yPixelStride <= 0 || uPixelStride <= 0 || vPixelStride <= 0) return null
+        // A row must span the last sampled pixel, not merely the pixel count.
+        // Use Long arithmetic so malformed large strides cannot overflow.
+        val minimumYRowStride = (width.toLong() - 1L) * yPixelStride + 1L
+        val chromaWidth = width / 2
+        val minimumURowStride = (chromaWidth.toLong() - 1L) * uPixelStride + 1L
+        val minimumVRowStride = (chromaWidth.toLong() - 1L) * vPixelStride + 1L
+        if (yRowStride.toLong() < minimumYRowStride ||
+            uRowStride.toLong() < minimumURowStride ||
+            vRowStride.toLong() < minimumVRowStride
         ) return null
 
         val started = System.nanoTime()
