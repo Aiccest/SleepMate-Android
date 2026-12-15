@@ -647,6 +647,7 @@ class FaceValidationEngineTest {
             assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        val lockedGeneration = engine.trackingGeneration()
 
         val validation = engine.validateMlKitFrameDetailed(
             listOf(barelyStrongMatch, rejectedCompetitor),
