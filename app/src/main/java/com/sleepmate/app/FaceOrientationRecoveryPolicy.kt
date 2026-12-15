@@ -18,7 +18,9 @@ internal object FaceOrientationRecoveryPolicy {
 
     /** Lock only when exactly one recovery direction produced a valid candidate. */
     fun uniqueSuccessfulRotation(rotations: List<Int>): Int? =
-        rotations.singleOrNull()?.let(::normalizeCameraRotationDegrees)
+        rotations.singleOrNull()
+            ?.let(::normalizeCameraRotationDegrees)
+            ?.takeIf { it == 90 || it == 270 }
 
     /** Count consecutive no-face frames; a detected face resets the sequence. */
     fun nextMissingFaceFrameCount(current: Int, faceDetected: Boolean, releaseAfter: Int = 3): Int {
