@@ -241,6 +241,40 @@ internal data class MlKitFaceDetectionResult(
 )
 
 /**
+ * Maps a complete recovered detection back to the CameraX-normalized base frame.
+ * Face boxes, landmarks, and pose geometry must share this one destination space.
+ */
+internal fun mapRecoveryDetection(
+    detection: MlKitFaceDetectionResult,
+    baseWidth: Int,
+    baseHeight: Int,
+    recoveryRotation: Int
+): MlKitFaceDetectionResult? {
+    if (baseWidth <= 0 || baseHeight <= 0 ||
+        normalizeCameraRotationDegrees(recoveryRotation) !in setOf(0, 90, 180, 270)
+    ) return null
+    val mappedFaces = detection.faces.map {
+        mapRecoveredFaceBoxToCameraX(it, baseWidth, baseHeight, recoveryRotation) ?: return null
+    }
+    val mappedPoses = detection.poseData.mapIndexed { index, pose ->
+        val mappedFace = mappedFaces.getOrNull(index) ?: return null
+        mapRecoveredFacePoseToCameraX(pose, mappedFace, baseWidth, baseHeight, recoveryRotation)
+            ?: return null
+    }
+    val eligible = mappedFaces.indices.count { index ->
+        val face = mappedFaces[index]
+        (face.right - face.left) / baseWidth.toFloat() >= 0.05f &&
+            faceVisibleAreaRatio(face, baseWidth, baseHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
+    }
+    return detection.copy(
+        faces = mappedFaces,
+        poseData = mappedPoses,
+        eligibleFaceCount = eligible,
+        recoveryRotationDegrees = recoveryRotation
+    )
+}
+
+/**
  * ML Kit results in CameraX-normalized coordinates. Formal inference never
  * materializes or rotates a Bitmap; the nullable field remains for compatibility.
  */
@@ -344,33 +378,6 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             if (error is Error) throw error
         }
         return completion.task
-    }
-
-    private fun mapRecoveryDetection(
-        detection: MlKitFaceDetectionResult,
-        baseWidth: Int,
-        baseHeight: Int,
-        recoveryRotation: Int
-    ): MlKitFaceDetectionResult? {
-        val mappedFaces = detection.faces.map {
-            mapRecoveredFaceBoxToCameraX(it, baseWidth, baseHeight, recoveryRotation) ?: return null
-        }
-        val mappedPoses = detection.poseData.mapIndexed { index, pose ->
-            val mappedFace = mappedFaces.getOrNull(index) ?: return null
-            mapRecoveredFacePoseToCameraX(pose, mappedFace, baseWidth, baseHeight, recoveryRotation)
-                ?: return null
-        }
-        val eligible = mappedFaces.indices.count { index ->
-            val face = mappedFaces[index]
-            (face.right - face.left) / baseWidth.toFloat() >= 0.05f &&
-                faceVisibleAreaRatio(face, baseWidth, baseHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
-        }
-        return detection.copy(
-            faces = mappedFaces,
-            poseData = mappedPoses,
-            eligibleFaceCount = eligible,
-            recoveryRotationDegrees = recoveryRotation
-        )
     }
 
     private fun detectUpright(
