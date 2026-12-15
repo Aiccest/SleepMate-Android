@@ -16,7 +16,8 @@ internal object Nv21LowLightFrame {
         val enhancedMeanLuma: Float,
         val methodsApplied: List<String>,
         val conversionNanos: Long,
-        val enhancementNanos: Long
+        val enhancementNanos: Long,
+        val packingNanos: Long
     ) {
         val diagnostic: String
             get() = "Ymean=${"%.1f".format(java.util.Locale.US, rawMeanLuma)}->" +
@@ -94,6 +95,7 @@ internal object Nv21LowLightFrame {
             enhancementNanos = System.nanoTime() - enhancementStarted
         }
 
+        val packingStarted = System.nanoTime()
         val output = ByteArray(totalSize.toInt())
         System.arraycopy(outputLuma, 0, output, 0, outputLuma.size)
         var chromaOffset = lumaSize.toInt()
@@ -112,15 +114,19 @@ internal object Nv21LowLightFrame {
             }
         }
 
+        val packedBuffer = ByteBuffer.wrap(output)
+        val packingNanos = System.nanoTime() - packingStarted
+
         return Result(
-            buffer = ByteBuffer.wrap(output),
+            buffer = packedBuffer,
             width = width,
             height = height,
             rawMeanLuma = rawMean,
             enhancedMeanLuma = enhancedMean,
             methodsApplied = methods,
             conversionNanos = conversionNanos,
-            enhancementNanos = enhancementNanos
+            enhancementNanos = enhancementNanos,
+            packingNanos = packingNanos
         )
     }
 }
