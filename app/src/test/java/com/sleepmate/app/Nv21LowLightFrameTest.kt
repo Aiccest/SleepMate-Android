@@ -149,6 +149,56 @@ class Nv21LowLightFrameTest {
     }
 
     @Test
+    fun rejectsRowsThatOverlapWhenPixelStrideExceedsOne() {
+        val y = ByteBuffer.wrap(ByteArray(20) { 10 })
+        val u = ByteBuffer.wrap(ByteArray(8) { 20 })
+        val v = ByteBuffer.wrap(ByteArray(8) { 30 })
+
+        assertNull(Nv21LowLightFrame.build(
+            width = 4,
+            height = 4,
+            yBuffer = y,
+            yRowStride = 4,
+            yPixelStride = 2,
+            uBuffer = u,
+            uRowStride = 4,
+            uPixelStride = 2,
+            vBuffer = v,
+            vRowStride = 4,
+            vPixelStride = 2,
+            enableEnhancement = false
+        ))
+        assertNull(Nv21LowLightFrame.build(
+            width = 4,
+            height = 4,
+            yBuffer = y,
+            yRowStride = 4,
+            yPixelStride = 1,
+            uBuffer = u,
+            uRowStride = 2,
+            uPixelStride = 2,
+            vBuffer = v,
+            vRowStride = 4,
+            vPixelStride = 2,
+            enableEnhancement = false
+        ))
+        assertNull(Nv21LowLightFrame.build(
+            width = 4,
+            height = 4,
+            yBuffer = y,
+            yRowStride = 4,
+            yPixelStride = 1,
+            uBuffer = u,
+            uRowStride = 4,
+            uPixelStride = 2,
+            vBuffer = v,
+            vRowStride = 2,
+            vPixelStride = 2,
+            enableEnhancement = false
+        ))
+    }
+
+    @Test
     fun rejectsOddDimensionsAndTruncatedPlaneBuffers() {
         val one = ByteBuffer.wrap(byteArrayOf(1))
         assertNull(Nv21LowLightFrame.build(
