@@ -77,7 +77,8 @@ internal class FaceValidationEngine(
         candidates: List<MlKitFaceBox>,
         acceptedIndexes: Set<Int>,
         poseData: List<MlKitFacePose>,
-        requireCompleteContours: Boolean = false
+        requireCompleteContours: Boolean = false,
+        reacquisitionAmbiguousIndexes: Set<Int> = emptySet()
     ): Int? {
         val finiteAcceptedIndexes = acceptedIndexes.filter { index ->
             candidates.getOrNull(index)?.let { face ->
@@ -93,10 +94,18 @@ internal class FaceValidationEngine(
                 (if (it.bottom.isFinite()) it.bottom else 0f).roundToInt()
             )
         }
-        return targetIndexForBoxes(boxes, finiteAcceptedIndexes)
+        return targetIndexForBoxes(
+            boxes,
+            finiteAcceptedIndexes,
+            reacquisitionAmbiguousIndexes
+        )
     }
 
-    private fun targetIndexForBoxes(boxes: List<TrackBox>, acceptedIndexes: Set<Int>): Int? {
+    private fun targetIndexForBoxes(
+        boxes: List<TrackBox>,
+        acceptedIndexes: Set<Int>,
+        reacquisitionAmbiguousIndexes: Set<Int> = emptySet()
+    ): Int? {
         val eligible = acceptedIndexes.mapNotNull { index ->
             boxes.getOrNull(index)?.takeIf {
                 it.width > 0 && it.height > 0
@@ -108,11 +117,12 @@ internal class FaceValidationEngine(
             // target may be acquired only from a single accepted face, and it must
             // pass the same three-consecutive-frame stability gate as initial lock.
             // Multi-face scenes remain ambiguous and cannot trigger reacquisition.
-            if (eligible.size != 1) {
-                lastTrackingDiagnostic = if (eligible.isEmpty()) {
-                    "原锁定目标已丢失；等待单一合格人脸重新出现"
-                } else {
-                    "原锁定目标已丢失；当前存在多张人脸，拒绝重新锁定"
+            if (eligible.size != 1 || reacquisitionAmbiguousIndexes.isNotEmpty()) {
+                lastTrackingDiagnostic = when {
+                    eligible.size > 1 -> "原锁定目标已丢失；当前存在多张合格人脸，拒绝重新锁定"
+                    reacquisitionAmbiguousIndexes.isNotEmpty() ->
+                        "原锁定目标已丢失；画面仍有未通过门槛但几何有效的人脸，暂缓重新锁定"
+                    else -> "原锁定目标已丢失；等待单一合格人脸重新出现"
                 }
                 return null
             }
