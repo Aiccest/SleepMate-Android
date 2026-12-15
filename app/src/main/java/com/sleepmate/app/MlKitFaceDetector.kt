@@ -685,6 +685,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         val successfulRotations = mutableListOf<Int>()
         val recoveredByRotation = linkedMapOf<Int, MlKitFaceDetectionResult>()
         var recoveryHadTechnicalError = false
+        var recoveryTechnicalErrorMessage: String? = null
         for (recoveryRotation in recoveryRotations) {
             val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + recoveryRotation)
             val (recoveryWidth, recoveryHeight) = requireNotNull(
@@ -695,6 +696,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 // An inference failure is UNKNOWN evidence, not a failed direction.
                 // Never lock the other direction while this comparison is incomplete.
                 recoveryHadTechnicalError = true
+                recoveryTechnicalErrorMessage = candidate.errorMessage
                 continue
             }
             if (
@@ -705,6 +707,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     // A geometrically valid detection that cannot be mapped is
                     // incomplete evidence, not a clean NO_FACE result.
                     recoveryHadTechnicalError = true
+                    recoveryTechnicalErrorMessage = mappingFailureMessage
                 } else {
                     successfulRotations += recoveryRotation
                     recoveredByRotation[recoveryRotation] = mapped
@@ -733,6 +736,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             null,
             first.copy(
                 elapsedNanos = System.nanoTime() - started,
+                errorMessage = recoveryTechnicalErrorMessage,
                 recoveryAttempts = recoveryRotations.size
             ),
             baseWidth,
