@@ -2662,7 +2662,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     lingeringProvider?.unbind(lingeringAnalysis)
                         ?: throw IllegalStateException("Camera provider reference is unavailable after lifecycle destroy")
                 }
-                if (detachedAfterDestroy) {
+                // CameraX automatically removes lifecycle-bound use cases when the
+                // LifecycleOwner reaches DESTROYED. If explicit unbind still failed,
+                // verify the provider's actual binding state before retaining the
+                // executor forever. shutdown() still drains callbacks already queued.
+                val providerReportsDetached = if (!detachedAfterDestroy && lingeringProvider != null) {
+                    runCameraCleanupStep("verify analysis detached by destroyed lifecycle") {
+                        if (lingeringProvider.isBound(lingeringAnalysis)) {
+                            throw IllegalStateException("CameraX still reports the analysis use case as bound")
+                        }
+                    }
+                } else false
+                if (isCameraAnalysisDetached(detachedAfterDestroy, providerReportsDetached)) {
                     if (activeImageAnalysis === lingeringAnalysis) activeImageAnalysis = null
                     if (activeCameraProvider === lingeringProvider) activeCameraProvider = null
                 }
