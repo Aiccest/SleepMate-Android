@@ -587,6 +587,7 @@ class FaceValidationEngineTest {
             )
         )
         assertFalse(engine.isTargetLockLost())
+        assertEquals(lockedGeneration, engine.trackingGeneration())
     }
 
     @Test
