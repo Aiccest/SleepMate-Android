@@ -81,7 +81,6 @@ internal object Nv21LowLightFrame {
         if (enableEnhancement) {
             val enhancementStarted = System.nanoTime()
             val diagnostics = LowLightEnhancementLab.enhanceOwnedLumaInPlace(
-                frameId = frameId,
                 width = width,
                 height = height,
                 packedPixels = output,
