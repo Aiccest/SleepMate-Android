@@ -507,6 +507,59 @@ class FaceValidationEngineTest {
 
 
     @Test
+    fun lockedTargetReturnsUnknownWhenRejectedVisibleFaceOverlapsAcceptedMatch() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val smallRejectedCompetitor = face(110f, 110f, 170f, 170f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+
+        // Index 0 is accepted and matches the old box, but index 1 represents
+        // a geometrically visible face rejected by the size/boundary gate.
+        // It overlaps the old target, so choosing index 0 would be a guess.
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(original, smallRejectedCompetitor),
+                acceptedIndexes = setOf(0),
+                poseData = emptyList(),
+                reacquisitionAmbiguousIndexes = setOf(1)
+            )
+        )
+        assertFalse(engine.isTargetLockLost())
+
+        // The ambiguity consumes only the existing one-frame miss tolerance.
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertFalse(engine.isTargetLockLost())
+    }
+
+    @Test
+    fun distantRejectedVisibleFaceDoesNotBlockLockedTargetMatch() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val distantRejectedFace = face(400f, 100f, 460f, 160f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(original, distantRejectedFace),
+                acceptedIndexes = setOf(0),
+                poseData = emptyList(),
+                reacquisitionAmbiguousIndexes = setOf(1)
+            )
+        )
+        assertFalse(engine.isTargetLockLost())
+    }
+
+    @Test
     fun lockedTargetReturnsUnknownWhenMultipleFacesMatchItsBox() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
