@@ -100,11 +100,21 @@ class Nv21LowLightFrameTest {
         assertEquals(24, result.buffer.remaining())
         val bytes = ByteArray(24)
         result.buffer.get(bytes)
+        val expectedLuma = LowLightEnhancementLab.enhance(
+            GrayFrame(3L, 4, 4, ByteArray(16) { 20 }),
+            LowLightEnhancementConfig(
+                enableClahe = true,
+                enableBilateral = false,
+                enableTemporalDenoise = false,
+                claheTileSize = 32,
+                claheClipLimit = 2.0f
+            )
+        ).frame.pixels
+        assertArrayEquals(expectedLuma, bytes.copyOfRange(0, 16))
         assertArrayEquals(
             byteArrayOf(80, 70, 81, 71, 82, 72, 83, 73),
             bytes.copyOfRange(16, 24)
         )
-        assertTrue(bytes.copyOfRange(0, 16).any { (it.toInt() and 0xff) > 20 })
     }
 
     @Test
