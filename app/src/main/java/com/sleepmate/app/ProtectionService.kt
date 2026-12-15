@@ -1322,33 +1322,50 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 override fun onDisplayRemoved(displayId: Int) = Unit
                 override fun onDisplayChanged(displayId: Int) {
                     if (displayId != android.view.Display.DEFAULT_DISPLAY) return
-                    val display = rotationManager.getDisplay(displayId) ?: return
                     rotationHandler.post {
-                        if (activeImageAnalysis === imageAnalysis && cameraWindowId == windowId) {
-                            val updatedRotation = display.rotation
-                            if (imageAnalysis.targetRotation != updatedRotation) {
-                                // A detector may hold a posture-derived quarter-turn lock from
-                                // the previous CameraX coordinate space. Queue a full detector/
-                                // tracker reset before CameraX starts delivering the new rotation.
-                                val orientationReset = synchronized(detectorLock) {
-                                    detector?.resetSessionAsync()
+                        // Serialize the rotation boundary with analyzer callbacks. An
+                        // already-running analyzeFrame() must submit its old-space frame
+                        // before the reset is queued; frames admitted after targetRotation
+                        // changes are then submitted behind that reset.
+                        try {
+                            cameraExecutor.execute {
+                                if (activeImageAnalysis !== imageAnalysis || cameraWindowId != windowId) {
+                                    return@execute
                                 }
-                                imageAnalysis.targetRotation = updatedRotation
-                                orientationReset?.addOnFailureListener { error ->
-                                    try {
-                                        SleepMateLog.record(
-                                            this@ProtectionService,
-                                            "ML Kit orientation reset after display rotation failed: " +
-                                                "${error.javaClass.simpleName}: ${error.message ?: "no message"}"
-                                        )
-                                    } catch (_: Throwable) {
-                                        // Rotation diagnostics must not interrupt camera analysis.
+                                val display = rotationManager.getDisplay(displayId) ?: return@execute
+                                val updatedRotation = display.rotation
+                                if (imageAnalysis.targetRotation != updatedRotation) {
+                                    val orientationReset = synchronized(detectorLock) {
+                                        detector?.resetSessionAsync()
                                     }
+                                    imageAnalysis.targetRotation = updatedRotation
+                                    orientationReset?.addOnFailureListener { error ->
+                                        try {
+                                            SleepMateLog.record(
+                                                this@ProtectionService,
+                                                "ML Kit orientation reset after display rotation failed: " +
+                                                    "${error.javaClass.simpleName}: ${error.message ?: "no message"}"
+                                            )
+                                        } catch (_: Throwable) {
+                                            // Rotation diagnostics must not interrupt camera analysis.
+                                        }
+                                    }
+                                    SleepMateLog.record(
+                                        this@ProtectionService,
+                                        "camera display rotation updated during window #$windowId: $updatedRotation; ML Kit orientation/tracking reset queued"
+                                    )
                                 }
+                            }
+                        } catch (rejected: java.util.concurrent.RejectedExecutionException) {
+                            // The window is already shutting down; its final session
+                            // teardown owns the detector reset and no later frame is admitted.
+                            try {
                                 SleepMateLog.record(
                                     this@ProtectionService,
-                                    "camera display rotation updated during window #$windowId: $updatedRotation; ML Kit orientation/tracking reset queued"
+                                    "display rotation update skipped because camera executor is shutting down for window #$windowId"
                                 )
+                            } catch (_: Throwable) {
+                                // Diagnostics must not interrupt camera cleanup.
                             }
                         }
                     }
