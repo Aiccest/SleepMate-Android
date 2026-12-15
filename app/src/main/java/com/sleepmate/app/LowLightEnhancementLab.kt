@@ -147,6 +147,77 @@ internal object LowLightEnhancementLab {
         )
     }
 
+    /**
+     * Enhances the luma prefix of an exclusively owned packed frame in place.
+     * This entry point intentionally supports only the formal Gamma + CLAHE
+     * pipeline; chroma bytes after width * height are never read or modified.
+     */
+    fun enhanceOwnedLumaInPlace(
+        frameId: Long,
+        width: Int,
+        height: Int,
+        packedPixels: ByteArray,
+        config: LowLightEnhancementConfig
+    ): EnhancementDiagnostics {
+        require(width > 0 && height > 0)
+        val lumaSize = width.toLong() * height.toLong()
+        require(lumaSize <= packedPixels.size.toLong())
+        require(!config.enableBilateral && !config.enableTemporalDenoise) {
+            "Owned luma enhancement supports only Gamma + CLAHE"
+        }
+        val started = System.nanoTime()
+        val inputStats = statistics(packedPixels, 0, lumaSize.toInt())
+        val methods = mutableListOf<String>()
+
+        when (config.illuminationCorrection) {
+            IlluminationCorrection.ADAPTIVE_GAMMA -> {
+                adaptiveGammaInPlace(packedPixels, 0, lumaSize.toInt(), inputStats.first)
+                methods += "adaptive_gamma"
+            }
+        }
+
+        if (config.enableClahe) {
+            clahe(
+                packedPixels,
+                width,
+                height,
+                config.claheTileSize.coerceIn(8, 128),
+                config.claheClipLimit.coerceIn(1.0f, 4.0f),
+                offset = 0
+            )
+            methods += "clahe"
+        }
+
+        val outputStats = statistics(packedPixels, 0, lumaSize.toInt())
+        return EnhancementDiagnostics(
+            inputMean = inputStats.first,
+            outputMean = outputStats.first,
+            inputStdDev = inputStats.second,
+            outputStdDev = outputStats.second,
+            methodsApplied = methods,
+            temporalUsed = false,
+            temporalMeanDifference = null,
+            processingNanos = System.nanoTime() - started
+        )
+    }
+
+    private fun adaptiveGammaInPlace(
+        input: ByteArray,
+        offset: Int,
+        length: Int,
+        inputMean: Float
+    ) {
+        val mean = inputMean.coerceIn(1.0f, 254.0f)
+        val gamma = (ln(0.46) / ln((mean / 255.0).coerceIn(0.02, 0.98)))
+            .coerceIn(0.55, 1.65)
+        val lut = IntArray(256) { value ->
+            (255.0 * Math.pow(value / 255.0, gamma)).roundToInt().coerceIn(0, 255)
+        }
+        for (index in offset until offset + length) {
+            input[index] = lut[input[index].toInt() and 0xff].toByte()
+        }
+    }
+
     private fun adaptiveGamma(input: ByteArray, inputMean: Float): ByteArray {
         val mean = inputMean.coerceIn(1.0f, 254.0f)
         // Target a moderate mid-tone level; avoid aggressive brightening.
@@ -164,7 +235,8 @@ internal object LowLightEnhancementLab {
         width: Int,
         height: Int,
         tileSize: Int,
-        clipLimit: Float
+        clipLimit: Float,
+        offset: Int = 0
     ): ByteArray {
         val tilesX = (width - 1) / tileSize + 1
         val tilesY = (height - 1) / tileSize + 1
@@ -182,7 +254,7 @@ internal object LowLightEnhancementLab {
                 histogram.fill(0)
                 var count = 0
                 for (y in y0 until y1) for (x in x0 until x1) {
-                    histogram[input[y * width + x].toInt() and 0xff]++
+                    histogram[input[offset + y * width + x].toInt() and 0xff]++
                     count++
                 }
                 val limit = max(1, (clipLimit * count / 256.0f).roundToInt())
@@ -219,10 +291,10 @@ internal object LowLightEnhancementLab {
                 val tx0 = gx.toInt().coerceIn(0, tilesX - 1)
                 val tx1 = min(tilesX - 1, tx0 + 1)
                 val fx = (gx - tx0).coerceIn(0f, 1f)
-                val value = input[y * width + x].toInt() and 0xff
+                val value = input[offset + y * width + x].toInt() and 0xff
                 val top = maps[ty0][tx0][value] * (1f - fx) + maps[ty0][tx1][value] * fx
                 val bottom = maps[ty1][tx0][value] * (1f - fx) + maps[ty1][tx1][value] * fx
-                output[y * width + x] = (top * (1f - fy) + bottom * fy).roundToInt()
+                output[offset + y * width + x] = (top * (1f - fy) + bottom * fy).roundToInt()
                     .coerceIn(0, 255).toByte()
             }
         }
@@ -323,16 +395,20 @@ internal object LowLightEnhancementLab {
         return TemporalResult(output, true, bestError)
     }
 
-    private fun statistics(pixels: ByteArray): Pair<Float, Float> {
-        if (pixels.isEmpty()) return 0f to 0f
+    private fun statistics(
+        pixels: ByteArray,
+        offset: Int = 0,
+        length: Int = pixels.size
+    ): Pair<Float, Float> {
+        if (length <= 0) return 0f to 0f
         var sum = 0.0
-        for (pixel in pixels) sum += pixel.toInt() and 0xff
-        val mean = sum / pixels.size
+        for (index in offset until offset + length) sum += pixels[index].toInt() and 0xff
+        val mean = sum / length
         var variance = 0.0
-        for (pixel in pixels) {
-            val delta = (pixel.toInt() and 0xff) - mean
+        for (index in offset until offset + length) {
+            val delta = (pixels[index].toInt() and 0xff) - mean
             variance += delta * delta
         }
-        return mean.toFloat() to sqrt(variance / pixels.size).toFloat()
+        return mean.toFloat() to sqrt(variance / length).toFloat()
     }
 }
