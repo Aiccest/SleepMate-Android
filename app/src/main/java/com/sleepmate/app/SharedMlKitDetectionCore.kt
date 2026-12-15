@@ -436,6 +436,7 @@ internal class SharedMlKitDetectionCore(
                                 validationEngine.resetTracking()
                                 lastTrackingRotationDegrees = null
                                 lastTrackingRecoveryRotationDegrees = null
+                                experimentConsecutiveNoFaceFrames = 0
                                 completion.trySetResult(null)
                             } catch (error: Exception) {
                                 completion.trySetException(error)
