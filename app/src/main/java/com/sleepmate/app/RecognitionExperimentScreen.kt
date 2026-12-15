@@ -104,6 +104,15 @@ internal fun RecognitionExperimentScreen(
             scaleType = PreviewView.ScaleType.FIT_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> previewViewLayoutVersion++ }
+            addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: android.view.View) {
+                    previewViewLayoutVersion++
+                }
+
+                override fun onViewDetachedFromWindow(view: android.view.View) {
+                    previewViewLayoutVersion++
+                }
+            })
         }
     }
     var previewViewSize by remember { mutableStateOf(IntSize.Zero) }
@@ -210,7 +219,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
 
-        if (cameraGranted && !protectionRunning && analysisExecutor != null && previewViewSize.width > 0 && previewViewSize.height > 0) {
+        if (cameraGranted && !protectionRunning && analysisExecutor != null && previewView.isAttachedToWindow && previewViewSize.width > 0 && previewViewSize.height > 0) {
             detector = try {
                 SharedMlKitDetectionCore(
                     activity.applicationContext,
