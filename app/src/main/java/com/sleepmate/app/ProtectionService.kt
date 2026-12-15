@@ -2122,24 +2122,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 "camera frame window=$windowId frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation faces=${faces.size} accepted=${quality.acceptedFaceCount} class=$frameState open=${bothEyesOpenFramesInWindow} validEye=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} candidates=$faceDetails"
                             )
                         }
-                        val hasMinimumAwakeEvidence =
-                            reliableEyeFramesInWindow >= MIN_VALID_EYE_FRAMES &&
-                            eyeStateDuration >= MIN_AWAKE_OBSERVATION_DURATION_MS
-                        val originalAwakeRule = awakeRatio >= MIN_AWAKE_RATIO &&
-                            unknownRatio <= MAX_UNKNOWN_FRAME_RATIO
-                        // Alternative rule: when open-eye evidence is at least as common
-                        // as UNKNOWN frames, do not reject awake confirmation solely because
-                        // the UNKNOWN ratio exceeds the original 50% ceiling.
-                        val openEvidenceDominatesUnknown = AwakeConfirmationPolicy.openEvidenceAtLeastAsCommonAsUnknown(
-                            bothEyesOpenFramesInWindow,
-                            unknownEyeFramesInWindow
+                        // Awake confirmation is deliberately more tolerant than sleep-entry
+                        // confirmation: retain minimum evidence/time, but allow a lower open
+                        // ratio and a larger UNKNOWN share.
+                        val awakeConfirmedByPolicy = AwakeConfirmationPolicy.isAwakeConfirmed(
+                            bothEyesOpenFrames = bothEyesOpenFramesInWindow,
+                            reliableEyeFrames = reliableEyeFramesInWindow,
+                            unknownEyeFrames = unknownEyeFramesInWindow,
+                            observationDurationMs = eyeStateDuration,
+                            minimumReliableFrames = MIN_VALID_EYE_FRAMES,
+                            minimumObservationDurationMs = MIN_AWAKE_OBSERVATION_DURATION_MS,
+                            minimumOpenRatio = MIN_AWAKE_RATIO,
+                            maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
                         )
-                        val awakeConfirmationReason = when {
-                            !hasMinimumAwakeEvidence -> null
-                            originalAwakeRule -> "original_thresholds"
-                            openEvidenceDominatesUnknown -> "open_ratio_gte_unknown_ratio"
-                            else -> null
-                        }
+                        val awakeConfirmationReason = if (awakeConfirmedByPolicy) {
+                            "relaxed_open_eye_thresholds"
+                        } else null
                         val awakeConfirmedNow = awakeConfirmationReason != null
                         if (awakeConfirmedNow && !awakeConfirmedInWindow) {
                             awakeConfirmedInWindow = true
@@ -2834,8 +2832,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES = 3
         private const val MIN_VALID_EYE_FRAMES = 5
         private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
-        private const val MIN_AWAKE_RATIO = 0.30f
-        private const val MAX_UNKNOWN_FRAME_RATIO = 0.50f
+        private const val MIN_AWAKE_RATIO = 0.25f
+        private const val MAX_UNKNOWN_FRAME_RATIO = 0.60f
         private const val INITIAL_USAGE_EVENT_WINDOW_MS = 24 * 60 * 60 * 1000L
         private const val INITIAL_USAGE_RECOVERY_RETRY_MS = 15_000L
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
