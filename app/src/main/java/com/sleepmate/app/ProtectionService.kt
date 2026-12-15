@@ -101,8 +101,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var maxSuccessfulFrameGapMs = 0L
-    // Successful callbacks may complete out of arrival order; keep timestamps sorted for exact window gaps.
-    private val successfulFrameArrivalTimesInWindow = java.util.TreeSet<Long>()
     @Volatile private var awakeConfirmedInWindow = false
     @Volatile private var firstReliableEyeFrameAtElapsedMs = 0L
     @Volatile private var lastReliableEyeFrameAtElapsedMs = 0L
@@ -1229,7 +1227,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             firstSuccessfulFrameArrivalElapsedMs = 0L
             lastSuccessfulFrameArrivalElapsedMs = 0L
             maxSuccessfulFrameGapMs = 0L
-            successfulFrameArrivalTimesInWindow.clear()
             cameraTaskDrainTimedOutInWindow = false
             ++cameraWindowId
             cameraWindowAcceptingFrames = true
@@ -2073,31 +2070,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             } else {
                                 consecutiveNoFaceFramesInWindow = 0
                             }
-                            // ML Kit callbacks can complete out of order. Window coverage
-                            // and maximum gaps must follow frame arrival order, not callback order.
-                            val earlierArrival = successfulFrameArrivalTimesInWindow.lower(frameArrivalElapsedMs)
-                            val laterArrival = successfulFrameArrivalTimesInWindow.higher(frameArrivalElapsedMs)
-                            if (earlierArrival != null) {
-                                maxSuccessfulFrameGapMs = maxOf(
-                                    maxSuccessfulFrameGapMs,
-                                    frameArrivalElapsedMs - earlierArrival
-                                )
-                            }
-                            if (laterArrival != null) {
-                                maxSuccessfulFrameGapMs = maxOf(
-                                    maxSuccessfulFrameGapMs,
-                                    laterArrival - frameArrivalElapsedMs
-                                )
-                            }
-                            successfulFrameArrivalTimesInWindow.add(frameArrivalElapsedMs)
-                            if (firstSuccessfulFrameArrivalElapsedMs == 0L ||
-                                frameArrivalElapsedMs < firstSuccessfulFrameArrivalElapsedMs
-                            ) {
+                            // The detector recovery executor and validation executor are both
+                            // single-threaded, so successful frame callbacks preserve submission order.
+                            if (analyzedFrameCount == 0) {
                                 firstSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
+                            } else {
+                                val frameGap = frameArrivalElapsedMs - lastSuccessfulFrameArrivalElapsedMs
+                                if (frameGap > maxSuccessfulFrameGapMs) maxSuccessfulFrameGapMs = frameGap
                             }
-                            if (frameArrivalElapsedMs > lastSuccessfulFrameArrivalElapsedMs) {
-                                lastSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
-                            }
+                            lastSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
                             validFrameAnalyzedInWindow = true
                             analyzedFrameCount++
                             if (shouldCollectVerboseCameraDiagnostics() &&
