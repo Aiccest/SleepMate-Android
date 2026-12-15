@@ -212,6 +212,42 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun lostTargetDoesNotReacquireWhenARejectedButVisibleFaceRemains() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val returningFace = face(350f, 120f, 470f, 240f)
+        val smallCompetitor = face(500f, 100f, 520f, 130f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+        }
+        assertTrue(engine.isTargetLockLost())
+
+        val ambiguousIndexes = setOf(1)
+        repeat(4) {
+            assertEquals(
+                null,
+                engine.targetMlKitIndexForFrame(
+                    listOf(returningFace, smallCompetitor),
+                    setOf(0),
+                    emptyList(),
+                    reacquisitionAmbiguousIndexes = ambiguousIndexes
+                )
+            )
+            assertTrue(engine.isTargetLockLost())
+        }
+
+        // Once the rejected competitor disappears, the same single-face stability gate applies.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+    }
+
+    @Test
     fun lockedTargetFollowsItsGeometryWhenCandidateOrderAndFaceCountChange() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
