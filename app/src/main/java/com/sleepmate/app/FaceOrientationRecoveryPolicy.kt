@@ -25,4 +25,6 @@ internal object FaceOrientationRecoveryPolicy {
         if (releaseAfter <= 0) return 0
         return if (faceDetected) 0 else (current + 1).coerceAtMost(releaseAfter)
     }
+    fun shouldReleaseLockedRotation(missingFrames: Int, releaseAfter: Int = 3): Boolean =
+        releaseAfter > 0 && missingFrames >= releaseAfter
 }
