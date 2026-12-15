@@ -209,9 +209,10 @@ class CameraFrameRotationGeometryTest {
                 MlKitFacePoint(baseWidth * 0.58f, baseHeight * 0.35f),
                 MlKitFacePoint(baseWidth * 0.66f, baseHeight * 0.35f)
             )
-            for (rotation in listOf(90, 270)) {
+            for (rotation in listOf(90, 180, 270)) {
                 fun toRecovered(point: MlKitFacePoint): MlKitFacePoint = when (rotation) {
                     90 -> MlKitFacePoint(baseHeight - point.y, point.x)
+                    180 -> MlKitFacePoint(baseWidth - point.x, baseHeight - point.y)
                     else -> MlKitFacePoint(point.y, baseWidth - point.x)
                 }
 
