@@ -232,7 +232,12 @@ class FaceOrientationRecoveryPolicyTest {
             assertEquals("nose rotation=$rotation", canonicalPose.noseCenter, mapped.poseData.single().noseCenter)
             assertEquals("mouth rotation=$rotation", canonicalPose.mouthCenter, mapped.poseData.single().mouthCenter)
             assertEquals("upright order rotation=$rotation", true, mapped.poseData.single().uprightOrderValid)
-            assertEquals("eye angle rotation=$rotation", 0f, mapped.poseData.single().eyeLineAngleDegrees)
+            assertEquals(
+                "eye angle rotation=$rotation",
+                0f,
+                requireNotNull(mapped.poseData.single().eyeLineAngleDegrees),
+                0.001f
+            )
         }
     }
 
