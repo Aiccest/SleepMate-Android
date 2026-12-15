@@ -69,6 +69,12 @@ internal class FaceValidationEngine(
             } else {
                 "初始目标确认被技术失败中断；等待重新开始连续稳定确认"
             }
+        } else {
+            // A failed frame is an observation gap, not evidence that the
+            // locked target is still absent. Break the consecutive-miss run
+            // without changing the target or its evidence generation.
+            lockedMisses = 0
+            lastTrackingDiagnostic = "已锁定目标跟踪被技术失败中断；保留目标并重新观察"
         }
     }
 
