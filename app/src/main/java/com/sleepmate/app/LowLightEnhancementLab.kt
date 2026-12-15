@@ -202,7 +202,10 @@ internal object LowLightEnhancementLab {
             }
         }
 
-        val output = ByteArray(input.size)
+        // All tile maps are complete before pixel processing. Each output
+        // depends only on the original value at the same index, so the
+        // Gamma-owned working buffer can safely be updated in place.
+        val output = input
         for (y in 0 until height) {
             val gy = (y + 0.5f) / tileSize - 0.5f
             val ty0 = gy.toInt().coerceIn(0, tilesY - 1)
