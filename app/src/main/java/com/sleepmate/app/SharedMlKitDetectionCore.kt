@@ -344,17 +344,24 @@ internal class SharedMlKitDetectionCore(
                             )
                         )
                     } catch (error: Exception) {
+                        validationEngine.onTechnicalFailure()
                         completion.trySetException(error)
                     } catch (error: OutOfMemoryError) {
+                        validationEngine.onTechnicalFailure()
                         completion.trySetException(
                             RuntimeException("Shared ML Kit validation ran out of memory", error)
                         )
                     } catch (error: Throwable) {
+                        validationEngine.onTechnicalFailure()
                         completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit validation failure", error))
                         if (error is Error) throw error
                     }
                 }
                 .addOnFailureListener(validationExecutor) { error ->
+                    // This callback runs on the same serial executor as successful
+                    // validation, so a technical frame failure safely breaks only
+                    // an unconfirmed consecutive-hit sequence.
+                    validationEngine.onTechnicalFailure()
                     completion.trySetException(error)
                 }
         } catch (error: Exception) {
