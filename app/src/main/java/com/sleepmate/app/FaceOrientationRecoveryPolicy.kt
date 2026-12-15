@@ -74,6 +74,10 @@ internal object FaceOrientationRecoveryPolicy {
             .takeIf { it == 90 || it == 180 || it == 270 }
     }
 
+    /** A posture correction is valid only for the CameraX base rotation it was learned in. */
+    fun shouldResetLockedRotation(lockedBaseRotation: Int, currentBaseRotation: Int): Boolean =
+        lockedBaseRotation != normalizeCameraRotationDegrees(currentBaseRotation)
+
     /** Count consecutive no-face frames; a detected face resets the sequence. */
     fun nextMissingFaceFrameCount(current: Int, faceDetected: Boolean, releaseAfter: Int = 3): Int {
         if (releaseAfter <= 0) return 0
