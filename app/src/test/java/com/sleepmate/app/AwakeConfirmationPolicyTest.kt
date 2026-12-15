@@ -6,15 +6,54 @@ import org.junit.Test
 
 class AwakeConfirmationPolicyTest {
     @Test
-    fun requiresOpenEvidenceToMatchUnknownFrameCount() {
-        assertFalse(AwakeConfirmationPolicy.openEvidenceAtLeastAsCommonAsUnknown(4, 5))
-        assertTrue(AwakeConfirmationPolicy.openEvidenceAtLeastAsCommonAsUnknown(5, 5))
-        assertTrue(AwakeConfirmationPolicy.openEvidenceAtLeastAsCommonAsUnknown(6, 5))
+    fun relaxedAwakeRuleAcceptsModerateOpenEvidenceWithSomeUnknownFrames() {
+        assertTrue(
+            AwakeConfirmationPolicy.isAwakeConfirmed(
+                bothEyesOpenFrames = 2,
+                reliableEyeFrames = 5,
+                unknownEyeFrames = 7,
+                observationDurationMs = 1_000L
+            )
+        )
     }
 
     @Test
-    fun handlesEmptyEvidenceWithoutInventingAwakeEvidence() {
-        assertTrue(AwakeConfirmationPolicy.openEvidenceAtLeastAsCommonAsUnknown(0, 0))
-        assertFalse(AwakeConfirmationPolicy.openEvidenceAtLeastAsCommonAsUnknown(0, 1))
+    fun awakeRuleStillRequiresMinimumReliableEvidenceAndObservationTime() {
+        assertFalse(
+            AwakeConfirmationPolicy.isAwakeConfirmed(
+                bothEyesOpenFrames = 2,
+                reliableEyeFrames = 4,
+                unknownEyeFrames = 0,
+                observationDurationMs = 1_000L
+            )
+        )
+        assertFalse(
+            AwakeConfirmationPolicy.isAwakeConfirmed(
+                bothEyesOpenFrames = 2,
+                reliableEyeFrames = 5,
+                unknownEyeFrames = 0,
+                observationDurationMs = 999L
+            )
+        )
+    }
+
+    @Test
+    fun awakeRuleRejectsInsufficientOpenEvidenceOrExcessiveUnknownFrames() {
+        assertFalse(
+            AwakeConfirmationPolicy.isAwakeConfirmed(
+                bothEyesOpenFrames = 1,
+                reliableEyeFrames = 5,
+                unknownEyeFrames = 0,
+                observationDurationMs = 1_000L
+            )
+        )
+        assertFalse(
+            AwakeConfirmationPolicy.isAwakeConfirmed(
+                bothEyesOpenFrames = 2,
+                reliableEyeFrames = 5,
+                unknownEyeFrames = 8,
+                observationDurationMs = 1_000L
+            )
+        )
     }
 }
