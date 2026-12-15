@@ -105,6 +105,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private val successfulFrameArrivalTimesInWindow = java.util.TreeSet<Long>()
     @Volatile private var awakeConfirmedInWindow = false
     @Volatile private var firstReliableEyeFrameAtElapsedMs = 0L
+    @Volatile private var lastReliableEyeFrameAtElapsedMs = 0L
     @Volatile private var faceMissingFramesInWindow = 0
     @Volatile private var consecutiveNoFaceFramesInWindow = 0
     @Volatile private var lowLightEnhancementUsedInWindow = false
@@ -1224,6 +1225,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
             firstReliableEyeFrameAtElapsedMs = 0L
+            lastReliableEyeFrameAtElapsedMs = 0L
             firstSuccessfulFrameArrivalElapsedMs = 0L
             lastSuccessfulFrameArrivalElapsedMs = 0L
             maxSuccessfulFrameGapMs = 0L
@@ -2179,7 +2181,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     }
                                 }
                             }
-                            val now = SystemClock.elapsedRealtime()
                             val eyeStateFrames = reliableEyeFramesInWindow + unknownEyeFramesInWindow
                             val awakeRatio = if (reliableEyeFramesInWindow > 0) {
                                 bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow
@@ -2187,12 +2188,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val unknownRatio = if (eyeStateFrames > 0) {
                                 unknownEyeFramesInWindow.toFloat() / eyeStateFrames
                             } else 1f
-                            if ((frameState == "OPEN" || frameState == "NOT_BOTH_OPEN") &&
-                                firstReliableEyeFrameAtElapsedMs == 0L
-                            ) {
-                                firstReliableEyeFrameAtElapsedMs = now
+                            if (frameState == "OPEN" || frameState == "NOT_BOTH_OPEN") {
+                                // Observation duration follows capture timestamps, not callback
+                                // execution time; ML Kit may deliver completed tasks out of order.
+                                if (firstReliableEyeFrameAtElapsedMs == 0L ||
+                                    frameArrivalElapsedMs < firstReliableEyeFrameAtElapsedMs
+                                ) {
+                                    firstReliableEyeFrameAtElapsedMs = frameArrivalElapsedMs
+                                }
+                                if (frameArrivalElapsedMs > lastReliableEyeFrameAtElapsedMs) {
+                                    lastReliableEyeFrameAtElapsedMs = frameArrivalElapsedMs
+                                }
                             }
-                            val eyeStateDuration = if (firstReliableEyeFrameAtElapsedMs > 0L) now - firstReliableEyeFrameAtElapsedMs else 0L
+                            val eyeStateDuration = if (
+                                firstReliableEyeFrameAtElapsedMs > 0L &&
+                                lastReliableEyeFrameAtElapsedMs >= firstReliableEyeFrameAtElapsedMs
+                            ) {
+                                lastReliableEyeFrameAtElapsedMs - firstReliableEyeFrameAtElapsedMs
+                            } else 0L
                             if (shouldCollectVerboseCameraDiagnostics()) {
                                 val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
                                     "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=[${face.left.toInt()},${face.top.toInt()}-${face.right.toInt()},${face.bottom.toInt()}]"
