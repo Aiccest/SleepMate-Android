@@ -153,7 +153,6 @@ internal object LowLightEnhancementLab {
      * pipeline; chroma bytes after width * height are never read or modified.
      */
     fun enhanceOwnedLumaInPlace(
-        frameId: Long,
         width: Int,
         height: Int,
         packedPixels: ByteArray,
