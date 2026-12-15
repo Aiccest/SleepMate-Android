@@ -116,64 +116,63 @@ class FaceValidationEngineTest {
 
 
     @Test
-    fun lockedTargetIsNotInheritedAfterConsecutiveFramesWithoutAnAcceptedFace() {
+    fun lostTargetCanBeReacquiredAfterThreeStableSingleFaceFrames() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
+        val returningFace = face(350f, 120f, 470f, 240f)
 
         repeat(2) {
-            assertEquals(
-                null,
-                engine.targetMlKitIndexForFrame(
-                    candidates = listOf(original),
-                    acceptedIndexes = setOf(0),
-                    poseData = emptyList()
-                )
-            )
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         }
-        assertEquals(
-            0,
-            engine.targetMlKitIndexForFrame(
-                candidates = listOf(original),
-                acceptedIndexes = setOf(0),
-                poseData = emptyList()
-            )
-        )
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
 
-        // A full three-frame empty streak must not release the old identity lock.
+        // A sustained empty scene marks the old geometric track as lost.
         repeat(3) {
-            assertEquals(
-                null,
-                engine.targetMlKitIndexForFrame(
-                    candidates = emptyList(),
-                    acceptedIndexes = emptySet(),
-                    poseData = emptyList()
-                )
-            )
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
         }
-
-        // A different face occupying the old target's former box must not
-        // inherit the previous identity lock in the same camera session.
-        repeat(3) {
-            assertEquals(
-                null,
-                engine.targetMlKitIndexForFrame(
-                    candidates = listOf(face(100f, 100f, 220f, 220f)),
-                    acceptedIndexes = setOf(0),
-                    poseData = emptyList()
-                )
-            )
-        }
-
         assertTrue(engine.isTargetLockLost())
 
-        // A caller-defined monitoring-window reset permits a fresh stable acquisition.
-        engine.resetTracking()
+        // A returning or repositioned single face is not trusted immediately:
+        // the shared initial-acquisition stability gate must pass again.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
         assertFalse(engine.isTargetLockLost())
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
     }
 
+    @Test
+    fun lostTargetDoesNotReacquireInMultiFaceScene() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val first = face(100f, 100f, 220f, 220f)
+        val second = face(360f, 100f, 480f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+        }
+        assertTrue(engine.isTargetLockLost())
+
+        repeat(4) {
+            assertEquals(
+                null,
+                engine.targetMlKitIndexForFrame(
+                    listOf(first, second),
+                    setOf(0, 1),
+                    emptyList()
+                )
+            )
+            assertTrue(engine.isTargetLockLost())
+        }
+
+        // Once the scene is unambiguous, a fresh three-frame acquisition is allowed.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
+    }
 
     @Test
     fun lockedTargetFollowsItsGeometryWhenCandidateOrderAndFaceCountChange() {
