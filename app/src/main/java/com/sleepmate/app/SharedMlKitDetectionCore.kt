@@ -13,6 +13,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Shared ML Kit recognition pipeline used by formal monitoring and the
@@ -141,7 +142,7 @@ internal class SharedMlKitDetectionCore(
     private var lastTrackingRecoveryRotationDegrees: Int? = null
     // The experiment page is a continuous camera session, not a single formal monitoring window.
     // After a sustained empty scene, allow a returning single face to acquire a fresh track.
-    private var experimentConsecutiveNoFaceFrames = 0
+    private val experimentConsecutiveNoFaceFrames = AtomicInteger(0)
 
     private fun finishInFlightTask() {
         val shouldCloseDetector = synchronized(lifecycleLock) {
@@ -303,6 +304,9 @@ internal class SharedMlKitDetectionCore(
                         // successful empty-face frame. Propagate it through the
                         // Task failure path so callers mark this frame technically invalid.
                         detection.errorMessage?.let { message ->
+                            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                                experimentConsecutiveNoFaceFrames.set(0)
+                            }
                             throw IllegalStateException("ML Kit detection failed: $message")
                         }
                         // Track boxes belong to the oriented bitmap's coordinate space.
@@ -315,6 +319,10 @@ internal class SharedMlKitDetectionCore(
                             lastTrackingRecoveryRotationDegrees != currentRecoveryRotationDegrees
                         ) {
                             validationEngine.resetTracking()
+                            // No-face streaks belong to one stable coordinate space.
+                            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                                experimentConsecutiveNoFaceFrames.set(0)
+                            }
                             lastTrackingRotationDegrees = currentRotationDegrees
                             lastTrackingRecoveryRotationDegrees = currentRecoveryRotationDegrees
                         }
@@ -323,12 +331,12 @@ internal class SharedMlKitDetectionCore(
                         // callers must route it through their technical-failure handling.
                         if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
                             if (detection.faces.isEmpty()) {
-                                experimentConsecutiveNoFaceFrames++
-                                if (experimentConsecutiveNoFaceFrames == EXPERIMENT_TRACK_RESET_NO_FACE_FRAMES) {
+                                val noFaceStreak = experimentConsecutiveNoFaceFrames.incrementAndGet()
+                                if (noFaceStreak == EXPERIMENT_TRACK_RESET_NO_FACE_FRAMES) {
                                     validationEngine.resetTracking()
                                 }
                             } else {
-                                experimentConsecutiveNoFaceFrames = 0
+                                experimentConsecutiveNoFaceFrames.set(0)
                             }
                         }
                         val validation = validationEngine.validateMlKitFrameDetailed(
@@ -364,17 +372,29 @@ internal class SharedMlKitDetectionCore(
                             )
                         )
                     } catch (error: Exception) {
+                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                            experimentConsecutiveNoFaceFrames.set(0)
+                        }
                         completion.trySetException(error)
                     } catch (error: OutOfMemoryError) {
+                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                            experimentConsecutiveNoFaceFrames.set(0)
+                        }
                         completion.trySetException(
                             RuntimeException("Shared ML Kit validation ran out of memory", error)
                         )
                     } catch (error: Throwable) {
+                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                            experimentConsecutiveNoFaceFrames.set(0)
+                        }
                         completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit validation failure", error))
                         if (error is Error) throw error
                     }
                 }
                 .addOnFailureListener(validationExecutor) { error ->
+                    if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                        experimentConsecutiveNoFaceFrames.set(0)
+                    }
                     completion.trySetException(error)
                 }
         } catch (error: Exception) {
@@ -436,7 +456,7 @@ internal class SharedMlKitDetectionCore(
                                 validationEngine.resetTracking()
                                 lastTrackingRotationDegrees = null
                                 lastTrackingRecoveryRotationDegrees = null
-                                experimentConsecutiveNoFaceFrames = 0
+                                experimentConsecutiveNoFaceFrames.set(0)
                                 completion.trySetResult(null)
                             } catch (error: Exception) {
                                 completion.trySetException(error)
