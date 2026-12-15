@@ -169,6 +169,9 @@ internal object LowLightEnhancementLab {
         val tilesX = (width - 1) / tileSize + 1
         val tilesY = (height - 1) / tileSize + 1
         val maps = Array(tilesY) { Array(tilesX) { IntArray(256) } }
+        // Reuse one histogram for every tile instead of allocating 256 bins
+        // per tile; each tile starts from a fully cleared histogram.
+        val histogram = IntArray(256)
 
         for (ty in 0 until tilesY) {
             for (tx in 0 until tilesX) {
@@ -176,7 +179,7 @@ internal object LowLightEnhancementLab {
                 val y0 = ty * tileSize
                 val x1 = min(width, x0 + tileSize)
                 val y1 = min(height, y0 + tileSize)
-                val histogram = IntArray(256)
+                histogram.fill(0)
                 var count = 0
                 for (y in y0 until y1) for (x in x0 until x1) {
                     histogram[input[y * width + x].toInt() and 0xff]++
