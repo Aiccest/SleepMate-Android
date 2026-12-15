@@ -310,10 +310,11 @@ internal class SharedMlKitDetectionCore(
                         // Validation is part of the technical recognition pipeline.
                         // Never turn a validation exception into a successful UNKNOWN frame:
                         // callers must route it through their technical-failure handling.
-                        // Target-lock lifetime is identical for formal monitoring and the
-                        // experiment mirror. A lost target remains lost until the owning
-                        // camera session is explicitly reset; an empty scene must not
-                        // silently authorize switching to a different person.
+                        // Target-lock behavior is identical for formal monitoring and the
+                        // experiment mirror. After the old track is lost, only one accepted
+                        // face may begin reacquisition, and it must pass the same three-frame
+                        // stability gate as initial acquisition. Multiple accepted faces remain
+                        // ambiguous; technical failures never enter this successful-frame path.
                         val validation = validationEngine.validateMlKitFrameDetailed(
                             detection.faces,
                             orientedFrame.frameWidth,
