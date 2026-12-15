@@ -436,38 +436,55 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         if (first.errorMessage != null) {
             return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         }
-        val correction = sideLyingRecoveryCorrection(first, baseWidth, baseHeight)
-            ?: return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         val now = System.nanoTime()
         if (now - lastRecoveryNanos.get() < 700_000_000L) {
             return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         }
+        val recoveryRotations = if (first.faces.isEmpty()) {
+            listOf(270, 90)
+        } else {
+            listOfNotNull(sideLyingRecoveryCorrection(first, baseWidth, baseHeight))
+                .map(::normalizeCameraRotationDegrees)
+        }
+        if (recoveryRotations.isEmpty()) {
+            return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
+        }
         lastRecoveryNanos.set(now)
-
-        val recoveryRotation = normalizeCameraRotationDegrees(correction)
-        val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + recoveryRotation)
-        val (recoveryWidth, recoveryHeight) = requireNotNull(
-            orientedFrameDimensions(sourceWidth, sourceHeight, combinedRotation)
-        )
-        val candidate = detectOnce(mediaImage, combinedRotation, recoveryWidth, recoveryHeight)
-        if (candidate.errorMessage == null && eligibleFaceCount(candidate, recoveryWidth, recoveryHeight) == 1) {
-            val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
-            if (mapped != null) {
-                lockedUprightRotationDegrees.set(recoveryRotation)
-                lockedMissingFaceFrames.set(0)
-                return MlKitOrientedFrame(
-                    null,
-                    mapped.copy(
-                        elapsedNanos = System.nanoTime() - started,
-                        recoveryAttempts = 1
-                    ),
-                    baseWidth, baseHeight
-                )
+        var recovered: MlKitFaceDetectionResult? = null
+        var recoveredRotation = 0
+        var successfulCandidates = 0
+        for (recoveryRotation in recoveryRotations) {
+            val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + recoveryRotation)
+            val (recoveryWidth, recoveryHeight) = requireNotNull(
+                orientedFrameDimensions(sourceWidth, sourceHeight, combinedRotation)
+            )
+            val candidate = detectOnce(mediaImage, combinedRotation, recoveryWidth, recoveryHeight)
+            if (candidate.errorMessage == null &&
+                eligibleFaceCount(candidate, recoveryWidth, recoveryHeight) == 1
+            ) {
+                val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
+                if (mapped != null) {
+                    successfulCandidates++
+                    recovered = mapped
+                    recoveredRotation = recoveryRotation
+                }
             }
+        }
+        if (successfulCandidates == 1) {
+            lockedUprightRotationDegrees.set(recoveredRotation)
+            lockedMissingFaceFrames.set(0)
+            return MlKitOrientedFrame(
+                null,
+                requireNotNull(recovered).copy(
+                    elapsedNanos = System.nanoTime() - started,
+                    recoveryAttempts = recoveryRotations.size
+                ),
+                baseWidth, baseHeight
+            )
         }
         return MlKitOrientedFrame(
             null,
-            first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
+            first.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = recoveryRotations.size),
             baseWidth, baseHeight
         )
     }
@@ -626,31 +643,49 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         if (first.errorMessage != null) {
             return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         }
-        val correction = sideLyingRecoveryCorrection(first, baseWidth, baseHeight)
-            ?: return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         val now = System.nanoTime()
         if (now - lastRecoveryNanos.get() < 700_000_000L) {
             return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
         }
+        val recoveryRotations = if (first.faces.isEmpty()) {
+            listOf(270, 90)
+        } else {
+            listOfNotNull(sideLyingRecoveryCorrection(first, baseWidth, baseHeight))
+                .map(::normalizeCameraRotationDegrees)
+        }
+        if (recoveryRotations.isEmpty()) {
+            return MlKitOrientedFrame(null, first.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
+        }
         lastRecoveryNanos.set(now)
-        val recoveryRotation = normalizeCameraRotationDegrees(correction)
-        val combined = normalizeCameraRotationDegrees(rotation + recoveryRotation)
-        val (recoveryWidth, recoveryHeight) = requireNotNull(orientedFrameDimensions(width, height, combined))
-        val candidate = detectOnce(nv21Buffer, width, height, combined)
-        if (candidate.errorMessage == null && eligibleFaceCount(candidate, recoveryWidth, recoveryHeight) == 1) {
-            val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
-            if (mapped != null) {
-                lockedUprightRotationDegrees.set(recoveryRotation)
-                lockedMissingFaceFrames.set(0)
-                return MlKitOrientedFrame(null, mapped.copy(
-                    elapsedNanos = System.nanoTime() - started,
-                    recoveryAttempts = 1
-                ), baseWidth, baseHeight)
+        var recovered: MlKitFaceDetectionResult? = null
+        var recoveredRotation = 0
+        var successfulCandidates = 0
+        for (recoveryRotation in recoveryRotations) {
+            val combined = normalizeCameraRotationDegrees(rotation + recoveryRotation)
+            val (recoveryWidth, recoveryHeight) = requireNotNull(orientedFrameDimensions(width, height, combined))
+            val candidate = detectOnce(nv21Buffer, width, height, combined)
+            if (candidate.errorMessage == null &&
+                eligibleFaceCount(candidate, recoveryWidth, recoveryHeight) == 1
+            ) {
+                val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
+                if (mapped != null) {
+                    successfulCandidates++
+                    recovered = mapped
+                    recoveredRotation = recoveryRotation
+                }
             }
+        }
+        if (successfulCandidates == 1) {
+            lockedUprightRotationDegrees.set(recoveredRotation)
+            lockedMissingFaceFrames.set(0)
+            return MlKitOrientedFrame(null, requireNotNull(recovered).copy(
+                elapsedNanos = System.nanoTime() - started,
+                recoveryAttempts = recoveryRotations.size
+            ), baseWidth, baseHeight)
         }
         return MlKitOrientedFrame(null, first.copy(
             elapsedNanos = System.nanoTime() - started,
-            recoveryAttempts = 1
+            recoveryAttempts = recoveryRotations.size
         ), baseWidth, baseHeight)
     }
 
