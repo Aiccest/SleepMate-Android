@@ -1128,14 +1128,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (leftoverAnalysis != null) {
             val leftoverProvider = activeCameraProvider
             val detached = withContext(NonCancellable + Dispatchers.Main) {
-                val analyzerCleared = runCameraCleanupStep("retry previous analyzer clear before new window") {
+                runCameraCleanupStep("retry previous analyzer clear before new window") {
                     leftoverAnalysis.clearAnalyzer()
                 }
-                val analysisUnbound = runCameraCleanupStep("retry previous analysis unbind before new window") {
+                // A successful unbind detaches the use case from CameraX even if
+                // clearAnalyzer itself failed; do not keep a stale active binding.
+                runCameraCleanupStep("retry previous analysis unbind before new window") {
                     leftoverProvider?.unbind(leftoverAnalysis)
                         ?: throw IllegalStateException("Previous camera provider reference is unavailable")
                 }
-                analyzerCleared && analysisUnbound
             }
             if (!detached) {
                 throw IllegalStateException(
@@ -1459,12 +1460,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val analysisUnbound = runCameraCleanupStep("unbind window analysis") {
                         provider?.unbind(useCase)
                     }
-                    val detached = analyzerCleared && analysisUnbound
-                    if (detached) {
+                    // Unbind is the decisive CameraX detachment boundary. A
+                    // clearAnalyzer failure is logged and retried in finally, but
+                    // cannot keep an already-unbound use case marked as active.
+                    if (analysisUnbound) {
                         if (activeImageAnalysis === useCase) activeImageAnalysis = null
                         if (activeCameraProvider === provider) activeCameraProvider = null
                     }
-                    detached
+                    analysisUnbound
                 } ?: true
             }
             // Every detach operation is attempted independently. A failed
@@ -1575,7 +1578,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             provider?.unbind(useCase)
                                 ?: throw IllegalStateException("Window camera provider reference is unavailable")
                         }
-                        if (analyzerCleared && analysisUnbound) {
+                        if (analysisUnbound) {
                             if (activeImageAnalysis === useCase) activeImageAnalysis = null
                             if (activeCameraProvider === provider) activeCameraProvider = null
                         }
