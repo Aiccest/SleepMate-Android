@@ -164,7 +164,7 @@ internal fun RecognitionExperimentScreen(
         val consecutiveNoFaceFrames = AtomicInteger(0)
         // The streak is valid only within one ML Kit coordinate space. Posture
         // recovery may change that space without recreating this Compose effect.
-        val lastNoFaceCoordinateSpace = AtomicReference<Pair<Int, Int>?>(null)
+        val lastNoFaceCoordinateSpace = AtomicReference<Int?>(null)
         val lowLightEnhancementUsed = AtomicBoolean(false)
         cameraReady = false
 
@@ -338,11 +338,9 @@ internal fun RecognitionExperimentScreen(
                                         // angle therefore does not create a new coordinate space
                                         // and must not reset the low-light no-face streak.
                                         val coordinateSpace = detection.trackingOrientationDegrees
-                                        val previousCoordinateSpace = lastNoFaceCoordinateSpace.getAndSet(
-                                            coordinateSpace to coordinateSpace
-                                        )
+                                        val previousCoordinateSpace = lastNoFaceCoordinateSpace.getAndSet(coordinateSpace)
                                         if (previousCoordinateSpace != null &&
-                                            previousCoordinateSpace.first != coordinateSpace
+                                            previousCoordinateSpace != coordinateSpace
                                         ) {
                                             consecutiveNoFaceFrames.set(0)
                                         }
