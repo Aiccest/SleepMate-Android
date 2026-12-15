@@ -674,8 +674,9 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             )
         }
         lastRecoveryNanos.set(now)
-        var recovered: MlKitFaceDetectionResult? = null
         val successfulRotations = mutableListOf<Int>()
+        val uprightCandidates = mutableListOf<Boolean>()
+        val recoveredByRotation = linkedMapOf<Int, MlKitFaceDetectionResult>()
         for (recoveryRotation in recoveryRotations) {
             val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + recoveryRotation)
             val (recoveryWidth, recoveryHeight) = requireNotNull(
@@ -687,18 +688,29 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             ) {
                 val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
                 if (mapped != null) {
+                    val eligibleIndex = mapped.faces.indices.singleOrNull { index ->
+                        val face = mapped.faces[index]
+                        (face.right - face.left) / baseWidth.toFloat() >= 0.05f &&
+                            faceVisibleAreaRatio(face, baseWidth, baseHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
+                    }
                     successfulRotations += recoveryRotation
-                    recovered = mapped
+                    uprightCandidates += eligibleIndex
+                        ?.let { mapped.poseData.getOrNull(it)?.uprightOrderValid }
+                        ?: false
+                    recoveredByRotation[recoveryRotation] = mapped
                 }
             }
         }
-        val uniqueRotation = FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(successfulRotations)
+        val uniqueRotation = FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
+            successfulRotations,
+            uprightCandidates
+        )
         if (uniqueRotation != null) {
             lockedUprightRotationDegrees.set(uniqueRotation)
             lockedMissingFaceFrames.set(0)
             return MlKitOrientedFrame(
                 null,
-                requireNotNull(recovered).copy(
+                requireNotNull(recoveredByRotation[uniqueRotation]).copy(
                     elapsedNanos = System.nanoTime() - started,
                     recoveryAttempts = recoveryRotations.size
                 ),
