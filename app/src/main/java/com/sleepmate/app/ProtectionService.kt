@@ -2032,6 +2032,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
+                    try {
                     val detection = recognizedFrame.detection
                     val orientedWidth = recognizedFrame.frameWidth
                     val orientedHeight = recognizedFrame.frameHeight
@@ -2192,6 +2193,31 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                     deferredAwakeConfirmationLog?.let { message ->
                         SleepMateLog.record(this@ProtectionService, message)
+                    }
+                    } catch (error: Throwable) {
+                        try {
+                            synchronized(cameraWindowStateLock) {
+                                if (windowId == cameraWindowId &&
+                                    frameOrientationGeneration == cameraOrientationGeneration.get()
+                                ) {
+                                    mlKitFailureCountInWindow++
+                                    detectorFailureFramesInWindow++
+                                    consecutiveNoFaceFramesInWindow = 0
+                                    resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                                }
+                            }
+                        } catch (_: Throwable) {
+                            // Callback failure accounting must not block task completion cleanup.
+                        }
+                        try {
+                            SleepMateLog.record(
+                                this@ProtectionService,
+                                "ML Kit success callback processing failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}"
+                            )
+                        } catch (_: Throwable) {
+                            // Diagnostics must not block the completion listener.
+                        }
+                        if (error is Error) throw error
                     }
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
