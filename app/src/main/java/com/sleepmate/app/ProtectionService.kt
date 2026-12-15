@@ -1664,8 +1664,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private fun beginDetectorTask(): SharedMlKitDetectionCore? = synchronized(detectorLock) {
         if (detectorClosing.get()) return@synchronized null
         val activeDetector = detector ?: SharedMlKitDetectionCore(
-            applicationContext,
-            detectionProfile = MlKitDetectionProfile.FORMAL_MONITORING
+            applicationContext
         ).also { detector = it }
         val inFlight = inFlightDetectorTasks.incrementAndGet()
         if (inFlight > maxInFlightDetectorTasksInWindow) maxInFlightDetectorTasksInWindow = inFlight
