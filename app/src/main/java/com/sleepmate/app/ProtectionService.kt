@@ -182,6 +182,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var protectionJob: Job? = null
     private val cameraMutex = Mutex()
     @Volatile private var cameraWindowId = 0L
+    // Invalidates results captured before a display-orientation boundary.
+    private val cameraOrientationGeneration = AtomicLong(0L)
     // Guarded by cameraWindowStateLock; closes admission at the window deadline
     // while allowing callbacks admitted before that point to finish normally.
     private var cameraWindowAcceptingFrames = false
@@ -1336,6 +1338,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 val display = rotationManager.getDisplay(displayId) ?: return@execute
                                 val updatedRotation = display.rotation
                                 if (imageAnalysis.targetRotation != updatedRotation) {
+                                    // Results from frames submitted in the previous coordinate space
+                                    // must not update awake evidence after this boundary.
+                                    cameraOrientationGeneration.incrementAndGet()
                                     val orientationReset = synchronized(detectorLock) {
                                         detector?.resetSessionAsync()
                                     }
@@ -1730,6 +1735,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
     private fun analyzeFrame(proxy: ImageProxy, windowId: Long) {
+        // Analyzer callbacks and display-rotation boundaries share cameraExecutor.
+        // Capture the epoch before submission; late Task callbacks from an older
+        // epoch are ignored while their resources are still released normally.
+        val frameOrientationGeneration = cameraOrientationGeneration.get()
         // Allocate the once-guards before reserving an in-flight detector task.
         // If allocation fails, no task reference has been registered yet.
         val proxyClosed: AtomicBoolean
@@ -1984,7 +1993,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val deferredCameraLogMessages = mutableListOf<String>()
                     var deferredAwakeConfirmationLog: String? = null
                     synchronized(cameraWindowStateLock) {
-                        if (windowId != cameraWindowId) return@synchronized
+                        if (windowId != cameraWindowId ||
+                            frameOrientationGeneration != cameraOrientationGeneration.get()
+                        ) return@synchronized
                         // All callback diagnostics are attributed to the window that
                         // submitted this task, never whichever window is currently active.
                         totalMlKitNanosInWindow += detection.elapsedNanos
@@ -2142,7 +2153,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
                     synchronized(cameraWindowStateLock) {
-                        if (windowId == cameraWindowId) {
+                        if (windowId == cameraWindowId &&
+                            frameOrientationGeneration == cameraOrientationGeneration.get()
+                        ) {
                             mlKitFailureCountInWindow++
                             detectorFailureFramesInWindow++
                             consecutiveNoFaceFramesInWindow = 0
