@@ -62,12 +62,14 @@ class FaceOrientationRecoveryPolicyTest {
 
     @Test
     fun reversedEyeNoseMouthOrderRequestsHalfTurnOnlyWithStrongGeometry() {
-        assertEquals(180, FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, 40f, 20f, 100f))
-        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(40f, 60f, 80f, 100f))
-        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(50f, 48f, 40f, 100f))
-        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(null, 40f, 20f, 100f))
-        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, Float.NaN, 20f, 100f))
-        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, 40f, 20f, 0f))
+        assertEquals(180, FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, 40f, 20f, 100f, 0f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(40f, 60f, 80f, 100f, 0f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(50f, 48f, 40f, 100f, 0f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(null, 40f, 20f, 100f, 0f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, Float.NaN, 20f, 100f, 0f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, 40f, 20f, 0f, 0f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, 40f, 20f, 100f, 30f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, 40f, 20f, 100f, null))
     }
 
     @Test
