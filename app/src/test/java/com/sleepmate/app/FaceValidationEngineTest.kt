@@ -635,20 +635,36 @@ class FaceValidationEngineTest {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
         val barelyStrongMatch = face(154f, 100f, 274f, 220f)
-        val rejectedCompetitor = face(165f, 100f, 285f, 220f)
+        // This oversized, partly off-frame box has about 0.23 IoU with the
+        // locked box and visible-area ratio below the 0.45 boundary gate.
+        val rejectedCompetitor = face(-300f, 100f, 220f, 220f)
 
         repeat(2) {
             assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
 
+        val validation = engine.validateMlKitFrameDetailed(
+            listOf(barelyStrongMatch, rejectedCompetitor),
+            frameWidth = 640,
+            frameHeight = 480
+        )
+        assertEquals(setOf(0), validation.acceptedIndexes)
+        val rejectedIndexes = engine.reacquisitionAmbiguousIndexes(
+            listOf(barelyStrongMatch, rejectedCompetitor),
+            validation,
+            frameWidth = 640,
+            frameHeight = 480
+        )
+        assertEquals(setOf(1), rejectedIndexes)
+
         assertEquals(
             null,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(barelyStrongMatch, rejectedCompetitor),
-                acceptedIndexes = setOf(0),
+                acceptedIndexes = validation.acceptedIndexes,
                 poseData = emptyList(),
-                reacquisitionAmbiguousIndexes = setOf(1)
+                reacquisitionAmbiguousIndexes = rejectedIndexes
             )
         )
         assertFalse(engine.isTargetLockLost())
