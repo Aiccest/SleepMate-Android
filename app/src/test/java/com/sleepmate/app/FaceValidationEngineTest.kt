@@ -133,7 +133,7 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun technicalFailureBreaksReacquisitionSequenceWithoutClearingLostState() {
+    fun technicalFailureBreaksReacquisitionSequenceAndKeepsGateActive() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
         val returningFace = face(350f, 120f, 470f, 240f)
@@ -146,9 +146,11 @@ class FaceValidationEngineTest {
             assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
         }
         assertTrue(engine.isTargetLockLost())
+        val lostGeneration = engine.trackingGeneration()
 
         assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
         engine.onTechnicalFailure()
+        assertEquals(lostGeneration, engine.trackingGeneration())
 
         assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
         assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
