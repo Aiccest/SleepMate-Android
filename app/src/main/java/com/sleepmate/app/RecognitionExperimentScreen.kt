@@ -299,6 +299,11 @@ internal fun RecognitionExperimentScreen(
                                     finishIfDrained()
                                 }
                             }
+                            // The core may submit ML Kit work before allocating its
+                            // FormalFrameSubmission wrapper. Capture that Task immediately so
+                            // an allocation failure cannot make finishFrame() close its MediaImage
+                            // while ML Kit is still reading it.
+                            var submittedMlKitTask: com.google.android.gms.tasks.Task<MlKitRecognizedFrame>? = null
                             try {
                                 val rawWidth = proxy.width
                                 val rawHeight = proxy.height
@@ -320,7 +325,9 @@ internal fun RecognitionExperimentScreen(
                                 val formalSubmission = activeCore.detectFormalFrame(
                                     proxy,
                                     enableLowLightEnhancement = enableLowLightFallback
-                                )
+                                ) { task ->
+                                    submittedMlKitTask = task
+                                }
                                 formalSubmission.task.addOnCompleteListener(detectionCompletionExecutor) { completed ->
                                     try {
                                         if (disposed.get()) return@addOnCompleteListener
@@ -481,8 +488,29 @@ internal fun RecognitionExperimentScreen(
                                         liveDiagnostic = "正式识别帧处理失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
                                     }
                                 }
-                                finishFrame()
-                                if (error is Error) throw error
+                                val submittedTask = submittedMlKitTask
+                                if (submittedTask == null) {
+                                    // No ML Kit Task owns the MediaImage; release normally.
+                                    finishFrame()
+                                    if (error is Error) throw error
+                                } else {
+                                    // Submission already transferred input ownership to ML Kit.
+                                    // The regular completion callback may already be registered;
+                                    // finishFrame() is idempotent, so this is also a safe fallback
+                                    // for wrapper-allocation or listener-registration failures.
+                                    try {
+                                        submittedTask.addOnCompleteListener(
+                                            java.util.concurrent.Executor { command -> command.run() }
+                                        ) {
+                                            finishFrame()
+                                        }
+                                    } catch (_: Throwable) {
+                                        // Retain the frame and in-flight barrier rather than
+                                        // closing a MediaImage whose ML Kit task may still run.
+                                    }
+                                    // Do not throw through CameraX after submission: CameraX
+                                    // could close the proxy before ML Kit reaches terminal state.
+                                }
                             }
                         }
                         // Publish use-case ownership before binding: if CameraX
