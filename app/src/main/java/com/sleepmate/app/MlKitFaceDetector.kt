@@ -643,10 +643,17 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 baseHeight
             )
         }
-        val recoveryRotations = FaceOrientationRecoveryPolicy.recoveryRotations(
-            firstFaceCount = first.faces.size,
-            sideLyingCorrection = sideLyingRecoveryCorrection(first, baseWidth, baseHeight)
-        )
+        val recoveryRotations = if (first.faces.isEmpty()) {
+            FaceOrientationRecoveryPolicy.recoveryRotations(
+                firstFaceCount = 0,
+                sideLyingCorrection = null
+            )
+        } else {
+            FaceOrientationRecoveryPolicy.recoveryRotations(
+                firstFaceCount = first.faces.size,
+                sideLyingCorrection = sideLyingRecoveryCorrection(first, baseWidth, baseHeight)
+            )
+        }
         if (recoveryRotations.isEmpty()) {
             return MlKitOrientedFrame(
                 null,
