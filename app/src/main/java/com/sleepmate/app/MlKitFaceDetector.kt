@@ -685,6 +685,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         val successfulRotations = mutableListOf<Int>()
         val recoveredByRotation = linkedMapOf<Int, MlKitFaceDetectionResult>()
         var recoveryHadTechnicalError = false
+        var recoveryHadAmbiguousResult = false
         var recoveryTechnicalErrorMessage: String? = null
         for (recoveryRotation in recoveryRotations) {
             val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + recoveryRotation)
@@ -699,9 +700,11 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 recoveryTechnicalErrorMessage = candidate.errorMessage
                 continue
             }
-            if (
-                eligibleFaceCount(candidate, recoveryWidth, recoveryHeight) == 1
-            ) {
+            val candidateFaceCount = eligibleFaceCount(candidate, recoveryWidth, recoveryHeight)
+            if (candidateFaceCount > 1) {
+                // Multiple eligible faces do not identify one unambiguous subject.
+                recoveryHadAmbiguousResult = true
+            } else if (candidateFaceCount == 1) {
                 val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
                 if (mapped == null) {
                     // A geometrically valid detection that cannot be mapped is
@@ -716,7 +719,8 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         }
         val uniqueRotation = FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
             successfulRotations,
-            hasTechnicalError = recoveryHadTechnicalError
+            hasTechnicalError = recoveryHadTechnicalError,
+            hasAmbiguousResult = recoveryHadAmbiguousResult
         )
         if (uniqueRotation != null) {
             lockedCameraRotationDegrees.set(normalizedRotation)
