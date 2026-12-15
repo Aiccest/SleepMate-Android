@@ -212,6 +212,39 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun reacquisitionAmbiguityIncludesVisibleSizeAndBoundaryRejectionsOnly() {
+        val engine = FaceValidationEngine()
+        val result = engine.validateMlKitFrameDetailed(
+            candidates = listOf(
+                face(100f, 100f, 220f, 220f),
+                face(500f, 100f, 520f, 130f),
+                face(-20f, 100f, 80f, 220f),
+                face(700f, 100f, 800f, 220f),
+                face(Float.NaN, 0f, 100f, 100f)
+            ),
+            frameWidth = 640,
+            frameHeight = 480
+        )
+
+        assertEquals(setOf(0), result.acceptedIndexes)
+        assertEquals(
+            setOf(1, 2),
+            engine.reacquisitionAmbiguousIndexes(
+                listOf(
+                    face(100f, 100f, 220f, 220f),
+                    face(500f, 100f, 520f, 130f),
+                    face(-20f, 100f, 80f, 220f),
+                    face(700f, 100f, 800f, 220f),
+                    face(Float.NaN, 0f, 100f, 100f)
+                ),
+                result,
+                640,
+                480
+            )
+        )
+    }
+
+    @Test
     fun lostTargetDoesNotReacquireWhenARejectedButVisibleFaceRemains() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
