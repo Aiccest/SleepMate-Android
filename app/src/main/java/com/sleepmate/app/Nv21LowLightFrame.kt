@@ -58,7 +58,9 @@ internal object Nv21LowLightFrame {
         val yBase = y.position()
         val uBase = u.position()
         val vBase = v.position()
-        val luma = ByteArray(lumaSize.toInt())
+        // The final NV21 array owns its luma prefix; write CameraX Y samples
+        // directly into it instead of allocating a second full-size Y array.
+        val output = ByteArray(totalSize.toInt())
         var sum = 0L
         for (row in 0 until height) {
             val rowStart = yBase.toLong() + row.toLong() * yRowStride
@@ -66,21 +68,20 @@ internal object Nv21LowLightFrame {
                 val offset = rowStart + column.toLong() * yPixelStride
                 if (offset < yBase.toLong() || offset >= y.limit().toLong()) return null
                 val value = y.get(offset.toInt())
-                luma[row * width + column] = value
+                output[row * width + column] = value
                 sum += value.toInt() and 0xff
             }
         }
 
         val conversionNanos = System.nanoTime() - started
-        val rawMean = sum.toFloat() / luma.size
-        var outputLuma = luma
+        val rawMean = sum.toFloat() / lumaSize
         var enhancedMean = rawMean
         var methods = emptyList<String>()
         var enhancementNanos = 0L
         if (enableEnhancement) {
             val enhancementStarted = System.nanoTime()
             val enhanced = LowLightEnhancementLab.enhance(
-                GrayFrame(frameId, width, height, luma),
+                GrayFrame(frameId, width, height, output.copyOfRange(0, lumaSize.toInt())),
                 LowLightEnhancementConfig(
                     enableClahe = true,
                     enableBilateral = false,
@@ -89,15 +90,13 @@ internal object Nv21LowLightFrame {
                     claheClipLimit = 2.0f
                 )
             )
-            outputLuma = enhanced.frame.pixels
+            System.arraycopy(enhanced.frame.pixels, 0, output, 0, lumaSize.toInt())
             enhancedMean = enhanced.diagnostics.outputMean
             methods = enhanced.diagnostics.methodsApplied
             enhancementNanos = System.nanoTime() - enhancementStarted
         }
 
         val packingStarted = System.nanoTime()
-        val output = ByteArray(totalSize.toInt())
-        System.arraycopy(outputLuma, 0, output, 0, outputLuma.size)
         var chromaOffset = lumaSize.toInt()
         for (row in 0 until height / 2) {
             val uRowStart = uBase.toLong() + row.toLong() * uRowStride
