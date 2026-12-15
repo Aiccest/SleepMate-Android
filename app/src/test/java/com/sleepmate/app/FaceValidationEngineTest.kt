@@ -522,13 +522,26 @@ class FaceValidationEngineTest {
         // Index 0 is accepted and matches the old box, but index 1 represents
         // a geometrically visible face rejected by the size/boundary gate.
         // It overlaps the old target, so choosing index 0 would be a guess.
+        val validation = engine.validateMlKitFrameDetailed(
+            listOf(original, boundaryRejectedCompetitor),
+            frameWidth = 640,
+            frameHeight = 480
+        )
+        assertEquals(setOf(0), validation.acceptedIndexes)
+        val rejectedVisibleIndexes = engine.reacquisitionAmbiguousIndexes(
+            listOf(original, boundaryRejectedCompetitor),
+            validation,
+            frameWidth = 640,
+            frameHeight = 480
+        )
+        assertEquals(setOf(1), rejectedVisibleIndexes)
         assertEquals(
             null,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(original, boundaryRejectedCompetitor),
-                acceptedIndexes = setOf(0),
+                acceptedIndexes = validation.acceptedIndexes,
                 poseData = emptyList(),
-                reacquisitionAmbiguousIndexes = setOf(1)
+                reacquisitionAmbiguousIndexes = rejectedVisibleIndexes
             )
         )
         assertFalse(engine.isTargetLockLost())
@@ -550,13 +563,26 @@ class FaceValidationEngineTest {
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
 
+        val validation = engine.validateMlKitFrameDetailed(
+            listOf(original, distantRejectedFace),
+            frameWidth = 640,
+            frameHeight = 480
+        )
+        assertEquals(setOf(0), validation.acceptedIndexes)
+        val rejectedVisibleIndexes = engine.reacquisitionAmbiguousIndexes(
+            listOf(original, distantRejectedFace),
+            validation,
+            frameWidth = 640,
+            frameHeight = 480
+        )
+        assertEquals(setOf(1), rejectedVisibleIndexes)
         assertEquals(
             0,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(original, distantRejectedFace),
-                acceptedIndexes = setOf(0),
+                acceptedIndexes = validation.acceptedIndexes,
                 poseData = emptyList(),
-                reacquisitionAmbiguousIndexes = setOf(1)
+                reacquisitionAmbiguousIndexes = rejectedVisibleIndexes
             )
         )
         assertFalse(engine.isTargetLockLost())
