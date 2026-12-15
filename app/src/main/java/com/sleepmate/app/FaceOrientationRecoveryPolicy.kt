@@ -60,19 +60,9 @@ internal object FaceOrientationRecoveryPolicy {
      * use mapped facial ordering only when exactly one candidate is upright.
      * Ambiguous or incomplete geometry must not choose an arbitrary coordinate space.
      */
-    fun uniqueSuccessfulRotation(
-        rotations: List<Int>,
-        uprightCandidates: List<Boolean> = emptyList()
-    ): Int? {
-        val selectedIndex = when {
-            rotations.size == 1 -> 0
-            rotations.size > 1 && uprightCandidates.size == rotations.size ->
-                uprightCandidates.indexOf(true).takeIf { index ->
-                    index >= 0 && uprightCandidates.count { it } == 1
-                }
-            else -> null
-        } ?: return null
-        return rotations[selectedIndex]
+    fun uniqueSuccessfulRotation(rotations: List<Int>): Int? {
+        if (rotations.size != 1) return null
+        return rotations.single()
             .let(::normalizeCameraRotationDegrees)
             .takeIf { it == 90 || it == 180 || it == 270 }
     }
