@@ -167,7 +167,7 @@ internal class FaceValidationEngine(
         if (currentLockedBox != null) {
             val matches = eligible
                 .map { it.first to overlap(currentLockedBox, it.second) }
-                .filter { it.second >= MIN_TRACK_IOU }
+                .filter { it.second >= MIN_LOCKED_TRACK_IOU }
                 .sortedByDescending { it.second }
 
             // A single-subject monitor must not guess when multiple accepted
@@ -387,6 +387,10 @@ internal class FaceValidationEngine(
 
     companion object {
         private const val MIN_FACE_WIDTH_RATIO = 0.05f
+        // A locked target is identity-sensitive: reject weak overlaps that
+        // could let a differently scaled nearby face inherit the old track.
+        // Pending acquisition remains more tolerant of initial box jitter.
+        private const val MIN_LOCKED_TRACK_IOU = 0.35f
         private const val MIN_TRACK_IOU = 0.20f
         private const val REQUIRED_STABLE_HITS = 3
         private const val MAX_LOCKED_MISSES = 1
