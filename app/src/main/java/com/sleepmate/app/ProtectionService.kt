@@ -1911,6 +1911,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val dropReason = admission.dropReason
         if (dropReason != null) {
             try {
+                if (dropReason == "detector_busy") {
+                    // The experiment mirror samples raw exposure before single-flight
+                    // admission. Keep the formal path equivalent: busy frames are
+                    // dropped for ML Kit, but still feed the 500 ms exposure sampler.
+                    try {
+                        activeExposureController?.onImageFrame(proxy)
+                    } catch (exposureError: Exception) {
+                        try {
+                            SleepMateLog.addCameraVerbose(
+                                this@ProtectionService,
+                                "exposure sampling on detector-busy frame failed: ${exposureError.javaClass.simpleName}: ${exposureError.message}"
+                            )
+                        } catch (_: Throwable) {
+                            // Exposure diagnostics must not interrupt proxy release.
+                        }
+                    }
+                }
                 if (dropReason == "stale_window") {
                     if (shouldCollectVerboseCameraDiagnostics()) {
                         SleepMateLog.addCameraVerbose(
