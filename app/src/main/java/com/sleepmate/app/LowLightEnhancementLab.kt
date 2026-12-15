@@ -73,12 +73,13 @@ internal object LowLightEnhancementLab {
     ): LowLightEnhancementResult {
         val started = System.nanoTime()
         val source = input.pixels
+        val inputStats = statistics(source)
         var working = source
         val methods = mutableListOf<String>()
 
         when (config.illuminationCorrection) {
             IlluminationCorrection.ADAPTIVE_GAMMA -> {
-                working = adaptiveGamma(working)
+                working = adaptiveGamma(working, inputStats.first)
                 methods += "adaptive_gamma"
             }
         }
@@ -129,7 +130,6 @@ internal object LowLightEnhancementLab {
             }
         }
 
-        val inputStats = statistics(source)
         val outputStats = statistics(working)
         val output = GrayFrame(input.frameId, input.width, input.height, working)
         return LowLightEnhancementResult(
@@ -147,8 +147,8 @@ internal object LowLightEnhancementLab {
         )
     }
 
-    private fun adaptiveGamma(input: ByteArray): ByteArray {
-        val mean = statistics(input).first.coerceIn(1.0f, 254.0f)
+    private fun adaptiveGamma(input: ByteArray, inputMean: Float): ByteArray {
+        val mean = inputMean.coerceIn(1.0f, 254.0f)
         // Target a moderate mid-tone level; avoid aggressive brightening.
         val gamma = (ln(0.46) / ln((mean / 255.0).coerceIn(0.02, 0.98)))
             .coerceIn(0.55, 1.65)
