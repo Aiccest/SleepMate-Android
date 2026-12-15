@@ -83,39 +83,9 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
-    fun dualSuccessfulDirectionsSelectOnlyTheUniquelyUprightMappedCandidate() {
-        assertEquals(
-            270,
-            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
-                listOf(270, 90),
-                listOf(true, false)
-            )
-        )
-        assertEquals(
-            90,
-            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
-                listOf(270, 90),
-                listOf(false, true)
-            )
-        )
-        assertNull(
-            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
-                listOf(270, 90),
-                listOf(true, true)
-            )
-        )
-        assertNull(
-            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
-                listOf(270, 90),
-                listOf(false, false)
-            )
-        )
-        assertNull(
-            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
-                listOf(270, 90),
-                listOf(true)
-            )
-        )
+    fun twoSuccessfulDirectionsRemainAmbiguousAndAreNotLocked() {
+        assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(270, 90)))
+        assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(90, 90)))
     }
 
     @Test
