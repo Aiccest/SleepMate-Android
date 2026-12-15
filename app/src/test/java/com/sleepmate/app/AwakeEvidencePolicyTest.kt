@@ -25,8 +25,8 @@ class AwakeEvidencePolicyTest {
             "open_ratio_gte_unknown_ratio",
             evaluateAwakeConfirmationReason(
                 hasMinimumEvidence = true,
-                awakeRatio = 0.35f,
-                unknownRatio = 0.65f,
+                awakeRatio = 0.25f,
+                unknownRatio = 0.20f,
                 minimumAwakeRatio = 0.30f,
                 maximumUnknownRatio = 0.50f
             )
