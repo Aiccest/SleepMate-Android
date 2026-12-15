@@ -448,6 +448,9 @@ internal fun RecognitionExperimentScreen(
                                             }
                                         }
                                     } catch (error: Throwable) {
+                                        // Match formal monitoring: a failed frame interrupts
+                                        // the consecutive successful no-face streak.
+                                        consecutiveNoFaceFrames.set(0)
                                         ContextCompat.getMainExecutor(activity).execute {
                                             if (!disposed.get()) {
                                                 liveDiagnostic = "正式识别失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
@@ -459,6 +462,7 @@ internal fun RecognitionExperimentScreen(
                                     }
                                 }
                             } catch (error: Throwable) {
+                                consecutiveNoFaceFrames.set(0)
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
                                         liveDiagnostic = "正式识别帧处理失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
