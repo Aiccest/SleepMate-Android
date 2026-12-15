@@ -13,7 +13,6 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Shared ML Kit recognition pipeline used by formal monitoring and the
@@ -140,9 +139,6 @@ internal class SharedMlKitDetectionCore(
     // Tracking boxes are expressed in the oriented-frame coordinate space.
     private var lastTrackingRotationDegrees: Int? = null
     private var lastTrackingRecoveryRotationDegrees: Int? = null
-    // The experiment page is a continuous camera session, not a single formal monitoring window.
-    // After a sustained empty scene, allow a returning single face to acquire a fresh track.
-    private val experimentConsecutiveNoFaceFrames = AtomicInteger(0)
 
     private fun finishInFlightTask() {
         val shouldCloseDetector = synchronized(lifecycleLock) {
@@ -304,9 +300,6 @@ internal class SharedMlKitDetectionCore(
                         // successful empty-face frame. Propagate it through the
                         // Task failure path so callers mark this frame technically invalid.
                         detection.errorMessage?.let { message ->
-                            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                                experimentConsecutiveNoFaceFrames.set(0)
-                            }
                             throw IllegalStateException("ML Kit detection failed: $message")
                         }
                         // Track boxes belong to the oriented bitmap's coordinate space.
@@ -319,26 +312,16 @@ internal class SharedMlKitDetectionCore(
                             lastTrackingRecoveryRotationDegrees != currentRecoveryRotationDegrees
                         ) {
                             validationEngine.resetTracking()
-                            // No-face streaks belong to one stable coordinate space.
-                            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                                experimentConsecutiveNoFaceFrames.set(0)
-                            }
                             lastTrackingRotationDegrees = currentRotationDegrees
                             lastTrackingRecoveryRotationDegrees = currentRecoveryRotationDegrees
                         }
                         // Validation is part of the technical recognition pipeline.
                         // Never turn a validation exception into a successful UNKNOWN frame:
                         // callers must route it through their technical-failure handling.
-                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                            if (detection.faces.isEmpty()) {
-                                val noFaceStreak = experimentConsecutiveNoFaceFrames.incrementAndGet()
-                                if (noFaceStreak == EXPERIMENT_TRACK_RESET_NO_FACE_FRAMES) {
-                                    validationEngine.resetTracking()
-                                }
-                            } else {
-                                experimentConsecutiveNoFaceFrames.set(0)
-                            }
-                        }
+                        // Target-lock lifetime is identical for formal monitoring and the
+                        // experiment mirror. A lost target remains lost until the owning
+                        // camera session is explicitly reset; an empty scene must not
+                        // silently authorize switching to a different person.
                         val validation = validationEngine.validateMlKitFrameDetailed(
                             detection.faces,
                             orientedFrame.frameWidth,
@@ -347,14 +330,6 @@ internal class SharedMlKitDetectionCore(
                         // A validated face box is sufficient for identity tracking.
                         // Eye probabilities are evaluated independently below; missing
                         // contours/landmarks must not suppress an otherwise valid face.
-                        // If a face returns before the three-empty-frame reset threshold but
-                        // its box no longer matches the old lock, do not strand the experiment
-                        // page in TRACKING_NO_TARGET. Reacquire from a clean single-face sequence.
-                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT &&
-                            detection.faces.isNotEmpty() && validationEngine.isTargetLockLost()
-                        ) {
-                            validationEngine.resetTracking()
-                        }
                         val targetIndex = validationEngine.targetMlKitIndexForFrame(
                             detection.faces,
                             validation.acceptedIndexes,
@@ -372,47 +347,26 @@ internal class SharedMlKitDetectionCore(
                             )
                         )
                     } catch (error: Exception) {
-                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                            experimentConsecutiveNoFaceFrames.set(0)
-                        }
                         completion.trySetException(error)
                     } catch (error: OutOfMemoryError) {
-                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                            experimentConsecutiveNoFaceFrames.set(0)
-                        }
                         completion.trySetException(
                             RuntimeException("Shared ML Kit validation ran out of memory", error)
                         )
                     } catch (error: Throwable) {
-                        if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                            experimentConsecutiveNoFaceFrames.set(0)
-                        }
                         completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit validation failure", error))
                         if (error is Error) throw error
                     }
                 }
                 .addOnFailureListener(validationExecutor) { error ->
-                    if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                        experimentConsecutiveNoFaceFrames.set(0)
-                    }
                     completion.trySetException(error)
                 }
         } catch (error: Exception) {
-            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                experimentConsecutiveNoFaceFrames.set(0)
-            }
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
-            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                experimentConsecutiveNoFaceFrames.set(0)
-            }
             completion.trySetException(
                 RuntimeException("Shared ML Kit detection submission ran out of memory", error)
             )
         } catch (error: Throwable) {
-            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
-                experimentConsecutiveNoFaceFrames.set(0)
-            }
             completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit detection submission failure", error))
             if (error is Error) throw error
         }
@@ -465,7 +419,6 @@ internal class SharedMlKitDetectionCore(
                                 validationEngine.resetTracking()
                                 lastTrackingRotationDegrees = null
                                 lastTrackingRecoveryRotationDegrees = null
-                                experimentConsecutiveNoFaceFrames.set(0)
                                 completion.trySetResult(null)
                             } catch (error: Exception) {
                                 completion.trySetException(error)
@@ -534,7 +487,6 @@ internal class SharedMlKitDetectionCore(
 
     companion object {
         const val DEFAULT_MINIMUM_VISIBLE_AREA_RATIO = 0.45f
-        private const val EXPERIMENT_TRACK_RESET_NO_FACE_FRAMES = 3
         const val LEFT_EYE_OPEN_THRESHOLD = 0.25f
         const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
 
