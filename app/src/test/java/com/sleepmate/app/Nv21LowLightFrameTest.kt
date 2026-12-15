@@ -30,7 +30,6 @@ class Nv21LowLightFrameTest {
             vBuffer = v,
             vRowStride = 4,
             vPixelStride = 2,
-            frameId = 1L,
             enableEnhancement = false
         )
 
@@ -61,7 +60,6 @@ class Nv21LowLightFrameTest {
             vBuffer = chromaV,
             vRowStride = 2,
             vPixelStride = 1,
-            frameId = 2L,
             enableEnhancement = false
         )
 
@@ -93,7 +91,6 @@ class Nv21LowLightFrameTest {
             vBuffer = v,
             vRowStride = 4,
             vPixelStride = 2,
-            frameId = 3L,
             enableEnhancement = true
         )
 
@@ -142,7 +139,6 @@ class Nv21LowLightFrameTest {
             vBuffer = v,
             vRowStride = 2,
             vPixelStride = 1,
-            frameId = 4L,
             enableEnhancement = false
         )
 
