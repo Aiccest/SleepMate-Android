@@ -84,6 +84,42 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun dualSuccessfulDirectionsSelectOnlyTheUniquelyUprightMappedCandidate() {
+        assertEquals(
+            270,
+            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
+                listOf(270, 90),
+                listOf(true, false)
+            )
+        )
+        assertEquals(
+            90,
+            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
+                listOf(270, 90),
+                listOf(false, true)
+            )
+        )
+        assertNull(
+            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
+                listOf(270, 90),
+                listOf(true, true)
+            )
+        )
+        assertNull(
+            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
+                listOf(270, 90),
+                listOf(false, false)
+            )
+        )
+        assertNull(
+            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
+                listOf(270, 90),
+                listOf(true)
+            )
+        )
+    }
+
+    @Test
     fun directionLockMissingFaceCounterReleasesOnlyAfterThreeConsecutiveMisses() {
         var missing = 0
         missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
