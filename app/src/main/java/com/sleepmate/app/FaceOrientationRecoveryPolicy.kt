@@ -44,13 +44,28 @@ internal object FaceOrientationRecoveryPolicy {
      * Preserve bidirectional recovery when no face is found. Once a face exists,
      * only try a correction supported by its measured facial geometry.
      */
-    fun recoveryRotations(firstFaceCount: Int, postureCorrection: Int?): List<Int> {
-        if (firstFaceCount == 0) return listOf(270, 90)
+    fun recoveryRotations(
+        firstFaceCount: Int,
+        postureCorrection: Int?,
+        noFaceRotation: Int = 270
+    ): List<Int> {
+        if (firstFaceCount == 0) {
+            val direction = normalizeCameraRotationDegrees(noFaceRotation)
+            return if (direction == 90 || direction == 270) listOf(direction) else emptyList()
+        }
         val correction = postureCorrection
             ?.let(::normalizeCameraRotationDegrees)
             ?.takeIf { it == 90 || it == 180 || it == 270 }
         return correction?.let(::listOf) ?: emptyList()
     }
+
+    /** Alternate no-face probing direction so each frame performs at most one recovery inference. */
+    fun nextNoFaceRecoveryRotation(currentRotation: Int): Int =
+        when (normalizeCameraRotationDegrees(currentRotation)) {
+            270 -> 90
+            90 -> 270
+            else -> 270
+        }
 
     /**
      * Lock a single successful direction directly. If multiple directions succeed,
