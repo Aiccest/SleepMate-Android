@@ -16,6 +16,18 @@ internal object FaceOrientationRecoveryPolicy {
         return if (angle > 0f) -90 else 90
     }
 
+    /**
+     * Preserve bidirectional recovery when no face is found. Once a face exists,
+     * only try the quarter-turn supported by its measured eye-line evidence.
+     */
+    fun recoveryRotations(firstFaceCount: Int, sideLyingCorrection: Int?): List<Int> {
+        if (firstFaceCount == 0) return listOf(270, 90)
+        val correction = sideLyingCorrection
+            ?.let(::normalizeCameraRotationDegrees)
+            ?.takeIf { it == 90 || it == 270 }
+        return correction?.let(::listOf) ?: emptyList()
+    }
+
     /** Lock only when exactly one recovery direction produced a valid candidate. */
     fun uniqueSuccessfulRotation(rotations: List<Int>): Int? =
         rotations.singleOrNull()
