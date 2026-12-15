@@ -11,6 +11,7 @@ on:
       - experiment/build645-locked-roll-recovery
       - experiment/build1115-singleflight-early-stop
       - repair/build1216-resource-lifecycle
+      - fix/1517-protection-posture-handoff
 
 # Builds and artifact uploads need no repository write access.
 permissions:
