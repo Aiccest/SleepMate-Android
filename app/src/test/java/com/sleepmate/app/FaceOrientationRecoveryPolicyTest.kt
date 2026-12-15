@@ -51,6 +51,9 @@ class FaceOrientationRecoveryPolicyTest {
         assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(emptyList()))
         assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(270, 90)))
         assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(90, 90)))
+        assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(0)))
+        assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(180)))
+        assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(45)))
     }
 
     @Test
