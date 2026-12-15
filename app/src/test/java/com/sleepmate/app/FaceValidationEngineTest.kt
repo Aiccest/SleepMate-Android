@@ -635,4 +635,33 @@ class FaceValidationEngineTest {
         assertTrue(result.acceptedIndexes.isEmpty())
         assertEquals("invalid_frame_dimensions", result.candidates.single().rejectionReason)
     }
+
+    @Test
+    fun lockedTargetSurvivesModeratePositionAndScaleVariation() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+
+        // The same face shifts modestly and its detected box grows. The overlap
+        // remains above the locked-track threshold, so tracking must continue.
+        val shiftedAndScaled = face(125f, 115f, 265f, 255f)
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(listOf(shiftedAndScaled), setOf(0), emptyList())
+        )
+
+        // A rolled-face bounding box can become broader/taller without a camera
+        // coordinate-space change. A centered 170px box still overlaps strongly.
+        val rolledFaceBox = face(110f, 100f, 280f, 270f)
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(listOf(rolledFaceBox), setOf(0), emptyList())
+        )
+        assertFalse(engine.isTargetLockLost())
+    }
+
 }
