@@ -56,9 +56,9 @@ internal object FaceOrientationRecoveryPolicy {
     }
 
     /**
-     * Lock a single successful direction directly. If multiple directions succeed,
-     * use mapped facial ordering only when exactly one candidate is upright.
-     * Ambiguous or incomplete geometry must not choose an arbitrary coordinate space.
+     * Lock only when exactly one recovery direction produced a valid face.
+     * Zero or multiple successful directions remain unresolved; facial ordering
+     * must not be used to break a dual-success tie.
      */
     fun uniqueSuccessfulRotation(rotations: List<Int>): Int? {
         if (rotations.size != 1) return null
