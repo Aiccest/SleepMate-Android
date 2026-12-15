@@ -486,6 +486,18 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         // order, or bilateral geometry before allowing a sideways face to be recovered.
         // Euler Z is available from ML Kit even when contour output is incomplete.
         val pose = result.poseData.getOrNull(targetIndex) ?: return null
+        val face = result.faces[targetIndex]
+        val leftEye = face.keypoints.getOrNull(1)
+        val rightEye = face.keypoints.getOrNull(0)
+        if (leftEye != null && rightEye != null) {
+            val eyeCenterY = (leftEye.y + rightEye.y) / 2f
+            FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(
+                eyeCenterY = eyeCenterY,
+                noseY = pose.noseCenter?.y,
+                mouthY = pose.mouthCenter?.y,
+                faceHeight = face.bottom - face.top
+            )?.let { return it }
+        }
         val roll = pose.eyeLineAngleDegrees?.takeIf { it.isFinite() }
             ?: pose.eulerZDegrees.takeIf { it.isFinite() }
             ?: return null
