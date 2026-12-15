@@ -105,10 +105,22 @@ internal class FaceValidationEngine(
                 .filter { it.second >= MIN_TRACK_IOU }
                 .sortedByDescending { it.second }
 
-            // This is a single-subject sleep monitor, not a multi-person identity
-            // tracker. Keep the best spatial continuation; do not run competing-
-            // track IoU or cross/swap conflict logic on every frame.
-            val best = matches.firstOrNull()
+            // A single-subject monitor must not guess when multiple accepted
+            // faces overlap the locked box. Treat an ambiguous frame like a miss:
+            // preserve the old box for the one-frame tolerance, but emit UNKNOWN.
+            if (matches.size > 1) {
+                lockedMisses++
+                if (lockedMisses > MAX_LOCKED_MISSES) {
+                    lockedBox = null
+                    targetLockLost = true
+                    lastTrackingDiagnostic = "原锁定目标连续丢失或匹配存在歧义；等待监测窗口重置"
+                } else {
+                    lastTrackingDiagnostic = "已锁定目标匹配存在歧义；本帧不选择人脸（missed=$lockedMisses）"
+                }
+                return null
+            }
+
+            val best = matches.singleOrNull()
             if (best == null) {
                 lockedMisses++
                 if (lockedMisses > MAX_LOCKED_MISSES) {
@@ -116,7 +128,7 @@ internal class FaceValidationEngine(
                     targetLockLost = true
                     lastTrackingDiagnostic = "原锁定目标连续丢失；等待监测窗口重置"
                 } else {
-                    lastTrackingDiagnostic = "已锁定目标本帧未能唯一匹配（missed=$lockedMisses）"
+                    lastTrackingDiagnostic = "已锁定目标本帧未能匹配（missed=$lockedMisses）"
                 }
                 return null
             }
