@@ -2329,10 +2329,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             cleanup()
                         }
                     }
-                } catch (_: Throwable) {
+                } catch (cleanupRegistrationError: Throwable) {
                     // Retain resources and the in-flight reference rather than
                     // risk releasing the ImageProxy while the underlying Task still uses it.
+                    try {
+                        Log.e(TAG, "Unable to register deferred cleanup after fatal analyzer failure", cleanupRegistrationError)
+                    } catch (_: Throwable) {}
                 }
+                // Do not rethrow after ML Kit has accepted the frame. CameraX treats
+                // an analyzer exception as a failed analysis and closes its ImageProxy
+                // immediately, which would violate ML Kit's input-buffer lifetime.
+                // The completion callback owns release; if registration failed, retain
+                // the in-flight barrier rather than allowing CameraX to close it early.
+                try {
+                    Log.e(TAG, "Fatal analyzer failure after ML Kit submission; frame cleanup deferred", error)
+                } catch (_: Throwable) {}
+                return
             } else {
                 // No ML Kit Task owns the frame yet, so all frame resources can
                 // be released immediately before propagating the fatal failure.
@@ -2346,7 +2358,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
             }
-            if (error is Error) throw error
             throw error
         }
     }
