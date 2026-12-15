@@ -80,9 +80,12 @@ internal object Nv21LowLightFrame {
         var enhancementNanos = 0L
         if (enableEnhancement) {
             val enhancementStarted = System.nanoTime()
-            val enhanced = LowLightEnhancementLab.enhance(
-                GrayFrame(frameId, width, height, output.copyOfRange(0, lumaSize.toInt())),
-                LowLightEnhancementConfig(
+            val diagnostics = LowLightEnhancementLab.enhanceOwnedLumaInPlace(
+                frameId = frameId,
+                width = width,
+                height = height,
+                packedPixels = output,
+                config = LowLightEnhancementConfig(
                     enableClahe = true,
                     enableBilateral = false,
                     enableTemporalDenoise = false,
@@ -90,9 +93,8 @@ internal object Nv21LowLightFrame {
                     claheClipLimit = 2.0f
                 )
             )
-            System.arraycopy(enhanced.frame.pixels, 0, output, 0, lumaSize.toInt())
-            enhancedMean = enhanced.diagnostics.outputMean
-            methods = enhanced.diagnostics.methodsApplied
+            enhancedMean = diagnostics.outputMean
+            methods = diagnostics.methodsApplied
             enhancementNanos = System.nanoTime() - enhancementStarted
         }
 
