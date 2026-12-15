@@ -2364,6 +2364,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
             }
         } catch (error: Throwable) {
+            try {
+                synchronized(cameraWindowStateLock) {
+                    if (windowId == cameraWindowId &&
+                        frameOrientationGeneration == cameraOrientationGeneration.get()
+                    ) {
+                        mlKitFailureCountInWindow++
+                        detectorFailureFramesInWindow++
+                        consecutiveNoFaceFramesInWindow = 0
+                        resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Fatal analyzer cleanup and propagation must not depend on accounting.
+            }
             val submittedTask = submittedMlKitTask
             if (submittedTask != null) {
                 // A fatal failure after submission cannot release ML Kit-owned
