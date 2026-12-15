@@ -510,7 +510,9 @@ class FaceValidationEngineTest {
     fun lockedTargetReturnsUnknownWhenRejectedVisibleFaceOverlapsAcceptedMatch() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
-        val smallRejectedCompetitor = face(110f, 110f, 170f, 170f)
+        // This large box is mostly outside the frame (visible area < 0.45),
+        // but still overlaps the old target strongly enough to be a competitor.
+        val boundaryRejectedCompetitor = face(-180f, 100f, 140f, 220f)
 
         repeat(2) {
             assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
@@ -523,7 +525,7 @@ class FaceValidationEngineTest {
         assertEquals(
             null,
             engine.targetMlKitIndexForFrame(
-                candidates = listOf(original, smallRejectedCompetitor),
+                candidates = listOf(original, boundaryRejectedCompetitor),
                 acceptedIndexes = setOf(0),
                 poseData = emptyList(),
                 reacquisitionAmbiguousIndexes = setOf(1)
@@ -540,7 +542,8 @@ class FaceValidationEngineTest {
     fun distantRejectedVisibleFaceDoesNotBlockLockedTargetMatch() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
-        val distantRejectedFace = face(400f, 100f, 460f, 160f)
+        // A similarly boundary-rejected face is visible but geometrically distant.
+        val distantRejectedFace = face(500f, 100f, 820f, 220f)
 
         repeat(2) {
             assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
