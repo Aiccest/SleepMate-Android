@@ -589,7 +589,9 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             )
             val detection = detect(combinedRotation, rotatedWidth, rotatedHeight)
             if (detection.errorMessage != null) {
-                releaseLockedRotation(lockedRotation)
+                // A detector failure is not evidence that the subject changed
+                // posture. Keep the lock so a transient ML Kit error cannot
+                // force the next frame back into a different coordinate space.
                 return MlKitOrientedFrame(
                     null,
                     detection.copy(elapsedNanos = System.nanoTime() - started),
@@ -597,23 +599,15 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     baseHeight
                 )
             }
-            if (detection.faces.isEmpty()) {
-                val missingFrames = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(
-                    lockedMissingFaceFrames.get(), faceDetected = false
-                )
-                lockedMissingFaceFrames.set(missingFrames)
-                if (FaceOrientationRecoveryPolicy.shouldReleaseLockedRotation(missingFrames)) {
-                    releaseLockedRotation(lockedRotation)
-                }
-            } else {
-                lockedMissingFaceFrames.set(
-                    FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(
-                        lockedMissingFaceFrames.get(), faceDetected = true
-                    )
-                )
-                if (eligibleFaceCount(detection, rotatedWidth, rotatedHeight) != 1) {
-                    releaseLockedRotation(lockedRotation)
-                }
+            val hasSingleEligibleFace =
+                eligibleFaceCount(detection, rotatedWidth, rotatedHeight) == 1
+            val missingFrames = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(
+                lockedMissingFaceFrames.get(),
+                faceDetected = hasSingleEligibleFace
+            )
+            lockedMissingFaceFrames.set(missingFrames)
+            if (FaceOrientationRecoveryPolicy.shouldReleaseLockedRotation(missingFrames)) {
+                releaseLockedRotation(lockedRotation)
             }
             val mapped = mapRecoveryDetection(detection, baseWidth, baseHeight, lockedRotation)
                 ?: run {
