@@ -211,8 +211,8 @@ internal class SharedMlKitDetectionCore(
         // CameraX owns camera-to-analysis orientation. Device posture must not
         // be added again: doing so can double-rotate frames when display rotation
         // and physical handset orientation differ.
-        val inputRotationDegrees = normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)
         val task = try {
+            val inputRotationDegrees = normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)
             if (prepared != null) {
                 detectAndValidateAsync(
                     prepared.nv21Buffer,
@@ -390,12 +390,12 @@ internal class SharedMlKitDetectionCore(
             interruptPendingTargetOnValidationExecutor()
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
-            try { validationExecutor.execute { validationEngine.onTechnicalFailure() } } catch (_: Throwable) {}
+            interruptPendingTargetOnValidationExecutor()
             completion.trySetException(
                 RuntimeException("Shared ML Kit detection submission ran out of memory", error)
             )
         } catch (error: Throwable) {
-            try { validationExecutor.execute { validationEngine.onTechnicalFailure() } } catch (_: Throwable) {}
+            interruptPendingTargetOnValidationExecutor()
             completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit detection submission failure", error))
             if (error is Error) throw error
         }
