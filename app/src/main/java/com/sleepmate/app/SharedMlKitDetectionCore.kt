@@ -398,12 +398,21 @@ internal class SharedMlKitDetectionCore(
                     completion.trySetException(error)
                 }
         } catch (error: Exception) {
+            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                experimentConsecutiveNoFaceFrames.set(0)
+            }
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
+            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                experimentConsecutiveNoFaceFrames.set(0)
+            }
             completion.trySetException(
                 RuntimeException("Shared ML Kit detection submission ran out of memory", error)
             )
         } catch (error: Throwable) {
+            if (detectionProfile == MlKitDetectionProfile.EXPERIMENT) {
+                experimentConsecutiveNoFaceFrames.set(0)
+            }
             completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit detection submission failure", error))
             if (error is Error) throw error
         }
