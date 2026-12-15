@@ -711,8 +711,10 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 }
             }
         }
-        val uniqueRotation = if (recoveryHadTechnicalError) null else
-            FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(successfulRotations)
+        val uniqueRotation = FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
+            successfulRotations,
+            hasTechnicalError = recoveryHadTechnicalError
+        )
         if (uniqueRotation != null) {
             lockedCameraRotationDegrees.set(normalizedRotation)
             lockedUprightRotationDegrees.set(uniqueRotation)
