@@ -149,6 +149,36 @@ class Nv21LowLightFrameTest {
     }
 
     @Test
+    fun acceptsPaddedChromaRowsWithNonUnitPixelStride() {
+        val y = ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
+        val u = ByteBuffer.wrap(byteArrayOf(10, 99, 11, 99))
+        val v = ByteBuffer.wrap(byteArrayOf(20, 99, 21, 99))
+
+        val result = Nv21LowLightFrame.build(
+            width = 4,
+            height = 2,
+            yBuffer = y,
+            yRowStride = 4,
+            yPixelStride = 1,
+            uBuffer = u,
+            uRowStride = 4,
+            uPixelStride = 2,
+            vBuffer = v,
+            vRowStride = 4,
+            vPixelStride = 2,
+            enableEnhancement = false
+        )
+
+        assertNotNull(result)
+        val bytes = ByteArray(12)
+        result!!.buffer.get(bytes)
+        assertArrayEquals(
+            byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 20, 10, 21, 11),
+            bytes
+        )
+    }
+
+    @Test
     fun rejectsRowsThatOverlapWhenPixelStrideExceedsOne() {
         val y = ByteBuffer.wrap(ByteArray(20) { 10 })
         val u = ByteBuffer.wrap(ByteArray(8) { 20 })
