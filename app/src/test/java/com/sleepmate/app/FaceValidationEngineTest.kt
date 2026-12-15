@@ -125,25 +125,31 @@ class FaceValidationEngineTest {
             assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
-        assertEquals(initialGeneration, engine.trackingGeneration())
+        // The initial lock starts a clean evidence epoch after pre-lock UNKNOWN frames.
+        assertTrue(engine.trackingGeneration() > initialGeneration)
+        val lockedGeneration = engine.trackingGeneration()
 
         // A tolerated miss does not change the subject's evidence generation.
         assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
-        assertEquals(initialGeneration, engine.trackingGeneration())
+        assertEquals(lockedGeneration, engine.trackingGeneration())
 
         // Once the old track is actually lost, the next frame belongs to a new evidence epoch.
         repeat(2) {
             assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
         }
         assertTrue(engine.isTargetLockLost())
-        assertTrue(engine.trackingGeneration() > initialGeneration)
+        assertTrue(engine.trackingGeneration() > lockedGeneration)
 
         val lostGeneration = engine.trackingGeneration()
         assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
         assertEquals(lostGeneration, engine.trackingGeneration())
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertTrue(engine.trackingGeneration() > lostGeneration)
+        val reacquiredGeneration = engine.trackingGeneration()
 
         engine.resetTracking()
-        assertTrue(engine.trackingGeneration() > lostGeneration)
+        assertTrue(engine.trackingGeneration() > reacquiredGeneration)
     }
 
     @Test
