@@ -131,7 +131,6 @@ internal class SharedMlKitDetectionCore(
     private var detectorCloseStarted = false
     // Tracking boxes are expressed in the oriented-frame coordinate space.
     private var lastTrackingRotationDegrees: Int? = null
-    private var lastTrackingRecoveryRotationDegrees: Int? = null
 
     private fun finishInFlightTask() {
         val shouldCloseDetector = synchronized(lifecycleLock) {
@@ -295,18 +294,14 @@ internal class SharedMlKitDetectionCore(
                         detection.errorMessage?.let { message ->
                             throw IllegalStateException("ML Kit detection failed: $message")
                         }
-                        // Track boxes belong to the oriented bitmap's coordinate space.
-                        // When posture recovery changes that space, old IoU tracks and
-                        // the selected face index are no longer comparable. Only a
-                        // successful detection may advance this coordinate-space state.
+                        // Recovery detections are mapped back into the CameraX-normalized
+                        // base frame by mapRecoveryDetection(). Their recovery angle may
+                        // change without changing the coordinate space of the returned boxes.
+                        // Reset IoU tracking only when CameraX's base orientation changes.
                         val currentRotationDegrees = detection.trackingOrientationDegrees
-                        val currentRecoveryRotationDegrees = detection.recoveryRotationDegrees
-                        if (lastTrackingRotationDegrees != currentRotationDegrees ||
-                            lastTrackingRecoveryRotationDegrees != currentRecoveryRotationDegrees
-                        ) {
+                        if (lastTrackingRotationDegrees != currentRotationDegrees) {
                             validationEngine.resetTracking()
                             lastTrackingRotationDegrees = currentRotationDegrees
-                            lastTrackingRecoveryRotationDegrees = currentRecoveryRotationDegrees
                         }
                         // Validation is part of the technical recognition pipeline.
                         // Never turn a validation exception into a successful UNKNOWN frame:
@@ -436,7 +431,6 @@ internal class SharedMlKitDetectionCore(
                             try {
                                 validationEngine.resetTracking()
                                 lastTrackingRotationDegrees = null
-                                lastTrackingRecoveryRotationDegrees = null
                                 completion.trySetResult(null)
                             } catch (error: Exception) {
                                 completion.trySetException(error)
