@@ -37,7 +37,6 @@ internal object Nv21LowLightFrame {
         vBuffer: ByteBuffer,
         vRowStride: Int,
         vPixelStride: Int,
-        frameId: Long,
         enableEnhancement: Boolean
     ): Result? {
         if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) return null
