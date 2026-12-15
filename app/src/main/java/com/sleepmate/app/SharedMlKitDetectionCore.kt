@@ -174,9 +174,6 @@ internal class SharedMlKitDetectionCore(
         proxy: ImageProxy,
         enableLowLightEnhancement: Boolean = false
     ): FormalFrameSubmission {
-        val mediaImage = requireNotNull(proxy.image) {
-            "CameraX ImageProxy has no MediaImage"
-        }
         val prepared = if (enableLowLightEnhancement) {
             require(proxy.format == ImageFormat.YUV_420_888 && proxy.planes.size == 3) {
                 "Low-light NV21 preparation requires CameraX YUV_420_888 with three planes"
@@ -221,6 +218,9 @@ internal class SharedMlKitDetectionCore(
                 inputRotationDegrees
             )
         } else {
+            val mediaImage = requireNotNull(proxy.image) {
+                "CameraX ImageProxy has no MediaImage"
+            }
             detectAndValidateAsync(
                 mediaImage,
                 inputRotationDegrees,
