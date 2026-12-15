@@ -138,7 +138,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val detector: SharedMlKitDetectionCore?,
         val frameEntryCount: Int,
         val staleCallbackCount: Long? = null,
-        val activeWindowId: Long? = null
+        val activeWindowId: Long? = null,
+        val frameArrivalElapsedMs: Long = 0L
     )
     @Volatile private var cameraTaskDrainTimedOutInWindow = false
     private val cameraWindowStateLock = Any()
@@ -1833,7 +1834,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     } else {
                         val activeDetector = beginDetectorTask()
                         detectorTaskReservedDuringAdmission = activeDetector != null
-                        CameraFrameAdmission(null, activeDetector, frameEntryCount)
+                        CameraFrameAdmission(
+                            dropReason = null,
+                            detector = activeDetector,
+                            frameEntryCount = frameEntryCount,
+                            // Capture arrival while admission and window cutoff share
+                            // cameraWindowStateLock; otherwise a paused analyzer could
+                            // timestamp an already-admitted frame after window end.
+                            frameArrivalElapsedMs = SystemClock.elapsedRealtime()
+                        )
                     }
                 }
             }
@@ -1888,7 +1897,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             return
         }
-        val frameArrivalElapsedMs = SystemClock.elapsedRealtime()
+        val frameArrivalElapsedMs = admission.frameArrivalElapsedMs
         val activeDetector = admission.detector
         if (activeDetector == null) {
             val unavailableCount = synchronized(cameraWindowStateLock) {
