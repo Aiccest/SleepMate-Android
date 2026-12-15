@@ -1341,6 +1341,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     // Results from frames submitted in the previous coordinate space
                                     // must not update awake evidence after this boundary.
                                     cameraOrientationGeneration.incrementAndGet()
+                                    // The low-light fallback streak is tied to one camera
+                                    // coordinate space. Do not let empty frames from the
+                                    // previous display orientation trigger enhancement here.
+                                    synchronized(cameraWindowStateLock) {
+                                        if (cameraWindowId == windowId) {
+                                            consecutiveNoFaceFramesInWindow = 0
+                                        }
+                                    }
                                     val orientationReset = synchronized(detectorLock) {
                                         detector?.resetSessionAsync()
                                     }
