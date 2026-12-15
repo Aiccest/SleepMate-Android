@@ -2659,7 +2659,32 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 else
                     "未确认返回桌面；仍执行设备管理员锁屏")
                 updateNotification("正在锁定屏幕")
-                dpm.lockNow()
+                // Linearize the final lock decision with explicit start/stop requests.
+                // The earlier admin snapshot may be stale after the HOME confirmation
+                // delay, and cancellation can race the final synchronous lock call.
+                val lockRequested = lifecycleRequests.withLock {
+                    shouldExecuteDeviceAdminLock(
+                        protectionJobActive = currentJob?.isActive == true,
+                        screenInteractive = screenInteractive,
+                        deviceInteractive = power.isInteractive,
+                        protectionDesired = isProtectionDesired(this),
+                        adminActive = dpm.isAdminActive(
+                            ComponentName(this, SleepGuardAdminReceiver::class.java)
+                        )
+                    ).also { allowed ->
+                        if (allowed) dpm.lockNow()
+                    }
+                }
+                if (!lockRequested) {
+                    if (!screenInteractive || !power.isInteractive || !isProtectionDesired(this)) {
+                        SleepMateLog.add(this, "最终锁屏闸门发现保护流程已停止或屏幕已关闭；取消锁屏请求")
+                        return
+                    }
+                    triggered.set(false)
+                    updateNotification("设备管理员权限已不可用；无法自动锁屏，等待恢复")
+                    SleepMateLog.add(this, "最终锁屏闸门发现设备管理员权限已撤销；取消本次锁屏并解除候选锁定")
+                    return
+                }
                 SleepMateLog.add(this, "设备管理员锁屏请求已调用")
             } catch (e: Exception) {
                 Log.e(TAG, "返回桌面诊断：设备管理员锁屏失败", e)
