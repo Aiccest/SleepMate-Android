@@ -116,6 +116,37 @@ class FaceValidationEngineTest {
 
 
     @Test
+    fun targetTrackingGenerationChangesWhenTrackIsLostAndWhenTrackingResets() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val initialGeneration = engine.trackingGeneration()
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(initialGeneration, engine.trackingGeneration())
+
+        // A tolerated miss does not change the subject's evidence generation.
+        assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+        assertEquals(initialGeneration, engine.trackingGeneration())
+
+        // Once the old track is actually lost, the next frame belongs to a new evidence epoch.
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+        }
+        assertTrue(engine.isTargetLockLost())
+        assertTrue(engine.trackingGeneration() > initialGeneration)
+
+        val lostGeneration = engine.trackingGeneration()
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(lostGeneration, engine.trackingGeneration())
+
+        engine.resetTracking()
+        assertTrue(engine.trackingGeneration() > lostGeneration)
+    }
+
+    @Test
     fun lostTargetCanBeReacquiredAfterThreeStableSingleFaceFrames() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
