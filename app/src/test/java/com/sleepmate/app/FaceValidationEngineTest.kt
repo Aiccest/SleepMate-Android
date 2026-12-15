@@ -55,6 +55,29 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun targetTrackingNeverCountsNonFiniteFaceBoundsEvenIfIndexIsMarkedAccepted() {
+        val engine = FaceValidationEngine()
+        val invalid = face(Float.NaN, 100f, 220f, 220f)
+        val valid = face(100f, 100f, 220f, 220f)
+
+        repeat(2) {
+            assertEquals(
+                null,
+                engine.targetMlKitIndexForFrame(
+                    candidates = listOf(invalid),
+                    acceptedIndexes = setOf(0),
+                    poseData = emptyList()
+                )
+            )
+        }
+
+        // Invalid geometry must not contribute to the three-frame stable lock.
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(valid), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(valid), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(valid), setOf(0), emptyList()))
+    }
+
+    @Test
     fun defaultMlKitValidationKeepsStrictFrameBoundaryWithOnePixelAllowance() {
         val result = FaceValidationEngine().validateMlKitFrameDetailed(
             candidates = listOf(
