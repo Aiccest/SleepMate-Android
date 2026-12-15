@@ -75,6 +75,12 @@ internal class FaceValidationEngine(
         poseData: List<MlKitFacePose>,
         requireCompleteContours: Boolean = false
     ): Int? {
+        val finiteAcceptedIndexes = acceptedIndexes.filter { index ->
+            candidates.getOrNull(index)?.let { face ->
+                face.left.isFinite() && face.top.isFinite() &&
+                    face.right.isFinite() && face.bottom.isFinite()
+            } == true
+        }.toSet()
         val boxes = candidates.map {
             TrackBox(
                 (if (it.left.isFinite()) it.left else 0f).roundToInt(),
@@ -83,7 +89,7 @@ internal class FaceValidationEngine(
                 (if (it.bottom.isFinite()) it.bottom else 0f).roundToInt()
             )
         }
-        return targetIndexForBoxes(boxes, acceptedIndexes)
+        return targetIndexForBoxes(boxes, finiteAcceptedIndexes)
     }
 
     private fun targetIndexForBoxes(boxes: List<TrackBox>, acceptedIndexes: Set<Int>): Int? {
