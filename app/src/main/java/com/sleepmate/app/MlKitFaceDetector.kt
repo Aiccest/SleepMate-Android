@@ -701,12 +701,11 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 eligibleFaceCount(candidate, recoveryWidth, recoveryHeight) == 1
             ) {
                 val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
-                if (mapped != null) {
-                    val eligibleIndex = mapped.faces.indices.singleOrNull { index ->
-                        val face = mapped.faces[index]
-                        (face.right - face.left) / baseWidth.toFloat() >= 0.05f &&
-                            faceVisibleAreaRatio(face, baseWidth, baseHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
-                    }
+                if (mapped == null) {
+                    // A geometrically valid detection that cannot be mapped is
+                    // incomplete evidence, not a clean NO_FACE result.
+                    recoveryHadTechnicalError = true
+                } else {
                     successfulRotations += recoveryRotation
                     recoveredByRotation[recoveryRotation] = mapped
                 }
