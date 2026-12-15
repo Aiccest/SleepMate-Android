@@ -319,28 +319,12 @@ internal class SharedMlKitDetectionCore(
                         // A validated face box is sufficient for identity tracking.
                         // Eye probabilities are evaluated independently below; missing
                         // contours/landmarks must not suppress an otherwise valid face.
-                        // During reacquisition, a face rejected only for size or partial
-                        // frame clipping is still evidence that another person may be present.
-                        // It must not be silently ignored just because it cannot itself become
-                        // the monitored target. Invalid/off-frame geometry is not a competitor.
-                        val reacquisitionAmbiguousIndexes = validation.candidates
-                            .filter { report ->
-                                !report.accepted &&
-                                    report.rejectionReason in setOf(
-                                        "face_too_small",
-                                        "face_bounds_exceed_image"
-                                    ) &&
-                                    detection.faces.getOrNull(report.index)?.let { face ->
-                                        face.left.isFinite() && face.top.isFinite() &&
-                                            face.right.isFinite() && face.bottom.isFinite() &&
-                                            face.right > face.left && face.bottom > face.top &&
-                                            face.right > 0f && face.bottom > 0f &&
-                                            face.left < orientedFrame.frameWidth &&
-                                            face.top < orientedFrame.frameHeight
-                                    } == true
-                            }
-                            .map { it.index }
-                            .toSet()
+                        val reacquisitionAmbiguousIndexes = validationEngine.reacquisitionAmbiguousIndexes(
+                            detection.faces,
+                            validation,
+                            orientedFrame.frameWidth,
+                            orientedFrame.frameHeight
+                        )
                         val targetIndex = validationEngine.targetMlKitIndexForFrame(
                             detection.faces,
                             validation.acceptedIndexes,
