@@ -202,7 +202,7 @@ class Nv21LowLightFrameTest {
     fun rejectsOddDimensionsAndTruncatedPlaneBuffers() {
         val one = ByteBuffer.wrap(byteArrayOf(1))
         assertNull(Nv21LowLightFrame.build(
-            3, 2, one, 3, 1, one, 2, 1, one, 2, 1, 1L, false
+            3, 2, one, 3, 1, one, 2, 1, one, 2, 1, false
         ))
         assertNull(Nv21LowLightFrame.build(
             2, 2, one, 2, 1, one, 2, 1, one, 2, 1, false
