@@ -482,9 +482,8 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         // the frame ambiguous, even if that face has incomplete eye contours.
         if (eligibleIndexes.size != 1) return null
         val targetIndex = eligibleIndexes.single()
-        // Discovery is box-first: do not require complete eye contours, nose/mouth
-        // order, or bilateral geometry before allowing a sideways face to be recovered.
-        // Euler Z is available from ML Kit even when contour output is incomplete.
+        // A half-turn requires explicit reversed eye/nose/mouth order. If that
+        // evidence is absent, retain the lighter eye-line/Euler quarter-turn path.
         val pose = result.poseData.getOrNull(targetIndex) ?: return null
         val face = result.faces[targetIndex]
         val leftEye = face.keypoints.getOrNull(1)
