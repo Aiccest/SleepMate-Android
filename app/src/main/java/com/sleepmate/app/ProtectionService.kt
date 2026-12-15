@@ -2091,7 +2091,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 totalRecoveryAttemptsInWindow += detection.recoveryAttempts.toLong()
                             }
                             mlKitSuccessCountInWindow++
-                            if (!screenInteractive || !targetAppForeground || triggered.get()) return@synchronized
+                            // Awake confirmation is a terminal decision for this camera window.
+                            // Later in-flight frames may still complete, but must not let a
+                            // target-generation change revoke the already-confirmed result.
+                            if (!screenInteractive || !targetAppForeground ||
+                                triggered.get() || awakeConfirmedInWindow
+                            ) return@synchronized
                             if (lastTargetTrackingGenerationInWindow != currentTargetTrackingGeneration) {
                                 // Never combine eye evidence from two tracked subjects or coordinate spaces.
                                 lastTargetTrackingGenerationInWindow = currentTargetTrackingGeneration
