@@ -545,6 +545,9 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
     private fun releaseLockedRotation(expectedRotation: Int) {
         lockedUprightRotationDegrees.compareAndSet(expectedRotation, 0)
         lockedMissingFaceFrames.set(0)
+        // A released posture lock means the camera may now face a new direction.
+        // Do not let the cooldown from the old lock's discovery delay reacquisition.
+        lastRecoveryNanos.set(0L)
     }
 
     private fun eligibleFaceCount(
