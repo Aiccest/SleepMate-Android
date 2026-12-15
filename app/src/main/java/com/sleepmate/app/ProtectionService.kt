@@ -1945,10 +1945,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // rotation metadata and maps results, without materializing a Bitmap.
             // Both the formal service and the recognition monitor enter the
             // exact same frame-preparation/inference path here.
+            taskCompletionExecutor = java.util.concurrent.Executor { command -> command.run() }
             val formalSubmission = activeDetector.detectFormalFrame(
                 proxy,
                 enableLowLightFallback
-            )
+            ) { task ->
+                // Capture ownership inside the core before it allocates the
+                // FormalFrameSubmission wrapper that returns to this analyzer.
+                submittedMlKitTask = task
+            }
             val preparedFrame = formalSubmission.preparedFrame
             if (shouldCollectVerboseCameraDiagnostics() &&
                 preparedFrame?.enhancementDiagnostic != null &&
@@ -1967,8 +1972,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // detectFormalFrame retains the CameraX frame until the same ML Kit
             // task completes; low-light fallback remains bounded by the formal window.
             val mlKitTask = formalSubmission.task
-            submittedMlKitTask = mlKitTask
-            taskCompletionExecutor = java.util.concurrent.Executor { command -> command.run() }
             synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) mlKitSubmittedCountInWindow++
             }
