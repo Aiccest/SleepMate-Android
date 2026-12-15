@@ -46,6 +46,32 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun onlyOneSuccessfulDirectionCanBeLocked() {
+        assertEquals(270, FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(270)))
+        assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(emptyList()))
+        assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(270, 90)))
+        assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(90, 90)))
+    }
+
+    @Test
+    fun directionLockMissingFaceCounterReleasesOnlyAfterThreeConsecutiveMisses() {
+        var missing = 0
+        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
+        assertEquals(1, missing)
+        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
+        assertEquals(2, missing)
+        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, true)
+        assertEquals(0, missing)
+        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
+        assertEquals(1, missing)
+        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
+        assertEquals(2, missing)
+        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
+        assertEquals(3, missing)
+        assertEquals(3, missing)
+    }
+
+    @Test
     fun recoveredQuarterTurnPointsMapBackToCameraXCoordinates() {
         val width = 640
         val height = 480
