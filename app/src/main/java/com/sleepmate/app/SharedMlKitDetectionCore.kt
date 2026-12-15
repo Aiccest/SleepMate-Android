@@ -172,7 +172,8 @@ internal class SharedMlKitDetectionCore(
     @OptIn(ExperimentalGetImage::class)
     fun detectFormalFrame(
         proxy: ImageProxy,
-        enableLowLightEnhancement: Boolean = false
+        enableLowLightEnhancement: Boolean = false,
+        onTaskSubmitted: ((Task<MlKitRecognizedFrame>) -> Unit)? = null
     ): FormalFrameSubmission {
         val prepared = if (enableLowLightEnhancement) {
             require(proxy.format == ImageFormat.YUV_420_888 && proxy.planes.size == 3) {
@@ -227,6 +228,10 @@ internal class SharedMlKitDetectionCore(
                 mediaImage.height
             )
         }
+        // Publish task ownership before allocating the wrapper returned to callers.
+        // If that allocation fails (for example under OOM), the caller can still
+        // defer ImageProxy release until this already-submitted task is terminal.
+        onTaskSubmitted?.invoke(task)
         return FormalFrameSubmission(task, prepared)
     }
 
