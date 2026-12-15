@@ -242,6 +242,48 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun missingEyeLandmarkDoesNotInvalidateRecoveredFaceMapping() {
+        val missingEye = MlKitFacePoint(Float.NaN, Float.NaN)
+        val face = MlKitFaceBox(
+            score = 1f,
+            left = 100f,
+            top = 80f,
+            right = 300f,
+            bottom = 380f,
+            keypoints = listOf(MlKitFacePoint(230f, 150f), missingEye)
+        )
+        val pose = MlKitFacePose(
+            eulerXDegrees = 0f,
+            eulerYDegrees = 0f,
+            eulerZDegrees = 0f,
+            leftEyeContour = emptyList(),
+            rightEyeContour = emptyList(),
+            leftEyeCenterFromContour = false,
+            rightEyeCenterFromContour = false
+        )
+
+        val mapped = requireNotNull(
+            mapRecoveryDetection(
+                MlKitFaceDetectionResult(
+                    faceCount = 1,
+                    eligibleFaceCount = 1,
+                    elapsedNanos = 0L,
+                    faces = listOf(face),
+                    poseData = listOf(pose)
+                ),
+                640,
+                480,
+                90
+            )
+        )
+
+        assertEquals(1, mapped.faces.size)
+        assertEquals(missingEye, mapped.faces.single().keypoints[1])
+        assertNull(mapped.poseData.single().eyeLineAngleDegrees)
+        assertEquals(false, mapped.poseData.single().uprightOrderValid)
+    }
+
+    @Test
     fun recoveredHalfTurnPointsMapBackToCameraXCoordinates() {
         val width = 640
         val height = 480
