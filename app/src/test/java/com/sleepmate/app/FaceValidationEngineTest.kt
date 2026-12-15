@@ -116,6 +116,46 @@ class FaceValidationEngineTest {
 
 
     @Test
+    fun technicalFailureBreaksInitialStableAcquisitionSequence() {
+        val engine = FaceValidationEngine()
+        val candidate = face(100f, 100f, 220f, 220f)
+
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+
+        // A technical failure is not a face-missing frame, but it invalidates
+        // the unconfirmed consecutive-hit sequence.
+        engine.onTechnicalFailure()
+
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+    }
+
+    @Test
+    fun technicalFailureBreaksReacquisitionSequenceWithoutClearingLostState() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val returningFace = face(350f, 120f, 470f, 240f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+        }
+        assertTrue(engine.isTargetLockLost())
+
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        engine.onTechnicalFailure()
+
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+    }
+
+    @Test
     fun targetTrackingGenerationChangesWhenTrackIsLostAndWhenTrackingResets() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
