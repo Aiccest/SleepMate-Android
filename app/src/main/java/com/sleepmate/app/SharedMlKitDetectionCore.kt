@@ -192,7 +192,6 @@ internal class SharedMlKitDetectionCore(
                     vBuffer = planes[2].buffer,
                     vRowStride = planes[2].rowStride,
                     vPixelStride = planes[2].pixelStride,
-                    frameId = System.nanoTime(),
                     enableEnhancement = true
                 )
             ) { "Unable to pack CameraX YUV planes into NV21" }
