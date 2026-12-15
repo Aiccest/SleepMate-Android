@@ -502,42 +502,6 @@ internal class SharedMlKitDetectionCore(
         const val LEFT_EYE_OPEN_THRESHOLD = 0.25f
         const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
 
-        /**
-         * Shared low-light frame preparation. The output is a compact NV21 buffer;
-         * the camera's source YUV planes remain untouched.
-         */
-        fun prepareCameraFrame(
-            proxy: ImageProxy,
-            enableEnhancement: Boolean = false
-        ): PreparedMlKitCameraFrame {
-            require(proxy.format == ImageFormat.YUV_420_888 && proxy.planes.size == 3) {
-                "Camera frame preparation requires YUV_420_888 with three planes"
-            }
-            val planes = proxy.planes
-            val converted = requireNotNull(
-                Nv21LowLightFrame.build(
-                    width = proxy.width,
-                    height = proxy.height,
-                    yBuffer = planes[0].buffer,
-                    yRowStride = planes[0].rowStride,
-                    yPixelStride = planes[0].pixelStride,
-                    uBuffer = planes[1].buffer,
-                    uRowStride = planes[1].rowStride,
-                    uPixelStride = planes[1].pixelStride,
-                    vBuffer = planes[2].buffer,
-                    vRowStride = planes[2].rowStride,
-                    vPixelStride = planes[2].pixelStride,
-                    frameId = System.nanoTime(),
-                    enableEnhancement = enableEnhancement
-                )
-            ) { "Unable to pack CameraX YUV planes into NV21" }
-            return PreparedMlKitCameraFrame(
-                nv21Buffer = converted.buffer,
-                enhancementDiagnostic = converted.diagnostic.takeIf { enableEnhancement },
-                preparationNanos = converted.conversionNanos + converted.enhancementNanos,
-                samplingNanos = converted.conversionNanos,
-                enhancementNanos = converted.enhancementNanos
-            )
-        }
+
     }
 }
