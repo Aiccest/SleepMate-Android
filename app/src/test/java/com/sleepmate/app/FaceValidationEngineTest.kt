@@ -139,7 +139,8 @@ class FaceValidationEngineTest {
             )
         )
 
-        repeat(2) {
+        // A full three-frame empty streak must not release the old identity lock.
+        repeat(3) {
             assertEquals(
                 null,
                 engine.targetMlKitIndexForFrame(
