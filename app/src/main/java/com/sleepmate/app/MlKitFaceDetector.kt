@@ -496,33 +496,47 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         )
     }
 
-    /** Queue posture-state reset behind all previously submitted detector work. */
+    /**
+     * Queue posture-state reset behind all previously submitted detector work.
+     * Submission shares the lifecycle lock with close(), so shutdown cannot race
+     * between the closed check and Executor.execute().
+     */
     fun resetOrientationRecoveryAsync(): Task<Void> {
         val completion = TaskCompletionSource<Void>()
-        try {
-            recoveryExecutor.execute {
+        val accepted = synchronized(inferenceLifecycleLock) {
+            if (closeRequested || detectorClosed || recoveryExecutor.isShutdown) {
+                false
+            } else {
                 try {
-                    lockedUprightRotationDegrees.set(0)
-                    lockedMissingFaceFrames.set(0)
-                    lastRecoveryNanos.set(0L)
-                    completion.trySetResult(null)
+                    recoveryExecutor.execute {
+                        try {
+                            lockedUprightRotationDegrees.set(0)
+                            lockedMissingFaceFrames.set(0)
+                            lastRecoveryNanos.set(0L)
+                            completion.trySetResult(null)
+                        } catch (error: Throwable) {
+                            completion.trySetException(
+                                error as? Exception ?: RuntimeException("Unexpected ML Kit posture reset failure", error)
+                            )
+                            if (error is Error) throw error
+                        }
+                    }
+                    true
                 } catch (error: Throwable) {
-                    completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit posture reset failure", error))
+                    completion.trySetException(
+                        error as? Exception ?: RuntimeException("Unexpected ML Kit posture reset submission failure", error)
+                    )
                     if (error is Error) throw error
+                    false
                 }
             }
-        } catch (error: Throwable) {
-            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit posture reset submission failure", error))
-            if (error is Error) throw error
+        }
+        if (!accepted && !completion.task.isComplete) {
+            completion.trySetException(
+                IllegalStateException("ML Kit detector is closing; posture reset was not accepted")
+            )
         }
         return completion.task
-    }
-
-    /** Retained for callers that only use a newly-created, idle detector. */
-    fun resetOrientationRecovery() {
-        lockedUprightRotationDegrees.set(0)
-        lockedMissingFaceFrames.set(0)
-        lastRecoveryNanos.set(0L)
     }
 
     private fun eligibleFaceCount(
@@ -1026,10 +1040,13 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
 
     override fun close() {
         synchronized(inferenceLifecycleLock) {
+            if (closeRequested) return
             closeRequested = true
+            // Serialize shutdown with reset submission. Already accepted work is
+            // drained; no reset can be admitted after closeRequested is published.
+            recoveryExecutor.shutdown()
         }
         // ThreadPoolExecutor.terminated() performs the close handoff. This avoids
         // creating a separate waiter thread and still drains queued recovery work.
-        recoveryExecutor.shutdown()
     }
 }
