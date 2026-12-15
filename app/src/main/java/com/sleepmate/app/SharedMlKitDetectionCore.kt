@@ -270,7 +270,11 @@ internal class SharedMlKitDetectionCore(
             }
         } catch (error: Throwable) {
             // Listener registration itself can fail (for example under memory
-            // pressure). Undo the reservation before returning or propagating.
+            // pressure). This frame never reaches validation, so break any
+            // unconfirmed consecutive-hit sequence on the validation executor.
+            try {
+                validationExecutor.execute { validationEngine.onTechnicalFailure() }
+            } catch (_: Throwable) {}
             try { finishInFlightTask() } catch (_: Throwable) {}
             completion.trySetException(
                 error as? Exception ?: RuntimeException("Unable to register detection completion accounting", error)
@@ -365,12 +369,17 @@ internal class SharedMlKitDetectionCore(
                     completion.trySetException(error)
                 }
         } catch (error: Exception) {
+            // Synchronous detector submission failure bypasses the Task failure
+            // listener. Serialize the state break with all validation callbacks.
+            try { validationExecutor.execute { validationEngine.onTechnicalFailure() } } catch (_: Throwable) {}
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
+            try { validationExecutor.execute { validationEngine.onTechnicalFailure() } } catch (_: Throwable) {}
             completion.trySetException(
                 RuntimeException("Shared ML Kit detection submission ran out of memory", error)
             )
         } catch (error: Throwable) {
+            try { validationExecutor.execute { validationEngine.onTechnicalFailure() } } catch (_: Throwable) {}
             completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit detection submission failure", error))
             if (error is Error) throw error
         }
