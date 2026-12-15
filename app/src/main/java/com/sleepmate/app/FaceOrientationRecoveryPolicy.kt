@@ -3,8 +3,8 @@ package com.sleepmate.app
 import kotlin.math.abs
 
 /**
- * Converts strong image-space eye-line evidence into one bounded side-lying
- * correction. Missing or weak evidence never triggers a blind rotation scan.
+ * Converts strong image-space facial geometry into one bounded posture correction.
+ * Missing or weak evidence never triggers a blind rotation scan.
  */
 internal object FaceOrientationRecoveryPolicy {
     private const val MIN_SIDEWAYS_ROLL_DEGREES = 60f
