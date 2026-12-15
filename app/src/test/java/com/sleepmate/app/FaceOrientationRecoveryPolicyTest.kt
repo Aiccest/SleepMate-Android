@@ -52,22 +52,32 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
-    fun detectedFaceUsesOnlyItsEvidenceBasedQuarterTurn() {
+    fun detectedFaceUsesOnlyItsEvidenceBasedPostureCorrection() {
         assertEquals(listOf(270), FaceOrientationRecoveryPolicy.recoveryRotations(1, -90))
         assertEquals(listOf(90), FaceOrientationRecoveryPolicy.recoveryRotations(1, 90))
+        assertEquals(listOf(180), FaceOrientationRecoveryPolicy.recoveryRotations(1, 180))
         assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(1, null))
-        assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(1, 180))
         assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(2, 45))
+    }
+
+    @Test
+    fun reversedEyeNoseMouthOrderRequestsHalfTurnOnlyWithStrongGeometry() {
+        assertEquals(180, FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, 40f, 20f, 100f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(40f, 60f, 80f, 100f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(50f, 48f, 40f, 100f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(null, 40f, 20f, 100f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, Float.NaN, 20f, 100f))
+        assertNull(FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(60f, 40f, 20f, 0f))
     }
 
     @Test
     fun onlyOneSuccessfulDirectionCanBeLocked() {
         assertEquals(270, FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(270)))
+        assertEquals(180, FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(180)))
         assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(emptyList()))
         assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(270, 90)))
         assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(90, 90)))
         assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(0)))
-        assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(180)))
         assertNull(FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(45)))
     }
 
