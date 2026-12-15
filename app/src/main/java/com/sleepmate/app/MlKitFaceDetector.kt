@@ -26,7 +26,6 @@ import kotlin.math.max
 import kotlin.math.min
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
-private const val ROLL_RECOVERY_THRESHOLD_DEGREES = 25f
 /**
  * Verifies that a CameraX-normalized bitmap and MediaImage rotation describe
  * the same upright coordinate space before ML Kit boxes are consumed.
@@ -494,7 +493,8 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 eyeCenterY = eyeCenterY,
                 noseY = pose.noseCenter?.y,
                 mouthY = pose.mouthCenter?.y,
-                faceHeight = face.bottom - face.top
+                faceHeight = face.bottom - face.top,
+                eyeLineAngleDegrees = pose.eyeLineAngleDegrees
             )?.let { return it }
         }
         val roll = pose.eyeLineAngleDegrees?.takeIf { it.isFinite() }
