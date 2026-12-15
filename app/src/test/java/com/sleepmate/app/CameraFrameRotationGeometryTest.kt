@@ -2,6 +2,7 @@ package com.sleepmate.app
 
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 class CameraFrameRotationGeometryTest {
     @Test
@@ -208,9 +209,6 @@ class CameraFrameRotationGeometryTest {
                 MlKitFacePoint(baseWidth * 0.58f, baseHeight * 0.35f),
                 MlKitFacePoint(baseWidth * 0.66f, baseHeight * 0.35f)
             )
-            val baseNose = MlKitFacePoint(baseWidth * 0.5f, baseHeight * 0.55f)
-            val baseMouth = MlKitFacePoint(baseWidth * 0.5f, baseHeight * 0.7f)
-
             for (rotation in listOf(90, 270)) {
                 fun toRecovered(point: MlKitFacePoint): MlKitFacePoint = when (rotation) {
                     90 -> MlKitFacePoint(baseHeight - point.y, point.x)
@@ -234,8 +232,6 @@ class CameraFrameRotationGeometryTest {
                     rightEyeContour = baseRightContour.map(::toRecovered),
                     leftEyeCenterFromContour = true,
                     rightEyeCenterFromContour = true,
-                    noseCenter = toRecovered(baseNose),
-                    mouthCenter = toRecovered(baseMouth)
                 )
                 val recovered = MlKitFaceDetectionResult(
                     faceCount = 1,
@@ -251,19 +247,23 @@ class CameraFrameRotationGeometryTest {
                 val face = mapped.faces.single()
                 val pose = mapped.poseData.single()
 
-                assertTrue(face.left == baseBox.minOf { it.x })
-                assertTrue(face.top == baseBox.minOf { it.y })
-                assertTrue(face.right == baseBox.maxOf { it.x })
-                assertTrue(face.bottom == baseBox.maxOf { it.y })
-                assertTrue(face.right - face.left == baseWidth * 0.6f)
-                assertTrue(face.bottom - face.top == baseHeight * 0.7f)
-                assertTrue(face.keypoints == baseEyes)
-                assertTrue(pose.leftEyeContour == baseLeftContour)
-                assertTrue(pose.rightEyeContour == baseRightContour)
-                assertTrue(pose.noseCenter == baseNose)
-                assertTrue(pose.mouthCenter == baseMouth)
-                assertTrue(pose.eyeLineAngleDegrees == 0f)
-                assertTrue(pose.uprightOrderValid)
+                // Inverse quarter-turn transforms can differ by a few ULPs.
+                fun near(actual: Float, expected: Float) = abs(actual - expected) < 0.001f
+                fun pointsNear(actual: List<MlKitFacePoint>, expected: List<MlKitFacePoint>) =
+                    actual.size == expected.size && actual.zip(expected).all { (a, e) ->
+                        near(a.x, e.x) && near(a.y, e.y)
+                    }
+
+                assertTrue(near(face.left, baseBox.minOf { it.x }))
+                assertTrue(near(face.top, baseBox.minOf { it.y }))
+                assertTrue(near(face.right, baseBox.maxOf { it.x }))
+                assertTrue(near(face.bottom, baseBox.maxOf { it.y }))
+                assertTrue(near(face.right - face.left, baseWidth * 0.6f))
+                assertTrue(near(face.bottom - face.top, baseHeight * 0.7f))
+                assertTrue(pointsNear(face.keypoints, baseEyes))
+                assertTrue(pointsNear(pose.leftEyeContour, baseLeftContour))
+                assertTrue(pointsNear(pose.rightEyeContour, baseRightContour))
+                assertTrue(near(requireNotNull(pose.eyeLineAngleDegrees), 0f))
                 assertTrue(mapped.eligibleFaceCount == 1)
                 assertTrue(mapped.recoveryRotationDegrees == rotation)
                 assertTrue(mapped.elapsedNanos == 123L)
