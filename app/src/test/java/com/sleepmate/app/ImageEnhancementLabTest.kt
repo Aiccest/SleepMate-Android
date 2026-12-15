@@ -4,6 +4,8 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.ln
+import kotlin.math.roundToInt
 
 class ImageEnhancementLabTest {
 
@@ -29,6 +31,34 @@ class ImageEnhancementLabTest {
         assertEquals(16, result.frame.pixels.size)
         assertTrue(result.diagnostics.methodsApplied.contains("adaptive_gamma"))
         assertTrue(result.diagnostics.methodsApplied.contains("clahe"))
+    }
+
+    @Test
+    fun adaptiveGammaReusesInputMeanAndPreservesExactPixelMapping() {
+        val pixels = ByteArray(64) { index -> ((index * 37 + 11) % 180).toByte() }
+        val original = pixels.copyOf()
+        val mean = pixels.sumOf { it.toInt() and 0xff }.toFloat() / pixels.size
+        val gamma = (ln(0.46) / ln((mean / 255.0).coerceIn(0.02, 0.98)))
+            .coerceIn(0.55, 1.65)
+        val expected = ByteArray(pixels.size) { index ->
+            (255.0 * Math.pow(
+                (pixels[index].toInt() and 0xff) / 255.0,
+                gamma
+            )).roundToInt().coerceIn(0, 255).toByte()
+        }
+
+        val result = LowLightEnhancementLab.enhance(
+            GrayFrame(11L, 8, 8, pixels),
+            LowLightEnhancementConfig(
+                enableClahe = false,
+                enableBilateral = false,
+                enableTemporalDenoise = false
+            )
+        )
+
+        assertArrayEquals(expected, result.frame.pixels)
+        assertArrayEquals(original, pixels)
+        assertEquals(mean, result.diagnostics.inputMean, 0f)
     }
 
     @Test
