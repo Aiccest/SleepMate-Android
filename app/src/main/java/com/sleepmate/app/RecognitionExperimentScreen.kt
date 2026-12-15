@@ -320,13 +320,15 @@ internal fun RecognitionExperimentScreen(
                                 val enableLowLightFallback =
                                     consecutiveNoFaceFrames.get() >= 3 &&
                                         !lowLightEnhancementUsed.get() &&
-                                        exposureController?.isLowLightForRecognitionFallback == true &&
-                                        lowLightEnhancementUsed.compareAndSet(false, true)
+                                        exposureController?.isLowLightForRecognitionFallback == true
                                 val formalSubmission = activeCore.detectFormalFrame(
                                     proxy,
                                     enableLowLightEnhancement = enableLowLightFallback
                                 ) { task ->
                                     submittedMlKitTask = task
+                                    // A failed YUV/NV21 preparation is not a consumed
+                                    // fallback attempt. Commit only once ML Kit owns a task.
+                                    if (enableLowLightFallback) lowLightEnhancementUsed.set(true)
                                 }
                                 formalSubmission.task.addOnCompleteListener(detectionCompletionExecutor) { completed ->
                                     try {
