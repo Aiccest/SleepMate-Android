@@ -68,7 +68,10 @@ class FaceOrientationRecoveryPolicyTest {
         assertEquals(2, missing)
         missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
         assertEquals(3, missing)
-        assertEquals(3, missing)
+        assertEquals(true, FaceOrientationRecoveryPolicy.shouldReleaseLockedRotation(missing))
+        assertEquals(false, FaceOrientationRecoveryPolicy.shouldReleaseLockedRotation(2))
+        missing = if (FaceOrientationRecoveryPolicy.shouldReleaseLockedRotation(missing)) 0 else missing
+        assertEquals(0, missing)
     }
 
     @Test
