@@ -165,19 +165,24 @@ internal class FaceValidationEngine(
 
         val currentLockedBox = lockedBox
         if (currentLockedBox != null) {
-            val matches = eligible
+            // Keep the stronger threshold for selecting a continuation, but
+            // use the more tolerant acquisition threshold to detect plausible
+            // competing boxes. A second face just below 0.35 must not be ignored
+            // when another face barely clears 0.35.
+            val plausibleMatches = eligible
                 .map { it.first to overlap(currentLockedBox, it.second) }
-                .filter { it.second >= MIN_LOCKED_TRACK_IOU }
+                .filter { it.second >= MIN_TRACK_IOU }
                 .sortedByDescending { it.second }
+            val matches = plausibleMatches.filter { it.second >= MIN_LOCKED_TRACK_IOU }
 
-            // A rejected-but-visible face can still be a competing person.
-            // During locked tracking, consider it only when its geometry overlaps
-            // the old target strongly enough; distant rejected detections must not
-            // suppress an otherwise clear target match.
+            // A rejected-but-visible face can also be a plausible competitor.
+            // Distant rejected detections remain irrelevant; near-threshold
+            // overlaps are enough to make an otherwise unique strong match
+            // ambiguous.
             val rejectedCompetitors = reacquisitionAmbiguousIndexes.mapNotNull { index ->
                 boxes.getOrNull(index)?.takeIf { box ->
                     box.width > 0 && box.height > 0 &&
-                        overlap(currentLockedBox, box) >= MIN_LOCKED_TRACK_IOU
+                        overlap(currentLockedBox, box) >= MIN_TRACK_IOU
                 }
             }
 
@@ -185,7 +190,7 @@ internal class FaceValidationEngine(
             // faces match the locked box, or when a rejected visible face could
             // be the old target competing with the sole accepted match.
             // Treat the frame like a miss and emit UNKNOWN.
-            if (matches.size > 1 || (matches.size == 1 && rejectedCompetitors.isNotEmpty())) {
+            if (plausibleMatches.size > 1 || (matches.size == 1 && rejectedCompetitors.isNotEmpty())) {
                 lockedMisses++
                 if (lockedMisses > MAX_LOCKED_MISSES) {
                     lockedBox = null
