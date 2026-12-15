@@ -205,7 +205,7 @@ class Nv21LowLightFrameTest {
             3, 2, one, 3, 1, one, 2, 1, one, 2, 1, 1L, false
         ))
         assertNull(Nv21LowLightFrame.build(
-            2, 2, one, 2, 1, one, 2, 1, one, 2, 1, 1L, false
+            2, 2, one, 2, 1, one, 2, 1, one, 2, 1, false
         ))
     }
 }
