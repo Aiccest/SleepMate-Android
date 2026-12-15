@@ -1346,11 +1346,25 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     }
                                     imageAnalysis.targetRotation = updatedRotation
                                     orientationReset?.addOnFailureListener { error ->
+                                        // The old recovery lock belongs to the previous CameraX
+                                        // coordinate space. If it cannot be reset, invalidate this
+                                        // entire window rather than allowing frames in the new space
+                                        // to be interpreted with stale posture state.
+                                        val invalidated = synchronized(cameraWindowStateLock) {
+                                            if (cameraWindowId == windowId) {
+                                                cameraWindowAcceptingFrames = false
+                                                cameraWindowId++
+                                                validFrameAnalyzedInWindow = false
+                                                resetOpenEyeConfirmationLocked()
+                                                true
+                                            } else false
+                                        }
                                         try {
                                             SleepMateLog.record(
                                                 this@ProtectionService,
                                                 "ML Kit orientation reset after display rotation failed: " +
-                                                    "${error.javaClass.simpleName}: ${error.message ?: "no message"}"
+                                                    "${error.javaClass.simpleName}: ${error.message ?: "no message"}; " +
+                                                    "currentWindowInvalidated=$invalidated"
                                             )
                                         } catch (_: Throwable) {
                                             // Rotation diagnostics must not interrupt camera analysis.
