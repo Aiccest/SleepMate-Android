@@ -2976,6 +2976,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         fun start(context: Context) {
             lifecycleRequests.withLock {
                 setProtectionDesired(context, true)
+                lifecycleRequests.beginExplicitStart()
                 requestServiceStart(context, ACTION_START)
             }
         }
