@@ -406,12 +406,20 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 return MlKitOrientedFrame(null, detection.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
             }
             if (detection.faces.isEmpty()) {
-                if (lockedMissingFaceFrames.incrementAndGet() >= 3) {
+                val missingFrames = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(
+                    lockedMissingFaceFrames.get(), faceDetected = false
+                )
+                lockedMissingFaceFrames.set(missingFrames)
+                if (missingFrames >= 3) {
                     lockedMissingFaceFrames.set(0)
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
             } else {
-                lockedMissingFaceFrames.set(0)
+                lockedMissingFaceFrames.set(
+                    FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(
+                        lockedMissingFaceFrames.get(), faceDetected = true
+                    )
+                )
                 if (eligibleFaceCount(detection, rotatedWidth, rotatedHeight) != 1) {
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
@@ -451,8 +459,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         }
         lastRecoveryNanos.set(now)
         var recovered: MlKitFaceDetectionResult? = null
-        var recoveredRotation = 0
-        var successfulCandidates = 0
+        val successfulRotations = mutableListOf<Int>()
         for (recoveryRotation in recoveryRotations) {
             val combinedRotation = normalizeCameraRotationDegrees(normalizedRotation + recoveryRotation)
             val (recoveryWidth, recoveryHeight) = requireNotNull(
@@ -464,14 +471,14 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             ) {
                 val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
                 if (mapped != null) {
-                    successfulCandidates++
+                    successfulRotations += recoveryRotation
                     recovered = mapped
-                    recoveredRotation = recoveryRotation
                 }
             }
         }
-        if (successfulCandidates == 1) {
-            lockedUprightRotationDegrees.set(recoveredRotation)
+        val uniqueRotation = FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(successfulRotations)
+        if (uniqueRotation != null) {
+            lockedUprightRotationDegrees.set(uniqueRotation)
             lockedMissingFaceFrames.set(0)
             return MlKitOrientedFrame(
                 null,
@@ -618,12 +625,20 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                 return MlKitOrientedFrame(null, detection.copy(elapsedNanos = System.nanoTime() - started), baseWidth, baseHeight)
             }
             if (detection.faces.isEmpty()) {
-                if (lockedMissingFaceFrames.incrementAndGet() >= 3) {
+                val missingFrames = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(
+                    lockedMissingFaceFrames.get(), faceDetected = false
+                )
+                lockedMissingFaceFrames.set(missingFrames)
+                if (missingFrames >= 3) {
                     lockedMissingFaceFrames.set(0)
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
             } else {
-                lockedMissingFaceFrames.set(0)
+                lockedMissingFaceFrames.set(
+                    FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(
+                        lockedMissingFaceFrames.get(), faceDetected = true
+                    )
+                )
                 if (eligibleFaceCount(detection, rotatedWidth, rotatedHeight) != 1) {
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
@@ -658,8 +673,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
         }
         lastRecoveryNanos.set(now)
         var recovered: MlKitFaceDetectionResult? = null
-        var recoveredRotation = 0
-        var successfulCandidates = 0
+        val successfulRotations = mutableListOf<Int>()
         for (recoveryRotation in recoveryRotations) {
             val combined = normalizeCameraRotationDegrees(rotation + recoveryRotation)
             val (recoveryWidth, recoveryHeight) = requireNotNull(orientedFrameDimensions(width, height, combined))
@@ -669,14 +683,14 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
             ) {
                 val mapped = mapRecoveryDetection(candidate, baseWidth, baseHeight, recoveryRotation)
                 if (mapped != null) {
-                    successfulCandidates++
+                    successfulRotations += recoveryRotation
                     recovered = mapped
-                    recoveredRotation = recoveryRotation
                 }
             }
         }
-        if (successfulCandidates == 1) {
-            lockedUprightRotationDegrees.set(recoveredRotation)
+        val uniqueRotation = FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(successfulRotations)
+        if (uniqueRotation != null) {
+            lockedUprightRotationDegrees.set(uniqueRotation)
             lockedMissingFaceFrames.set(0)
             return MlKitOrientedFrame(null, requireNotNull(recovered).copy(
                 elapsedNanos = System.nanoTime() - started,
