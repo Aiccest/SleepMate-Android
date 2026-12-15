@@ -2052,7 +2052,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             }
                             mlKitSuccessCountInWindow++
                             if (!screenInteractive || !targetAppForeground || triggered.get()) return@synchronized
-    
+
                             if (faces.isEmpty()) {
                                 faceMissingFramesInWindow++
                                 consecutiveNoFaceFramesInWindow++
@@ -2077,9 +2077,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                         "configOrientation=${resources.configuration.orientation} displayRotation=${(getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay?.rotation ?: -1}"
                                 )
                             }
-    
+
                             val rotation = proxy.imageInfo.rotationDegrees
-    
+
                             if (shouldCollectVerboseCameraDiagnostics() && faces.isNotEmpty() &&
                                 eyeDiagnosticSamplesInWindow < 3 &&
                                 (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)
@@ -2090,7 +2090,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     "FACE_BOX window=$windowId sample=$eyeDiagnosticSamplesInWindow frame=$analyzedFrameCount image=${orientedWidth}x${orientedHeight} rotation=$rotation $snapshot"
                                 )
                             }
-    
+
                             // Validation and stable complete-eye target selection are
                             // performed once by the shared recognition core.
                             val quality = recognizedFrame.quality
