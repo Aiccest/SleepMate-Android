@@ -253,6 +253,7 @@ internal fun mapRecoveryDetection(
     if (baseWidth <= 0 || baseHeight <= 0 ||
         normalizeCameraRotationDegrees(recoveryRotation) !in setOf(0, 90, 180, 270)
     ) return null
+    if (detection.poseData.size != detection.faces.size) return null
     val mappedFaces = detection.faces.map {
         mapRecoveredFaceBoxToCameraX(it, baseWidth, baseHeight, recoveryRotation) ?: return null
     }
