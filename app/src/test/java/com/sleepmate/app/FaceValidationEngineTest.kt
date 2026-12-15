@@ -176,7 +176,7 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun technicalFailureDoesNotConsumeLockedTargetMissTolerance() {
+    fun technicalFailureBreaksConsecutiveLockedTargetMisses() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
         val otherPerson = face(380f, 100f, 500f, 220f)
@@ -192,11 +192,15 @@ class FaceValidationEngineTest {
         assertFalse(engine.isTargetLockLost())
         engine.onTechnicalFailure()
 
-        // A technical failure is neither a match nor another miss. The next
-        // genuine no-match frame is therefore the second consecutive miss.
+        // The failed frame interrupts the consecutive-miss run. A later
+        // no-match is a fresh first miss, not evidence of sustained loss.
         assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0), emptyList()))
-        assertTrue(engine.isTargetLockLost())
-        assertTrue(engine.trackingGeneration() > lockedGeneration)
+        assertFalse(engine.isTargetLockLost())
+        assertEquals(lockedGeneration, engine.trackingGeneration())
+
+        // A real matching frame recovers the existing lock without a new epoch.
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(lockedGeneration, engine.trackingGeneration())
     }
 
     @Test
