@@ -201,6 +201,8 @@ class CameraFrameRotationGeometryTest {
                 MlKitFacePoint(baseWidth * 0.38f, baseHeight * 0.35f),
                 MlKitFacePoint(baseWidth * 0.62f, baseHeight * 0.35f)
             )
+            val baseNose = MlKitFacePoint(baseWidth * 0.5f, baseHeight * 0.5f)
+            val baseMouth = MlKitFacePoint(baseWidth * 0.5f, baseHeight * 0.65f)
             val baseLeftContour = listOf(
                 MlKitFacePoint(baseWidth * 0.34f, baseHeight * 0.35f),
                 MlKitFacePoint(baseWidth * 0.42f, baseHeight * 0.35f)
@@ -233,6 +235,8 @@ class CameraFrameRotationGeometryTest {
                     rightEyeContour = baseRightContour.map(::toRecovered),
                     leftEyeCenterFromContour = true,
                     rightEyeCenterFromContour = true,
+                    noseCenter = toRecovered(baseNose),
+                    mouthCenter = toRecovered(baseMouth)
                 )
                 val recovered = MlKitFaceDetectionResult(
                     faceCount = 1,
@@ -264,6 +268,9 @@ class CameraFrameRotationGeometryTest {
                 assertTrue(pointsNear(face.keypoints, baseEyes))
                 assertTrue(pointsNear(pose.leftEyeContour, baseLeftContour))
                 assertTrue(pointsNear(pose.rightEyeContour, baseRightContour))
+                assertTrue(pointsNear(listOf(requireNotNull(pose.noseCenter)), listOf(baseNose)))
+                assertTrue(pointsNear(listOf(requireNotNull(pose.mouthCenter)), listOf(baseMouth)))
+                assertTrue(pose.uprightOrderValid)
                 assertTrue(near(requireNotNull(pose.eyeLineAngleDegrees), 0f))
                 assertTrue(mapped.eligibleFaceCount == 1)
                 assertTrue(mapped.recoveryRotationDegrees == rotation)
