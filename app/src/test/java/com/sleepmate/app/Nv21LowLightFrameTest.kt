@@ -77,6 +77,9 @@ class Nv21LowLightFrameTest {
         val y = ByteBuffer.wrap(ByteArray(16) { 20 })
         val u = ByteBuffer.wrap(byteArrayOf(70, 99, 71, 99, 72, 99, 73, 99))
         val v = ByteBuffer.wrap(byteArrayOf(80, 99, 81, 99, 82, 99, 83, 99))
+        val originalY = y.array().copyOf()
+        val originalU = u.array().copyOf()
+        val originalV = v.array().copyOf()
 
         val result = Nv21LowLightFrame.build(
             width = 4,
@@ -115,6 +118,9 @@ class Nv21LowLightFrameTest {
             byteArrayOf(80, 70, 81, 71, 82, 72, 83, 73),
             bytes.copyOfRange(16, 24)
         )
+        assertArrayEquals(originalY, y.array())
+        assertArrayEquals(originalU, u.array())
+        assertArrayEquals(originalV, v.array())
     }
 
     @Test
