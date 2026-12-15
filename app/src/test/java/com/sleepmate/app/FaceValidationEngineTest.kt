@@ -199,6 +199,35 @@ class FaceValidationEngineTest {
 
 
     @Test
+    fun lockedTargetReturnsUnknownWhenMultipleFacesMatchItsBox() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val overlapping = face(110f, 100f, 230f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+
+        // Both accepted candidates overlap the old target above the IoU threshold.
+        // The engine must not guess which one is the monitored person.
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(original, overlapping),
+                acceptedIndexes = setOf(0, 1),
+                poseData = emptyList()
+            )
+        )
+        assertFalse(engine.isTargetLockLost())
+
+        // One ambiguous frame consumes the existing single-miss tolerance.
+        // A clear continuation of the original target can still recover the lock.
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertFalse(engine.isTargetLockLost())
+    }
+
+    @Test
     fun lockedFaceRemainsTargetWhenContoursTemporarilyDisappear() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
