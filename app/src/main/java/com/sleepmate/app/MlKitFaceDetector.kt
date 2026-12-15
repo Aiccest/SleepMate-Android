@@ -410,7 +410,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     lockedMissingFaceFrames.get(), faceDetected = false
                 )
                 lockedMissingFaceFrames.set(missingFrames)
-                if (missingFrames >= 3) {
+                if (FaceOrientationRecoveryPolicy.shouldReleaseLockedRotation(missingFrames)) {
                     lockedMissingFaceFrames.set(0)
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
@@ -629,7 +629,7 @@ internal class MlKitFaceDetector(context: Context, profile: MlKitDetectionProfil
                     lockedMissingFaceFrames.get(), faceDetected = false
                 )
                 lockedMissingFaceFrames.set(missingFrames)
-                if (missingFrames >= 3) {
+                if (FaceOrientationRecoveryPolicy.shouldReleaseLockedRotation(missingFrames)) {
                     lockedMissingFaceFrames.set(0)
                     lockedUprightRotationDegrees.compareAndSet(lockedRotation, 0)
                 }
