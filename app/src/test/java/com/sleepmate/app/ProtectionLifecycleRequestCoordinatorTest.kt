@@ -25,9 +25,10 @@ class ProtectionLifecycleRequestCoordinatorTest {
     }
 
     @Test
-    fun explicitStartDeliveryClearsStopGateOnlyAfterPersistedDesiredStateIsAccepted() {
+    fun explicitNewStartClearsStopGateBeforeItsDelivery() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
+        coordinator.beginExplicitStart()
         val requestId = coordinator.tryMarkPending("START")
         assertNotNull(requestId)
         var foregroundStarted = false
@@ -59,6 +60,48 @@ class ProtectionLifecycleRequestCoordinatorTest {
         assertFalse(foregroundStarted)
         assertTrue(coordinator.isStopPending())
         assertFalse(coordinator.isPending())
+    }
+
+    @Test
+    fun staleQueuedStartCannotUndoStopWhenDesiredStateWriteFailed() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.markStopPending()
+        val oldRequestId = coordinator.tryMarkPending("START")
+        assertNotNull(oldRequestId)
+        coordinator.clear()
+
+        var foregroundStarted = false
+        val accepted = coordinator.acceptStartDelivery(
+            oldRequestId,
+            desiredEnabled = { true } // failed stop persistence left the old value enabled
+        ) {
+            foregroundStarted = true
+        }
+
+        assertFalse(accepted)
+        assertFalse(foregroundStarted)
+        assertTrue(coordinator.isStopPending())
+        assertFalse(coordinator.isPending())
+        assertFalse(coordinator.shouldRestore(desiredEnabled = true))
+    }
+
+    @Test
+    fun recoveryDeliveryCannotClearStopGateAfterPersistenceFailure() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.markStopPending()
+        val recoveryRequest = coordinator.tryMarkPending("RECOVER")
+        assertNotNull(recoveryRequest)
+
+        val accepted = coordinator.acceptStartDelivery(
+            recoveryRequest,
+            desiredEnabled = { true }
+        ) {
+            throw AssertionError("A recovery delivery must not start after explicit stop")
+        }
+
+        assertFalse(accepted)
+        assertTrue(coordinator.isStopPending())
+        assertFalse(coordinator.shouldRestore(desiredEnabled = true))
     }
 
     @Test
