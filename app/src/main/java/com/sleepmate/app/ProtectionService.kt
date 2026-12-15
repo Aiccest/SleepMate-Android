@@ -102,8 +102,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var maxSuccessfulFrameGapMs = 0L
     @Volatile private var awakeConfirmedInWindow = false
-    @Volatile private var firstReliableEyeFrameAtElapsedMs = 0L
-    @Volatile private var lastReliableEyeFrameAtElapsedMs = 0L
     // Decision evidence is scoped to one tracked target generation; diagnostic totals remain window-wide.
     @Volatile private var lastTargetTrackingGenerationInWindow: Long? = null
     @Volatile private var awakeEvidenceReliableFramesInWindow = 0
@@ -1249,8 +1247,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitResultDiagnosticSamplesInWindow.set(0)
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
-            firstReliableEyeFrameAtElapsedMs = 0L
-            lastReliableEyeFrameAtElapsedMs = 0L
             lastTargetTrackingGenerationInWindow = null
             awakeEvidenceReliableFramesInWindow = 0
             awakeEvidenceUnknownFramesInWindow = 0
@@ -2087,6 +2083,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (windowId != cameraWindowId ||
                                 frameOrientationGeneration != cameraOrientationGeneration.get()
                             ) return@synchronized
+                            // All callback diagnostics are attributed to the window that
+                            // submitted this task, never whichever window is currently active.
+                            totalMlKitNanosInWindow += detection.elapsedNanos
+                            if (detection.recoveryAttempts > 0) {
+                                recoveryFramesInWindow++
+                                totalRecoveryAttemptsInWindow += detection.recoveryAttempts.toLong()
+                            }
+                            mlKitSuccessCountInWindow++
+                            if (!screenInteractive || !targetAppForeground || triggered.get()) return@synchronized
                             if (lastTargetTrackingGenerationInWindow != currentTargetTrackingGeneration) {
                                 // Never combine eye evidence from two tracked subjects or coordinate spaces.
                                 lastTargetTrackingGenerationInWindow = currentTargetTrackingGeneration
@@ -2097,15 +2102,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 firstAwakeEvidenceFrameAtElapsedMs = 0L
                                 lastAwakeEvidenceFrameAtElapsedMs = 0L
                             }
-                            // All callback diagnostics are attributed to the window that
-                            // submitted this task, never whichever window is currently active.
-                            totalMlKitNanosInWindow += detection.elapsedNanos
-                            if (detection.recoveryAttempts > 0) {
-                                recoveryFramesInWindow++
-                                totalRecoveryAttemptsInWindow += detection.recoveryAttempts.toLong()
-                            }
-                            mlKitSuccessCountInWindow++
-                            if (!screenInteractive || !targetAppForeground || triggered.get()) return@synchronized
 
                             if (faces.isEmpty()) {
                                 faceMissingFramesInWindow++
@@ -2221,14 +2217,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (frameState == "OPEN" || frameState == "NOT_BOTH_OPEN") {
                                 // Observation duration follows capture timestamps, not callback
                                 // execution time; ML Kit may deliver completed tasks out of order.
-                                if (firstReliableEyeFrameAtElapsedMs == 0L ||
-                                    frameArrivalElapsedMs < firstReliableEyeFrameAtElapsedMs
-                                ) {
-                                    firstReliableEyeFrameAtElapsedMs = frameArrivalElapsedMs
-                                }
-                                if (frameArrivalElapsedMs > lastReliableEyeFrameAtElapsedMs) {
-                                    lastReliableEyeFrameAtElapsedMs = frameArrivalElapsedMs
-                                }
                                 if (firstAwakeEvidenceFrameAtElapsedMs == 0L ||
                                     frameArrivalElapsedMs < firstAwakeEvidenceFrameAtElapsedMs
                                 ) firstAwakeEvidenceFrameAtElapsedMs = frameArrivalElapsedMs
