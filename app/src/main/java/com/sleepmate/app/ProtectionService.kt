@@ -2704,13 +2704,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (frameResultHandled.compareAndSet(false, true)) {
                     try {
                         synchronized(cameraWindowStateLock) {
-                        if (windowId == cameraWindowId) {
-                            mlKitFailureCountInWindow++
-                            detectorFailureFramesInWindow++
-                            consecutiveNoFaceFramesInWindow = 0
-                            resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                            if (windowId == cameraWindowId) {
+                                mlKitFailureCountInWindow++
+                                detectorFailureFramesInWindow++
+                                consecutiveNoFaceFramesInWindow = 0
+                                resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                            }
                         }
-                    }
                     } catch (_: Throwable) {}
                 }
                 // Inference is already running. Never recycle its input or close
@@ -2840,15 +2840,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (frameResultHandled.compareAndSet(false, true)) {
                 try {
                     synchronized(cameraWindowStateLock) {
-                    if (windowId == cameraWindowId &&
-                        frameOrientationGeneration == cameraOrientationGeneration.get()
-                    ) {
-                        mlKitFailureCountInWindow++
-                        detectorFailureFramesInWindow++
-                        consecutiveNoFaceFramesInWindow = 0
-                        resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                        if (windowId == cameraWindowId &&
+                            frameOrientationGeneration == cameraOrientationGeneration.get()
+                        ) {
+                            mlKitFailureCountInWindow++
+                            detectorFailureFramesInWindow++
+                            consecutiveNoFaceFramesInWindow = 0
+                            resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                        }
                     }
-                }
                 } catch (_: Throwable) {
                     // Fatal analyzer cleanup and propagation must not depend on accounting.
                 }
