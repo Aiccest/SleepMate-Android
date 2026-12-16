@@ -2107,9 +2107,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // If allocation fails, no task reference has been registered yet.
         val proxyClosed: AtomicBoolean
         val detectorTaskFinished: AtomicBoolean
+        val frameResultHandled: AtomicBoolean
         try {
             proxyClosed = AtomicBoolean(false)
             detectorTaskFinished = AtomicBoolean(false)
+            frameResultHandled = AtomicBoolean(false)
         } catch (error: OutOfMemoryError) {
             try {
                 synchronized(cameraWindowStateLock) {
@@ -2420,6 +2422,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
+                    if (!frameResultHandled.compareAndSet(false, true)) return@addOnSuccessListener
                     try {
                         val detection = recognizedFrame.detection
                         val currentTargetTrackingGeneration = recognizedFrame.targetTrackingGeneration
@@ -2656,6 +2659,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
+                    if (!frameResultHandled.compareAndSet(false, true)) return@addOnFailureListener
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId &&
                             frameOrientationGeneration == cameraOrientationGeneration.get() &&
