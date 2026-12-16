@@ -1442,6 +1442,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 ?: return@synchronized null
                             // Generation advance and admission closure are one atomic boundary.
                             cameraOrientationResetPending = true
+                            // Capture one input snapshot after each completed orientation reset,
+                            // rather than only the first frame of the whole camera window.
+                            cameraInputDiagnosticFramesLoggedInWindow.set(0)
                             consecutiveNoFaceFramesInWindow = 0
                             if (source == "physical device orientation") {
                                 appliedPhysicalOrientationEventGeneration.set(requestedPhysicalGeneration)
@@ -2066,7 +2069,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val displayRotation = (getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay?.rotation ?: -1
         return "camera input diagnostic: configOrientation=$configurationOrientation displayRotation=$displayRotation " +
             "size=${proxy.width}x${proxy.height} orientedSize=${orientedWidth}x${orientedHeight} " +
-            "format=${proxy.format} rotation=$rotation planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
+            "rotation=$rotation timestampNs=${proxy.imageInfo.timestamp} cropRect=${proxy.cropRect.toShortString()} " +
+            "format=${proxy.format} planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
     }
 
     @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
