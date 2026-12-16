@@ -76,6 +76,14 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
         }
     }
 
+    /** True only while this exact reset ticket still owns the current orientation. */
+    fun isResetCurrent(ticket: ResetTicket): Boolean = synchronized(lock) {
+        !closed && !healthy &&
+            ticket.generation == generation &&
+            ticket.rotation == requestedRotation &&
+            activeResetTicket == ticket
+    }
+
     /**
      * A stale completion can never reopen a newer orientation. Failure leaves
      * admission closed until the owner invalidates/recreates its camera session.
