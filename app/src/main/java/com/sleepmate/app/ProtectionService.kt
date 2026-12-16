@@ -1384,7 +1384,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val physicalOrientationEventGeneration = AtomicLong(0L)
             val appliedPhysicalOrientationEventGeneration = AtomicLong(0L)
             fun invalidateOrientationWindow(resetGeneration: Long, updatedRotation: Int) {
-                orientationAdmission.close()
                 val invalidated = synchronized(cameraWindowStateLock) {
                     if (cameraWindowId == windowId &&
                         activeImageAnalysis === imageAnalysis &&
@@ -1401,6 +1400,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     } else false
                 }
                 if (invalidated) {
+                    // Only the reset that still owns this window may close its gate.
+                    // A stale failure callback must not poison a newer orientation ticket.
+                    orientationAdmission.close()
                     try {
                         SleepMateLog.record(
                             this@ProtectionService,
