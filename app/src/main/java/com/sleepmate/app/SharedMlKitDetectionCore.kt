@@ -332,19 +332,28 @@ internal class SharedMlKitDetectionCore(
         }
         // Keep the ML Kit detector alive until both inference and the serialized
         // validation callback have completed, even if the owning screen/service closes.
+        val inFlightCompletionHandled = AtomicBoolean(false)
+        val finishInFlightOnce = {
+            if (inFlightCompletionHandled.compareAndSet(false, true)) {
+                finishInFlightTask()
+            }
+        }
         try {
             completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
-                finishInFlightTask()
+                finishInFlightOnce()
             }
         } catch (error: Throwable) {
             // Listener registration itself can fail (for example under memory
             // pressure). This frame never reaches validation, so break any
             // unconfirmed consecutive-hit sequence on the validation executor.
             interruptPendingTargetOnValidationExecutor()
-            try { finishInFlightTask() } catch (_: Throwable) {}
             completion.trySetException(
                 error as? Exception ?: RuntimeException("Unable to register detection completion accounting", error)
             )
+            // A partially installed listener may still fire. Wait for terminal
+            // completion and share its exactly-once gate before releasing the lease.
+            awaitMlKitTaskTerminal(completion.task)
+            finishInFlightOnce()
             if (error is Error) throw error
             return completion.task
         }
@@ -490,16 +499,25 @@ internal class SharedMlKitDetectionCore(
         }
         // Register completion accounting before submitting work so every
         // accepted reset releases its in-flight reference on success or failure.
-        try {
-            completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
+        val inFlightCompletionHandled = AtomicBoolean(false)
+        val finishInFlightOnce = {
+            if (inFlightCompletionHandled.compareAndSet(false, true)) {
                 finishInFlightTask()
             }
+        }
+        try {
+            completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
+                finishInFlightOnce()
+            }
         } catch (error: Throwable) {
-            // Reset requests hold the same lifecycle reservation as frame work.
-            try { finishInFlightTask() } catch (_: Throwable) {}
+            // If listener registration partially succeeded, the listener and this
+            // fallback may both observe completion. Keep the reservation until the
+            // outer task is terminal, then release it exactly once.
             completion.trySetException(
                 error as? Exception ?: RuntimeException("Unable to register reset completion accounting", error)
             )
+            awaitMlKitTaskTerminal(completion.task)
+            finishInFlightOnce()
             if (error is Error) throw error
             return completion.task
         }
