@@ -3114,7 +3114,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MIN_VALID_ANALYSIS_COVERAGE_MS = 1000L
         private const val MAX_VALID_ANALYSIS_FRAME_GAP_MS = 1500L
 
-        private const val LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES = 3
         private const val MIN_VALID_EYE_FRAMES = 5
         private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
         private const val MIN_AWAKE_RATIO = 0.30f
