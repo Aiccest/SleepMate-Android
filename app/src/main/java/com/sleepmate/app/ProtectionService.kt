@@ -1425,25 +1425,28 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Close frame admission before changing the coordinate space.
                     // The analyzer uses the same cameraExecutor, while the shared-core
                     // reset completes asynchronously on its detector/validation executors.
-                    orientationAdmission.requestRotation(updatedRotation)
-                    val resetTicket = orientationAdmission.beginReset(updatedRotation)
-                        ?: return@rotationUpdate
-                    val resetGeneration = synchronized(cameraWindowStateLock) {
+                    val resetState = synchronized(cameraWindowStateLock) {
                         if (cameraWindowId != windowId ||
                             activeImageAnalysis !== imageAnalysis
                         ) {
                             null
                         } else {
-                            // Generation advance and admission closure are one atomic boundary:
-                            // an analyzer callback cannot slip in between these two operations.
+                            // Keep lock order consistent with frame admission:
+                            // cameraWindowStateLock before the shared gate monitor.
+                            orientationAdmission.requestRotation(updatedRotation)
+                            val ticket = orientationAdmission.beginReset(updatedRotation)
+                                ?: return@synchronized null
+                            // Generation advance and admission closure are one atomic boundary.
                             cameraOrientationResetPending = true
                             consecutiveNoFaceFramesInWindow = 0
                             if (source == "physical device orientation") {
                                 appliedPhysicalOrientationEventGeneration.set(requestedPhysicalGeneration)
                             }
-                            cameraOrientationGeneration.incrementAndGet()
+                            ticket to cameraOrientationGeneration.incrementAndGet()
                         }
                     } ?: return@rotationUpdate
+                    val resetTicket = resetState.first
+                    val resetGeneration = resetState.second
                     imageAnalysis.targetRotation = updatedRotation
                     val orientationReset = try {
                         synchronized(detectorLock) {
@@ -1595,7 +1598,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         physicalOrientationEventGeneration.incrementAndGet()
                         // Close admission synchronously: queued A→B→A updates must not
                         // leave a frame window open in an obsolete coordinate space.
-                        orientationAdmission.requestRotation(updatedRotation)
+                        synchronized(cameraWindowStateLock) {
+                            if (cameraWindowId == windowId && activeImageAnalysis === imageAnalysis) {
+                                orientationAdmission.requestRotation(updatedRotation)
+                            }
+                        }
                     }
                     rotationHandler.post {
                         try {
