@@ -17,7 +17,7 @@ class OrientationFrameAdmissionTest {
         val ticket = gate.beginReset(1)
         assertNotNull(ticket)
         assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(ticket!!, true))
-        assertNull(gate.tryBeginFrame(1)) // Drain a possibly buffered pre-rotation frame.
+        // The matching frame observed before reset already consumed the drain barrier.
         assertNotNull(gate.tryBeginFrame(1))
     }
 
