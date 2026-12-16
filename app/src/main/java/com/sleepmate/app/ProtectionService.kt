@@ -1559,7 +1559,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val updatedRotation = FaceOrientationRecoveryPolicy
                         .cameraTargetRotationForDeviceOrientation(orientation, currentPhysicalRotation) ?: return
                     val previousRequestedRotation = physicalOrientationTargetRotation.getAndSet(updatedRotation)
-                    if (previousRequestedRotation != updatedRotation) {
+                    val changedFromKnownDirection = if (previousRequestedRotation >= 0) {
+                        previousRequestedRotation != updatedRotation
+                    } else {
+                        // The first sensor sample establishes the physical baseline;
+                        // only count it as a transition when it differs from bind-time
+                        // CameraX orientation.
+                        imageAnalysis.targetRotation != updatedRotation
+                    }
+                    if (changedFromKnownDirection) {
                         physicalOrientationEventGeneration.incrementAndGet()
                     }
                     rotationHandler.post {
