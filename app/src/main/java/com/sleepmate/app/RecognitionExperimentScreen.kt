@@ -838,7 +838,7 @@ internal fun RecognitionExperimentScreen(
                             orientationEventListener = orientationListener
                         }
                         cameraReady = true
-                        status = "正式识别映像已就绪：与保护服务共用 MediaImage 分析入口（仅展示，不做睡眠判定）"
+                        status = "映像已就绪：共用正式识别链路（仅展示）"
                     } catch (error: Exception) {
                         status = "摄像头启动失败：" + error.javaClass.simpleName + "：" + (error.message ?: "未知错误")
                         liveDiagnostic = status
