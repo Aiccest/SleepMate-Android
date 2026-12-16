@@ -1,0 +1,72 @@
+package com.sleepmate.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OrientationFrameAdmissionTest {
+    @Test
+    fun rotationChangeClosesAdmissionBeforeTargetIsUpdated() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        assertNull(gate.tryBeginFrame(0))
+        assertNull(gate.tryBeginFrame(1))
+        val ticket = gate.beginReset(1)
+        assertNotNull(ticket)
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(ticket!!, true))
+        assertNotNull(gate.tryBeginFrame(1))
+    }
+
+    @Test
+    fun abaDoesNotAllowObsoleteResetToReopenAdmission() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        val obsolete = gate.beginReset(1)!!
+        gate.requestRotation(0)
+        val current = gate.beginReset(0)!!
+        assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(obsolete, true))
+        assertNull(gate.tryBeginFrame(0))
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(current, true))
+        assertNotNull(gate.tryBeginFrame(0))
+    }
+
+    @Test
+    fun repeatedSameRotationDoesNotAdvanceGenerationOrCloseHealthySession() {
+        val gate = OrientationFrameAdmission(2)
+        val before = gate.tryBeginFrame(2)
+        gate.requestRotation(2)
+        assertEquals(before, gate.tryBeginFrame(2))
+    }
+
+    @Test
+    fun failedResetKeepsAdmissionClosed() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(3)
+        val ticket = gate.beginReset(3)!!
+        assertEquals(OrientationFrameAdmission.ResetResult.FAILED, gate.completeReset(ticket, false))
+        assertFalse(gate.isHealthy())
+        assertNull(gate.tryBeginFrame(3))
+    }
+
+    @Test
+    fun closedGateRejectsFramesAndResetCompletion() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        val ticket = gate.beginReset(1)!!
+        gate.close()
+        assertNull(gate.tryBeginFrame(1))
+        assertEquals(OrientationFrameAdmission.ResetResult.CLOSED, gate.completeReset(ticket, true))
+        assertFalse(gate.isHealthy())
+    }
+
+    @Test
+    fun targetMismatchCannotStartResetOrAdmitFrame() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        assertNull(gate.beginReset(0))
+        assertNull(gate.tryBeginFrame(0))
+    }
+}
