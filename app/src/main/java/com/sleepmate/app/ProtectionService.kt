@@ -1375,7 +1375,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 ) {
                     // Serialize the coordinate-space boundary with analyzer callbacks.
                     // Reset before subsequent frames are admitted in the new orientation.
-                    cameraOrientationGeneration.incrementAndGet()
+                    val resetGeneration = cameraOrientationGeneration.incrementAndGet()
                     synchronized(cameraWindowStateLock) {
                         if (cameraWindowId == windowId) {
                             consecutiveNoFaceFramesInWindow = 0
@@ -1387,7 +1387,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     imageAnalysis.targetRotation = updatedRotation
                     orientationReset?.addOnFailureListener { error ->
                         val invalidated = synchronized(cameraWindowStateLock) {
-                            if (cameraWindowId == windowId) {
+                            // A later rotation in this same window supersedes this reset.
+                            // Its failure must not invalidate the newer coordinate space.
+                            if (cameraWindowId == windowId &&
+                                activeImageAnalysis === imageAnalysis &&
+                                cameraOrientationGeneration.get() == resetGeneration &&
+                                imageAnalysis.targetRotation == updatedRotation
+                            ) {
                                 cameraWindowAcceptingFrames = false
                                 cameraWindowId++
                                 validFrameAnalyzedInWindow = false
