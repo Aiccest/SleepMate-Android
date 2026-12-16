@@ -1341,6 +1341,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val imageAnalysisBuilder = ImageAnalysis.Builder()
                 .setTargetRotation(cameraTargetRotation)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            // Share the UI-independent orientation gate with the experiment mirror.
+            // Camera-window ownership and task draining remain service responsibilities.
+            val orientationAdmission = OrientationFrameAdmission(cameraTargetRotation)
             Camera2Interop.Extender(imageAnalysisBuilder).setSessionCaptureCallback(
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
@@ -1381,6 +1384,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val physicalOrientationEventGeneration = AtomicLong(0L)
             val appliedPhysicalOrientationEventGeneration = AtomicLong(0L)
             fun invalidateOrientationWindow(resetGeneration: Long, updatedRotation: Int) {
+                orientationAdmission.close()
                 val invalidated = synchronized(cameraWindowStateLock) {
                     if (cameraWindowId == windowId &&
                         activeImageAnalysis === imageAnalysis &&
@@ -1419,6 +1423,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Close frame admission before changing the coordinate space.
                     // The analyzer uses the same cameraExecutor, while the shared-core
                     // reset completes asynchronously on its detector/validation executors.
+                    orientationAdmission.requestRotation(updatedRotation)
+                    val resetTicket = orientationAdmission.beginReset(updatedRotation)
+                        ?: return@rotationUpdate
                     val resetGeneration = synchronized(cameraWindowStateLock) {
                         if (cameraWindowId != windowId ||
                             activeImageAnalysis !== imageAnalysis
@@ -1482,8 +1489,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                                 imageAnalysis.targetRotation == updatedRotation &&
                                                 cameraOrientationResetPending
                                             ) {
-                                                cameraOrientationResetPending = false
-                                                true
+                                                val gateResult = orientationAdmission.completeReset(resetTicket, true)
+                                                if (gateResult == OrientationFrameAdmission.ResetResult.REOPENED) {
+                                                    cameraOrientationResetPending = false
+                                                    true
+                                                } else false
                                             } else false
                                         }
                                         if (reopened) {
@@ -1497,6 +1507,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                             }
                                         }
                                     } else {
+                                        orientationAdmission.completeReset(resetTicket, false)
                                         val error = completed.exception
                                             ?: IllegalStateException("ML Kit orientation reset failed")
                                         invalidateOrientationWindow(resetGeneration, updatedRotation)
@@ -1580,6 +1591,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                     if (changedFromKnownDirection) {
                         physicalOrientationEventGeneration.incrementAndGet()
+                        // Close admission synchronously: queued A→B→A updates must not
+                        // leave a frame window open in an obsolete coordinate space.
+                        orientationAdmission.requestRotation(updatedRotation)
                     }
                     rotationHandler.post {
                         try {
@@ -1620,7 +1634,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
 
             imageAnalysis.setAnalyzer(cameraExecutor) { proxy ->
-                analyzeFrame(proxy, windowId)
+                analyzeFrame(proxy, windowId, orientationAdmission)
             }
             // Provider initialization may finish at the same time that the
             // screen/foreground state invalidates this window. Re-check both
@@ -1720,6 +1734,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraWindowId++
                 }
             }
+            orientationAdmission.close()
             val coverageMs = if (firstSuccessfulFrameArrivalElapsedMs > 0L) {
                 lastSuccessfulFrameArrivalElapsedMs - firstSuccessfulFrameArrivalElapsedMs
             } else {
@@ -1975,7 +1990,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
-    private fun analyzeFrame(proxy: ImageProxy, windowId: Long) {
+    private fun analyzeFrame(
+        proxy: ImageProxy,
+        windowId: Long,
+        orientationAdmission: OrientationFrameAdmission
+    ) {
         // Analyzer callbacks and display-rotation boundaries share cameraExecutor.
         // Capture the epoch before submission; late Task callbacks from an older
         // epoch are ignored while their resources are still released normally.
@@ -2037,6 +2056,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     analyzeFrameEntryCountInWindow++
                     val frameEntryCount = analyzeFrameEntryCountInWindow
                     val dropReason = when {
+                        orientationAdmission.tryBeginFrame(activeImageAnalysis?.targetRotation ?: -1) == null ->
+                            "orientation_reset"
                         cameraOrientationResetPending -> "orientation_reset"
                         triggered.get() -> "protection_triggered"
                         !screenInteractive -> "screen_off"
