@@ -560,7 +560,11 @@ internal class SharedMlKitDetectionCore(
         } catch (error: Throwable) {
             if (submittedResetTask == null) {
                 completion.trySetException(
-                    error as? Exception ?: RuntimeException("Unexpected ML Kit session reset submission failure", error)
+                    if (error is OutOfMemoryError) {
+                        RuntimeException("ML Kit session reset submission ran out of memory", error)
+                    } else {
+                        error as? Exception ?: RuntimeException("Unexpected ML Kit session reset submission failure", error)
+                    }
                 )
             }
             if (error is Error) throw error
