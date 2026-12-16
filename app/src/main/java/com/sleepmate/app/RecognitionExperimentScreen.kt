@@ -345,6 +345,12 @@ internal fun RecognitionExperimentScreen(
                                     try {
                                         if (disposed.get()) return@addOnCompleteListener
                                         if (!completed.isSuccessful) {
+                                            // A technical failure has no current-frame face result.
+                                            // Never leave the previous frame's boxes visible as if
+                                            // they belonged to this failed frame.
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (!disposed.get()) liveOverlays = emptyList()
+                                            }
                                             throw completed.exception
                                                 ?: IllegalStateException("Formal ML Kit detection failed")
                                         }
@@ -478,6 +484,7 @@ internal fun RecognitionExperimentScreen(
                                         consecutiveNoFaceFrames.set(0)
                                         ContextCompat.getMainExecutor(activity).execute {
                                             if (!disposed.get()) {
+                                                liveOverlays = emptyList()
                                                 liveDiagnostic = "正式识别失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
                                             }
                                         }
@@ -490,6 +497,7 @@ internal fun RecognitionExperimentScreen(
                                 consecutiveNoFaceFrames.set(0)
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (!disposed.get()) {
+                                        liveOverlays = emptyList()
                                         liveDiagnostic = "正式识别帧处理失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
                                     }
                                 }
