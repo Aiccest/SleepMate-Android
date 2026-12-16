@@ -349,11 +349,25 @@ internal fun RecognitionExperimentScreen(
                                 // Waiting for the detection callback would let the first frame
                                 // in a new coordinate space inherit the previous space's no-face streak.
                                 val coordinateSpace = normalizeCameraRotationDegrees(rotationDegrees)
-                                val previousCoordinateSpace = lastNoFaceCoordinateSpace.getAndSet(coordinateSpace)
-                                if (previousCoordinateSpace != null &&
-                                    previousCoordinateSpace != coordinateSpace
-                                ) {
-                                    consecutiveNoFaceFrames.set(0)
+                                val coordinateSpaceCurrent = synchronized(frameAdmissionLock) {
+                                    if (disposed.get() ||
+                                        frameOrientationGeneration != previewOrientationGeneration.get()
+                                    ) {
+                                        false
+                                    } else {
+                                        val previousCoordinateSpace =
+                                            lastNoFaceCoordinateSpace.getAndSet(coordinateSpace)
+                                        if (previousCoordinateSpace != null &&
+                                            previousCoordinateSpace != coordinateSpace
+                                        ) {
+                                            consecutiveNoFaceFrames.set(0)
+                                        }
+                                        true
+                                    }
+                                }
+                                if (!coordinateSpaceCurrent) {
+                                    finishFrame()
+                                    return@setAnalyzer
                                 }
                                 val sourceTransform = ImageProxyTransformFactory().apply {
                                     // ML Kit MediaImage coordinates are expressed in the frame
@@ -401,11 +415,24 @@ internal fun RecognitionExperimentScreen(
                                         // before submission, so recovery angles do not reset
                                         // this low-light no-face streak.
                                         val faces = detection.faces
-                                        if (faces.isEmpty()) {
-                                            consecutiveNoFaceFrames.incrementAndGet()
-                                        } else {
-                                            consecutiveNoFaceFrames.set(0)
+                                        // Serialize result-derived fallback state with physical
+                                        // orientation changes. A stale completion must not add to
+                                        // the next coordinate space's no-face streak, including A→B→A.
+                                        val fallbackStateCurrent = synchronized(frameAdmissionLock) {
+                                            if (disposed.get() ||
+                                                frameOrientationGeneration != previewOrientationGeneration.get()
+                                            ) {
+                                                false
+                                            } else {
+                                                if (faces.isEmpty()) {
+                                                    consecutiveNoFaceFrames.incrementAndGet()
+                                                } else {
+                                                    consecutiveNoFaceFrames.set(0)
+                                                }
+                                                true
+                                            }
                                         }
+                                        if (!fallbackStateCurrent) return@addOnCompleteListener
                                         val validation = recognizedFrame.validation
                                         val targetIndex = recognizedFrame.targetIndex
 
@@ -606,6 +633,12 @@ internal fun RecognitionExperimentScreen(
                                         // Preview/Analysis target updates are dispatched.
                                         orientationAdmission.requestRotation(updatedRotation)
                                         previewOrientationGeneration.incrementAndGet()
+                                        // A direction transition starts a new fallback-evidence
+                                        // coordinate space. Reset under the same lock used by
+                                        // frame-result accounting so an old completion cannot
+                                        // repopulate the streak after this boundary.
+                                        consecutiveNoFaceFrames.set(0)
+                                        lastNoFaceCoordinateSpace.set(null)
                                     }
                                     changed
                                 }
