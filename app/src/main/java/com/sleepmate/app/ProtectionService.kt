@@ -1816,6 +1816,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraWindowId++
                 }
             }
+            // Close the per-window orientation gate on every exit path, including
+            // exceptions and cancellation before normal cleanup. Late ML Kit reset
+            // completions must never reopen a torn-down camera window.
+            orientationAdmission.close()
 
             // Disable physical-orientation callbacks before detaching the analyzer so
             // no late sensor event can retarget a later camera window.
