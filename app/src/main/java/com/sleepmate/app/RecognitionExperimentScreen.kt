@@ -544,12 +544,23 @@ internal fun RecognitionExperimentScreen(
                                             }
                                         }
                                     } catch (error: Throwable) {
-                                        // Match formal monitoring: a failed frame interrupts
-                                        // the consecutive successful no-face streak.
-                                        consecutiveNoFaceFrames.set(0)
-                                        ContextCompat.getMainExecutor(activity).execute {
-                                            if (!disposed.get()) {
-                                                if (frameOrientationGeneration == previewOrientationGeneration.get()) {
+                                        // A stale task failure must not clear the no-face streak
+                                        // belonging to a newer physical-orientation epoch.
+                                        val failureStateCurrent = synchronized(frameAdmissionLock) {
+                                            if (disposed.get() ||
+                                                frameOrientationGeneration != previewOrientationGeneration.get()
+                                            ) {
+                                                false
+                                            } else {
+                                                consecutiveNoFaceFrames.set(0)
+                                                true
+                                            }
+                                        }
+                                        if (failureStateCurrent) {
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (!disposed.get() &&
+                                                    frameOrientationGeneration == previewOrientationGeneration.get()
+                                                ) {
                                                     liveOverlays = emptyList()
                                                     liveDiagnostic = "正式识别失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
                                                 }
