@@ -1279,7 +1279,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (shouldCollectVerboseCameraDiagnostics()) {
                 SleepMateLog.addCameraVerbose(
                     this,
-                    "ML Kit face detector config: shared MlKitFaceDetector; performance=FAST landmark=NONE classification=ALL contour=NONE " +
+                    "ML Kit face detector config: shared MlKitFaceDetector; performance=FAST landmark=ALL classification=ALL contour=NONE " +
                         "input=CameraX MediaImage or bounded low-light NV21; rotation metadata; evidence-gated quarter-turn recovery"
                 )
             }
