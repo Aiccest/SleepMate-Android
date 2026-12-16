@@ -505,7 +505,7 @@ internal class SharedMlKitDetectionCore(
                         if (error is Error) throw error
                     }
                 }
-                .addOnFailureListener { completion.trySetException(it) }
+                .addOnFailureListener(Executor { command -> command.run() }) { completion.trySetException(it) }
         } catch (error: Exception) {
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
