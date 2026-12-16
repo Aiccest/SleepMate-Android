@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
@@ -682,12 +683,17 @@ private fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                painter = painterResource(R.drawable.ic_sleepmate_icon),
-                contentDescription = "SleepMate 正式图标",
-                modifier = Modifier.size(72.dp),
-                contentScale = ContentScale.Fit
-            )
+            Box(
+                modifier = Modifier.size(52.dp).clipToBounds(),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_sleepmate_icon),
+                    contentDescription = "SleepMate 正式图标",
+                    modifier = Modifier.size(52.dp * (800f / 496f)),
+                    contentScale = ContentScale.Fit
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -1426,12 +1432,17 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_sleepmate_icon),
-                        contentDescription = "SleepMate 正式图标",
-                        modifier = Modifier.size(84.dp),
-                        contentScale = ContentScale.Fit
-                    )
+                    Box(
+                        modifier = Modifier.size(68.dp).clipToBounds(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_sleepmate_icon),
+                            contentDescription = "SleepMate 正式图标",
+                            modifier = Modifier.size(68.dp * (800f / 496f)),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
                     Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     Text("让你安心入睡，让手机及时休息。", style = MaterialTheme.typography.bodyMedium)
                 }
