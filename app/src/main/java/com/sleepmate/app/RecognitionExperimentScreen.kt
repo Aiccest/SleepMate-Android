@@ -230,13 +230,20 @@ internal fun RecognitionExperimentScreen(
             if (!posted) activityDestroyCleanupScheduled.set(false)
         }
 
-        fun tryBeginFrame(): Boolean = synchronized(frameAdmissionLock) {
-            if (disposed.get() || !detectInFlight.compareAndSet(false, true)
+        fun tryBeginFrame(analysis: ImageAnalysis): Int? = synchronized(frameAdmissionLock) {
+            // Rotation requests and frame admission share this lock. This makes the
+            // requested rotation, generation, and single-flight reservation one
+            // atomic decision relative to sensor callbacks.
+            val requestedRotation = requestedPreviewRotation.get()
+            if (disposed.get() ||
+                !orientationSessionHealthy.get() ||
+                analysis.targetRotation != requestedRotation ||
+                !detectInFlight.compareAndSet(false, true)
             ) {
-                false
+                null
             } else {
                 inFlight.incrementAndGet()
-                true
+                previewOrientationGeneration.get()
             }
         }
 
@@ -310,21 +317,8 @@ internal fun RecognitionExperimentScreen(
                             // targetRotation. Drop frames in that gap instead of tagging an
                             // old-orientation buffer with the new generation. Do this before
                             // frame admission so rejected frames cannot leak the in-flight slot.
-                            if (!orientationSessionHealthy.get()) {
-                                runCatching { proxy.close() }
-                                return@setAnalyzer
-                            }
-                            val requestedRotation = requestedPreviewRotation.get()
-                            if (analysis.targetRotation != requestedRotation) {
-                                runCatching { proxy.close() }
-                                return@setAnalyzer
-                            }
-                            val frameOrientationGeneration = previewOrientationGeneration.get()
-                            if (requestedRotation != requestedPreviewRotation.get()) {
-                                runCatching { proxy.close() }
-                                return@setAnalyzer
-                            }
-                            if (!tryBeginFrame()) {
+                            val frameOrientationGeneration = tryBeginFrame(analysis)
+                            if (frameOrientationGeneration == null) {
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
                             }
@@ -603,10 +597,16 @@ internal fun RecognitionExperimentScreen(
                             override fun onOrientationChanged(orientation: Int) {
                                 val updatedRotation = FaceOrientationRecoveryPolicy
                                     .cameraTargetRotationForDeviceOrientation(orientation, requestedPreviewRotation.get()) ?: return
-                                val previousRequestedRotation = requestedPreviewRotation.getAndSet(updatedRotation)
-                                val orientationChanged = previousRequestedRotation != updatedRotation
-                                if (orientationChanged) {
-                                    previewOrientationGeneration.incrementAndGet()
+                                val orientationChanged = synchronized(frameAdmissionLock) {
+                                    val previousRequestedRotation = requestedPreviewRotation.getAndSet(updatedRotation)
+                                    val changed = previousRequestedRotation != updatedRotation
+                                    if (changed) {
+                                        // Invalidate old results and close frame admission
+                                        // atomically with the analyzer's admission snapshot.
+                                        previewOrientationGeneration.incrementAndGet()
+                                        orientationSessionHealthy.set(false)
+                                    }
+                                    changed
                                 }
 
                                 // Preview is a UI-facing use case. Update it on the main executor
