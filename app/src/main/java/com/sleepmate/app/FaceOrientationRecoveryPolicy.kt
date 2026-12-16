@@ -49,6 +49,7 @@ internal object FaceOrientationRecoveryPolicy {
         postureCorrection: Int?
     ): List<Int> {
         if (firstEligibleFaceCount == 0) return listOf(270, 90)
+        if (firstEligibleFaceCount != 1) return emptyList()
         val correction = postureCorrection
             ?.let(::normalizeCameraRotationDegrees)
             ?.takeIf { it == 90 || it == 180 || it == 270 }
