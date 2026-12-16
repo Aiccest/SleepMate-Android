@@ -48,6 +48,9 @@ class FaceOrientationRecoveryPolicyTest {
     @Test
     fun noEligibleFaceRecoveryChecksBothQuarterTurnsInOneCycle() {
         assertEquals(listOf(270, 90), FaceOrientationRecoveryPolicy.recoveryRotations(0, null))
+        // With no eligible face, image-space posture evidence is unavailable.
+        // Preserve the existing bidirectional quarter-turn recovery unchanged.
+        assertEquals(listOf(270, 90), FaceOrientationRecoveryPolicy.recoveryRotations(0, 180))
     }
 
     @Test
