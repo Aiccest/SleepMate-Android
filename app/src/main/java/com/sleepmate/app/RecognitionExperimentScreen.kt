@@ -648,9 +648,36 @@ internal fun RecognitionExperimentScreen(
                                             if (analysisRotationChanged) {
                                                 analysis.targetRotation = latestRotation
                                             }
+                                            val resetCompletionHandled = AtomicBoolean(false)
+                                            val resetTimeout = Runnable {
+                                                val timedOutCurrentReset = synchronized(frameAdmissionLock) {
+                                                    val stillCurrent = !disposed.get() &&
+                                                        previewOrientationGeneration.get() == resetGeneration &&
+                                                        requestedPreviewRotation.get() == latestRotation &&
+                                                        analysis.targetRotation == latestRotation
+                                                    if (stillCurrent &&
+                                                        resetCompletionHandled.compareAndSet(false, true)
+                                                    ) {
+                                                        orientationAdmission.completeReset(resetTicket, false)
+                                                        true
+                                                    } else false
+                                                }
+                                                if (timedOutCurrentReset) {
+                                                    cameraReady = false
+                                                    liveOverlays = emptyList()
+                                                    status = "方向切换后检测状态重置超时，已暂停实验识别"
+                                                    liveDiagnostic = status
+                                                }
+                                            }
+                                            mainHandler.postDelayed(resetTimeout, 5_000L)
                                             try {
                                                 activeCore.resetSessionAsync()
                                                     .addOnCompleteListener { task ->
+                                                    if (!resetCompletionHandled.compareAndSet(false, true)) {
+                                                        mainHandler.removeCallbacks(resetTimeout)
+                                                        return@addOnCompleteListener
+                                                    }
+                                                    mainHandler.removeCallbacks(resetTimeout)
                                                     val resetIsCurrent = synchronized(frameAdmissionLock) {
                                                         !disposed.get() &&
                                                             previewOrientationGeneration.get() == resetGeneration &&
@@ -705,6 +732,8 @@ internal fun RecognitionExperimentScreen(
                                                     }
                                                 }
                                             } catch (resetError: Throwable) {
+                                                mainHandler.removeCallbacks(resetTimeout)
+                                                resetCompletionHandled.compareAndSet(false, true)
                                                 orientationAdmission.completeReset(resetTicket, false)
                                                 val resetIsCurrent = synchronized(frameAdmissionLock) {
                                                     !disposed.get() &&
