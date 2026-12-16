@@ -21,7 +21,8 @@ internal class DetectorSessionPool<T : AutoCloseable>(
     private class Session<T>(
         val resource: T,
         var leases: Int = 0,
-        var retired: Boolean = false
+        var retired: Boolean = false,
+        var closing: Boolean = false
     )
 
     internal class Lease<T> internal constructor(
@@ -61,9 +62,9 @@ internal class DetectorSessionPool<T : AutoCloseable>(
             val session = active ?: return
             active = null
             session.retired = true
-            detachIfDrained(session)
+            markForClose(session)
         }
-        closeQuietly(toClose)
+        closeSession(toClose)
     }
 
     /** Retires every session and prevents any further acquisition. */
@@ -71,14 +72,10 @@ internal class DetectorSessionPool<T : AutoCloseable>(
         val toClose = synchronized(lock) {
             closed = true
             active = null
-            val drained = sessions.filter { session ->
-                session.retired = true
-                session.leases == 0
-            }
-            drained.forEach { sessions.remove(it) }
-            drained.map { it.resource }
+            sessions.forEach { it.retired = true }
+            sessions.mapNotNull(::markForClose)
         }
-        toClose.forEach(::closeQuietly)
+        toClose.forEach(::closeSession)
     }
 
     internal fun activeSessionCount(): Int = synchronized(lock) { sessions.size }
@@ -100,22 +97,26 @@ internal class DetectorSessionPool<T : AutoCloseable>(
     private fun release(session: Session<T>) {
         val toClose = synchronized(lock) {
             if (session.leases > 0) session.leases--
-            detachIfDrained(session)
+            markForClose(session)
         }
-        closeQuietly(toClose)
+        closeSession(toClose)
     }
 
-    private fun detachIfDrained(session: Session<T>): T? {
-        if (!session.retired || session.leases != 0 || !sessions.remove(session)) return null
-        return session.resource
+    /** Keep closing resources counted against capacity until closeResource returns. */
+    private fun markForClose(session: Session<T>): Session<T>? {
+        if (!session.retired || session.leases != 0 || session.closing) return null
+        session.closing = true
+        return session
     }
 
-    private fun closeQuietly(resource: T?) {
-        if (resource == null) return
+    private fun closeSession(session: Session<T>?) {
+        if (session == null) return
         try {
-            closeResource(resource)
+            closeResource(session.resource)
         } catch (_: Throwable) {
             // Resource cleanup must not corrupt pool accounting or release paths.
+        } finally {
+            synchronized(lock) { sessions.remove(session) }
         }
     }
 }
