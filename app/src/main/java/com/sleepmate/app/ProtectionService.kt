@@ -2336,8 +2336,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (windowId != cameraWindowId ||
                                 frameOrientationGeneration != cameraOrientationGeneration.get() ||
                                 admission.orientationAdmissionGeneration?.let {
-                                    !orientationAdmission.isGenerationCurrent(it)
-                                } != false
+                                    orientationAdmission.isGenerationCurrent(it)
+                                } != true
                             ) return@synchronized
                             // All callback diagnostics are attributed to the window that
                             // submitted this task, never whichever window is currently active.
@@ -2530,7 +2530,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         try {
                             synchronized(cameraWindowStateLock) {
                                 if (windowId == cameraWindowId &&
-                                    frameOrientationGeneration == cameraOrientationGeneration.get()
+                                    frameOrientationGeneration == cameraOrientationGeneration.get() &&
+                                    admission.orientationAdmissionGeneration?.let {
+                                        orientationAdmission.isGenerationCurrent(it)
+                                    } == true
                                 ) {
                                     mlKitFailureCountInWindow++
                                     detectorFailureFramesInWindow++
@@ -2555,7 +2558,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 .addOnFailureListener(cameraExecutor) { e ->
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId &&
-                            frameOrientationGeneration == cameraOrientationGeneration.get()
+                            frameOrientationGeneration == cameraOrientationGeneration.get() &&
+                            admission.orientationAdmissionGeneration?.let {
+                                orientationAdmission.isGenerationCurrent(it)
+                            } == true
                         ) {
                             mlKitFailureCountInWindow++
                             detectorFailureFramesInWindow++
