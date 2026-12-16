@@ -363,119 +363,120 @@ internal class SharedMlKitDetectionCore(
         }
 
         var submittedDetectorTask: Task<MlKitOrientedFrame>? = null
+        val handleDetectorCompletion: (Task<MlKitOrientedFrame>) -> Unit = onceCallback { completedTask ->
+            if (completedTask.isSuccessful) {
+                try {
+                    val orientedFrame = completedTask.result
+                        ?: throw IllegalStateException("ML Kit detector completed without a frame result")
+                    val detection = orientedFrame.detection.copy(
+                        trackingOrientationDegrees = normalizeCameraRotationDegrees(
+                            trackingOrientationDegrees
+                        )
+                    )
+                    // A detector capacity/timeout/resource error is not a
+                    // successful empty-face frame. Propagate it through the Task failure path.
+                    detection.errorMessage?.let { message ->
+                        throw IllegalStateException("ML Kit detection failed: $message")
+                    }
+                    // Recovery detections are mapped back into the CameraX-normalized
+                    // base frame. Reset IoU tracking only when CameraX's base orientation changes.
+                    val currentRotationDegrees = detection.trackingOrientationDegrees
+                    if (lastTrackingRotationDegrees != currentRotationDegrees) {
+                        validationEngine.resetTracking()
+                        lastTrackingRotationDegrees = currentRotationDegrees
+                    }
+                    val validation = validationEngine.validateMlKitFrameDetailed(
+                        detection.faces,
+                        orientedFrame.frameWidth,
+                        orientedFrame.frameHeight
+                    )
+                    val reacquisitionAmbiguousIndexes = validationEngine.reacquisitionAmbiguousIndexes(
+                        detection.faces,
+                        validation,
+                        orientedFrame.frameWidth,
+                        orientedFrame.frameHeight
+                    )
+                    val targetIndex = validationEngine.targetMlKitIndexForFrame(
+                        detection.faces,
+                        validation.acceptedIndexes,
+                        detection.poseData,
+                        requireCompleteContours = false,
+                        reacquisitionAmbiguousIndexes = reacquisitionAmbiguousIndexes
+                    )
+                    val targetFace = targetIndex?.let { detection.faces.getOrNull(it) }
+                    completion.setResult(
+                        MlKitRecognizedFrame(
+                            orientedFrame = orientedFrame,
+                            validation = validation,
+                            targetIndex = targetIndex,
+                            targetFace = targetFace,
+                            targetSelectionDiagnostic = validationEngine.trackingDiagnostic(),
+                            targetTrackingGeneration = validationEngine.trackingGeneration()
+                        )
+                    )
+                } catch (error: Exception) {
+                    validationEngine.onTechnicalFailure()
+                    completion.trySetException(error)
+                } catch (error: OutOfMemoryError) {
+                    validationEngine.onTechnicalFailure()
+                    completion.trySetException(
+                        RuntimeException("Shared ML Kit validation ran out of memory", error)
+                    )
+                } catch (error: Throwable) {
+                    validationEngine.onTechnicalFailure()
+                    completion.trySetException(
+                        error as? Exception ?: RuntimeException("Unexpected ML Kit validation failure", error)
+                    )
+                    if (error is Error) throw error
+                }
+            } else {
+                // A technical frame failure breaks only an unconfirmed
+                // consecutive-hit sequence on the serialized validation executor.
+                validationEngine.onTechnicalFailure()
+                completion.trySetException(
+                    completedTask.exception
+                        ?: IllegalStateException("ML Kit detector task was canceled")
+                )
+            }
+        }
         try {
             val detectorTask = detectUpright()
             submittedDetectorTask = detectorTask
-            detectorTask
-                .addOnSuccessListener(validationExecutor) { orientedFrame ->
-                    try {
-                        val detection = orientedFrame.detection.copy(
-                            trackingOrientationDegrees = normalizeCameraRotationDegrees(
-                                trackingOrientationDegrees
-                            )
-                        )
-                        // A detector capacity/timeout/resource error is not a
-                        // successful empty-face frame. Propagate it through the
-                        // Task failure path so callers mark this frame technically invalid.
-                        detection.errorMessage?.let { message ->
-                            throw IllegalStateException("ML Kit detection failed: $message")
-                        }
-                        // Recovery detections are mapped back into the CameraX-normalized
-                        // base frame by mapRecoveryDetection(). Their recovery angle may
-                        // change without changing the coordinate space of the returned boxes.
-                        // Reset IoU tracking only when CameraX's base orientation changes.
-                        val currentRotationDegrees = detection.trackingOrientationDegrees
-                        if (lastTrackingRotationDegrees != currentRotationDegrees) {
-                            validationEngine.resetTracking()
-                            lastTrackingRotationDegrees = currentRotationDegrees
-                        }
-                        // Validation is part of the technical recognition pipeline.
-                        // Never turn a validation exception into a successful UNKNOWN frame:
-                        // callers must route it through their technical-failure handling.
-                        // Target-lock behavior is identical for formal monitoring and the
-                        // experiment mirror. After the old track is lost, only one accepted
-                        // face may begin reacquisition, and it must pass the same three-frame
-                        // stability gate as initial acquisition. Multiple accepted faces remain
-                        // ambiguous; technical failures never enter this successful-frame path.
-                        val validation = validationEngine.validateMlKitFrameDetailed(
-                            detection.faces,
-                            orientedFrame.frameWidth,
-                            orientedFrame.frameHeight
-                        )
-                        // A validated face box is sufficient for identity tracking.
-                        // Eye probabilities are evaluated independently below; missing
-                        // contours/landmarks must not suppress an otherwise valid face.
-                        val reacquisitionAmbiguousIndexes = validationEngine.reacquisitionAmbiguousIndexes(
-                            detection.faces,
-                            validation,
-                            orientedFrame.frameWidth,
-                            orientedFrame.frameHeight
-                        )
-                        val targetIndex = validationEngine.targetMlKitIndexForFrame(
-                            detection.faces,
-                            validation.acceptedIndexes,
-                            detection.poseData,
-                            requireCompleteContours = false,
-                            reacquisitionAmbiguousIndexes = reacquisitionAmbiguousIndexes
-                        )
-                        val targetFace = targetIndex?.let { detection.faces.getOrNull(it) }
-                        completion.setResult(
-                            MlKitRecognizedFrame(
-                                orientedFrame = orientedFrame,
-                                validation = validation,
-                                targetIndex = targetIndex,
-                                targetFace = targetFace,
-                                targetSelectionDiagnostic = validationEngine.trackingDiagnostic(),
-                                targetTrackingGeneration = validationEngine.trackingGeneration()
-                            )
-                        )
-                    } catch (error: Exception) {
-                        validationEngine.onTechnicalFailure()
-                        completion.trySetException(error)
-                    } catch (error: OutOfMemoryError) {
-                        validationEngine.onTechnicalFailure()
-                        completion.trySetException(
-                            RuntimeException("Shared ML Kit validation ran out of memory", error)
-                        )
-                    } catch (error: Throwable) {
-                        validationEngine.onTechnicalFailure()
-                        completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit validation failure", error))
-                        if (error is Error) throw error
-                    }
-                }
-                .addOnFailureListener(validationExecutor) { error ->
-                    // This callback runs on the same serial executor as successful
-                    // validation, so a technical frame failure safely breaks only
-                    // an unconfirmed consecutive-hit sequence.
-                    validationEngine.onTechnicalFailure()
-                    completion.trySetException(error)
-                }
-        } catch (error: Exception) {
-            // Listener registration can fail after detectUpright() has already
-            // submitted work. Do not complete the outer Task (and release the
-            // CameraX ImageProxy/NV21 input) until that detector Task is terminal.
-            val detectorTask = submittedDetectorTask
-            if (detectorTask != null) {
-                awaitMlKitTaskTerminal(detectorTask)
+            detectorTask.addOnCompleteListener(validationExecutor) { completedTask ->
+                handleDetectorCompletion(completedTask)
             }
-            interruptPendingTargetOnValidationExecutor()
-            completion.trySetException(error)
-        } catch (error: OutOfMemoryError) {
-            val detectorTask = submittedDetectorTask
-            if (detectorTask != null) {
-                awaitMlKitTaskTerminal(detectorTask)
-            }
-            interruptPendingTargetOnValidationExecutor()
-            completion.trySetException(
-                RuntimeException("Shared ML Kit detection submission/listener registration ran out of memory", error)
-            )
         } catch (error: Throwable) {
             val detectorTask = submittedDetectorTask
-            if (detectorTask != null) {
+            if (detectorTask == null) {
+                interruptPendingTargetOnValidationExecutor()
+                completion.trySetException(
+                    when (error) {
+                        is OutOfMemoryError -> RuntimeException(
+                            "Shared ML Kit detection submission ran out of memory", error
+                        )
+                        is Exception -> error
+                        else -> RuntimeException(
+                            "Unexpected ML Kit detection submission failure", error
+                        )
+                    }
+                )
+            } else {
+                // A single completion listener may have been partially registered
+                // before throwing. Wait for the detector task, then enqueue the same
+                // exactly-once result handler on the serial validation executor.
                 awaitMlKitTaskTerminal(detectorTask)
+                try {
+                    validationExecutor.execute {
+                        handleDetectorCompletion(detectorTask)
+                    }
+                } catch (dispatchError: Throwable) {
+                    interruptPendingTargetOnValidationExecutor()
+                    completion.trySetException(
+                        dispatchError as? Exception
+                            ?: RuntimeException("Unable to dispatch ML Kit completion handling", dispatchError)
+                    )
+                }
             }
-            interruptPendingTargetOnValidationExecutor()
-            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit detection submission/listener registration failure", error))
             if (error is Error) throw error
         }
         return completion.task
