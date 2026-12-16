@@ -69,4 +69,27 @@ class OrientationFrameAdmissionTest {
         assertNull(gate.beginReset(0))
         assertNull(gate.tryBeginFrame(0))
     }
+    @Test
+    fun onlyOneResetAttemptCanBeInFlightAndCompletionIsSingleUse() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        val first = gate.beginReset(1)!!
+        assertNull(gate.beginReset(1))
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(first, true))
+        assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(first, true))
+        assertNotNull(gate.tryBeginFrame(1))
+    }
+
+    @Test
+    fun failedResetCanBeRetriedButOldTicketCannotCompleteRetry() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        val failed = gate.beginReset(1)!!
+        assertEquals(OrientationFrameAdmission.ResetResult.FAILED, gate.completeReset(failed, false))
+        val retry = gate.beginReset(1)!!
+        assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(failed, true))
+        assertNull(gate.tryBeginFrame(1))
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(retry, true))
+    }
+
 }
