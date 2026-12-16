@@ -31,6 +31,9 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
     private var closed = false
     private var nextResetAttemptId = 0L
     private var activeResetTicket: ResetTicket? = null
+    // KEEP_ONLY_LATEST can deliver one frame buffered before the rotation request
+    // after the detector reset has already completed. Drop the first matching frame.
+    private var discardNextFrameAfterRotation = false
 
     /** Returns the current generation; changed rotations close admission immediately. */
     fun requestRotation(rotation: Int): Long = synchronized(lock) {
@@ -39,13 +42,21 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
             generation++
             healthy = false
             activeResetTicket = null
+            discardNextFrameAfterRotation = true
         }
         generation
     }
 
     /** Atomically reserves a frame in the currently requested coordinate space. */
     fun tryBeginFrame(actualTargetRotation: Int): Long? = synchronized(lock) {
-        if (closed || !healthy || actualTargetRotation != requestedRotation) {
+        if (closed || actualTargetRotation != requestedRotation) {
+            null
+        } else if (discardNextFrameAfterRotation) {
+            // Consume this barrier even while reset is pending. If no buffered frame
+            // arrives until after reset, the first post-reset frame is discarded instead.
+            discardNextFrameAfterRotation = false
+            null
+        } else if (!healthy) {
             null
         } else {
             generation
