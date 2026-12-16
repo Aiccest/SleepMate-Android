@@ -99,6 +99,26 @@ class OrientationFrameAdmissionTest {
     }
 
     @Test
+    fun supersededResetIsNotCurrentBeforeCoalescedApplyStartsReplacement() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        val obsolete = gate.beginReset(1)!!
+        assertTrue(gate.isResetCurrent(obsolete))
+
+        // The sensor observes the return to A synchronously, before the queued
+        // CameraExecutor applies the coalesced A target and creates its ticket.
+        gate.requestRotation(0)
+        assertFalse(gate.isResetCurrent(obsolete))
+        assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(obsolete, false))
+        assertNull(gate.tryBeginFrame(0))
+
+        val current = gate.beginReset(0)!!
+        assertTrue(gate.isResetCurrent(current))
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(current, true))
+        assertFalse(gate.isResetCurrent(current))
+    }
+
+    @Test
     fun staleFailedResetCannotPoisonCurrentAbaTicket() {
         val gate = OrientationFrameAdmission(0)
         gate.requestRotation(1)
