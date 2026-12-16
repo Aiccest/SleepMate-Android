@@ -17,9 +17,9 @@ internal object FaceOrientationRecoveryPolicy {
     fun cameraTargetRotationForDeviceOrientation(orientationDegrees: Int): Int? {
         if (orientationDegrees !in 0..359) return null
         return when (orientationDegrees) {
-            in 45 until 135 -> 270
-            in 135 until 225 -> 180
-            in 225 until 315 -> 90
+            in 45 until 135 -> 3 // Surface.ROTATION_270
+            in 135 until 225 -> 2 // Surface.ROTATION_180
+            in 225 until 315 -> 1 // Surface.ROTATION_90
             else -> 0
         }
     }
