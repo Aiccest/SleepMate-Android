@@ -1288,6 +1288,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var displayRotationListener: android.hardware.display.DisplayManager.DisplayListener? = null
         var orientationEventListener: android.view.OrientationEventListener? = null
         var analysisDetached = false
+        lateinit var orientationAdmission: OrientationFrameAdmission
         SleepMateLog.record(
             this,
             "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()}"
@@ -1344,7 +1345,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             // Share the UI-independent orientation gate with the experiment mirror.
             // Camera-window ownership and task draining remain service responsibilities.
-            val orientationAdmission = OrientationFrameAdmission(cameraTargetRotation)
+            orientationAdmission = OrientationFrameAdmission(cameraTargetRotation)
             Camera2Interop.Extender(imageAnalysisBuilder).setSessionCaptureCallback(
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
