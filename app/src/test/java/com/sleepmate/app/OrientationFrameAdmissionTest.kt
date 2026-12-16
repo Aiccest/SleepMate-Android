@@ -110,6 +110,26 @@ class OrientationFrameAdmissionTest {
     }
 
     @Test
+    fun admittedFrameEpochBecomesStaleImmediatelyOnPhysicalRotationRequest() {
+        val gate = OrientationFrameAdmission(0)
+        val frameEpoch = gate.tryBeginFrame(0)!!
+        gate.requestRotation(1)
+        assertFalse(gate.isGenerationCurrent(frameEpoch))
+        assertNull(gate.tryBeginFrame(0))
+    }
+
+    @Test
+    fun admittedFrameEpochRemainsCurrentUntilOrientationRequestChangesIt() {
+        val gate = OrientationFrameAdmission(3)
+        val frameEpoch = gate.tryBeginFrame(3)!!
+        assertTrue(gate.isGenerationCurrent(frameEpoch))
+        gate.requestRotation(3)
+        assertTrue(gate.isGenerationCurrent(frameEpoch))
+        gate.requestRotation(2)
+        assertFalse(gate.isGenerationCurrent(frameEpoch))
+    }
+
+    @Test
     fun failedResetCanBeRetriedButOldTicketCannotCompleteRetry() {
         val gate = OrientationFrameAdmission(0)
         gate.requestRotation(1)
