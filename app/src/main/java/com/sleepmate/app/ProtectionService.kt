@@ -59,8 +59,8 @@ import kotlin.coroutines.resumeWithException
 class ProtectionService : LifecycleService(), SensorEventListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    @Volatile private var detector: SharedMlKitDetectionCore? = null
     private val detectorLock = Any()
+    private val detectorSessions = DetectorSessionPool<SharedMlKitDetectionCore>(maxSessions = 2)
     private val detectorClosing = AtomicBoolean(false)
     private val cameraExecutorShutdown = AtomicBoolean(false)
     private val inFlightDetectorTasks = AtomicInteger(0)
@@ -143,6 +143,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val dropReason: String?,
         val detector: SharedMlKitDetectionCore?,
         val frameEntryCount: Int,
+        val detectorLease: DetectorSessionPool.Lease<SharedMlKitDetectionCore>? = null,
         val staleCallbackCount: Long? = null,
         val activeWindowId: Long? = null,
         val frameArrivalElapsedMs: Long = 0L,
@@ -1158,13 +1159,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // a new session reset while any admitted old-window callback can still
         // be preparing an NV21 frame or submitting its detector task.
         val previousTasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
-            while (inFlightDetectorTasks.get() != 0) delay(25L)
+            while (detectorSessions.activeLeaseCount() != 0) delay(25L)
             true
         } ?: false
         if (!previousTasksDrained) {
-            throw IllegalStateException(
-                "Previous camera window detector tasks did not drain; refusing to start a new session"
-            )
+            // Detach a wedged session from future admissions. Its existing leases
+            // retain the old core and MediaImage ownership until their Tasks finish.
+            detectorSessions.retireActive()
         }
         // A previous detach failure must never be followed by a second bound
         // ImageAnalysis use case. Retry the retained binding before opening a window.
@@ -1190,9 +1191,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (activeImageAnalysis === leftoverAnalysis) activeImageAnalysis = null
             if (activeCameraProvider === leftoverProvider) activeCameraProvider = null
         }
-        val sessionReset = synchronized(detectorLock) {
-            detector?.resetSessionAsync()
-        }
+        val sessionReset = submitDetectorSessionReset(createIfMissing = true)
         sessionReset?.let { task ->
             val resetCompleted = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
                 suspendCancellableCoroutine<Unit> { continuation ->
@@ -1207,9 +1206,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 true
             } ?: false
             if (!resetCompleted) {
-                // The reset task remains owned by SharedMlKitDetectionCore and
-                // may complete later. Never bind a camera against uncertain
-                // orientation/tracking state after the bounded wait expires.
+                // Retire this session. Its reset lease keeps the old core alive
+                // until the Task is terminal; the next window may use a fresh core.
+                detectorSessions.retireActive()
                 throw IllegalStateException(
                     "ML Kit camera session reset did not complete within " +
                         "${CAMERA_TASK_DRAIN_TIMEOUT_MS}ms; refusing to start this window"
@@ -1453,9 +1452,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val resetGeneration = resetState.second
                     imageAnalysis.targetRotation = updatedRotation
                     val orientationReset = try {
-                        synchronized(detectorLock) {
-                            detector?.resetSessionAsync()
-                        }
+                        submitDetectorSessionReset(createIfMissing = true)
                     } catch (resetError: Throwable) {
                         null.also {
                             invalidateOrientationWindow(resetGeneration, updatedRotation)
@@ -1737,10 +1734,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Both detach operations are attempted independently. A failed
             // unbind is retried in finally and cannot skip the in-flight task drain.
             val tasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
-                while (inFlightDetectorTasks.get() != 0) delay(25L)
+                while (detectorSessions.activeLeaseCount() != 0) delay(25L)
                 true
             } ?: false
-            if (!tasksDrained) cameraTaskDrainTimedOutInWindow = true
+            if (!tasksDrained) {
+                cameraTaskDrainTimedOutInWindow = true
+                detectorSessions.retireActive()
+            }
             synchronized(cameraWindowStateLock) {
                 if (cameraWindowId == windowId) {
                     cameraWindowAcceptingFrames = false
@@ -1865,9 +1865,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
             withContext(NonCancellable) {
-                withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
-                    while (inFlightDetectorTasks.get() != 0) delay(25L)
-                }
+                val drained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
+                    while (detectorSessions.activeLeaseCount() != 0) delay(25L)
+                    true
+                } ?: false
+                if (!drained) detectorSessions.retireActive()
             }
         }
     }
@@ -1890,25 +1892,55 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     // A detector task outlives the coroutine that opened the camera window. Keep
     // the detector and its executor alive until every submitted ML Kit Task completes.
-    private fun beginDetectorTask(): SharedMlKitDetectionCore? = synchronized(detectorLock) {
+    private fun beginDetectorTask(): DetectorSessionPool.Lease<SharedMlKitDetectionCore>? =
+        synchronized(detectorLock) {
+            if (detectorClosing.get()) return@synchronized null
+            val lease = detectorSessions.acquireOrCreate {
+                SharedMlKitDetectionCore(applicationContext)
+            } ?: return@synchronized null
+            val inFlight = inFlightDetectorTasks.incrementAndGet()
+            if (inFlight > maxInFlightDetectorTasksInWindow) maxInFlightDetectorTasksInWindow = inFlight
+            lease
+        }
+
+    /**
+     * Reset is itself a session-owned operation. Its lease is released only when
+     * the underlying reset Task completes, including after the caller times out.
+     */
+    private fun submitDetectorSessionReset(
+        createIfMissing: Boolean
+    ): com.google.android.gms.tasks.Task<Void>? = synchronized(detectorLock) {
         if (detectorClosing.get()) return@synchronized null
-        val activeDetector = detector ?: SharedMlKitDetectionCore(
-            applicationContext
-        ).also { detector = it }
-        val inFlight = inFlightDetectorTasks.incrementAndGet()
-        if (inFlight > maxInFlightDetectorTasksInWindow) maxInFlightDetectorTasksInWindow = inFlight
-        activeDetector
+        val lease = if (createIfMissing) {
+            detectorSessions.acquireOrCreate { SharedMlKitDetectionCore(applicationContext) }
+        } else {
+            detectorSessions.acquireActive()
+        } ?: return@synchronized null
+        val task = try {
+            lease.resource.resetSessionAsync()
+        } catch (error: Throwable) {
+            lease.close()
+            throw error
+        }
+        try {
+            task.addOnCompleteListener(java.util.concurrent.Executor { command -> command.run() }) {
+                lease.close()
+            }
+        } catch (_: Throwable) {
+            // If completion registration fails, retain the lease rather than
+            // close a core whose reset may still be mutating its executors.
+            if (task.isComplete) lease.close()
+        }
+        task
     }
 
     // Reject obvious false-positive boxes without requiring a fixed screen position,
     // frontal pose, or a particular face size. A profile may expose only one eye;
     // at least one eye landmark plus a nose or mouth landmark is therefore enough.
-    private fun finishDetectorTask() {
+    private fun finishDetectorTask(lease: DetectorSessionPool.Lease<SharedMlKitDetectionCore>?) {
         val remaining = inFlightDetectorTasks.decrementAndGet()
-        if (remaining < 0) {
-            inFlightDetectorTasks.set(0)
-
-        }
+        if (remaining < 0) inFlightDetectorTasks.set(0)
+        lease?.close()
         closeDetectorIfIdle()
     }
 
@@ -1921,11 +1953,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // callbacks even though a direct-executor fallback exists for cleanup.
             if (inFlightDetectorTasks.get() != 0) return
 
-            val detectorToClose = detector
-            detector = null
-            runCameraCleanupStep("close idle ML Kit detector") {
-                detectorToClose?.close()
-            }
+            // closeAll retires idle sessions immediately and lets outstanding
+            // leases close their own cores when their Tasks reach terminal state.
+            detectorSessions.closeAll()
 
             // shutdown() drains callbacks already queued before detachment, but
             // must not reject callbacks CameraX may still enqueue while an active
@@ -2050,6 +2080,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // current, or be rejected as stale. This closes the check-then-submit
         // gap where an old analyzer callback could submit after session reset.
         var detectorTaskReservedDuringAdmission = false
+        var admittedDetectorLease: DetectorSessionPool.Lease<SharedMlKitDetectionCore>? = null
         val admission = try {
             synchronized(cameraWindowStateLock) {
                 if (windowId != cameraWindowId) {
@@ -2082,7 +2113,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         !targetAppForeground -> "target_not_foreground"
                         // Match the experiment mirror's single-flight sampling:
                         // do not queue stale camera frames behind an unfinished inference.
-                        inFlightDetectorTasks.get() > 0 -> "detector_busy"
+                        detectorSessions.activeLeaseCount() > 0 -> "detector_busy"
                         else -> null
                     }
                     if (dropReason != null) {
@@ -2093,12 +2124,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                         CameraFrameAdmission(dropReason, null, frameEntryCount)
                     } else {
-                        val activeDetector = beginDetectorTask()
-                        detectorTaskReservedDuringAdmission = activeDetector != null
+                        val detectorLease = beginDetectorTask()
+                        admittedDetectorLease = detectorLease
+                        detectorTaskReservedDuringAdmission = detectorLease != null
                         CameraFrameAdmission(
                             dropReason = null,
-                            detector = activeDetector,
+                            detector = detectorLease?.resource,
                             frameEntryCount = frameEntryCount,
+                            detectorLease = detectorLease,
                             // Capture arrival while admission and window cutoff share
                             // cameraWindowStateLock; otherwise a paused analyzer could
                             // timestamp an already-admitted frame after window end.
@@ -2113,7 +2146,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // If it fails, close the proxy and undo any reservation made before
             // an allocation failure while constructing the admission record.
             if (detectorTaskReservedDuringAdmission) {
-                try { finishDetectorTask() } catch (_: Throwable) {}
+                try { finishDetectorTask(admittedDetectorLease) } catch (_: Throwable) {}
             }
             try { proxy.close() } catch (_: Throwable) {}
             try {
@@ -2178,7 +2211,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         val frameArrivalElapsedMs = admission.frameArrivalElapsedMs
         val activeDetector = admission.detector
-        if (activeDetector == null) {
+        val detectorLease = admission.detectorLease
+        if (activeDetector == null || detectorLease == null) {
             val unavailableCount = synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId) {
                     detectorUnavailableCountInWindow++
@@ -2209,7 +2243,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (proxyClosed.compareAndSet(false, true)) proxy.close()
             }
             finishDetectorTaskOnce = {
-                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
             }
             // Resource cleanup is independent for every owned resource.
             releaseFrameResources = {
@@ -2587,7 +2621,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             releaseFrameResources?.invoke()
                         } finally {
                             finishDetectorTaskOnce?.invoke() ?: run {
-                                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
                             }
                         }
                     }
@@ -2620,7 +2654,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 releaseFrameResources?.invoke()
                             } finally {
                                 finishDetectorTaskOnce?.invoke() ?: run {
-                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
                                 }
                             }
                             Unit
@@ -2661,7 +2695,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             } finally {
                 finishDetectorTaskOnce?.invoke() ?: run {
-                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
                 }
             }
         } catch (e: OutOfMemoryError) {
@@ -2686,7 +2720,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 releaseFrameResources?.invoke()
                             } finally {
                                 finishDetectorTaskOnce?.invoke() ?: run {
-                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
                                 }
                             }
                             Unit
@@ -2728,7 +2762,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Logging must not prevent cleanup.
                 }
             } finally {
-                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
             }
         } catch (error: Throwable) {
             try {
@@ -2758,7 +2792,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 releaseFrameResources?.invoke()
                             } finally {
                                 finishDetectorTaskOnce?.invoke() ?: run {
-                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
                                 }
                             }
                             Unit
@@ -2794,7 +2828,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 } finally {
                     finishDetectorTaskOnce?.invoke() ?: run {
-                        if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask()
+                        if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
                     }
                 }
             }
