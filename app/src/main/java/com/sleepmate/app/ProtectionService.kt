@@ -1403,7 +1403,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
             }
-            val applyTargetRotation: (Int, String) -> Unit = { updatedRotation, source ->
+            val applyTargetRotation: (Int, String) -> Unit = rotationUpdate@{ updatedRotation, source ->
                 if (activeImageAnalysis === imageAnalysis &&
                     cameraWindowId == windowId &&
                     imageAnalysis.targetRotation != updatedRotation
@@ -1415,14 +1415,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         if (cameraWindowId != windowId ||
                             activeImageAnalysis !== imageAnalysis
                         ) {
-                            return@applyTargetRotation
+                            null
+                        } else {
+                            // Generation advance and admission closure are one atomic boundary:
+                            // an analyzer callback cannot slip in between these two operations.
+                            cameraOrientationResetPending = true
+                            consecutiveNoFaceFramesInWindow = 0
+                            cameraOrientationGeneration.incrementAndGet()
                         }
-                        // Generation advance and admission closure are one atomic boundary:
-                        // an analyzer callback cannot slip in between these two operations.
-                        cameraOrientationResetPending = true
-                        consecutiveNoFaceFramesInWindow = 0
-                        cameraOrientationGeneration.incrementAndGet()
-                    }
+                    } ?: return@rotationUpdate
                     imageAnalysis.targetRotation = updatedRotation
                     val orientationReset = try {
                         synchronized(detectorLock) {
