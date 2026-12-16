@@ -597,7 +597,7 @@ internal fun RecognitionExperimentScreen(
                         val orientationListener = object : android.view.OrientationEventListener(activity) {
                             override fun onOrientationChanged(orientation: Int) {
                                 val updatedRotation = FaceOrientationRecoveryPolicy
-                                    .cameraTargetRotationForDeviceOrientation(orientation) ?: return
+                                    .cameraTargetRotationForDeviceOrientation(orientation, requestedPreviewRotation.get()) ?: return
                                 val previousRequestedRotation = requestedPreviewRotation.getAndSet(updatedRotation)
                                 val orientationChanged = previousRequestedRotation != updatedRotation
                                 if (orientationChanged) {
