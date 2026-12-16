@@ -251,7 +251,11 @@ internal fun RecognitionExperimentScreen(
                         val targetRotation = displayRotation
                         // PreviewView may be measured before CameraX publishes its ViewPort.
                         // Keep camera startup alive; use a shared viewport when available.
-                        val viewPort = previewView.viewPort
+                        // The app may remain locked to portrait while the device is
+                        // physically rotated. Use the physical target rotation for the
+                        // PreviewView viewport too; the default viewPort follows display
+                        // rotation and can leave the preview crop/orientation stale.
+                        val viewPort = previewView.getViewPort(targetRotation)
                         val preview = Preview.Builder().setTargetRotation(targetRotation).build()
                         preview.setSurfaceProvider(previewView.surfaceProvider)
                         val analysisBuilder = ImageAnalysis.Builder()
@@ -295,7 +299,20 @@ internal fun RecognitionExperimentScreen(
                                 return@setAnalyzer
                             }
 
+                            // A physical-orientation event invalidates the current
+                            // coordinate space before the analyzer executor applies the new
+                            // targetRotation. Drop frames in that gap instead of tagging an
+                            // old-orientation buffer with the new generation.
+                            val requestedRotation = requestedPreviewRotation.get()
+                            if (analysis.targetRotation != requestedRotation) {
+                                runCatching { proxy.close() }
+                                return@setAnalyzer
+                            }
                             val frameOrientationGeneration = previewOrientationGeneration.get()
+                            if (requestedRotation != requestedPreviewRotation.get()) {
+                                runCatching { proxy.close() }
+                                return@setAnalyzer
+                            }
                             val frameFinished = AtomicBoolean(false)
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
