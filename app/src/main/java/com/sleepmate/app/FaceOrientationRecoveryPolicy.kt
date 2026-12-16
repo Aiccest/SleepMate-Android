@@ -14,14 +14,31 @@ internal object FaceOrientationRecoveryPolicy {
      * Map OrientationEventListener degrees to CameraX target rotation.
      * Unknown/out-of-range readings must not overwrite a valid camera orientation.
      */
-    fun cameraTargetRotationForDeviceOrientation(orientationDegrees: Int): Int? {
-        if (orientationDegrees !in 0..359) return null
-        return when (orientationDegrees) {
+    fun cameraTargetRotationForDeviceOrientation(orientationDegrees: Int): Int? =
+        cameraTargetRotationForDeviceOrientation(orientationDegrees, null)
+
+    /** Keep the current quadrant until the reading clears the 45-degree boundary by 8 degrees. */
+    fun cameraTargetRotationForDeviceOrientation(
+        orientationDegrees: Int,
+        currentRotation: Int?,
+        hysteresisDegrees: Int = 8
+    ): Int? {
+        if (orientationDegrees !in 0..359 || hysteresisDegrees !in 0..44) return null
+        val candidate = when (orientationDegrees) {
             in 45 until 135 -> 3 // Surface.ROTATION_270
             in 135 until 225 -> 2 // Surface.ROTATION_180
             in 225 until 315 -> 1 // Surface.ROTATION_90
             else -> 0
         }
+        val currentCenter = when (currentRotation) {
+            0 -> 0
+            3 -> 90
+            2 -> 180
+            1 -> 270
+            else -> return candidate
+        }
+        val angularDistance = kotlin.math.abs(((orientationDegrees - currentCenter + 540) % 360) - 180)
+        return if (angularDistance <= 45 + hysteresisDegrees) currentRotation else candidate
     }
 
     fun quarterTurnForSideLying(eyeLineAngleDegrees: Float?): Int? {
