@@ -44,6 +44,36 @@ class LumaPlaneSamplerTest {
     }
 
     @Test
+    fun rejectsRowStrideThatCannotContainTheLastPixel() {
+        val buffer = ByteBuffer.wrap(byteArrayOf(10, 20, 30, 40, 50, 60))
+
+        assertNull(
+            sampleLumaPlane(
+                source = buffer,
+                width = 3,
+                height = 2,
+                rowStride = 2,
+                pixelStride = 1
+            )
+        )
+    }
+
+    @Test
+    fun acceptsPixelStrideWithSufficientRowPadding() {
+        val buffer = ByteBuffer.wrap(byteArrayOf(10, 0, 20, 0, 30, 99, 40, 0, 50, 0, 60))
+
+        val sample = sampleLumaPlane(
+            source = buffer,
+            width = 3,
+            height = 2,
+            rowStride = 6,
+            pixelStride = 2
+        )
+
+        assertEquals(35.0, sample!!.mean, 0.0)
+    }
+
+    @Test
     fun rejectsInvalidDimensionsAndStrides() {
         val buffer = ByteBuffer.wrap(byteArrayOf(10))
         assertNull(sampleLumaPlane(buffer, 0, 1, 1, 1))
