@@ -2769,17 +2769,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         } catch (e: OutOfMemoryError) {
             val submittedTask = submittedMlKitTask
-            if (frameResultHandled.compareAndSet(false, true) && submittedTask != null) {
-                try {
-                    synchronized(cameraWindowStateLock) {
-                        if (windowId == cameraWindowId) {
-                            mlKitFailureCountInWindow++
-                            detectorFailureFramesInWindow++
-                            consecutiveNoFaceFramesInWindow = 0
-                            resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+            if (submittedTask != null) {
+                if (frameResultHandled.compareAndSet(false, true)) {
+                    try {
+                        synchronized(cameraWindowStateLock) {
+                            if (windowId == cameraWindowId) {
+                                mlKitFailureCountInWindow++
+                                detectorFailureFramesInWindow++
+                                consecutiveNoFaceFramesInWindow = 0
+                                resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
+                            }
                         }
-                    }
-                } catch (_: Throwable) {}
+                    } catch (_: Throwable) {}
+                }
                 // An OOM after Task submission cannot authorize early release.
                 // Attach a minimal completion cleanup; otherwise retain ownership.
                 try {
