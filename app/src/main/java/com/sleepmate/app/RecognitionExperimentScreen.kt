@@ -364,7 +364,7 @@ internal fun RecognitionExperimentScreen(
                                     setUsingRotationDegrees(true)
                                 }.getOutputTransform(proxy)
                                 val enableLowLightFallback =
-                                    consecutiveNoFaceFrames.get() >= 3 &&
+                                    consecutiveNoFaceFrames.get() >= LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES &&
                                         !lowLightEnhancementUsed.get() &&
                                         exposureController?.isLowLightForRecognitionFallback == true
                                 val formalSubmission = activeCore.detectFormalFrame(
