@@ -160,6 +160,10 @@ internal fun RecognitionExperimentScreen(
         }
         var detector: SharedMlKitDetectionCore? = null
         val lastPreviewUpdate = AtomicLong(0L)
+        // Results admitted before a physical-orientation change must never be
+        // projected with the Preview transform belonging to the newer direction.
+        val previewOrientationGeneration = AtomicInteger(0)
+        val requestedPreviewRotation = AtomicInteger(displayRotation)
         // Mirror the formal camera-window fallback: only one enhanced frame after
         // three consecutive successful no-face results and a fresh low-light sample.
         val consecutiveNoFaceFrames = AtomicInteger(0)
@@ -288,6 +292,7 @@ internal fun RecognitionExperimentScreen(
                                 return@setAnalyzer
                             }
 
+                            val frameOrientationGeneration = previewOrientationGeneration.get()
                             val frameFinished = AtomicBoolean(false)
                             fun finishFrame() {
                                 if (!frameFinished.compareAndSet(false, true)) return
@@ -344,13 +349,15 @@ internal fun RecognitionExperimentScreen(
                                 }
                                 formalSubmission.task.addOnCompleteListener(detectionCompletionExecutor) { completed ->
                                     try {
-                                        if (disposed.get()) return@addOnCompleteListener
+                                        if (disposed.get() || frameOrientationGeneration != previewOrientationGeneration.get()) return@addOnCompleteListener
                                         if (!completed.isSuccessful) {
                                             // A technical failure has no current-frame face result.
                                             // Never leave the previous frame's boxes visible as if
                                             // they belonged to this failed frame.
                                             ContextCompat.getMainExecutor(activity).execute {
-                                                if (!disposed.get()) liveOverlays = emptyList()
+                                                if (!disposed.get() && frameOrientationGeneration == previewOrientationGeneration.get()) {
+                                                liveOverlays = emptyList()
+                                            }
                                             }
                                             throw completed.exception
                                                 ?: IllegalStateException("Formal ML Kit detection failed")
@@ -448,7 +455,7 @@ internal fun RecognitionExperimentScreen(
                                             "\n本页只映像正式识别结果，不执行睡眠判定"
 
                                         ContextCompat.getMainExecutor(activity).execute {
-                                            if (disposed.get()) return@execute
+                                            if (disposed.get() || frameOrientationGeneration != previewOrientationGeneration.get()) return@execute
                                             val targetTransform = previewView.outputTransform
                                             if (targetTransform == null) {
                                                 liveOverlays = emptyList()
@@ -485,8 +492,10 @@ internal fun RecognitionExperimentScreen(
                                         consecutiveNoFaceFrames.set(0)
                                         ContextCompat.getMainExecutor(activity).execute {
                                             if (!disposed.get()) {
-                                                liveOverlays = emptyList()
-                                                liveDiagnostic = "正式识别失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
+                                                if (frameOrientationGeneration == previewOrientationGeneration.get()) {
+                                                    liveOverlays = emptyList()
+                                                    liveDiagnostic = "正式识别失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
+                                                }
                                             }
                                         }
                                         if (error is Error) throw error
@@ -562,6 +571,14 @@ internal fun RecognitionExperimentScreen(
                                 try {
                                     analysisExecutor.execute {
                                         if (disposed.get() || boundAnalysis !== analysis) return@execute
+                                        val previousRequestedRotation = requestedPreviewRotation.getAndSet(updatedRotation)
+                                        val orientationChanged = previousRequestedRotation != updatedRotation
+                                        if (orientationChanged) {
+                                            previewOrientationGeneration.incrementAndGet()
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (!disposed.get()) liveOverlays = emptyList()
+                                            }
+                                        }
                                         val analysisRotationChanged =
                                             analysis.targetRotation != updatedRotation
                                         val previewRotationChanged =
