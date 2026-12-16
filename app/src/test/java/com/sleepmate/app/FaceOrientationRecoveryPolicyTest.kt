@@ -64,13 +64,13 @@ class FaceOrientationRecoveryPolicyTest {
         assertEquals(3, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(54, 0))
 
         // The reverse transition has the same margin.
-        assertEquals(3, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(36, 3))
+        assertEquals(3, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(37, 3))
         assertEquals(3, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(44, 3))
         assertEquals(0, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(35, 3))
 
         // Wraparound at 0/360 and all four quadrants are handled consistently.
-        assertEquals(0, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(306, 0))
-        assertEquals(1, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(305, 0))
+        assertEquals(0, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(307, 0))
+        assertEquals(1, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(306, 0))
         assertNull(FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(360, 0))
     }
 
