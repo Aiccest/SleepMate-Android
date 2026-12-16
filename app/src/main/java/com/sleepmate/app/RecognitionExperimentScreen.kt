@@ -641,6 +641,17 @@ internal fun RecognitionExperimentScreen(
                                                     ) return@addOnCompleteListener
                                                     if (task.isSuccessful) {
                                                         orientationSessionHealthy.set(true)
+                                                        ContextCompat.getMainExecutor(activity).execute {
+                                                            if (!disposed.get() &&
+                                                                analysis.targetRotation == requestedPreviewRotation.get() &&
+                                                                analysis.targetRotation == latestRotation
+                                                            ) {
+                                                                liveDiagnostic =
+                                                                    "方向重置完成；设备物理方向=$orientation°；Preview targetRotation=" +
+                                                                        preview.targetRotation + "；Analysis targetRotation=" +
+                                                                        analysis.targetRotation + "；共享检测状态已重置"
+                                                            }
+                                                        }
                                                     } else {
                                                         orientationSessionHealthy.set(false)
                                                         val error = task.exception
@@ -669,7 +680,7 @@ internal fun RecognitionExperimentScreen(
                                                     liveDiagnostic =
                                                         "设备物理方向=$orientation°；Preview targetRotation=" + preview.targetRotation +
                                                             "；Analysis targetRotation=" + analysis.targetRotation +
-                                                            if (analysisRotationChanged) "；共享检测状态已重置" else "；检测状态保持不变"
+                                                            if (analysisRotationChanged) "；共享检测状态重置中" else "；检测状态保持不变"
                                                 }
                                             }
                                         }
