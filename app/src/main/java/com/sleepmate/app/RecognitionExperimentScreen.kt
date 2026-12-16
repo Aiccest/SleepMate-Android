@@ -356,8 +356,8 @@ internal fun RecognitionExperimentScreen(
                                             // they belonged to this failed frame.
                                             ContextCompat.getMainExecutor(activity).execute {
                                                 if (!disposed.get() && frameOrientationGeneration == previewOrientationGeneration.get()) {
-                                                liveOverlays = emptyList()
-                                            }
+                                                    liveOverlays = emptyList()
+                                                }
                                             }
                                             throw completed.exception
                                                 ?: IllegalStateException("Formal ML Kit detection failed")
