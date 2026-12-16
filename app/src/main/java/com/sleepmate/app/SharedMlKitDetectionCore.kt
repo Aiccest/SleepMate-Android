@@ -513,12 +513,12 @@ internal class SharedMlKitDetectionCore(
             submittedResetTask?.let(::awaitMlKitTaskTerminal)
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
-            submittedResetTask?.let(::awaitDetectorTaskTerminal)
+            submittedResetTask?.let(::awaitMlKitTaskTerminal)
             completion.trySetException(
                 RuntimeException("ML Kit session reset submission ran out of memory", error)
             )
         } catch (error: Throwable) {
-            submittedResetTask?.let(::awaitDetectorTaskTerminal)
+            submittedResetTask?.let(::awaitMlKitTaskTerminal)
             completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit session reset submission failure", error))
             if (error is Error) throw error
         }
