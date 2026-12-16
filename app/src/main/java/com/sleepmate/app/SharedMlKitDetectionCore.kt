@@ -299,8 +299,11 @@ internal class SharedMlKitDetectionCore(
             return completion.task
         }
 
+        var submittedDetectorTask: Task<MlKitOrientedFrame>? = null
         try {
-            detectUpright()
+            val detectorTask = detectUpright()
+            submittedDetectorTask = detectorTask
+            detectorTask
                 .addOnSuccessListener(validationExecutor) { orientedFrame ->
                     try {
                         val detection = orientedFrame.detection.copy(
@@ -385,21 +388,54 @@ internal class SharedMlKitDetectionCore(
                     completion.trySetException(error)
                 }
         } catch (error: Exception) {
-            // Synchronous detector submission failure bypasses the Task failure
-            // listener. Serialize the state break with all validation callbacks.
+            // Listener registration can fail after detectUpright() has already
+            // submitted work. Do not complete the outer Task (and release the
+            // CameraX ImageProxy/NV21 input) until that detector Task is terminal.
+            val detectorTask = submittedDetectorTask
+            if (detectorTask != null) {
+                awaitDetectorTaskTerminal(detectorTask)
+            }
             interruptPendingTargetOnValidationExecutor()
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
+            val detectorTask = submittedDetectorTask
+            if (detectorTask != null) {
+                awaitDetectorTaskTerminal(detectorTask)
+            }
             interruptPendingTargetOnValidationExecutor()
             completion.trySetException(
-                RuntimeException("Shared ML Kit detection submission ran out of memory", error)
+                RuntimeException("Shared ML Kit detection submission/listener registration ran out of memory", error)
             )
         } catch (error: Throwable) {
+            val detectorTask = submittedDetectorTask
+            if (detectorTask != null) {
+                awaitDetectorTaskTerminal(detectorTask)
+            }
             interruptPendingTargetOnValidationExecutor()
-            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit detection submission failure", error))
+            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit detection submission/listener registration failure", error))
             if (error is Error) throw error
         }
         return completion.task
+    }
+
+    /**
+     * A failed Task-listener registration is not evidence that detector input
+     * ownership has ended. In this rare fallback, wait for the detector Task's
+     * terminal state before allowing the outer Task to release its frame.
+     */
+    private fun awaitDetectorTaskTerminal(task: Task<*>) {
+        var interrupted = false
+        try {
+            while (!task.isComplete) {
+                try {
+                    Thread.sleep(10L)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 
     /**
