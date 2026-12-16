@@ -83,6 +83,14 @@ internal class DetectorSessionPool<T : AutoCloseable>(
 
     internal fun activeSessionCount(): Int = synchronized(lock) { sessions.size }
 
+    /** Acquires the current session without creating a replacement. */
+    fun acquireActive(): Lease<T>? = synchronized(lock) {
+        if (closed) return@synchronized null
+        val session = active ?: return@synchronized null
+        session.leases++
+        leaseFor(session)
+    }
+
     /** Number of outstanding frame/reset leases on the current active session. */
     internal fun activeLeaseCount(): Int = synchronized(lock) { active?.leases ?: 0 }
 
