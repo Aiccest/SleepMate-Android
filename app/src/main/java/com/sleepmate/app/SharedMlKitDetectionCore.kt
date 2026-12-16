@@ -38,6 +38,27 @@ internal fun awaitMlKitTaskTerminal(task: Task<*>) {
 }
 
 /**
+ * Register one terminal listener. If registration throws, wait for the task
+ * itself to finish before delivering the terminal result through the same
+ * completion path. The caller owns exactly-once handling when a listener may
+ * have run before registration surfaced an exception.
+ */
+internal fun <T> registerTerminalListenerOrAwait(
+    task: Task<T>,
+    registerListener: ((Task<T>) -> Unit) -> Unit,
+    onComplete: (Task<T>) -> Unit
+): Throwable? {
+    return try {
+        registerListener(onComplete)
+        null
+    } catch (error: Throwable) {
+        awaitMlKitTaskTerminal(task)
+        onComplete(task)
+        error
+    }
+}
+
+/**
  * Shared ML Kit recognition pipeline used by formal monitoring and the
  * recognition experiment.
  *
@@ -518,36 +539,29 @@ internal class SharedMlKitDetectionCore(
             // A single terminal listener avoids partially registering success
             // and failure callbacks. The direct executor preserves detector
             // ordering before any later frame can enqueue validation work.
-            resetTask.addOnCompleteListener(
-                Executor { command -> command.run() }
-            ) { completedTask ->
-                finishReset(completedTask)
-            }
-        } catch (error: Exception) {
-            submittedResetTask?.let { resetTask ->
-                awaitMlKitTaskTerminal(resetTask)
-                finishReset(resetTask)
-            }
-            if (submittedResetTask == null || !submittedResetTask.isSuccessful) {
-                completion.trySetException(error)
-            }
-        } catch (error: OutOfMemoryError) {
-            submittedResetTask?.let { resetTask ->
-                awaitMlKitTaskTerminal(resetTask)
-                finishReset(resetTask)
-            }
-            if (submittedResetTask == null || !submittedResetTask.isSuccessful) {
+            val listenerRegistrationError = registerTerminalListenerOrAwait(
+                task = resetTask,
+                registerListener = { listener ->
+                    resetTask.addOnCompleteListener(
+                        Executor { command -> command.run() }
+                    ) { completedTask ->
+                        listener(completedTask)
+                    }
+                },
+                onComplete = finishReset
+            )
+            if (listenerRegistrationError != null && !resetTask.isSuccessful) {
                 completion.trySetException(
-                    RuntimeException("ML Kit session reset submission ran out of memory", error)
+                    listenerRegistrationError as? Exception
+                        ?: RuntimeException("Unable to register ML Kit reset completion listener", listenerRegistrationError)
                 )
             }
+            if (listenerRegistrationError is Error) throw listenerRegistrationError
         } catch (error: Throwable) {
-            submittedResetTask?.let { resetTask ->
-                awaitMlKitTaskTerminal(resetTask)
-                finishReset(resetTask)
-            }
-            if (submittedResetTask == null || !submittedResetTask.isSuccessful) {
-                completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit session reset submission failure", error))
+            if (submittedResetTask == null) {
+                completion.trySetException(
+                    error as? Exception ?: RuntimeException("Unexpected ML Kit session reset submission failure", error)
+                )
             }
             if (error is Error) throw error
         }
