@@ -610,21 +610,25 @@ internal fun RecognitionExperimentScreen(
                                 ContextCompat.getMainExecutor(activity).execute {
                                     if (disposed.get() || boundPreview !== preview) return@execute
                                     if (orientationChanged) liveOverlays = emptyList()
-                                    if (preview.targetRotation != updatedRotation) {
-                                        preview.targetRotation = updatedRotation
+                                    val latestRotation = requestedPreviewRotation.get()
+                                    if (preview.targetRotation != latestRotation) {
+                                        preview.targetRotation = latestRotation
                                     }
                                 }
 
                                 try {
                                     analysisExecutor.execute {
                                         if (disposed.get() || boundAnalysis !== analysis) return@execute
+                                        // Sensor callbacks may have queued several rotations.
+                                        // Apply only the newest request to avoid stale intermediate resets.
+                                        val latestRotation = requestedPreviewRotation.get()
                                         val analysisRotationChanged =
-                                            analysis.targetRotation != updatedRotation
+                                            analysis.targetRotation != latestRotation
 
                                         if (analysisRotationChanged) {
                                             // The shared core serializes this reset before subsequent frames.
                                             activeCore.resetSessionAsync()
-                                            analysis.targetRotation = updatedRotation
+                                            analysis.targetRotation = latestRotation
                                             consecutiveNoFaceFrames.set(0)
                                             lastNoFaceCoordinateSpace.set(null)
                                         }
