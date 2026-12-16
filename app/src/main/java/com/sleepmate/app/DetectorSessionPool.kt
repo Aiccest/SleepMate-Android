@@ -83,6 +83,9 @@ internal class DetectorSessionPool<T : AutoCloseable>(
 
     internal fun activeSessionCount(): Int = synchronized(lock) { sessions.size }
 
+    /** Number of outstanding frame/reset leases on the current active session. */
+    internal fun activeLeaseCount(): Int = synchronized(lock) { active?.leases ?: 0 }
+
     private fun leaseFor(session: Session<T>): Lease<T> =
         Lease(session.resource) { release(session) }
 
