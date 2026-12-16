@@ -294,15 +294,11 @@ internal fun RecognitionExperimentScreen(
                                     }
                                 }
                             }
-                            if (!tryBeginFrame()) {
-                                runCatching { proxy.close() }
-                                return@setAnalyzer
-                            }
-
                             // A physical-orientation event invalidates the current
                             // coordinate space before the analyzer executor applies the new
                             // targetRotation. Drop frames in that gap instead of tagging an
-                            // old-orientation buffer with the new generation.
+                            // old-orientation buffer with the new generation. Do this before
+                            // frame admission so rejected frames cannot leak the in-flight slot.
                             val requestedRotation = requestedPreviewRotation.get()
                             if (analysis.targetRotation != requestedRotation) {
                                 runCatching { proxy.close() }
@@ -310,6 +306,10 @@ internal fun RecognitionExperimentScreen(
                             }
                             val frameOrientationGeneration = previewOrientationGeneration.get()
                             if (requestedRotation != requestedPreviewRotation.get()) {
+                                runCatching { proxy.close() }
+                                return@setAnalyzer
+                            }
+                            if (!tryBeginFrame()) {
                                 runCatching { proxy.close() }
                                 return@setAnalyzer
                             }
