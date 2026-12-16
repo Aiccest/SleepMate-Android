@@ -733,7 +733,7 @@ internal fun RecognitionExperimentScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("识别监视（正式管道）", style = MaterialTheme.typography.titleLarge)
+            Text("正式识别监视", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onBack) { Text("返回") }
         }
@@ -742,7 +742,7 @@ internal fun RecognitionExperimentScreen(
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     protectionRunning -> Text(
-                        "正式保护正在运行。请先在首页主动停止保护，再进入实验；实验不会替你停止正式保护。",
+                        "正式保护正在运行。请先在首页主动停止保护，再打开识别监视；本页不会替你停止正式保护。",
                         color = MaterialTheme.colorScheme.error
                     )
                     !cameraGranted -> {
@@ -750,15 +750,15 @@ internal fun RecognitionExperimentScreen(
                         Button(onClick = onRequestCamera) { Text("授权摄像头") }
                     }
                     else -> {
-                        Text("实时预览（正式识别结果叠加）", style = MaterialTheme.typography.labelMedium)
+                        Text("正式检测画面（实时）", style = MaterialTheme.typography.labelMedium)
                         Box(Modifier.fillMaxWidth().height(280.dp)) {
                             AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().onSizeChanged { previewViewSize = it })
                             LiveFaceOverlayCanvas(faces = liveOverlays, modifier = Modifier.fillMaxSize())
                             if (!cameraReady) Text("等待摄像头预览启动……", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
                             else if (liveOverlays.isEmpty()) Text("当前分析帧未检测到人脸", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp), color = MaterialTheme.colorScheme.error)
                         }
-                        Text("框颜色：黄色=当前目标；绿色=通过校验；红色=未通过。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("眼部轮廓仅作位置示意，不参与识别判定。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("人脸框：黄色=当前跟踪目标；绿色=通过人脸校验；红色=未通过校验。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("眼部标记用于辅助观察检测位置；双眼概率显示在下方参数中。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         // Frame diagnostics change frequently and can vary in line count. Keep them in a
                         // bounded, independently scrollable viewport so they cannot resize the page and
                         // pull the outer parameter/page scroll position upward on every camera update.
