@@ -1,0 +1,110 @@
+package com.sleepmate.app
+
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Owns detector instances across camera-session boundaries.
+ *
+ * A lease pins exactly one detector instance until the corresponding frame or
+ * reset Task reaches its terminal state. Retired instances are closed only
+ * after their final lease is released. The bounded session count prevents a
+ * permanently hung ML Kit Task from causing unbounded detector allocation.
+ */
+internal class DetectorSessionPool<T : AutoCloseable>(
+    private val maxSessions: Int = 2,
+    private val closeResource: (T) -> Unit = { it.close() }
+) {
+    init {
+        require(maxSessions >= 1)
+    }
+
+    private class Session<T>(
+        val resource: T,
+        var leases: Int = 0,
+        var retired: Boolean = false
+    )
+
+    internal class Lease<T> internal constructor(
+        val resource: T,
+        private val releaseAction: () -> Unit
+    ) : AutoCloseable {
+        private val released = AtomicBoolean(false)
+
+        override fun close() {
+            if (released.compareAndSet(false, true)) releaseAction()
+        }
+    }
+
+    private val lock = Any()
+    private val sessions = LinkedHashSet<Session<T>>()
+    private var active: Session<T>? = null
+    private var closed = false
+
+    /** Returns a lease for the active session, creating one if capacity permits. */
+    fun acquireOrCreate(factory: () -> T): Lease<T>? = synchronized(lock) {
+        if (closed) return@synchronized null
+        var session = active
+        if (session == null) {
+            if (sessions.size >= maxSessions) return@synchronized null
+            val resource = factory()
+            session = Session(resource)
+            sessions += session
+            active = session
+        }
+        session.leases++
+        leaseFor(session)
+    }
+
+    /** Retires the active session. Existing leases remain valid until released. */
+    fun retireActive() {
+        val toClose = synchronized(lock) {
+            val session = active ?: return
+            active = null
+            session.retired = true
+            detachIfDrained(session)
+        }
+        closeQuietly(toClose)
+    }
+
+    /** Retires every session and prevents any further acquisition. */
+    fun closeAll() {
+        val toClose = synchronized(lock) {
+            closed = true
+            active = null
+            val drained = sessions.filter { session ->
+                session.retired = true
+                session.leases == 0
+            }
+            drained.forEach { sessions.remove(it) }
+            drained.map { it.resource }
+        }
+        toClose.forEach(::closeQuietly)
+    }
+
+    internal fun activeSessionCount(): Int = synchronized(lock) { sessions.size }
+
+    private fun leaseFor(session: Session<T>): Lease<T> =
+        Lease(session.resource) { release(session) }
+
+    private fun release(session: Session<T>) {
+        val toClose = synchronized(lock) {
+            if (session.leases > 0) session.leases--
+            detachIfDrained(session)
+        }
+        closeQuietly(toClose)
+    }
+
+    private fun detachIfDrained(session: Session<T>): T? {
+        if (!session.retired || session.leases != 0 || !sessions.remove(session)) return null
+        return session.resource
+    }
+
+    private fun closeQuietly(resource: T?) {
+        if (resource == null) return
+        try {
+            closeResource(resource)
+        } catch (_: Throwable) {
+            // Resource cleanup must not corrupt pool accounting or release paths.
+        }
+    }
+}
