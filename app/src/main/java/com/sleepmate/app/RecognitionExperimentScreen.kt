@@ -631,13 +631,23 @@ internal fun RecognitionExperimentScreen(
                                         val latestRotation = requestedPreviewRotation.get()
                                         val analysisRotationChanged =
                                             analysis.targetRotation != latestRotation
+                                        // A→B→A can return to the currently applied target before
+                                        // this executor drains the intermediate request. The session
+                                        // is still unhealthy even when the final target equals the old one.
+                                        val resetRequired =
+                                            analysisRotationChanged || !orientationSessionHealthy.get()
 
-                                        if (analysisRotationChanged) {
+                                        if (resetRequired) {
                                             // Capture the request generation. Rotation values can
                                             // cycle A→B→A, so comparing targetRotation alone cannot
                                             // distinguish an obsolete reset callback (the ABA case).
                                             val resetGeneration = previewOrientationGeneration.get()
                                             orientationSessionHealthy.set(false)
+                                            // Publish the newest coordinate space before resetting
+                                            // detector state; no admitted frame may use the old target.
+                                            if (analysisRotationChanged) {
+                                                analysis.targetRotation = latestRotation
+                                            }
                                             activeCore.resetSessionAsync()
                                                 .addOnCompleteListener { task ->
                                                     val resetIsCurrent = synchronized(frameAdmissionLock) {
@@ -692,7 +702,6 @@ internal fun RecognitionExperimentScreen(
                                                         }
                                                     }
                                                 }
-                                            analysis.targetRotation = latestRotation
                                             consecutiveNoFaceFrames.set(0)
                                             lastNoFaceCoordinateSpace.set(null)
                                         }
