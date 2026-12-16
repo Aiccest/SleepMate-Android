@@ -10,6 +10,20 @@ internal object FaceOrientationRecoveryPolicy {
     private const val MIN_SIDEWAYS_ROLL_DEGREES = 60f
     private const val MAX_HALF_TURN_EYE_LINE_ANGLE_DEGREES = 25f
 
+    /**
+     * Map OrientationEventListener degrees to CameraX target rotation.
+     * Unknown/out-of-range readings must not overwrite a valid camera orientation.
+     */
+    fun cameraTargetRotationForDeviceOrientation(orientationDegrees: Int): Int? {
+        if (orientationDegrees !in 0..359) return null
+        return when (orientationDegrees) {
+            in 45 until 135 -> 270
+            in 135 until 225 -> 180
+            in 225 until 315 -> 90
+            else -> 0
+        }
+    }
+
     fun quarterTurnForSideLying(eyeLineAngleDegrees: Float?): Int? {
         val angle = eyeLineAngleDegrees?.takeIf { it.isFinite() } ?: return null
         val magnitude = abs(angle)
