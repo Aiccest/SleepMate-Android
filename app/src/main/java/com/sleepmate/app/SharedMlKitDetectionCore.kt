@@ -423,7 +423,7 @@ internal class SharedMlKitDetectionCore(
         } catch (error: OutOfMemoryError) {
             val detectorTask = submittedDetectorTask
             if (detectorTask != null) {
-                awaitDetectorTaskTerminal(detectorTask)
+                awaitMlKitTaskTerminal(detectorTask)
             }
             interruptPendingTargetOnValidationExecutor()
             completion.trySetException(
@@ -432,7 +432,7 @@ internal class SharedMlKitDetectionCore(
         } catch (error: Throwable) {
             val detectorTask = submittedDetectorTask
             if (detectorTask != null) {
-                awaitDetectorTaskTerminal(detectorTask)
+                awaitMlKitTaskTerminal(detectorTask)
             }
             interruptPendingTargetOnValidationExecutor()
             completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit detection submission/listener registration failure", error))
