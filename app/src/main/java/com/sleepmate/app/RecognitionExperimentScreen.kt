@@ -232,9 +232,8 @@ internal fun RecognitionExperimentScreen(
         }
 
         fun tryBeginFrame(analysis: ImageAnalysis): Int? = synchronized(frameAdmissionLock) {
-            // Rotation requests and frame admission share this lock. This makes the
-            // requested rotation, generation, and single-flight reservation one
-            // atomic decision relative to sensor callbacks.
+            // Rotation requests and frame admission share the gate's monitor.
+            // This local lock additionally couples disposal and single-flight ownership.
             val requestedRotation = requestedPreviewRotation.get()
             val admittedGeneration = if (
                 !disposed.get() && analysis.targetRotation == requestedRotation
@@ -783,7 +782,10 @@ internal fun RecognitionExperimentScreen(
             // Prevent any callback from registering new work after disposal
             // has committed. Already admitted frames remain counted until their
             // completion callbacks release their resources.
-            synchronized(frameAdmissionLock) { disposed.set(true) }
+            synchronized(frameAdmissionLock) {
+                disposed.set(true)
+                orientationAdmission.close()
+            }
             providerInitCallbackRef.set(null)
             runCatching { orientationEventListener?.disable() }
             orientationEventListener = null
