@@ -76,6 +76,34 @@ class DetectorSessionPoolTest {
     }
 
     @Test
+    fun closingResourceContinuesToConsumeCapacityUntilCloseReturns() {
+        val closeStarted = java.util.concurrent.CountDownLatch(1)
+        val allowCloseToFinish = java.util.concurrent.CountDownLatch(1)
+        val pool = DetectorSessionPool<AutoCloseable>(maxSessions = 1) {
+            closeStarted.countDown()
+            allowCloseToFinish.await()
+        }
+        val lease = pool.acquireOrCreate { AutoCloseable {} }!!
+        lease.close()
+
+        val retireThread = Thread { pool.retireActive() }
+        retireThread.start()
+        assertTrue(closeStarted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+        assertNull(pool.acquireOrCreate { AutoCloseable {} })
+        assertEquals(1, pool.activeSessionCount())
+
+        allowCloseToFinish.countDown()
+        retireThread.join(2000)
+        assertTrue(!retireThread.isAlive)
+
+        val replacement = pool.acquireOrCreate { AutoCloseable {} }
+        assertNotNull(replacement)
+        replacement!!.close()
+        pool.closeAll()
+    }
+
+    @Test
     fun closeAllPreventsNewSessionsButDefersClosingLeasedResources() {
         val pool = DetectorSessionPool<FakeDetector>(maxSessions = 2)
         val detector = FakeDetector()
