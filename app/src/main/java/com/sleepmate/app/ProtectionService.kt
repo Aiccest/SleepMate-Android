@@ -1486,14 +1486,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         // Retire only if this exact orientation generation is still current.
                         scope.launch {
                             delay(CAMERA_TASK_DRAIN_TIMEOUT_MS)
-                            val stillCurrent = synchronized(cameraWindowStateLock) {
-                                cameraWindowId == windowId &&
+                            // Keep the generation check, timeout claim, and session retirement
+                            // inside the same window-state critical section. Otherwise a newer
+                            // physical rotation can submit its reset between the check and
+                            // retireActive(), allowing this stale timeout to retire the new session.
+                            val retiredCurrentSession = synchronized(cameraWindowStateLock) {
+                                val stillCurrent = cameraWindowId == windowId &&
                                     cameraOrientationGeneration.get() == resetGeneration &&
                                     cameraOrientationResetPending
+                                if (stillCurrent &&
+                                    resetCompletionHandled.compareAndSet(false, true)
+                                ) {
+                                    detectorSessions.retireActive()
+                                    orientationAdmission.completeReset(resetTicket, false)
+                                    true
+                                } else false
                             }
-                            if (stillCurrent && resetCompletionHandled.compareAndSet(false, true)) {
-                                detectorSessions.retireActive()
-                                orientationAdmission.completeReset(resetTicket, false)
+                            if (retiredCurrentSession) {
                                 invalidateOrientationWindow(resetGeneration, updatedRotation)
                                 try {
                                     SleepMateLog.record(
