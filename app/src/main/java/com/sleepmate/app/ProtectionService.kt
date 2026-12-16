@@ -943,6 +943,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             values[2] * values[2]
         )
         val now = SystemClock.elapsedRealtime()
+        val previousSensorEventAt = lastSensorEventAtElapsedMs
+        // A fresh callback after a long delivery gap cannot continue an older
+        // stillness interval: no sensor evidence exists for the missing period.
+        if (previousSensorEventAt > 0L &&
+            now - previousSensorEventAt > SENSOR_EVENT_STALE_TIMEOUT_MS
+        ) {
+            stillSince = 0L
+        }
         val wasStill = stillSince > 0L
         lastSensorEventAtElapsedMs = now
         val isMotion = kotlin.math.abs(magnitude - SensorManager.GRAVITY_EARTH) > MOVEMENT_THRESHOLD
