@@ -633,18 +633,37 @@ internal fun RecognitionExperimentScreen(
                                             analysis.targetRotation != latestRotation
 
                                         if (analysisRotationChanged) {
-                                            // The shared core serializes this reset before subsequent frames.
+                                            // Capture the request generation. Rotation values can
+                                            // cycle A→B→A, so comparing targetRotation alone cannot
+                                            // distinguish an obsolete reset callback (the ABA case).
+                                            val resetGeneration = previewOrientationGeneration.get()
                                             orientationSessionHealthy.set(false)
                                             activeCore.resetSessionAsync()
                                                 .addOnCompleteListener { task ->
-                                                    if (disposed.get() ||
-                                                        analysis.targetRotation != requestedPreviewRotation.get() ||
-                                                        analysis.targetRotation != latestRotation
-                                                    ) return@addOnCompleteListener
+                                                    val resetIsCurrent = synchronized(frameAdmissionLock) {
+                                                        !disposed.get() &&
+                                                            previewOrientationGeneration.get() == resetGeneration &&
+                                                            requestedPreviewRotation.get() == latestRotation &&
+                                                            analysis.targetRotation == latestRotation
+                                                    }
+                                                    if (!resetIsCurrent) return@addOnCompleteListener
                                                     if (task.isSuccessful) {
-                                                        orientationSessionHealthy.set(true)
+                                                        val reopened = synchronized(frameAdmissionLock) {
+                                                            if (!disposed.get() &&
+                                                                previewOrientationGeneration.get() == resetGeneration &&
+                                                                requestedPreviewRotation.get() == latestRotation &&
+                                                                analysis.targetRotation == latestRotation
+                                                            ) {
+                                                                orientationSessionHealthy.set(true)
+                                                                true
+                                                            } else {
+                                                                false
+                                                            }
+                                                        }
+                                                        if (!reopened) return@addOnCompleteListener
                                                         ContextCompat.getMainExecutor(activity).execute {
                                                             if (!disposed.get() &&
+                                                                previewOrientationGeneration.get() == resetGeneration &&
                                                                 analysis.targetRotation == requestedPreviewRotation.get() &&
                                                                 analysis.targetRotation == latestRotation
                                                             ) {
@@ -655,13 +674,15 @@ internal fun RecognitionExperimentScreen(
                                                             }
                                                         }
                                                     } else {
-                                                        orientationSessionHealthy.set(false)
                                                         val error = task.exception
                                                         ContextCompat.getMainExecutor(activity).execute {
-                                                            if (!disposed.get() &&
-                                                                analysis.targetRotation == requestedPreviewRotation.get() &&
-                                                                analysis.targetRotation == latestRotation
-                                                            ) {
+                                                            val stillCurrent = synchronized(frameAdmissionLock) {
+                                                                !disposed.get() &&
+                                                                    previewOrientationGeneration.get() == resetGeneration &&
+                                                                    requestedPreviewRotation.get() == latestRotation &&
+                                                                    analysis.targetRotation == latestRotation
+                                                            }
+                                                            if (stillCurrent) {
                                                                 cameraReady = false
                                                                 liveOverlays = emptyList()
                                                                 status = "方向切换后检测状态重置失败，已暂停实验识别：" +
