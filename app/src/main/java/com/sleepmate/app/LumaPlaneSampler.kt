@@ -22,6 +22,11 @@ internal fun sampleLumaPlane(
     pixelStride: Int
 ): LumaPlaneSample? {
     if (width <= 0 || height <= 0 || rowStride <= 0 || pixelStride <= 0) return null
+    // A row must contain every addressed sample; otherwise offsets can spill into
+    // the next row while still remaining inside the buffer limit.
+    val minimumRowBytes = (width - 1).toLong() * pixelStride.toLong() + 1L
+    if (rowStride.toLong() < minimumRowBytes) return null
+
     val buffer = source.duplicate()
     val base = buffer.position().toLong()
     val limit = buffer.limit().toLong()
