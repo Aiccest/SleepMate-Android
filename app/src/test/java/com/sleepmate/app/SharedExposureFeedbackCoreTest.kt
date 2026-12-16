@@ -134,6 +134,14 @@ class SharedExposureFeedbackCoreTest {
         core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = true)
         assertEquals(true, core.manualModeActive)
         assertEquals(false, core.aeLockActive)
+
+        val secondCore = SharedExposureFeedbackCore()
+        secondCore.expectManualExposureFeedback()
+        secondCore.onCaptureFeedback(aeLockEnabled = true, manualExposureEnabled = false)
+        // The stale manual-mode value is ignored, but independent AE feedback
+        // remains useful and must not be discarded with it.
+        assertEquals(true, secondCore.aeLockActive)
+        assertEquals(false, secondCore.manualModeActive)
     }
 
     @Test
