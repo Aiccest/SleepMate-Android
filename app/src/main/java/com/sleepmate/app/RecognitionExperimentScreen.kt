@@ -491,7 +491,7 @@ internal fun RecognitionExperimentScreen(
                                         }
                                         val diagnostic = String.format(
                                             Locale.US,
-                                            "人脸数量：%d\n合格人脸：%d\n目标编号：%s\n左眼概率：%s\n右眼概率：%s\n恢复旋转：%+d°\n探测次数：%d\n检测耗时：%.1f ms\n帧状态：%s\n目标状态：%s",
+                                            "人脸：%d\n合格：%d\n目标：%s\n左眼：%s\n右眼：%s\n旋转：%+d°\n探测：%d\n耗时：%.1f ms\n帧：%s\n锁定：%s",
                                             quality.faceCount,
                                             quality.acceptedFaceCount,
                                             targetIndex?.let { "F${it + 1}" } ?: "--",
@@ -502,8 +502,8 @@ internal fun RecognitionExperimentScreen(
                                             detection.elapsedNanos / 1_000_000.0,
                                             quality.frameState,
                                             if (recognizedFrame.targetFace != null) "已锁定" else "未锁定"
-                                        ) + "\n未知原因：${quality.unknownCause ?: "无"}" +
-                                            "\n正式管道：CameraX MediaImage → ML Kit 正式配置 → 共用人脸校验与目标跟踪" +
+                                        ) + "\n原因：${quality.unknownCause ?: "无"}" +
+                                            "\n来源：正式识别链路" +
                                             "\n方向链路：displayRotation=${displayRotation}；configurationOrientation=${configurationOrientation}" +
                                             "；raw=${rawWidth}×${rawHeight}；CameraX rotationDegrees=${rotationDegrees}°" +
                                             "；ML Kit base=${normalizeCameraRotationDegrees(rotationDegrees)}°" +
@@ -976,8 +976,8 @@ internal fun RecognitionExperimentScreen(
                             if (!cameraReady) Text("等待摄像头预览启动……", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
                             else if (liveOverlays.isEmpty()) Text("当前分析帧未检测到人脸", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp), color = MaterialTheme.colorScheme.error)
                         }
-                        Text("人脸框：黄色=当前跟踪目标；绿色=通过人脸校验；红色=未通过校验。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("眼部标记用于辅助观察检测位置；双眼概率显示在下方参数中。", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("黄：跟踪目标 · 绿：校验通过 · 红：未通过", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("眼标记：位置 · 双眼概率：下方参数", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         // Frame diagnostics change frequently and can vary in line count. Keep them in a
                         // bounded, independently scrollable viewport so they cannot resize the page and
                         // pull the outer parameter/page scroll position upward on every camera update.
@@ -1049,7 +1049,7 @@ internal fun RecognitionExperimentScreen(
                             verticalAlignment = Alignment.Top
                         ) {
                             Text(
-                                "曝光反馈：",
+                                "曝光：",
                                 modifier = Modifier.width(96.dp),
                                 maxLines = 1,
                                 softWrap = false,
