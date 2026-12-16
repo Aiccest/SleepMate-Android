@@ -1455,35 +1455,46 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     }
                     if (orientationReset == null) {
-                        // No detector means there is no asynchronous session state to wait for.
-                        synchronized(cameraWindowStateLock) {
-                            if (cameraWindowId == windowId &&
-                                cameraOrientationGeneration.get() == resetGeneration
-                            ) cameraOrientationResetPending = false
+                        // A live camera window without its shared detector is not a
+                        // healthy session. Never reopen admission without a completed reset.
+                        invalidateOrientationWindow(resetGeneration, updatedRotation)
+                        try {
+                            SleepMateLog.record(
+                                this@ProtectionService,
+                                "ML Kit orientation reset after $source rotation was not submitted: detector unavailable"
+                            )
+                        } catch (_: Throwable) {
+                            // Diagnostics must not interrupt camera analysis.
                         }
                     } else {
+                        val resetCompletionHandled = AtomicBoolean(false)
                         orientationReset.addOnCompleteListener(java.util.concurrent.Executor { command -> command.run() }) { completed ->
                             try {
                                 cameraExecutor.execute {
+                                    if (!resetCompletionHandled.compareAndSet(false, true)) return@execute
                                     if (completed.isSuccessful) {
-                                        synchronized(cameraWindowStateLock) {
-                                            // A newer rotation owns the barrier; an older completion
-                                            // must never reopen admission for its coordinate space.
+                                        val reopened = synchronized(cameraWindowStateLock) {
+                                            // The reset ticket is valid only for its originating
+                                            // window and orientation generation.
                                             if (cameraWindowId == windowId &&
                                                 activeImageAnalysis === imageAnalysis &&
                                                 cameraOrientationGeneration.get() == resetGeneration &&
-                                                imageAnalysis.targetRotation == updatedRotation
+                                                imageAnalysis.targetRotation == updatedRotation &&
+                                                cameraOrientationResetPending
                                             ) {
                                                 cameraOrientationResetPending = false
-                                            }
+                                                true
+                                            } else false
                                         }
-                                        try {
-                                            SleepMateLog.record(
-                                                this@ProtectionService,
-                                                "camera $source rotation reset completed; frame admission resumed for window #$windowId"
-                                            )
-                                        } catch (_: Throwable) {
-                                            // Diagnostics must not interrupt camera analysis.
+                                        if (reopened) {
+                                            try {
+                                                SleepMateLog.record(
+                                                    this@ProtectionService,
+                                                    "camera $source rotation reset reached REOPENED; frame admission resumed for window #$windowId"
+                                                )
+                                            } catch (_: Throwable) {
+                                                // Diagnostics must not interrupt camera analysis.
+                                            }
                                         }
                                     } else {
                                         val error = completed.exception
