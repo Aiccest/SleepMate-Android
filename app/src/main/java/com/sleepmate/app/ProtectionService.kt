@@ -2460,7 +2460,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             ) {
                                 deferredCameraLogMessages.add(
                                     "ML Kit face result: window=$windowId frame=$analyzedFrameCount faces=${faces.size} " +
-                                        "input=${proxy.width}x${proxy.height} format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} " +
+                                        "input=${proxy.width}x${proxy.height} oriented=${orientedWidth}x${orientedHeight} " +
+                                        "resolutionAtLeast480x360=${maxOf(proxy.width, proxy.height) >= 480 && minOf(proxy.width, proxy.height) >= 360} " +
+                                        "format=${proxy.format} rotation=${proxy.imageInfo.rotationDegrees} " +
+                                        "captureTimestampNs=${proxy.imageInfo.timestamp} " +
+                                        "completionLatencyMs=${(SystemClock.elapsedRealtime() - frameArrivalElapsedMs).coerceAtLeast(0L)} " +
+                                        "mlKitElapsedMs=${detection.elapsedNanos / 1_000_000.0} " +
                                         "configOrientation=${resources.configuration.orientation} displayRotation=${(getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay?.rotation ?: -1}"
                                 )
                             }
