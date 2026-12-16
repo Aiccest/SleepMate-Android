@@ -13,7 +13,8 @@ package com.sleepmate.app
 internal class OrientationFrameAdmission(initialRotation: Int) {
     data class ResetTicket internal constructor(
         val generation: Long,
-        val rotation: Int
+        val rotation: Int,
+        internal val attemptId: Long
     )
 
     enum class ResetResult {
@@ -28,6 +29,8 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
     private var generation = 0L
     private var healthy = true
     private var closed = false
+    private var nextResetAttemptId = 0L
+    private var activeResetTicket: ResetTicket? = null
 
     /** Returns the current generation; changed rotations close admission immediately. */
     fun requestRotation(rotation: Int): Long = synchronized(lock) {
@@ -35,6 +38,7 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
             requestedRotation = rotation
             generation++
             healthy = false
+            activeResetTicket = null
         }
         generation
     }
@@ -50,10 +54,14 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
 
     /** Captures the exact reset request that may later reopen admission. */
     fun beginReset(actualTargetRotation: Int): ResetTicket? = synchronized(lock) {
-        if (closed || healthy || actualTargetRotation != requestedRotation) {
+        if (closed || healthy || activeResetTicket != null ||
+            actualTargetRotation != requestedRotation
+        ) {
             null
         } else {
-            ResetTicket(generation, requestedRotation)
+            ResetTicket(generation, requestedRotation, ++nextResetAttemptId).also {
+                activeResetTicket = it
+            }
         }
     }
 
@@ -65,8 +73,10 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
         synchronized(lock) {
             if (closed) return@synchronized ResetResult.CLOSED
             if (ticket.generation != generation ||
-                ticket.rotation != requestedRotation
+                ticket.rotation != requestedRotation ||
+                activeResetTicket != ticket
             ) return@synchronized ResetResult.STALE
+            activeResetTicket = null
             if (!succeeded) return@synchronized ResetResult.FAILED
             healthy = true
             ResetResult.REOPENED
@@ -75,6 +85,7 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
     fun close() = synchronized(lock) {
         closed = true
         healthy = false
+        activeResetTicket = null
         generation++
     }
 
