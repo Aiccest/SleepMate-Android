@@ -169,6 +169,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var screenOffDropCountInWindow = 0
     @Volatile private var targetForegroundDropCountInWindow = 0
     @Volatile private var detectorUnavailableCountInWindow = 0
+    @Volatile private var orientationResetDropCountInWindow = 0
+    @Volatile private var detectorBusyDropCountInWindow = 0
     @Volatile private var imageNullCountInWindow = 0
     @Volatile private var mlKitSubmittedCountInWindow = 0
     @Volatile private var mlKitSuccessCountInWindow = 0
@@ -1229,6 +1231,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             screenOffDropCountInWindow = 0
             targetForegroundDropCountInWindow = 0
             detectorUnavailableCountInWindow = 0
+            orientationResetDropCountInWindow = 0
+            detectorBusyDropCountInWindow = 0
             imageNullCountInWindow = 0
             mlKitSubmittedCountInWindow = 0
             maxInFlightDetectorTasksInWindow = inFlightDetectorTasks.get()
@@ -1815,6 +1819,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "analyzerCallbacks=$analyzerCallbackCountInWindow analyzeEntries=$analyzeFrameEntryCountInWindow " +
                         "drops(staleCallbacksTotal=${staleAnalyzerCallbackCount.get()},triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                         "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
+                        "admissionDrops(orientationReset=$orientationResetDropCountInWindow,detectorBusy=$detectorBusyDropCountInWindow) "
                         "mlKit(submitted=$mlKitSubmittedCountInWindow,success=$mlKitSuccessCountInWindow,failed=$mlKitFailureCountInWindow,complete=$mlKitCompleteCountInWindow) " +
                         "performance(maxInFlight=$maxInFlightDetectorTasksInWindow,recoveryFrames=$recoveryFramesInWindow,totalRecoveryAttempts=$totalRecoveryAttemptsInWindow,avgMlKitMs=${if (mlKitSuccessCountInWindow > 0) totalMlKitNanosInWindow / mlKitSuccessCountInWindow / 1_000_000.0 else 0.0}) " +
                         "framesWithFace=$framesWithFaceInWindow " +
@@ -2157,6 +2162,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                     if (dropReason != null) {
                         when (dropReason) {
+                            "orientation_reset" -> orientationResetDropCountInWindow++
+                            "detector_busy" -> detectorBusyDropCountInWindow++
                             "protection_triggered" -> triggeredDropCountInWindow++
                             "screen_off" -> screenOffDropCountInWindow++
                             "target_not_foreground" -> targetForegroundDropCountInWindow++
