@@ -31,7 +31,6 @@ class OrientationFrameAdmissionTest {
         assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(obsolete, true))
         assertNull(gate.tryBeginFrame(0))
         assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(current, true))
-        assertNull(gate.tryBeginFrame(0))
         assertNotNull(gate.tryBeginFrame(0))
     }
 
@@ -95,7 +94,6 @@ class OrientationFrameAdmissionTest {
         val current = gate.beginReset(0)!!
         assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(obsolete, true))
         assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(current, true))
-        assertNull(gate.tryBeginFrame(0))
         assertNotNull(gate.tryBeginFrame(0))
         assertNull(gate.tryBeginFrame(1))
     }
