@@ -477,13 +477,15 @@ internal class SharedMlKitDetectionCore(
             return completion.task
         }
         var submittedResetTask: Task<Void>? = null
-        try {
-            val resetTask = detector.resetOrientationRecoveryAsync()
-            submittedResetTask = resetTask
-            // Run inline on the detector's serial executor. This enqueues the
-            // validation reset before that executor can start any later frame.
-            resetTask
-                .addOnSuccessListener(Executor { command -> command.run() }) {
+        val resetCompletionHandled = AtomicBoolean(false)
+        val finishReset: (Task<Void>) -> Unit = { completedTask ->
+            if (resetCompletionHandled.compareAndSet(false, true)) {
+                if (!completedTask.isSuccessful) {
+                    completion.trySetException(
+                        completedTask.exception
+                            ?: IllegalStateException("ML Kit detector reset was canceled")
+                    )
+                } else {
                     try {
                         validationExecutor.execute {
                             try {
@@ -508,18 +510,44 @@ internal class SharedMlKitDetectionCore(
                         if (error is Error) throw error
                     }
                 }
-                .addOnFailureListener(Executor { command -> command.run() }) { completion.trySetException(it) }
-        } catch (error: Exception) {
-            submittedResetTask?.let(::awaitMlKitTaskTerminal)
-            completion.trySetException(error)
-        } catch (error: OutOfMemoryError) {
-            submittedResetTask?.let(::awaitMlKitTaskTerminal)
-            completion.trySetException(
-                RuntimeException("ML Kit session reset submission ran out of memory", error)
+            }
+        }
+        try {
+            val resetTask = detector.resetOrientationRecoveryAsync()
+            submittedResetTask = resetTask
+            // A single terminal listener avoids partially registering success
+            // and failure callbacks. The direct executor preserves detector
+            // ordering before any later frame can enqueue validation work.
+            resetTask.addOnCompleteListener(
+                Executor { command -> command.run() },
+                finishReset
             )
+        } catch (error: Exception) {
+            submittedResetTask?.let { resetTask ->
+                awaitMlKitTaskTerminal(resetTask)
+                finishReset(resetTask)
+            }
+            if (submittedResetTask == null || !submittedResetTask.isSuccessful) {
+                completion.trySetException(error)
+            }
+        } catch (error: OutOfMemoryError) {
+            submittedResetTask?.let { resetTask ->
+                awaitMlKitTaskTerminal(resetTask)
+                finishReset(resetTask)
+            }
+            if (submittedResetTask == null || !submittedResetTask.isSuccessful) {
+                completion.trySetException(
+                    RuntimeException("ML Kit session reset submission ran out of memory", error)
+                )
+            }
         } catch (error: Throwable) {
-            submittedResetTask?.let(::awaitMlKitTaskTerminal)
-            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit session reset submission failure", error))
+            submittedResetTask?.let { resetTask ->
+                awaitMlKitTaskTerminal(resetTask)
+                finishReset(resetTask)
+            }
+            if (submittedResetTask == null || !submittedResetTask.isSuccessful) {
+                completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit session reset submission failure", error))
+            }
             if (error is Error) throw error
         }
         return completion.task
