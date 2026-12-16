@@ -111,4 +111,15 @@ class MlKitTaskTerminalWaitTest {
         assertTrue(registrationFailure is IllegalStateException)
         assertTrue(callbackCount.get() == 1)
     }
+
+    @Test
+    fun inFlightCompletionAccountingCallbackRunsOnlyOnce() {
+        val callbackCount = AtomicInteger(0)
+        val finishInFlightOnce = onceCallback { callbackCount.incrementAndGet() }
+
+        finishInFlightOnce()
+        finishInFlightOnce()
+
+        assertTrue(callbackCount.get() == 1)
+    }
 }
