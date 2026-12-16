@@ -577,7 +577,17 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             dimensions.second,
             "Unable to map recovered NV21 coordinates to CameraX space"
         ) { combinedRotation, frameWidth, frameHeight ->
-            detectOnce(nv21Buffer, width, height, combinedRotation)
+            // InputImage keeps the source buffer dimensions; ML Kit reports face
+            // geometry in the rotation-adjusted coordinate space. Keep those
+            // dimensions separate when evaluating visibility/eligible faces.
+            detectOnce(
+                nv21Buffer,
+                width,
+                height,
+                frameWidth,
+                frameHeight,
+                combinedRotation
+            )
         }
     }
 
@@ -755,16 +765,18 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
     private fun detectOnce(
         nv21Buffer: java.nio.ByteBuffer,
-        width: Int,
-        height: Int,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        frameWidth: Int,
+        frameHeight: Int,
         rotationDegrees: Int
     ): MlKitFaceDetectionResult =
-        detectOnce(width, height, true) {
+        detectOnce(frameWidth, frameHeight, true) {
             val buffer = nv21Buffer.duplicate().apply { position(0) }
             InputImage.fromByteBuffer(
                 buffer,
-                width,
-                height,
+                sourceWidth,
+                sourceHeight,
                 rotationDegrees,
                 InputImage.IMAGE_FORMAT_NV21
             ) to null
