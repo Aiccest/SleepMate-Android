@@ -562,17 +562,33 @@ internal fun RecognitionExperimentScreen(
                                 try {
                                     analysisExecutor.execute {
                                         if (disposed.get() || boundAnalysis !== analysis) return@execute
-                                        if (analysis.targetRotation != updatedRotation) {
+                                        val analysisRotationChanged =
+                                            analysis.targetRotation != updatedRotation
+                                        val previewRotationChanged =
+                                            preview.targetRotation != updatedRotation
+
+                                        // Preview display orientation is independent from the
+                                        // analysis state. Keep it synchronized even if Analysis
+                                        // already has this target rotation.
+                                        if (previewRotationChanged) {
+                                            preview.targetRotation = updatedRotation
+                                        }
+
+                                        if (analysisRotationChanged) {
                                             // The shared core serializes this reset before subsequent frames.
                                             activeCore.resetSessionAsync()
                                             analysis.targetRotation = updatedRotation
-                                            preview.targetRotation = updatedRotation
                                             consecutiveNoFaceFrames.set(0)
                                             lastNoFaceCoordinateSpace.set(null)
+                                        }
+
+                                        if (previewRotationChanged || analysisRotationChanged) {
                                             ContextCompat.getMainExecutor(activity).execute {
                                                 if (!disposed.get()) {
                                                     liveDiagnostic =
-                                                        "设备物理方向已更新：CameraX targetRotation=$updatedRotation；共享检测状态已重置"
+                                                        "设备物理方向=$orientation°；Preview targetRotation=" + preview.targetRotation +
+                                                            "；Analysis targetRotation=" + analysis.targetRotation +
+                                                            if (analysisRotationChanged) "；共享检测状态已重置" else "；检测状态保持不变"
                                                 }
                                             }
                                         }
