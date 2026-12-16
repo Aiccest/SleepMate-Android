@@ -1277,6 +1277,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var exposureController: CameraExposureController? = null
         var displayManager: android.hardware.display.DisplayManager? = null
         var displayRotationListener: android.hardware.display.DisplayManager.DisplayListener? = null
+        var orientationEventListener: android.view.OrientationEventListener? = null
         var analysisDetached = false
         SleepMateLog.record(
             this,
@@ -1359,77 +1360,68 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             activeCameraProvider = resolvedProvider
             activeImageAnalysis = imageAnalysis
 
-            // targetRotation must follow display changes during this camera window,
-            // not only the orientation observed when ImageAnalysis was first built.
+            // Display rotation alone may not change when the app/device locks
+            // reverse-portrait orientation. CameraX recommends an orientation listener
+            // in that case so ImageAnalysis receives the actual physical device heading.
             val rotationManager = getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
             val rotationHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            val applyTargetRotation: (Int, String) -> Unit = { updatedRotation, source ->
+                if (activeImageAnalysis === imageAnalysis &&
+                    cameraWindowId == windowId &&
+                    imageAnalysis.targetRotation != updatedRotation
+                ) {
+                    // Serialize the coordinate-space boundary with analyzer callbacks.
+                    // Reset before subsequent frames are admitted in the new orientation.
+                    cameraOrientationGeneration.incrementAndGet()
+                    synchronized(cameraWindowStateLock) {
+                        if (cameraWindowId == windowId) {
+                            consecutiveNoFaceFramesInWindow = 0
+                        }
+                    }
+                    val orientationReset = synchronized(detectorLock) {
+                        detector?.resetSessionAsync()
+                    }
+                    imageAnalysis.targetRotation = updatedRotation
+                    orientationReset?.addOnFailureListener { error ->
+                        val invalidated = synchronized(cameraWindowStateLock) {
+                            if (cameraWindowId == windowId) {
+                                cameraWindowAcceptingFrames = false
+                                cameraWindowId++
+                                validFrameAnalyzedInWindow = false
+                                resetOpenEyeConfirmationLocked()
+                                true
+                            } else false
+                        }
+                        try {
+                            SleepMateLog.record(
+                                this@ProtectionService,
+                                "ML Kit orientation reset after $source rotation failed: " +
+                                    "${error.javaClass.simpleName}: ${error.message ?: "no message"}; " +
+                                    "currentWindowInvalidated=$invalidated"
+                            )
+                        } catch (_: Throwable) {
+                            // Rotation diagnostics must not interrupt camera analysis.
+                        }
+                    }
+                    SleepMateLog.record(
+                        this@ProtectionService,
+                        "camera $source rotation updated during window #$windowId: $updatedRotation; " +
+                            "ML Kit orientation/tracking reset queued"
+                    )
+                }
+            }
             val rotationListener = object : android.hardware.display.DisplayManager.DisplayListener {
                 override fun onDisplayAdded(displayId: Int) = Unit
                 override fun onDisplayRemoved(displayId: Int) = Unit
                 override fun onDisplayChanged(displayId: Int) {
                     if (displayId != android.view.Display.DEFAULT_DISPLAY) return
                     rotationHandler.post {
-                        // Serialize the rotation boundary with analyzer callbacks. An
-                        // already-running analyzeFrame() must submit its old-space frame
-                        // before the reset is queued; frames admitted after targetRotation
-                        // changes are then submitted behind that reset.
                         try {
                             cameraExecutor.execute {
-                                if (activeImageAnalysis !== imageAnalysis || cameraWindowId != windowId) {
-                                    return@execute
-                                }
                                 val display = rotationManager.getDisplay(displayId) ?: return@execute
-                                val updatedRotation = display.rotation
-                                if (imageAnalysis.targetRotation != updatedRotation) {
-                                    // Results from frames submitted in the previous coordinate space
-                                    // must not update awake evidence after this boundary.
-                                    cameraOrientationGeneration.incrementAndGet()
-                                    // The low-light fallback streak is tied to one camera
-                                    // coordinate space. Do not let empty frames from the
-                                    // previous display orientation trigger enhancement here.
-                                    synchronized(cameraWindowStateLock) {
-                                        if (cameraWindowId == windowId) {
-                                            consecutiveNoFaceFramesInWindow = 0
-                                        }
-                                    }
-                                    val orientationReset = synchronized(detectorLock) {
-                                        detector?.resetSessionAsync()
-                                    }
-                                    imageAnalysis.targetRotation = updatedRotation
-                                    orientationReset?.addOnFailureListener { error ->
-                                        // The old recovery lock belongs to the previous CameraX
-                                        // coordinate space. If it cannot be reset, invalidate this
-                                        // entire window rather than allowing frames in the new space
-                                        // to be interpreted with stale posture state.
-                                        val invalidated = synchronized(cameraWindowStateLock) {
-                                            if (cameraWindowId == windowId) {
-                                                cameraWindowAcceptingFrames = false
-                                                cameraWindowId++
-                                                validFrameAnalyzedInWindow = false
-                                                resetOpenEyeConfirmationLocked()
-                                                true
-                                            } else false
-                                        }
-                                        try {
-                                            SleepMateLog.record(
-                                                this@ProtectionService,
-                                                "ML Kit orientation reset after display rotation failed: " +
-                                                    "${error.javaClass.simpleName}: ${error.message ?: "no message"}; " +
-                                                    "currentWindowInvalidated=$invalidated"
-                                            )
-                                        } catch (_: Throwable) {
-                                            // Rotation diagnostics must not interrupt camera analysis.
-                                        }
-                                    }
-                                    SleepMateLog.record(
-                                        this@ProtectionService,
-                                        "camera display rotation updated during window #$windowId: $updatedRotation; ML Kit orientation/tracking reset queued"
-                                    )
-                                }
+                                applyTargetRotation(display.rotation, "display")
                             }
                         } catch (rejected: java.util.concurrent.RejectedExecutionException) {
-                            // The window is already shutting down; its final session
-                            // teardown owns the detector reset and no later frame is admitted.
                             try {
                                 SleepMateLog.record(
                                     this@ProtectionService,
@@ -1450,6 +1442,43 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.record(
                     this,
                     "display rotation listener registration failed; keep bind-time targetRotation: ${rotationError.javaClass.simpleName}: ${rotationError.message}"
+                )
+            }
+
+            val orientationListener = object : android.view.OrientationEventListener(this) {
+                override fun onOrientationChanged(orientation: Int) {
+                    val updatedRotation = FaceOrientationRecoveryPolicy
+                        .cameraTargetRotationForDeviceOrientation(orientation) ?: return
+                    rotationHandler.post {
+                        try {
+                            cameraExecutor.execute {
+                                applyTargetRotation(updatedRotation, "physical device orientation")
+                            }
+                        } catch (rejected: java.util.concurrent.RejectedExecutionException) {
+                            try {
+                                SleepMateLog.record(
+                                    this@ProtectionService,
+                                    "physical orientation update skipped because camera executor is shutting down for window #$windowId"
+                                )
+                            } catch (_: Throwable) {
+                                // Diagnostics must not interrupt camera cleanup.
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                if (orientationListener.canDetectOrientation()) {
+                    orientationListener.enable()
+                    orientationEventListener = orientationListener
+                    SleepMateLog.record(this, "physical device orientation listener enabled for camera window #$windowId")
+                } else {
+                    SleepMateLog.record(this, "physical device orientation listener unavailable; display rotation listener remains active")
+                }
+            } catch (orientationError: Exception) {
+                SleepMateLog.record(
+                    this,
+                    "physical device orientation listener registration failed: ${orientationError.javaClass.simpleName}: ${orientationError.message}"
                 )
             }
 
@@ -1624,6 +1653,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraWindowId++
                 }
             }
+
+            // Disable physical-orientation callbacks before detaching the analyzer so
+            // no late sensor event can retarget a later camera window.
+            orientationEventListener?.let { listener ->
+                runCameraCleanupStep("disable physical device orientation listener") {
+                    listener.disable()
+                }
+            }
+            orientationEventListener = null
 
             // Unregister before camera teardown; no stale callback may retarget a later window.
             val rotationManager = displayManager
