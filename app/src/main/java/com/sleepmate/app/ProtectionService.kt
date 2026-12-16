@@ -2700,9 +2700,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
         } catch (e: Exception) {
             val submittedTask = submittedMlKitTask
-            if (frameResultHandled.compareAndSet(false, true) && submittedTask != null) {
-                try {
-                    synchronized(cameraWindowStateLock) {
+            if (submittedTask != null) {
+                if (frameResultHandled.compareAndSet(false, true)) {
+                    try {
+                        synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
                             mlKitFailureCountInWindow++
                             detectorFailureFramesInWindow++
@@ -2710,7 +2711,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             resetOpenEyeConfirmationLocked(preserveAwakeConfirmation = true)
                         }
                     }
-                } catch (_: Throwable) {}
+                    } catch (_: Throwable) {}
+                }
                 // Inference is already running. Never recycle its input or close
                 // the proxy from this catch: a listener-registration failure is
                 // not proof that the underlying Task has stopped using them.
