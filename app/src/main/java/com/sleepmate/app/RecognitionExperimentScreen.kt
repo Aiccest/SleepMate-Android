@@ -128,6 +128,7 @@ internal fun RecognitionExperimentScreen(
         var boundAnalysis: ImageAnalysis? = null
         var boundPreview: Preview? = null
         var exposureController: CameraExposureController? = null
+        var orientationEventListener: android.view.OrientationEventListener? = null
         val disposed = AtomicBoolean(false)
         // The global CameraX provider future may outlive this Compose effect.
         // Store the Activity-capturing continuation behind a clearable reference
@@ -552,6 +553,39 @@ internal fun RecognitionExperimentScreen(
                                 if (!disposed.get()) exposureDiagnostic = message
                             }
                         }
+                        // Keep the experiment page's input orientation identical to formal
+                        // monitoring, including reverse portrait when display rotation is locked.
+                        val orientationListener = object : android.view.OrientationEventListener(activity) {
+                            override fun onOrientationChanged(orientation: Int) {
+                                val updatedRotation = FaceOrientationRecoveryPolicy
+                                    .cameraTargetRotationForDeviceOrientation(orientation) ?: return
+                                try {
+                                    analysisExecutor.execute {
+                                        if (disposed.get() || boundAnalysis !== analysis) return@execute
+                                        if (analysis.targetRotation != updatedRotation) {
+                                            // The shared core serializes this reset before subsequent frames.
+                                            activeCore.resetSessionAsync()
+                                            analysis.targetRotation = updatedRotation
+                                            preview.targetRotation = updatedRotation
+                                            consecutiveNoFaceFrames.set(0)
+                                            lastNoFaceCoordinateSpace.set(null)
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (!disposed.get()) {
+                                                    liveDiagnostic =
+                                                        "设备物理方向已更新：CameraX targetRotation=$updatedRotation；共享检测状态已重置"
+                                                }
+                                            }
+                                        }
+                                    }
+                                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                                    // The analyzer is already shutting down with this effect.
+                                }
+                            }
+                        }
+                        if (orientationListener.canDetectOrientation()) {
+                            orientationListener.enable()
+                            orientationEventListener = orientationListener
+                        }
                         cameraReady = true
                         status = "正式识别映像已就绪：与保护服务共用 MediaImage 分析入口（仅展示，不做睡眠判定）"
                     } catch (error: Exception) {
@@ -582,6 +616,8 @@ internal fun RecognitionExperimentScreen(
             // completion callbacks release their resources.
             synchronized(frameAdmissionLock) { disposed.set(true) }
             providerInitCallbackRef.set(null)
+            runCatching { orientationEventListener?.disable() }
+            orientationEventListener = null
             runCatching { exposureController?.close() }
             exposureController = null
             // Analyzer detachment and provider unbinding are independent cleanup
