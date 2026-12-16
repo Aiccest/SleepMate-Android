@@ -2700,7 +2700,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
         } catch (e: Exception) {
             val submittedTask = submittedMlKitTask
-            if (submittedTask != null) {
+            if (frameResultHandled.compareAndSet(false, true) && submittedTask != null) {
                 try {
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
@@ -2767,7 +2767,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         } catch (e: OutOfMemoryError) {
             val submittedTask = submittedMlKitTask
-            if (submittedTask != null) {
+            if (frameResultHandled.compareAndSet(false, true) && submittedTask != null) {
                 try {
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId) {
