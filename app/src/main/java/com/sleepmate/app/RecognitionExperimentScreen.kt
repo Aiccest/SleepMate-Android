@@ -632,7 +632,6 @@ internal fun RecognitionExperimentScreen(
 
                                         if (analysisRotationChanged) {
                                             // The shared core serializes this reset before subsequent frames.
-                                            val resetGeneration = previewOrientationGeneration.get()
                                             orientationSessionHealthy.set(false)
                                             activeCore.resetSessionAsync()
                                                 .addOnCompleteListener { task ->
