@@ -123,6 +123,31 @@ class SharedExposureFeedbackCoreTest {
     }
 
     @Test
+    fun missingCaptureMetadataDoesNotBlockIndependentFeedbackOrClearExpectation() {
+        val core = SharedExposureFeedbackCore()
+
+        core.expectManualExposureFeedback()
+        core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = null)
+        assertEquals(false, core.aeLockActive)
+        assertEquals(false, core.manualModeActive)
+
+        core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = true)
+        assertEquals(true, core.manualModeActive)
+        assertEquals(false, core.aeLockActive)
+    }
+
+    @Test
+    fun conflictingCaptureMetadataDoesNotOverwriteExpectedMode() {
+        val core = SharedExposureFeedbackCore()
+
+        core.expectAeLockFeedback(true)
+        core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = false)
+        assertEquals(false, core.aeLockActive)
+        core.onCaptureFeedback(aeLockEnabled = true, manualExposureEnabled = false)
+        assertEquals(true, core.aeLockActive)
+    }
+
+    @Test
     fun manualExposureTargetRespectsFrameAndCameraLimitsWithoutShorteningExistingLongExposure() {
         val core = SharedExposureFeedbackCore()
 
