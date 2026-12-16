@@ -1391,26 +1391,39 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // coalesce A→B→A before CameraX targetRotation is updated.
             val physicalOrientationEventGeneration = AtomicLong(0L)
             val appliedPhysicalOrientationEventGeneration = AtomicLong(0L)
-            fun invalidateOrientationWindow(resetGeneration: Long, updatedRotation: Int) {
+            fun invalidateOrientationWindow(
+                resetGeneration: Long,
+                updatedRotation: Int,
+                resetTicket: OrientationFrameAdmission.ResetTicket,
+                retireDetectorSession: Boolean = false,
+                claimCompletion: AtomicBoolean? = null
+            ): Boolean {
                 val invalidated = synchronized(cameraWindowStateLock) {
                     if (cameraWindowId == windowId &&
                         activeImageAnalysis === imageAnalysis &&
                         cameraOrientationGeneration.get() == resetGeneration &&
-                        imageAnalysis.targetRotation == updatedRotation
+                        imageAnalysis.targetRotation == updatedRotation &&
+                        cameraOrientationResetPending &&
+                        orientationAdmission.isResetCurrent(resetTicket) &&
+                        (claimCompletion == null || claimCompletion.compareAndSet(false, true))
                     ) {
+                        // Validate the ticket and perform every destructive action
+                        // under the same lock used by synchronous sensor requests.
+                        // A newer A→B→A request therefore cannot be invalidated by
+                        // this older reset's timeout or failure callback.
+                        if (retireDetectorSession) detectorSessions.retireActive()
+                        orientationAdmission.completeReset(resetTicket, false)
                         cameraOrientationResetPending = false
                         cameraWindowAcceptingFrames = false
                         cameraWindowInvalidated.set(true)
                         cameraWindowId++
                         validFrameAnalyzedInWindow = false
                         resetOpenEyeConfirmationLocked()
+                        orientationAdmission.close()
                         true
                     } else false
                 }
                 if (invalidated) {
-                    // Only the reset that still owns this window may close its gate.
-                    // A stale failure callback must not poison a newer orientation ticket.
-                    orientationAdmission.close()
                     try {
                         SleepMateLog.record(
                             this@ProtectionService,
@@ -1420,6 +1433,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         // Diagnostics must not interrupt camera analysis.
                     }
                 }
+                return invalidated
             }
             val applyTargetRotation: (Int, String) -> Unit = rotationUpdate@{ updatedRotation, source ->
                 val requestedPhysicalGeneration = physicalOrientationEventGeneration.get()
@@ -1465,7 +1479,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         submitDetectorSessionReset(createIfMissing = true)
                     } catch (resetError: Throwable) {
                         null.also {
-                            invalidateOrientationWindow(resetGeneration, updatedRotation)
+                            invalidateOrientationWindow(resetGeneration, updatedRotation, resetTicket)
                             try {
                                 SleepMateLog.record(
                                     this@ProtectionService,
@@ -1499,23 +1513,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // inside the same window-state critical section. Otherwise a newer
                             // physical rotation can submit its reset between the check and
                             // retireActive(), allowing this stale timeout to retire the new session.
-                            val retiredCurrentSession = synchronized(cameraWindowStateLock) {
-                                val stillCurrent = cameraWindowId == windowId &&
-                                    cameraOrientationGeneration.get() == resetGeneration &&
-                                    cameraOrientationResetPending &&
-                                    // The sensor closes/supersedes the gate synchronously,
-                                    // before its coalesced CameraExecutor update increments
-                                    // cameraOrientationGeneration. Do not let an obsolete
-                                    // timeout retire the session during that handoff.
-                                    orientationAdmission.isResetCurrent(resetTicket)
-                                if (stillCurrent &&
-                                    resetCompletionHandled.compareAndSet(false, true)
-                                ) {
-                                    detectorSessions.retireActive()
-                                    orientationAdmission.completeReset(resetTicket, false)
-                                    true
-                                } else false
-                            }
+                            val retiredCurrentSession = invalidateOrientationWindow(
+                                resetGeneration,
+                                updatedRotation,
+                                resetTicket,
+                                retireDetectorSession = true,
+                                claimCompletion = resetCompletionHandled
+                            )
                             if (retiredCurrentSession) {
                                 invalidateOrientationWindow(resetGeneration, updatedRotation)
                                 try {
@@ -1560,7 +1564,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                             }
                                         }
                                     } else {
-                                        orientationAdmission.completeReset(resetTicket, false)
                                         val error = completed.exception
                                             ?: IllegalStateException("ML Kit orientation reset failed")
                                         invalidateOrientationWindow(resetGeneration, updatedRotation)
