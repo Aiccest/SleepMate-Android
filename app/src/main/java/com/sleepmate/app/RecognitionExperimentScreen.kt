@@ -167,7 +167,8 @@ internal fun RecognitionExperimentScreen(
         // projected with the Preview transform belonging to the newer direction.
         val previewOrientationGeneration = AtomicInteger(0)
         val requestedPreviewRotation = AtomicInteger(displayRotation)
-        val orientationSessionHealthy = AtomicBoolean(true)
+        // Shared direction barrier; local generation also covers Preview layout changes.
+        val orientationAdmission = OrientationFrameAdmission(displayRotation)
         // A PreviewView layout change alters its output transform even when the camera
         // target rotation is unchanged. Invalidate in-flight frame results at that
         // boundary so an old source transform is never mapped through a new view matrix.
@@ -235,9 +236,10 @@ internal fun RecognitionExperimentScreen(
             // requested rotation, generation, and single-flight reservation one
             // atomic decision relative to sensor callbacks.
             val requestedRotation = requestedPreviewRotation.get()
-            if (disposed.get() ||
-                !orientationSessionHealthy.get() ||
-                analysis.targetRotation != requestedRotation ||
+            val admittedGeneration = if (
+                !disposed.get() && analysis.targetRotation == requestedRotation
+            ) orientationAdmission.tryBeginFrame(analysis.targetRotation) else null
+            if (admittedGeneration == null ||
                 !detectInFlight.compareAndSet(false, true)
             ) {
                 null
@@ -601,12 +603,10 @@ internal fun RecognitionExperimentScreen(
                                     val previousRequestedRotation = requestedPreviewRotation.getAndSet(updatedRotation)
                                     val changed = previousRequestedRotation != updatedRotation
                                     if (changed) {
-                                        // Invalidate old results and close frame admission
-                                        // atomically with the analyzer's admission snapshot.
+                                        // Close shared admission in the sensor callback before
+                                        // Preview/Analysis target updates are dispatched.
+                                        orientationAdmission.requestRotation(updatedRotation)
                                         previewOrientationGeneration.incrementAndGet()
-                                        if (analysis.targetRotation != updatedRotation) {
-                                            orientationSessionHealthy.set(false)
-                                        }
                                     }
                                     changed
                                 }
@@ -635,14 +635,15 @@ internal fun RecognitionExperimentScreen(
                                         // this executor drains the intermediate request. The session
                                         // is still unhealthy even when the final target equals the old one.
                                         val resetRequired =
-                                            analysisRotationChanged || !orientationSessionHealthy.get()
+                                            analysisRotationChanged || !orientationAdmission.isHealthy()
 
                                         if (resetRequired) {
                                             // Capture the request generation. Rotation values can
                                             // cycle A→B→A, so comparing targetRotation alone cannot
                                             // distinguish an obsolete reset callback (the ABA case).
                                             val resetGeneration = previewOrientationGeneration.get()
-                                            orientationSessionHealthy.set(false)
+                                            val resetTicket = orientationAdmission.beginReset(latestRotation)
+                                                ?: return@execute
                                             // Publish the newest coordinate space before resetting
                                             // detector state; no admitted frame may use the old target.
                                             if (analysisRotationChanged) {
@@ -665,8 +666,8 @@ internal fun RecognitionExperimentScreen(
                                                                 requestedPreviewRotation.get() == latestRotation &&
                                                                 analysis.targetRotation == latestRotation
                                                             ) {
-                                                                orientationSessionHealthy.set(true)
-                                                                true
+                                                                orientationAdmission.completeReset(resetTicket, true) ==
+                                                                    OrientationFrameAdmission.ResetResult.REOPENED
                                                             } else {
                                                                 false
                                                             }
@@ -685,6 +686,7 @@ internal fun RecognitionExperimentScreen(
                                                             }
                                                         }
                                                     } else {
+                                                        orientationAdmission.completeReset(resetTicket, false)
                                                         val error = task.exception
                                                         ContextCompat.getMainExecutor(activity).execute {
                                                             val stillCurrent = synchronized(frameAdmissionLock) {
@@ -704,6 +706,7 @@ internal fun RecognitionExperimentScreen(
                                                     }
                                                 }
                                             } catch (resetError: Throwable) {
+                                                orientationAdmission.completeReset(resetTicket, false)
                                                 val resetIsCurrent = synchronized(frameAdmissionLock) {
                                                     !disposed.get() &&
                                                         previewOrientationGeneration.get() == resetGeneration &&
