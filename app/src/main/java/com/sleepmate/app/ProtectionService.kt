@@ -1275,6 +1275,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             maxSuccessfulFrameGapMs = 0L
             cameraTaskDrainTimedOutInWindow = false
             ++cameraWindowId
+            // The preceding session reset completed before this window was opened.
+            cameraOrientationResetPending = false
             cameraWindowAcceptingFrames = true
             cameraWindowId
         }
