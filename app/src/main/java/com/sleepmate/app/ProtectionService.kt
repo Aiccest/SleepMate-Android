@@ -1192,7 +1192,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (activeCameraProvider === leftoverProvider) activeCameraProvider = null
         }
         val sessionReset = submitDetectorSessionReset(createIfMissing = true)
-        sessionReset?.let { task ->
+            ?: throw IllegalStateException("No detector session capacity is available")
+        sessionReset.let { task ->
             val resetCompleted = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
                 suspendCancellableCoroutine<Unit> { continuation ->
                     task.addOnCompleteListener { completed ->
@@ -1481,6 +1482,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     } else {
                         val resetCompletionHandled = AtomicBoolean(false)
+                        // A hung reset must not keep this window's frame gate closed forever.
+                        // Retire only if this exact orientation generation is still current.
+                        scope.launch {
+                            delay(CAMERA_TASK_DRAIN_TIMEOUT_MS)
+                            val stillCurrent = synchronized(cameraWindowStateLock) {
+                                cameraWindowId == windowId &&
+                                    cameraOrientationGeneration.get() == resetGeneration &&
+                                    cameraOrientationResetPending
+                            }
+                            if (stillCurrent && resetCompletionHandled.compareAndSet(false, true)) {
+                                detectorSessions.retireActive()
+                                orientationAdmission.completeReset(resetTicket, false)
+                                invalidateOrientationWindow(resetGeneration, updatedRotation)
+                                try {
+                                    SleepMateLog.record(
+                                        this@ProtectionService,
+                                        "ML Kit orientation reset timed out after $CAMERA_TASK_DRAIN_TIMEOUT_MS ms; detector session retired"
+                                    )
+                                } catch (_: Throwable) {
+                                    // Timeout recovery must not depend on diagnostics.
+                                }
+                            }
+                        }
                         orientationReset.addOnCompleteListener(java.util.concurrent.Executor { command -> command.run() }) { completed ->
                             try {
                                 cameraExecutor.execute {
