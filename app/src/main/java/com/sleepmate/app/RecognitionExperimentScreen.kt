@@ -648,8 +648,9 @@ internal fun RecognitionExperimentScreen(
                                             if (analysisRotationChanged) {
                                                 analysis.targetRotation = latestRotation
                                             }
-                                            activeCore.resetSessionAsync()
-                                                .addOnCompleteListener { task ->
+                                            try {
+                                                activeCore.resetSessionAsync()
+                                                    .addOnCompleteListener { task ->
                                                     val resetIsCurrent = synchronized(frameAdmissionLock) {
                                                         !disposed.get() &&
                                                             previewOrientationGeneration.get() == resetGeneration &&
@@ -702,6 +703,31 @@ internal fun RecognitionExperimentScreen(
                                                         }
                                                     }
                                                 }
+                                            } catch (resetError: Throwable) {
+                                                val resetIsCurrent = synchronized(frameAdmissionLock) {
+                                                    !disposed.get() &&
+                                                        previewOrientationGeneration.get() == resetGeneration &&
+                                                        requestedPreviewRotation.get() == latestRotation &&
+                                                        analysis.targetRotation == latestRotation
+                                                }
+                                                if (resetIsCurrent) {
+                                                    ContextCompat.getMainExecutor(activity).execute {
+                                                        val stillCurrent = synchronized(frameAdmissionLock) {
+                                                            !disposed.get() &&
+                                                                previewOrientationGeneration.get() == resetGeneration &&
+                                                                requestedPreviewRotation.get() == latestRotation &&
+                                                                analysis.targetRotation == latestRotation
+                                                        }
+                                                        if (stillCurrent) {
+                                                            cameraReady = false
+                                                            liveOverlays = emptyList()
+                                                            status = "方向切换后检测状态重置无法启动，已暂停实验识别：" +
+                                                                resetError.javaClass.simpleName
+                                                            liveDiagnostic = status
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             consecutiveNoFaceFrames.set(0)
                                             lastNoFaceCoordinateSpace.set(null)
                                         }
