@@ -1376,6 +1376,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Once a physical sensor reading is available, it takes precedence over
             // a possibly locked display rotation for the remainder of this camera window.
             val physicalOrientationTargetRotation = java.util.concurrent.atomic.AtomicInteger(-1)
+            // Preserve physical-orientation transitions even when queued callbacks
+            // coalesce A→B→A before CameraX targetRotation is updated.
+            val physicalOrientationEventGeneration = AtomicLong(0L)
+            val appliedPhysicalOrientationEventGeneration = AtomicLong(0L)
             fun invalidateOrientationWindow(resetGeneration: Long, updatedRotation: Int) {
                 val invalidated = synchronized(cameraWindowStateLock) {
                     if (cameraWindowId == windowId &&
@@ -1404,9 +1408,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
             val applyTargetRotation: (Int, String) -> Unit = rotationUpdate@{ updatedRotation, source ->
+                val requestedPhysicalGeneration = physicalOrientationEventGeneration.get()
+                val physicalDirectionChanged = source == "physical device orientation" &&
+                    requestedPhysicalGeneration != appliedPhysicalOrientationEventGeneration.get()
+                val targetRotationChanged = imageAnalysis.targetRotation != updatedRotation
                 if (activeImageAnalysis === imageAnalysis &&
                     cameraWindowId == windowId &&
-                    imageAnalysis.targetRotation != updatedRotation
+                    (targetRotationChanged || physicalDirectionChanged)
                 ) {
                     // Close frame admission before changing the coordinate space.
                     // The analyzer uses the same cameraExecutor, while the shared-core
@@ -1421,6 +1429,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // an analyzer callback cannot slip in between these two operations.
                             cameraOrientationResetPending = true
                             consecutiveNoFaceFramesInWindow = 0
+                            if (source == "physical device orientation") {
+                                appliedPhysicalOrientationEventGeneration.set(requestedPhysicalGeneration)
+                            }
                             cameraOrientationGeneration.incrementAndGet()
                         }
                     } ?: return@rotationUpdate
@@ -1543,9 +1554,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
             val orientationListener = object : android.view.OrientationEventListener(this) {
                 override fun onOrientationChanged(orientation: Int) {
+                    val currentPhysicalRotation = physicalOrientationTargetRotation.get()
+                        .takeIf { it >= 0 } ?: imageAnalysis.targetRotation
                     val updatedRotation = FaceOrientationRecoveryPolicy
-                        .cameraTargetRotationForDeviceOrientation(orientation, imageAnalysis.targetRotation) ?: return
-                    physicalOrientationTargetRotation.set(updatedRotation)
+                        .cameraTargetRotationForDeviceOrientation(orientation, currentPhysicalRotation) ?: return
+                    val previousRequestedRotation = physicalOrientationTargetRotation.getAndSet(updatedRotation)
+                    if (previousRequestedRotation != updatedRotation) {
+                        physicalOrientationEventGeneration.incrementAndGet()
+                    }
                     rotationHandler.post {
                         try {
                             cameraExecutor.execute {
