@@ -1,5 +1,7 @@
 package com.sleepmate.app
 
+internal const val LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES = 3
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
