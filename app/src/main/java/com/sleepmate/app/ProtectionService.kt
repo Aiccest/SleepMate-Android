@@ -946,8 +946,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val previousSensorEventAt = lastSensorEventAtElapsedMs
         // A fresh callback after a long delivery gap cannot continue an older
         // stillness interval: no sensor evidence exists for the missing period.
-        if (previousSensorEventAt > 0L &&
-            now - previousSensorEventAt > SENSOR_EVENT_STALE_TIMEOUT_MS
+        if (MotionSampleContinuityPolicy.shouldResetStillness(
+                previousSensorEventAt,
+                now,
+                SENSOR_EVENT_STALE_TIMEOUT_MS
+            )
         ) {
             stillSince = 0L
         }
