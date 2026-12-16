@@ -231,6 +231,16 @@ internal fun RecognitionExperimentScreen(
             if (!posted) activityDestroyCleanupScheduled.set(false)
         }
 
+        fun isFrameOrientationAdmissibleForExposure(analysis: ImageAnalysis): Boolean =
+            synchronized(frameAdmissionLock) {
+                // Exposure sampling follows the same orientation barrier as formal monitoring,
+                // but does not claim the detector's single-flight slot. This preserves sampling
+                // on frames dropped only because ML Kit is still processing the previous frame.
+                !disposed.get() &&
+                    analysis.targetRotation == requestedPreviewRotation.get() &&
+                    orientationAdmission.isHealthy()
+            }
+
         fun tryBeginFrame(analysis: ImageAnalysis): Int? = synchronized(frameAdmissionLock) {
             // Rotation requests and frame admission share the gate's monitor.
             // This local lock additionally couples disposal and single-flight ownership.
@@ -293,31 +303,31 @@ internal fun RecognitionExperimentScreen(
                         )
                         val analysis = analysisBuilder.build()
                         analysis.setAnalyzer(analysisExecutor) { proxy ->
-                            // Match formal monitoring: sample untouched camera exposure first;
-                            // exposure feedback failure must not suppress face recognition.
-                            try {
-                                exposureController?.onImageFrame(proxy)
-                            } catch (error: Throwable) {
-                                if (error is Error) {
-                                    // Exposure sampling runs before frame admission transfers
-                                    // proxy ownership to finishFrame(); close it before propagating
-                                    // a fatal error so this early exit cannot leak CameraX buffers.
-                                    runCatching { proxy.close() }
-                                    throw error
-                                }
-                                runCatching {
-                                    ContextCompat.getMainExecutor(activity).execute {
-                                        if (!disposed.get()) {
-                                            exposureDiagnostic = "曝光反馈暂不可用：${error.javaClass.simpleName}"
+                            // Do not feed exposure control with frames from a pending or
+                            // obsolete orientation epoch. Keep sampling before detector
+                            // single-flight admission so ML Kit-busy frames still inform exposure,
+                            // matching the formal monitor's detector_busy path.
+                            if (isFrameOrientationAdmissibleForExposure(analysis)) {
+                                try {
+                                    exposureController?.onImageFrame(proxy)
+                                } catch (error: Throwable) {
+                                    if (error is Error) {
+                                        // Sampling precedes ImageProxy ownership transfer.
+                                        runCatching { proxy.close() }
+                                        throw error
+                                    }
+                                    runCatching {
+                                        ContextCompat.getMainExecutor(activity).execute {
+                                            if (!disposed.get()) {
+                                                exposureDiagnostic = "曝光反馈暂不可用：${error.javaClass.simpleName}"
+                                            }
                                         }
                                     }
                                 }
                             }
                             // A physical-orientation event invalidates the current
                             // coordinate space before the analyzer executor applies the new
-                            // targetRotation. Drop frames in that gap instead of tagging an
-                            // old-orientation buffer with the new generation. Do this before
-                            // frame admission so rejected frames cannot leak the in-flight slot.
+                            // targetRotation.
                             val frameOrientationGeneration = tryBeginFrame(analysis)
                             if (frameOrientationGeneration == null) {
                                 runCatching { proxy.close() }
