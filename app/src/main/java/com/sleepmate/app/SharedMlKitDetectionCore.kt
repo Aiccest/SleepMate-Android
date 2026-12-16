@@ -48,12 +48,18 @@ internal fun <T> registerTerminalListenerOrAwait(
     registerListener: ((Task<T>) -> Unit) -> Unit,
     onComplete: (Task<T>) -> Unit
 ): Throwable? {
+    val completionHandled = AtomicBoolean(false)
+    val handleCompletionOnce: (Task<T>) -> Unit = { completedTask ->
+        if (completionHandled.compareAndSet(false, true)) {
+            onComplete(completedTask)
+        }
+    }
     return try {
-        registerListener(onComplete)
+        registerListener(handleCompletionOnce)
         null
     } catch (error: Throwable) {
         awaitMlKitTaskTerminal(task)
-        onComplete(task)
+        handleCompletionOnce(task)
         error
     }
 }
@@ -498,9 +504,7 @@ internal class SharedMlKitDetectionCore(
             return completion.task
         }
         var submittedResetTask: Task<Void>? = null
-        val resetCompletionHandled = AtomicBoolean(false)
         val finishReset: (Task<Void>) -> Unit = { completedTask ->
-            if (resetCompletionHandled.compareAndSet(false, true)) {
                 if (!completedTask.isSuccessful) {
                     completion.trySetException(
                         completedTask.exception
@@ -531,7 +535,6 @@ internal class SharedMlKitDetectionCore(
                         if (error is Error) throw error
                     }
                 }
-            }
         }
         try {
             val resetTask = detector.resetOrientationRecoveryAsync()
