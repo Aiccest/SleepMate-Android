@@ -37,6 +37,17 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun orientationEventDegreesMapToCameraXTargetRotation() {
+        assertEquals(0, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(0))
+        assertEquals(270, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(90))
+        assertEquals(180, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(180))
+        assertEquals(90, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(270))
+        assertEquals(0, FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(359))
+        assertNull(FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(-1))
+        assertNull(FaceOrientationRecoveryPolicy.cameraTargetRotationForDeviceOrientation(360))
+    }
+
+    @Test
     fun cameraXRotationIsUsedAsTheOnlyBaseOrientation() {
         assertEquals(0, normalizeCameraRotationDegrees(0))
         assertEquals(90, normalizeCameraRotationDegrees(90))
