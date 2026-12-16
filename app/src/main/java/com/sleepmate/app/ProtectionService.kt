@@ -1365,6 +1365,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // in that case so ImageAnalysis receives the actual physical device heading.
             val rotationManager = getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
             val rotationHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            // Once a physical sensor reading is available, it takes precedence over
+            // a possibly locked display rotation for the remainder of this camera window.
+            val physicalOrientationTargetRotation = java.util.concurrent.atomic.AtomicInteger(-1)
             val applyTargetRotation: (Int, String) -> Unit = { updatedRotation, source ->
                 if (activeImageAnalysis === imageAnalysis &&
                     cameraWindowId == windowId &&
@@ -1419,7 +1422,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         try {
                             cameraExecutor.execute {
                                 val display = rotationManager.getDisplay(displayId) ?: return@execute
-                                applyTargetRotation(display.rotation, "display")
+                                val physicalRotation = physicalOrientationTargetRotation.get()
+                                if (physicalRotation >= 0) {
+                                    applyTargetRotation(physicalRotation, "physical device orientation")
+                                } else {
+                                    applyTargetRotation(display.rotation, "display")
+                                }
                             }
                         } catch (rejected: java.util.concurrent.RejectedExecutionException) {
                             try {
@@ -1449,6 +1457,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 override fun onOrientationChanged(orientation: Int) {
                     val updatedRotation = FaceOrientationRecoveryPolicy
                         .cameraTargetRotationForDeviceOrientation(orientation) ?: return
+                    physicalOrientationTargetRotation.set(updatedRotation)
                     rotationHandler.post {
                         try {
                             cameraExecutor.execute {
