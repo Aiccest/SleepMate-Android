@@ -1494,7 +1494,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     if (orientationReset == null) {
                         // A live camera window without its shared detector is not a
                         // healthy session. Never reopen admission without a completed reset.
-                        invalidateOrientationWindow(resetGeneration, updatedRotation)
+                        invalidateOrientationWindow(resetGeneration, updatedRotation, resetTicket)
                         try {
                             SleepMateLog.record(
                                 this@ProtectionService,
@@ -1521,7 +1521,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 claimCompletion = resetCompletionHandled
                             )
                             if (retiredCurrentSession) {
-                                invalidateOrientationWindow(resetGeneration, updatedRotation)
                                 try {
                                     SleepMateLog.record(
                                         this@ProtectionService,
@@ -1566,7 +1565,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     } else {
                                         val error = completed.exception
                                             ?: IllegalStateException("ML Kit orientation reset failed")
-                                        invalidateOrientationWindow(resetGeneration, updatedRotation)
+                                        invalidateOrientationWindow(resetGeneration, updatedRotation, resetTicket)
                                         try {
                                             SleepMateLog.record(
                                                 this@ProtectionService,
