@@ -43,17 +43,26 @@ internal fun awaitMlKitTaskTerminal(task: Task<*>) {
  * completion path. The caller owns exactly-once handling when a listener may
  * have run before registration surfaced an exception.
  */
+internal fun onceCallback(callback: () -> Unit): () -> Unit {
+    val handled = AtomicBoolean(false)
+    return {
+        if (handled.compareAndSet(false, true)) callback()
+    }
+}
+
+internal fun <T> onceCallback(callback: (T) -> Unit): (T) -> Unit {
+    val handled = AtomicBoolean(false)
+    return { value ->
+        if (handled.compareAndSet(false, true)) callback(value)
+    }
+}
+
 internal fun <T> registerTerminalListenerOrAwait(
     task: Task<T>,
     registerListener: ((Task<T>) -> Unit) -> Unit,
     onComplete: (Task<T>) -> Unit
 ): Throwable? {
-    val completionHandled = AtomicBoolean(false)
-    val handleCompletionOnce: (Task<T>) -> Unit = { completedTask ->
-        if (completionHandled.compareAndSet(false, true)) {
-            onComplete(completedTask)
-        }
-    }
+    val handleCompletionOnce = onceCallback(onComplete)
     return try {
         registerListener(handleCompletionOnce)
         null
@@ -332,12 +341,7 @@ internal class SharedMlKitDetectionCore(
         }
         // Keep the ML Kit detector alive until both inference and the serialized
         // validation callback have completed, even if the owning screen/service closes.
-        val inFlightCompletionHandled = AtomicBoolean(false)
-        val finishInFlightOnce = {
-            if (inFlightCompletionHandled.compareAndSet(false, true)) {
-                finishInFlightTask()
-            }
-        }
+        val finishInFlightOnce = onceCallback { finishInFlightTask() }
         try {
             completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
                 finishInFlightOnce()
@@ -499,12 +503,7 @@ internal class SharedMlKitDetectionCore(
         }
         // Register completion accounting before submitting work so every
         // accepted reset releases its in-flight reference on success or failure.
-        val inFlightCompletionHandled = AtomicBoolean(false)
-        val finishInFlightOnce = {
-            if (inFlightCompletionHandled.compareAndSet(false, true)) {
-                finishInFlightTask()
-            }
-        }
+        val finishInFlightOnce = onceCallback { finishInFlightTask() }
         try {
             completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
                 finishInFlightOnce()
