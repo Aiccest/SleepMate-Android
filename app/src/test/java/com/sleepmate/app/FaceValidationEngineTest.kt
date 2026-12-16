@@ -808,6 +808,48 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun lockedTargetDoesNotGuessWhenTwoFacesCrossItsPreviousBox() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val crossingFromLeft = face(60f, 100f, 180f, 220f)
+        val crossingFromRight = face(140f, 100f, 260f, 220f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        val lockedGeneration = engine.trackingGeneration()
+
+        // Both crossing faces overlap the old target box with IoU above 0.20.
+        // Even though neither should be selected by candidate order, the engine
+        // must report UNKNOWN rather than guessing which person is the original.
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(crossingFromLeft, crossingFromRight),
+                acceptedIndexes = setOf(0, 1),
+                poseData = emptyList()
+            )
+        )
+        assertFalse(engine.isTargetLockLost())
+        assertEquals(lockedGeneration, engine.trackingGeneration())
+
+        // Reverse ML Kit's candidate order on the next ambiguous frame. The
+        // second consecutive ambiguous observation loses the old geometric lock;
+        // it must not silently transfer the lock to either crossing face.
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                candidates = listOf(crossingFromRight, crossingFromLeft),
+                acceptedIndexes = setOf(0, 1),
+                poseData = emptyList()
+            )
+        )
+        assertTrue(engine.isTargetLockLost())
+        assertTrue(engine.trackingGeneration() > lockedGeneration)
+    }
+
+    @Test
     fun lockedTargetSurvivesModeratePositionAndScaleVariation() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
