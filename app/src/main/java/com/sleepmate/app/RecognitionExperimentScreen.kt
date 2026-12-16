@@ -167,6 +167,16 @@ internal fun RecognitionExperimentScreen(
         // projected with the Preview transform belonging to the newer direction.
         val previewOrientationGeneration = AtomicInteger(0)
         val requestedPreviewRotation = AtomicInteger(displayRotation)
+        // A PreviewView layout change alters its output transform even when the camera
+        // target rotation is unchanged. Invalidate in-flight frame results at that
+        // boundary so an old source transform is never mapped through a new view matrix.
+        val previewLayoutChangeListener = android.view.View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+                previewOrientationGeneration.incrementAndGet()
+                liveOverlays = emptyList()
+            }
+        }
+        previewView.addOnLayoutChangeListener(previewLayoutChangeListener)
         // Mirror the formal camera-window fallback: only one enhanced frame after
         // three consecutive successful no-face results and a fresh low-light sample.
         val consecutiveNoFaceFrames = AtomicInteger(0)
@@ -671,6 +681,7 @@ internal fun RecognitionExperimentScreen(
             providerInitCallbackRef.set(null)
             runCatching { orientationEventListener?.disable() }
             orientationEventListener = null
+            runCatching { previewView.removeOnLayoutChangeListener(previewLayoutChangeListener) }
             runCatching { exposureController?.close() }
             exposureController = null
             // Analyzer detachment and provider unbinding are independent cleanup
