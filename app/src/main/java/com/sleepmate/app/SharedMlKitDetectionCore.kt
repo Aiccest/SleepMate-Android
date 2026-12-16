@@ -476,10 +476,13 @@ internal class SharedMlKitDetectionCore(
             if (error is Error) throw error
             return completion.task
         }
+        var submittedResetTask: Task<Void>? = null
         try {
-            detector.resetOrientationRecoveryAsync()
-                // Run inline on the detector's serial executor. This enqueues the
-                // validation reset before that executor can start any later frame.
+            val resetTask = detector.resetOrientationRecoveryAsync()
+            submittedResetTask = resetTask
+            // Run inline on the detector's serial executor. This enqueues the
+            // validation reset before that executor can start any later frame.
+            resetTask
                 .addOnSuccessListener(Executor { command -> command.run() }) {
                     try {
                         validationExecutor.execute {
@@ -507,12 +510,15 @@ internal class SharedMlKitDetectionCore(
                 }
                 .addOnFailureListener(Executor { command -> command.run() }) { completion.trySetException(it) }
         } catch (error: Exception) {
+            submittedResetTask?.let(::awaitDetectorTaskTerminal)
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
+            submittedResetTask?.let(::awaitDetectorTaskTerminal)
             completion.trySetException(
                 RuntimeException("ML Kit session reset submission ran out of memory", error)
             )
         } catch (error: Throwable) {
+            submittedResetTask?.let(::awaitDetectorTaskTerminal)
             completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit session reset submission failure", error))
             if (error is Error) throw error
         }
