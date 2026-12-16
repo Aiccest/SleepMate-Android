@@ -17,6 +17,7 @@ class OrientationFrameAdmissionTest {
         val ticket = gate.beginReset(1)
         assertNotNull(ticket)
         assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(ticket!!, true))
+        assertNull(gate.tryBeginFrame(1)) // Drain a possibly buffered pre-rotation frame.
         assertNotNull(gate.tryBeginFrame(1))
     }
 
@@ -30,6 +31,7 @@ class OrientationFrameAdmissionTest {
         assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(obsolete, true))
         assertNull(gate.tryBeginFrame(0))
         assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(current, true))
+        assertNull(gate.tryBeginFrame(0))
         assertNotNull(gate.tryBeginFrame(0))
     }
 
@@ -77,6 +79,7 @@ class OrientationFrameAdmissionTest {
         assertNull(gate.beginReset(1))
         assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(first, true))
         assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(first, true))
+        assertNull(gate.tryBeginFrame(1))
         assertNotNull(gate.tryBeginFrame(1))
     }
 
@@ -92,6 +95,7 @@ class OrientationFrameAdmissionTest {
         val current = gate.beginReset(0)!!
         assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(obsolete, true))
         assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(current, true))
+        assertNull(gate.tryBeginFrame(0))
         assertNotNull(gate.tryBeginFrame(0))
         assertNull(gate.tryBeginFrame(1))
     }
@@ -141,4 +145,31 @@ class OrientationFrameAdmissionTest {
         assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(retry, true))
     }
 
+    @Test
+    fun firstFrameDuringResetConsumesDrainBarrier() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(2)
+        assertNull(gate.tryBeginFrame(2)) // Buffered frame is discarded before reset.
+        val ticket = gate.beginReset(2)!!
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(ticket, true))
+        assertNotNull(gate.tryBeginFrame(2))
+    }
+
+    @Test
+    fun secondRotationRearmsDrainBarrier() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        assertNull(gate.tryBeginFrame(1))
+        val first = gate.beginReset(1)!!
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(first, true))
+        assertNotNull(gate.tryBeginFrame(1))
+
+        gate.requestRotation(2)
+        val second = gate.beginReset(2)!!
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(second, true))
+        assertNull(gate.tryBeginFrame(2))
+        assertNotNull(gate.tryBeginFrame(2))
+    }
+
 }
+
