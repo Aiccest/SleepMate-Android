@@ -637,7 +637,7 @@ internal fun RecognitionExperimentScreen(
                                             activeCore.resetSessionAsync()
                                                 .addOnCompleteListener { task ->
                                                     if (disposed.get() ||
-                                                        resetGeneration != previewOrientationGeneration.get() ||
+                                                        analysis.targetRotation != requestedPreviewRotation.get() ||
                                                         analysis.targetRotation != latestRotation
                                                     ) return@addOnCompleteListener
                                                     if (task.isSuccessful) {
@@ -647,7 +647,8 @@ internal fun RecognitionExperimentScreen(
                                                         val error = task.exception
                                                         ContextCompat.getMainExecutor(activity).execute {
                                                             if (!disposed.get() &&
-                                                                resetGeneration == previewOrientationGeneration.get()
+                                                                analysis.targetRotation == requestedPreviewRotation.get() &&
+                                                                analysis.targetRotation == latestRotation
                                                             ) {
                                                                 cameraReady = false
                                                                 liveOverlays = emptyList()
