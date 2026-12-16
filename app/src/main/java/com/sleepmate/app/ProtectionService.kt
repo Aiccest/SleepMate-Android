@@ -1289,6 +1289,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var orientationEventListener: android.view.OrientationEventListener? = null
         var analysisDetached = false
         lateinit var orientationAdmission: OrientationFrameAdmission
+        var orientationAdmissionInitialized = false
         SleepMateLog.record(
             this,
             "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()}"
@@ -1346,6 +1347,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Share the UI-independent orientation gate with the experiment mirror.
             // Camera-window ownership and task draining remain service responsibilities.
             orientationAdmission = OrientationFrameAdmission(cameraTargetRotation)
+            orientationAdmissionInitialized = true
             Camera2Interop.Extender(imageAnalysisBuilder).setSessionCaptureCallback(
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
@@ -1821,7 +1823,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Close the per-window orientation gate on every exit path, including
             // exceptions and cancellation before normal cleanup. Late ML Kit reset
             // completions must never reopen a torn-down camera window.
-            orientationAdmission.close()
+            if (orientationAdmissionInitialized) orientationAdmission.close()
 
             // Disable physical-orientation callbacks before detaching the analyzer so
             // no late sensor event can retarget a later camera window.
