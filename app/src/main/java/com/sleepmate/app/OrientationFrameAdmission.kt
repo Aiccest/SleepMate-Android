@@ -89,5 +89,10 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
         generation++
     }
 
+    /** True only while a frame's captured orientation epoch is still current. */
+    fun isGenerationCurrent(frameGeneration: Long): Boolean = synchronized(lock) {
+        !closed && healthy && generation == frameGeneration
+    }
+
     fun isHealthy(): Boolean = synchronized(lock) { !closed && healthy }
 }
