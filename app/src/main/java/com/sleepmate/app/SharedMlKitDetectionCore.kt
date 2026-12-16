@@ -519,9 +519,10 @@ internal class SharedMlKitDetectionCore(
             // and failure callbacks. The direct executor preserves detector
             // ordering before any later frame can enqueue validation work.
             resetTask.addOnCompleteListener(
-                Executor { command -> command.run() },
-                finishReset
-            )
+                Executor { command -> command.run() }
+            ) { completedTask ->
+                finishReset(completedTask)
+            }
         } catch (error: Exception) {
             submittedResetTask?.let { resetTask ->
                 awaitMlKitTaskTerminal(resetTask)
