@@ -1,0 +1,82 @@
+package com.sleepmate.app
+
+/**
+ * UI- and camera-window-independent admission barrier for orientation changes.
+ *
+ * Call requestRotation from the physical-orientation callback, before dispatching
+ * any Preview/Analysis target updates. Frame admission and reset completion use
+ * the same monitor so a frame cannot enter an obsolete coordinate space.
+ *
+ * Camera window ownership, ImageProxy lifetime and in-flight draining deliberately
+ * remain with the caller.
+ */
+internal class OrientationFrameAdmission(initialRotation: Int) {
+    data class ResetTicket internal constructor(
+        val generation: Long,
+        val rotation: Int
+    )
+
+    enum class ResetResult {
+        REOPENED,
+        FAILED,
+        STALE,
+        CLOSED
+    }
+
+    private val lock = Any()
+    private var requestedRotation = initialRotation
+    private var generation = 0L
+    private var healthy = true
+    private var closed = false
+
+    /** Returns the current generation; changed rotations close admission immediately. */
+    fun requestRotation(rotation: Int): Long = synchronized(lock) {
+        if (!closed && requestedRotation != rotation) {
+            requestedRotation = rotation
+            generation++
+            healthy = false
+        }
+        generation
+    }
+
+    /** Atomically reserves a frame in the currently requested coordinate space. */
+    fun tryBeginFrame(actualTargetRotation: Int): Long? = synchronized(lock) {
+        if (closed || !healthy || actualTargetRotation != requestedRotation) {
+            null
+        } else {
+            generation
+        }
+    }
+
+    /** Captures the exact reset request that may later reopen admission. */
+    fun beginReset(actualTargetRotation: Int): ResetTicket? = synchronized(lock) {
+        if (closed || healthy || actualTargetRotation != requestedRotation) {
+            null
+        } else {
+            ResetTicket(generation, requestedRotation)
+        }
+    }
+
+    /**
+     * A stale completion can never reopen a newer orientation. Failure leaves
+     * admission closed until the owner invalidates/recreates its camera session.
+     */
+    fun completeReset(ticket: ResetTicket, succeeded: Boolean): ResetResult =
+        synchronized(lock) {
+            if (closed) return@synchronized ResetResult.CLOSED
+            if (ticket.generation != generation ||
+                ticket.rotation != requestedRotation
+            ) return@synchronized ResetResult.STALE
+            if (!succeeded) return@synchronized ResetResult.FAILED
+            healthy = true
+            ResetResult.REOPENED
+        }
+
+    fun close() = synchronized(lock) {
+        closed = true
+        healthy = false
+        generation++
+    }
+
+    fun isHealthy(): Boolean = synchronized(lock) { !closed && healthy }
+}
