@@ -308,6 +308,17 @@ internal fun RecognitionExperimentScreen(
                                 val rawWidth = proxy.width
                                 val rawHeight = proxy.height
                                 val rotationDegrees = proxy.imageInfo.rotationDegrees
+                                // Match the formal monitor's orientation boundary before
+                                // deciding whether this frame may consume the low-light fallback.
+                                // Waiting for the detection callback would let the first frame
+                                // in a new coordinate space inherit the previous space's no-face streak.
+                                val coordinateSpace = normalizeCameraRotationDegrees(rotationDegrees)
+                                val previousCoordinateSpace = lastNoFaceCoordinateSpace.getAndSet(coordinateSpace)
+                                if (previousCoordinateSpace != null &&
+                                    previousCoordinateSpace != coordinateSpace
+                                ) {
+                                    consecutiveNoFaceFrames.set(0)
+                                }
                                 val sourceTransform = ImageProxyTransformFactory().apply {
                                     // ML Kit MediaImage coordinates are expressed in the frame
                                     // rotated by ImageProxy.rotationDegrees. Build the source
@@ -342,17 +353,9 @@ internal fun RecognitionExperimentScreen(
                                         val frameWidth = recognizedFrame.frameWidth
                                         val frameHeight = recognizedFrame.frameHeight
                                         val detection = recognizedFrame.detection
-                                        // Recovery detections are mapped back into the
-                                        // CameraX-normalized base frame. A different recovery
-                                        // angle therefore does not create a new coordinate space
-                                        // and must not reset the low-light no-face streak.
-                                        val coordinateSpace = detection.trackingOrientationDegrees
-                                        val previousCoordinateSpace = lastNoFaceCoordinateSpace.getAndSet(coordinateSpace)
-                                        if (previousCoordinateSpace != null &&
-                                            previousCoordinateSpace != coordinateSpace
-                                        ) {
-                                            consecutiveNoFaceFrames.set(0)
-                                        }
+                                        // The base coordinate-space boundary was handled
+                                        // before submission, so recovery angles do not reset
+                                        // this low-light no-face streak.
                                         val faces = detection.faces
                                         if (faces.isEmpty()) {
                                             consecutiveNoFaceFrames.incrementAndGet()
