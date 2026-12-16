@@ -1977,9 +1977,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 lease.close()
             }
         } catch (_: Throwable) {
-            // If completion registration fails, retain the lease rather than
-            // close a core whose reset may still be mutating its executors.
-            if (task.isComplete) lease.close()
+            // Retry with the Task API's default completion executor. The first
+            // registration normally uses an inline executor, but an exceptional
+            // registration failure should not permanently pin a completed reset
+            // lease when the platform can still accept a main-thread callback.
+            try {
+                task.addOnCompleteListener { lease.close() }
+            } catch (_: Throwable) {
+                // Never release a lease while the reset may still be running.
+                // If both registrations fail, retain it as a bounded safety barrier.
+                if (task.isComplete) lease.close()
+            }
         }
         task
     }
