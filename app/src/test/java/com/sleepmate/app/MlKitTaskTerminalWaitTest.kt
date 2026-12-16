@@ -73,6 +73,7 @@ class MlKitTaskTerminalWaitTest {
     @Test
     fun listenerRegistrationFailurePreservesUnderlyingTaskFailure() {
         val source = TaskCompletionSource<Void>()
+        source.setException(IllegalStateException("underlying reset failed"))
         val callbackCount = AtomicInteger(0)
         val observedFailure = AtomicBoolean(false)
 
