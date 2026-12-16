@@ -1461,7 +1461,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     rotationHandler.post {
                         try {
                             cameraExecutor.execute {
-                                applyTargetRotation(updatedRotation, "physical device orientation")
+                                // Coalesce queued sensor events: apply the newest requested
+                                // orientation, not a stale value captured by an older callback.
+                                val latestRotation = physicalOrientationTargetRotation.get()
+                                if (latestRotation >= 0) {
+                                    applyTargetRotation(latestRotation, "physical device orientation")
+                                }
                             }
                         } catch (rejected: java.util.concurrent.RejectedExecutionException) {
                             try {
