@@ -3175,6 +3175,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         synchronized(detectorLock) {
             detectorClosing.set(true)
+            // Stop all future session acquisition immediately. Leased sessions
+            // remain alive only until their own frame/reset Tasks become terminal.
+            detectorSessions.closeAll()
         }
         // Let LifecycleService publish DESTROYED before the camera executor is
         // shut down. CameraX may still be detaching lifecycle-bound use cases
