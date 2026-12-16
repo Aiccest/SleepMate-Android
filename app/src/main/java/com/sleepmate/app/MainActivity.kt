@@ -15,6 +15,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -167,6 +168,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         refreshPermissions()
         setContent { SleepMateApp(this) }
         restoreProtectionSafely("Activity创建")
@@ -512,7 +514,10 @@ private fun SleepMateApp(activity: MainActivity) {
     }
 
     MaterialTheme(colorScheme = if (useDarkTheme) darkColorScheme() else lightColorScheme()) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Surface(
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            color = MaterialTheme.colorScheme.background
+        ) {
             when (Screen.valueOf(screen)) {
                 Screen.HOME -> HomeScreen(
                     activity = activity,
@@ -685,7 +690,9 @@ private fun HomeScreen(
             Image(
                 painter = painterResource(R.drawable.ic_sleepmate_icon),
                 contentDescription = "SleepMate 正式图标",
-                modifier = Modifier.size(72.dp),
+                modifier = Modifier
+                    .size(52.dp)
+                    .offset(y = -WindowInsets.statusBars.asPaddingValues().calculateTopPadding()),
                 contentScale = ContentScale.Fit
             )
             Spacer(Modifier.width(12.dp))
@@ -1415,6 +1422,19 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
         } catch (_: Exception) { "未知" }
     }
     Column(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.fillMaxWidth().height(60.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_sleepmate_icon),
+                contentDescription = "SleepMate 正式图标",
+                modifier = Modifier
+                    .size(60.dp)
+                    .offset(y = -WindowInsets.statusBars.asPaddingValues().calculateTopPadding()),
+                contentScale = ContentScale.Fit
+            )
+        }
         PageHeader("关于 SleepMate", onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -1426,12 +1446,6 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_sleepmate_icon),
-                        contentDescription = "SleepMate 正式图标",
-                        modifier = Modifier.size(84.dp),
-                        contentScale = ContentScale.Fit
-                    )
                     Text("SleepMate", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     Text("让你安心入睡，让手机及时休息。", style = MaterialTheme.typography.bodyMedium)
                 }
