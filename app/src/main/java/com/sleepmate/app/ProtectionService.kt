@@ -3070,9 +3070,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val CHANNEL_ID = "sleepguard_protection"
         private const val NOTIFICATION_ID = 1001
 
-        private fun requestServiceStart(context: Context, action: String) {
+        private fun requestServiceStart(
+            context: Context,
+            action: String,
+            explicitRestartAfterStop: Boolean = false
+        ) {
             lifecycleRequests.withLock {
-                if (lifecycleRequests.shouldSkipStart(action == ACTION_RECONCILE, running.value)) return@withLock
+                if (lifecycleRequests.shouldSkipStart(
+                        action == ACTION_RECONCILE,
+                        running.value,
+                        explicitRestartAfterStop
+                    )
+                ) return@withLock
                 val requestId = lifecycleRequests.tryMarkPending(action) ?: return@withLock
                 val intent = Intent(context, ProtectionService::class.java)
                     .setAction(action)
@@ -3090,9 +3099,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // User-initiated start: persist the user's intent before starting protection.
         fun start(context: Context) {
             lifecycleRequests.withLock {
+                // stopService() is asynchronous. If the user immediately starts
+                // again, the old instance may still report running=true even though
+                // its destruction is already queued. Preserve that transition so
+                // the explicit new start is not deduplicated against the dying one.
+                val restartingAfterStop = lifecycleRequests.isStopPending()
                 setProtectionDesired(context, true)
                 lifecycleRequests.beginExplicitStart()
-                requestServiceStart(context, ACTION_START)
+                requestServiceStart(
+                    context,
+                    ACTION_START,
+                    explicitRestartAfterStop = restartingAfterStop
+                )
             }
         }
 
