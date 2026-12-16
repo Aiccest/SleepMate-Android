@@ -571,28 +571,28 @@ internal fun RecognitionExperimentScreen(
                             override fun onOrientationChanged(orientation: Int) {
                                 val updatedRotation = FaceOrientationRecoveryPolicy
                                     .cameraTargetRotationForDeviceOrientation(orientation) ?: return
+                                val previousRequestedRotation = requestedPreviewRotation.getAndSet(updatedRotation)
+                                val orientationChanged = previousRequestedRotation != updatedRotation
+                                if (orientationChanged) {
+                                    previewOrientationGeneration.incrementAndGet()
+                                }
+
+                                // Preview is a UI-facing use case. Update it on the main executor
+                                // immediately instead of queueing behind image analysis, whose
+                                // detector work can delay physical-orientation presentation.
+                                ContextCompat.getMainExecutor(activity).execute {
+                                    if (disposed.get() || boundPreview !== preview) return@execute
+                                    if (orientationChanged) liveOverlays = emptyList()
+                                    if (preview.targetRotation != updatedRotation) {
+                                        preview.targetRotation = updatedRotation
+                                    }
+                                }
+
                                 try {
                                     analysisExecutor.execute {
                                         if (disposed.get() || boundAnalysis !== analysis) return@execute
-                                        val previousRequestedRotation = requestedPreviewRotation.getAndSet(updatedRotation)
-                                        val orientationChanged = previousRequestedRotation != updatedRotation
-                                        if (orientationChanged) {
-                                            previewOrientationGeneration.incrementAndGet()
-                                            ContextCompat.getMainExecutor(activity).execute {
-                                                if (!disposed.get()) liveOverlays = emptyList()
-                                            }
-                                        }
                                         val analysisRotationChanged =
                                             analysis.targetRotation != updatedRotation
-                                        val previewRotationChanged =
-                                            preview.targetRotation != updatedRotation
-
-                                        // Preview display orientation is independent from the
-                                        // analysis state. Keep it synchronized even if Analysis
-                                        // already has this target rotation.
-                                        if (previewRotationChanged) {
-                                            preview.targetRotation = updatedRotation
-                                        }
 
                                         if (analysisRotationChanged) {
                                             // The shared core serializes this reset before subsequent frames.
@@ -602,7 +602,7 @@ internal fun RecognitionExperimentScreen(
                                             lastNoFaceCoordinateSpace.set(null)
                                         }
 
-                                        if (previewRotationChanged || analysisRotationChanged) {
+                                        if (orientationChanged || analysisRotationChanged) {
                                             ContextCompat.getMainExecutor(activity).execute {
                                                 if (!disposed.get()) {
                                                     liveDiagnostic =
