@@ -81,6 +81,35 @@ class OrientationFrameAdmissionTest {
     }
 
     @Test
+    fun rapidAbaWithCoalescedApplyKeepsOnlyLatestRotationAdmissible() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        val obsolete = gate.beginReset(1)!!
+        // The sensor observes the return to A before the queued camera update runs.
+        gate.requestRotation(0)
+        assertNull(gate.tryBeginFrame(0))
+        // The coalesced executor applies only the latest target, A.
+        val current = gate.beginReset(0)!!
+        assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(obsolete, true))
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(current, true))
+        assertNotNull(gate.tryBeginFrame(0))
+        assertNull(gate.tryBeginFrame(1))
+    }
+
+    @Test
+    fun staleFailedResetCannotPoisonCurrentAbaTicket() {
+        val gate = OrientationFrameAdmission(0)
+        gate.requestRotation(1)
+        val obsolete = gate.beginReset(1)!!
+        gate.requestRotation(0)
+        val current = gate.beginReset(0)!!
+        assertEquals(OrientationFrameAdmission.ResetResult.STALE, gate.completeReset(obsolete, false))
+        assertNull(gate.tryBeginFrame(0))
+        assertEquals(OrientationFrameAdmission.ResetResult.REOPENED, gate.completeReset(current, true))
+        assertNotNull(gate.tryBeginFrame(0))
+    }
+
+    @Test
     fun failedResetCanBeRetriedButOldTicketCannotCompleteRetry() {
         val gate = OrientationFrameAdmission(0)
         gate.requestRotation(1)
