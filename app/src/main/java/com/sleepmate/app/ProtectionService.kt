@@ -2734,9 +2734,31 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             cleanup()
                         }
                     }
-                } catch (_: Throwable) {
-                    // Keep ownership rather than risk use-after-recycle. The
-                    // in-flight reference intentionally remains as a safety barrier.
+                } catch (cleanupRegistrationError: Throwable) {
+                    // Listener registration can fail even though the detector Task
+                    // is still progressing. Its terminal state is independent of
+                    // cameraExecutor, so wait here rather than pinning the frame forever.
+                    try {
+                        awaitMlKitTaskTerminal(submittedTask)
+                        val cleanup: () -> Unit = {
+                            try {
+                                releaseFrameResources?.invoke()
+                            } finally {
+                                finishDetectorTaskOnce?.invoke() ?: run {
+                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                                }
+                            }
+                            Unit
+                        }
+                        try {
+                            cameraExecutor.execute(cleanup)
+                        } catch (_: Throwable) {
+                            cleanup()
+                        }
+                    } catch (waitError: Throwable) {
+                        // Retain ownership if terminal completion cannot be established.
+                        try { Log.e(TAG, "Unable to await submitted ML Kit task after callback registration failure", waitError) } catch (_: Throwable) {}
+                    }
                 }
                 try {
                     SleepMateLog.record(this@ProtectionService, "ML Kit callback registration failed after task submission: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
@@ -2802,8 +2824,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             cleanup()
                         }
                     }
-                } catch (_: Throwable) {
-                    // Prefer a retained in-flight reference to use-after-recycle.
+                } catch (cleanupRegistrationError: Throwable) {
+                    // The task runs on ML Kit/validation executors, not cameraExecutor.
+                    // Waiting here is safer than leaking its frame lease indefinitely.
+                    try {
+                        awaitMlKitTaskTerminal(submittedTask)
+                        val cleanup: () -> Unit = {
+                            try {
+                                releaseFrameResources?.invoke()
+                            } finally {
+                                finishDetectorTaskOnce?.invoke() ?: run {
+                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                                }
+                            }
+                            Unit
+                        }
+                        try {
+                            cameraExecutor.execute(cleanup)
+                        } catch (_: Throwable) {
+                            cleanup()
+                        }
+                    } catch (waitError: Throwable) {
+                        try { Log.e(TAG, "Unable to await submitted ML Kit task after OOM cleanup registration failure", waitError) } catch (_: Throwable) {}
+                    }
                 }
                 try { Log.e(TAG, "OOM while registering ML Kit callbacks after submission", e) } catch (_: Throwable) {}
                 return
@@ -2877,11 +2920,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     }
                 } catch (cleanupRegistrationError: Throwable) {
-                    // Retain resources and the in-flight reference rather than
-                    // risk releasing the ImageProxy while the underlying Task still uses it.
+                    // If the fallback listener also cannot be installed, wait for
+                    // the detector's own terminal state before releasing its input.
                     try {
-                        Log.e(TAG, "Unable to register deferred cleanup after fatal analyzer failure", cleanupRegistrationError)
-                    } catch (_: Throwable) {}
+                        awaitMlKitTaskTerminal(submittedTask)
+                        val cleanup: () -> Unit = {
+                            try {
+                                releaseFrameResources?.invoke()
+                            } finally {
+                                finishDetectorTaskOnce?.invoke() ?: run {
+                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                                }
+                            }
+                            Unit
+                        }
+                        try {
+                            cameraExecutor.execute(cleanup)
+                        } catch (_: Throwable) {
+                            cleanup()
+                        }
+                    } catch (waitError: Throwable) {
+                        try {
+                            Log.e(TAG, "Unable to await submitted ML Kit task after fatal cleanup registration failure", waitError)
+                        } catch (_: Throwable) {}
+                    }
                 }
                 // Do not rethrow after ML Kit has accepted the frame. CameraX treats
                 // an analyzer exception as a failed analysis and closes its ImageProxy
