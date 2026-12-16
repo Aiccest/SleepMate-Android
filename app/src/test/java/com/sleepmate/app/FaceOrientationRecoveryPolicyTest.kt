@@ -57,6 +57,8 @@ class FaceOrientationRecoveryPolicyTest {
         assertEquals(listOf(180), FaceOrientationRecoveryPolicy.recoveryRotations(1, 180))
         assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(1, null))
         assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(2, 45))
+        assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(2, 180))
+        assertEquals(emptyList<Int>(), FaceOrientationRecoveryPolicy.recoveryRotations(-1, 180))
     }
 
     @Test
