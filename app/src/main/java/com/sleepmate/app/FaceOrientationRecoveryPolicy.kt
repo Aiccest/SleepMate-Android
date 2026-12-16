@@ -45,10 +45,10 @@ internal object FaceOrientationRecoveryPolicy {
      * only try a correction supported by its measured facial geometry.
      */
     fun recoveryRotations(
-        firstFaceCount: Int,
+        firstEligibleFaceCount: Int,
         postureCorrection: Int?
     ): List<Int> {
-        if (firstFaceCount == 0) return listOf(270, 90)
+        if (firstEligibleFaceCount == 0) return listOf(270, 90)
         val correction = postureCorrection
             ?.let(::normalizeCameraRotationDegrees)
             ?.takeIf { it == 90 || it == 180 || it == 270 }
