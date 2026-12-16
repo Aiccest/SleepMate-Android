@@ -167,6 +167,7 @@ internal fun RecognitionExperimentScreen(
         // projected with the Preview transform belonging to the newer direction.
         val previewOrientationGeneration = AtomicInteger(0)
         val requestedPreviewRotation = AtomicInteger(displayRotation)
+        val orientationSessionHealthy = AtomicBoolean(true)
         // A PreviewView layout change alters its output transform even when the camera
         // target rotation is unchanged. Invalidate in-flight frame results at that
         // boundary so an old source transform is never mapped through a new view matrix.
@@ -309,6 +310,10 @@ internal fun RecognitionExperimentScreen(
                             // targetRotation. Drop frames in that gap instead of tagging an
                             // old-orientation buffer with the new generation. Do this before
                             // frame admission so rejected frames cannot leak the in-flight slot.
+                            if (!orientationSessionHealthy.get()) {
+                                runCatching { proxy.close() }
+                                return@setAnalyzer
+                            }
                             val requestedRotation = requestedPreviewRotation.get()
                             if (analysis.targetRotation != requestedRotation) {
                                 runCatching { proxy.close() }
@@ -627,7 +632,32 @@ internal fun RecognitionExperimentScreen(
 
                                         if (analysisRotationChanged) {
                                             // The shared core serializes this reset before subsequent frames.
+                                            val resetGeneration = previewOrientationGeneration.get()
+                                            orientationSessionHealthy.set(false)
                                             activeCore.resetSessionAsync()
+                                                .addOnCompleteListener { task ->
+                                                    if (disposed.get() ||
+                                                        resetGeneration != previewOrientationGeneration.get() ||
+                                                        analysis.targetRotation != latestRotation
+                                                    ) return@addOnCompleteListener
+                                                    if (task.isSuccessful) {
+                                                        orientationSessionHealthy.set(true)
+                                                    } else {
+                                                        orientationSessionHealthy.set(false)
+                                                        val error = task.exception
+                                                        ContextCompat.getMainExecutor(activity).execute {
+                                                            if (!disposed.get() &&
+                                                                resetGeneration == previewOrientationGeneration.get()
+                                                            ) {
+                                                                cameraReady = false
+                                                                liveOverlays = emptyList()
+                                                                status = "方向切换后检测状态重置失败，已暂停实验识别：" +
+                                                                    (error?.javaClass?.simpleName ?: "未知错误")
+                                                                liveDiagnostic = status
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             analysis.targetRotation = latestRotation
                                             consecutiveNoFaceFrames.set(0)
                                             lastNoFaceCoordinateSpace.set(null)
