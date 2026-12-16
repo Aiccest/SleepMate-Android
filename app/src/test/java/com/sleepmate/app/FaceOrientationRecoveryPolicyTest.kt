@@ -46,7 +46,7 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
-    fun noFaceRecoveryChecksBothQuarterTurnsInOneCycle() {
+    fun noEligibleFaceRecoveryChecksBothQuarterTurnsInOneCycle() {
         assertEquals(listOf(270, 90), FaceOrientationRecoveryPolicy.recoveryRotations(0, null))
     }
 
