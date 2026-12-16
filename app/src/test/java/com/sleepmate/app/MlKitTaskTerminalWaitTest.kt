@@ -122,4 +122,31 @@ class MlKitTaskTerminalWaitTest {
 
         assertTrue(callbackCount.get() == 1)
     }
+
+    @Test
+    fun inFlightCompletionCallbackIsSafeWhenInvokedConcurrently() {
+        val callbackCount = AtomicInteger(0)
+        val finishInFlightOnce = onceCallback { callbackCount.incrementAndGet() }
+        val start = CountDownLatch(1)
+        val finished = CountDownLatch(2)
+        val first = Thread {
+            start.await()
+            finishInFlightOnce()
+            finished.countDown()
+        }
+        val second = Thread {
+            start.await()
+            finishInFlightOnce()
+            finished.countDown()
+        }
+
+        first.start()
+        second.start()
+        start.countDown()
+
+        assertTrue(finished.await(2, TimeUnit.SECONDS))
+        first.join(2_000)
+        second.join(2_000)
+        assertTrue(callbackCount.get() == 1)
+    }
 }
