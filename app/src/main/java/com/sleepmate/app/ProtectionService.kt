@@ -194,6 +194,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // Guarded by cameraWindowStateLock; closes admission at the window deadline
     // while allowing callbacks admitted before that point to finish normally.
     private var cameraWindowAcceptingFrames = false
+    // Also guarded by cameraWindowStateLock. Frames arriving during an orientation
+    // reset are closed immediately instead of entering the detector pipeline.
+    private var cameraOrientationResetPending = false
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -1371,55 +1374,122 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Once a physical sensor reading is available, it takes precedence over
             // a possibly locked display rotation for the remainder of this camera window.
             val physicalOrientationTargetRotation = java.util.concurrent.atomic.AtomicInteger(-1)
+            fun invalidateOrientationWindow(resetGeneration: Long, updatedRotation: Int) {
+                val invalidated = synchronized(cameraWindowStateLock) {
+                    if (cameraWindowId == windowId &&
+                        activeImageAnalysis === imageAnalysis &&
+                        cameraOrientationGeneration.get() == resetGeneration &&
+                        imageAnalysis.targetRotation == updatedRotation
+                    ) {
+                        cameraOrientationResetPending = false
+                        cameraWindowAcceptingFrames = false
+                        cameraWindowInvalidated.set(true)
+                        cameraWindowId++
+                        validFrameAnalyzedInWindow = false
+                        resetOpenEyeConfirmationLocked()
+                        true
+                    } else false
+                }
+                if (invalidated) {
+                    try {
+                        SleepMateLog.record(
+                            this@ProtectionService,
+                            "camera window #$windowId invalidated because orientation reset did not complete"
+                        )
+                    } catch (_: Throwable) {
+                        // Diagnostics must not interrupt camera analysis.
+                    }
+                }
+            }
             val applyTargetRotation: (Int, String) -> Unit = { updatedRotation, source ->
                 if (activeImageAnalysis === imageAnalysis &&
                     cameraWindowId == windowId &&
                     imageAnalysis.targetRotation != updatedRotation
                 ) {
-                    // Serialize the coordinate-space boundary with analyzer callbacks.
-                    // Reset before subsequent frames are admitted in the new orientation.
+                    // Close frame admission before changing the coordinate space.
+                    // The analyzer uses the same cameraExecutor, while the shared-core
+                    // reset completes asynchronously on its detector/validation executors.
                     val resetGeneration = cameraOrientationGeneration.incrementAndGet()
                     synchronized(cameraWindowStateLock) {
                         if (cameraWindowId == windowId) {
+                            cameraOrientationResetPending = true
                             consecutiveNoFaceFramesInWindow = 0
                         }
                     }
-                    val orientationReset = synchronized(detectorLock) {
-                        detector?.resetSessionAsync()
-                    }
                     imageAnalysis.targetRotation = updatedRotation
-                    orientationReset?.addOnFailureListener { error ->
-                        val invalidated = synchronized(cameraWindowStateLock) {
-                            // A later rotation in this same window supersedes this reset.
-                            // Its failure must not invalidate the newer coordinate space.
-                            if (cameraWindowId == windowId &&
-                                activeImageAnalysis === imageAnalysis &&
-                                cameraOrientationGeneration.get() == resetGeneration &&
-                                imageAnalysis.targetRotation == updatedRotation
-                            ) {
-                                cameraWindowAcceptingFrames = false
-                                cameraWindowInvalidated.set(true)
-                                cameraWindowId++
-                                validFrameAnalyzedInWindow = false
-                                resetOpenEyeConfirmationLocked()
-                                true
-                            } else false
+                    val orientationReset = try {
+                        synchronized(detectorLock) {
+                            detector?.resetSessionAsync()
                         }
-                        try {
-                            SleepMateLog.record(
-                                this@ProtectionService,
-                                "ML Kit orientation reset after $source rotation failed: " +
-                                    "${error.javaClass.simpleName}: ${error.message ?: "no message"}; " +
-                                    "currentWindowInvalidated=$invalidated"
-                            )
-                        } catch (_: Throwable) {
-                            // Rotation diagnostics must not interrupt camera analysis.
+                    } catch (resetError: Throwable) {
+                        null.also {
+                            invalidateOrientationWindow(resetGeneration, updatedRotation)
+                            try {
+                                SleepMateLog.record(
+                                    this@ProtectionService,
+                                    "ML Kit orientation reset after $source rotation could not be submitted: " +
+                                        "${resetError.javaClass.simpleName}: ${resetError.message ?: "no message"}"
+                                )
+                            } catch (_: Throwable) {
+                                // Rotation diagnostics must not interrupt camera analysis.
+                            }
+                        }
+                    }
+                    if (orientationReset == null) {
+                        // No detector means there is no asynchronous session state to wait for.
+                        synchronized(cameraWindowStateLock) {
+                            if (cameraWindowId == windowId &&
+                                cameraOrientationGeneration.get() == resetGeneration
+                            ) cameraOrientationResetPending = false
+                        }
+                    } else {
+                        orientationReset.addOnCompleteListener(java.util.concurrent.Executor { command -> command.run() }) { completed ->
+                            try {
+                                cameraExecutor.execute {
+                                    if (completed.isSuccessful) {
+                                        synchronized(cameraWindowStateLock) {
+                                            // A newer rotation owns the barrier; an older completion
+                                            // must never reopen admission for its coordinate space.
+                                            if (cameraWindowId == windowId &&
+                                                activeImageAnalysis === imageAnalysis &&
+                                                cameraOrientationGeneration.get() == resetGeneration &&
+                                                imageAnalysis.targetRotation == updatedRotation
+                                            ) {
+                                                cameraOrientationResetPending = false
+                                            }
+                                        }
+                                        try {
+                                            SleepMateLog.record(
+                                                this@ProtectionService,
+                                                "camera $source rotation reset completed; frame admission resumed for window #$windowId"
+                                            )
+                                        } catch (_: Throwable) {
+                                            // Diagnostics must not interrupt camera analysis.
+                                        }
+                                    } else {
+                                        val error = completed.exception
+                                            ?: IllegalStateException("ML Kit orientation reset failed")
+                                        invalidateOrientationWindow(resetGeneration, updatedRotation)
+                                        try {
+                                            SleepMateLog.record(
+                                                this@ProtectionService,
+                                                "ML Kit orientation reset after $source rotation failed: " +
+                                                    "${error.javaClass.simpleName}: ${error.message ?: "no message"}"
+                                            )
+                                        } catch (_: Throwable) {
+                                            // Rotation diagnostics must not interrupt camera analysis.
+                                        }
+                                    }
+                                }
+                            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                                // The camera window is already shutting down; its finalizer closes admission.
+                            }
                         }
                     }
                     SleepMateLog.record(
                         this@ProtectionService,
                         "camera $source rotation updated during window #$windowId: $updatedRotation; " +
-                            "ML Kit orientation/tracking reset queued"
+                            "frame admission paused until ML Kit orientation/tracking reset completes"
                     )
                 }
             }
@@ -1924,6 +1994,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     analyzeFrameEntryCountInWindow++
                     val frameEntryCount = analyzeFrameEntryCountInWindow
                     val dropReason = when {
+                        cameraOrientationResetPending -> "orientation_reset"
                         triggered.get() -> "protection_triggered"
                         !screenInteractive -> "screen_off"
                         !targetAppForeground -> "target_not_foreground"
