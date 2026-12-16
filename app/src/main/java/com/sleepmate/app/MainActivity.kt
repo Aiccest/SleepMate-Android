@@ -901,10 +901,10 @@ private fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SettingsEntry("监测应用管理", "选择需要纳入睡眠保护的应用", onMonitorApps)
-            SettingsEntry("低功耗监测策略", "说明监测流程、权限用途与隐私限制", onStrategy)
-            SettingsEntry("运行日志", "查看最近运行记录，方便排查问题", onLogs)
-            SettingsEntry("正式识别监视", "实时查看正式检测画面、人脸校验、双眼概率与方向恢复状态", onRecognitionExperiment)
+            SettingsEntry("低功耗监测策略", "查看监测流程、权限用途与隐私限制", onStrategy)
             SettingsEntry("外观主题", "跟随系统或手动选择浅色、深色", onTheme)
+            SettingsEntry("正式识别监视", "实时查看正式检测画面、人脸校验、双眼概率与方向恢复状态", onRecognitionExperiment)
+            SettingsEntry("运行日志", "查看最近运行记录，方便排查问题", onLogs)
             SettingsEntry("关于 SleepMate", "项目用途、版本状态、隐私说明与项目介绍", onAbout)
             Spacer(Modifier.height(8.dp))
             Text("辅助功能", style = MaterialTheme.typography.titleMedium)
