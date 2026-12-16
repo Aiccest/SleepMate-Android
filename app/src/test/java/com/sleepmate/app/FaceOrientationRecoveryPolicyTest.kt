@@ -75,6 +75,16 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun quarterTurnDimensionsSwapForCameraXAndNv21CoordinateSpaces() {
+        assertEquals(640 to 480, orientedFrameDimensions(640, 480, 0))
+        assertEquals(480 to 640, orientedFrameDimensions(640, 480, 90))
+        assertEquals(640 to 480, orientedFrameDimensions(640, 480, 180))
+        assertEquals(480 to 640, orientedFrameDimensions(640, 480, 270))
+        assertNull(orientedFrameDimensions(0, 480, 90))
+        assertNull(orientedFrameDimensions(640, 480, 45))
+    }
+
+    @Test
     fun cameraXRotationIsUsedAsTheOnlyBaseOrientation() {
         assertEquals(0, normalizeCameraRotationDegrees(0))
         assertEquals(90, normalizeCameraRotationDegrees(90))
