@@ -1445,6 +1445,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // Capture one input snapshot after each completed orientation reset,
                             // rather than only the first frame of the whole camera window.
                             cameraInputDiagnosticFramesLoggedInWindow.set(0)
+                            mlKitResultDiagnosticSamplesInWindow.set(0)
+                            eyeDiagnosticSamplesInWindow = 0
                             consecutiveNoFaceFramesInWindow = 0
                             if (source == "physical device orientation") {
                                 appliedPhysicalOrientationEventGeneration.set(requestedPhysicalGeneration)
@@ -2473,8 +2475,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val rotation = proxy.imageInfo.rotationDegrees
 
                             if (shouldCollectVerboseCameraDiagnostics() && faces.isNotEmpty() &&
-                                eyeDiagnosticSamplesInWindow < 3 &&
-                                (analyzedFrameCount == 1 || analyzedFrameCount % 10 == 0)
+                                eyeDiagnosticSamplesInWindow < 3
                             ) {
                                 eyeDiagnosticSamplesInWindow++
                                 val snapshot = activeDetector.diagnosticSnapshot(faces, orientedWidth, orientedHeight)
