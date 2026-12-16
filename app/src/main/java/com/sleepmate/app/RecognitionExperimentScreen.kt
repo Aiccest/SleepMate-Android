@@ -604,7 +604,9 @@ internal fun RecognitionExperimentScreen(
                                         // Invalidate old results and close frame admission
                                         // atomically with the analyzer's admission snapshot.
                                         previewOrientationGeneration.incrementAndGet()
-                                        orientationSessionHealthy.set(false)
+                                        if (analysis.targetRotation != updatedRotation) {
+                                            orientationSessionHealthy.set(false)
+                                        }
                                     }
                                     changed
                                 }
