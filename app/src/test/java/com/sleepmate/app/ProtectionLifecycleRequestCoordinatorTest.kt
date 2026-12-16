@@ -135,6 +135,26 @@ class ProtectionLifecycleRequestCoordinatorTest {
     }
 
     @Test
+    fun explicitRestartAfterStopIsNotSkippedWhileOldServiceStillReportsRunning() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.markStopPending()
+
+        // Capture this before beginExplicitStart clears the stop gate.
+        val restartingAfterStop = coordinator.isStopPending()
+        coordinator.beginExplicitStart()
+
+        assertTrue(restartingAfterStop)
+        assertFalse(
+            coordinator.shouldSkipStart(
+                isReconcile = false,
+                running = true,
+                explicitRestartAfterStop = restartingAfterStop
+            )
+        )
+        assertFalse(coordinator.isStopPending())
+    }
+
+    @Test
     fun staleDeliveryCannotClearNewRequestAfterStopClearsPendingGate() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         val oldRequest = coordinator.tryMarkPending("START")
