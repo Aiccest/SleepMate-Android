@@ -522,36 +522,36 @@ internal class SharedMlKitDetectionCore(
         }
         var submittedResetTask: Task<Void>? = null
         val finishReset: (Task<Void>) -> Unit = { completedTask ->
-                if (!completedTask.isSuccessful) {
-                    completion.trySetException(
-                        completedTask.exception
-                            ?: IllegalStateException("ML Kit detector reset was canceled")
-                    )
-                } else {
-                    try {
-                        validationExecutor.execute {
-                            try {
-                                validationEngine.resetTracking()
-                                lastTrackingRotationDegrees = null
-                                completion.trySetResult(null)
-                            } catch (error: Exception) {
-                                completion.trySetException(error)
-                            } catch (error: OutOfMemoryError) {
-                                completion.trySetException(
-                                    RuntimeException("ML Kit tracking reset ran out of memory", error)
-                                )
-                            } catch (error: Throwable) {
-                                completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit tracking reset failure", error))
-                                if (error is Error) throw error
-                            }
+            if (!completedTask.isSuccessful) {
+                completion.trySetException(
+                    completedTask.exception
+                        ?: IllegalStateException("ML Kit detector reset was canceled")
+                )
+            } else {
+                try {
+                    validationExecutor.execute {
+                        try {
+                            validationEngine.resetTracking()
+                            lastTrackingRotationDegrees = null
+                            completion.trySetResult(null)
+                        } catch (error: Exception) {
+                            completion.trySetException(error)
+                        } catch (error: OutOfMemoryError) {
+                            completion.trySetException(
+                                RuntimeException("ML Kit tracking reset ran out of memory", error)
+                            )
+                        } catch (error: Throwable) {
+                            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit tracking reset failure", error))
+                            if (error is Error) throw error
                         }
-                    } catch (error: Exception) {
-                        completion.trySetException(error)
-                    } catch (error: Throwable) {
-                        completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit reset dispatch failure", error))
-                        if (error is Error) throw error
                     }
+                } catch (error: Exception) {
+                    completion.trySetException(error)
+                } catch (error: Throwable) {
+                    completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit reset dispatch failure", error))
+                    if (error is Error) throw error
                 }
+            }
         }
         try {
             val resetTask = detector.resetOrientationRecoveryAsync()
