@@ -145,7 +145,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val frameEntryCount: Int,
         val staleCallbackCount: Long? = null,
         val activeWindowId: Long? = null,
-        val frameArrivalElapsedMs: Long = 0L
+        val frameArrivalElapsedMs: Long = 0L,
+        val orientationAdmissionGeneration: Long? = null
     )
     @Volatile private var cameraTaskDrainTimedOutInWindow = false
     private val cameraWindowStateLock = Any()
@@ -2068,9 +2069,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     analyzerCallbackCountInWindow++
                     analyzeFrameEntryCountInWindow++
                     val frameEntryCount = analyzeFrameEntryCountInWindow
+                    val orientationAdmissionGeneration =
+                        orientationAdmission.tryBeginFrame(activeImageAnalysis?.targetRotation ?: -1)
                     val dropReason = when {
-                        orientationAdmission.tryBeginFrame(activeImageAnalysis?.targetRotation ?: -1) == null ->
-                            "orientation_reset"
+                        orientationAdmissionGeneration == null -> "orientation_reset"
                         cameraOrientationResetPending -> "orientation_reset"
                         triggered.get() -> "protection_triggered"
                         !screenInteractive -> "screen_off"
@@ -2097,7 +2099,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // Capture arrival while admission and window cutoff share
                             // cameraWindowStateLock; otherwise a paused analyzer could
                             // timestamp an already-admitted frame after window end.
-                            frameArrivalElapsedMs = SystemClock.elapsedRealtime()
+                            frameArrivalElapsedMs = SystemClock.elapsedRealtime(),
+                            orientationAdmissionGeneration = orientationAdmissionGeneration
                         )
                     }
                 }
@@ -2331,7 +2334,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         var deferredAwakeConfirmationLog: String? = null
                         synchronized(cameraWindowStateLock) {
                             if (windowId != cameraWindowId ||
-                                frameOrientationGeneration != cameraOrientationGeneration.get()
+                                frameOrientationGeneration != cameraOrientationGeneration.get() ||
+                                admission.orientationAdmissionGeneration?.let {
+                                    !orientationAdmission.isGenerationCurrent(it)
+                                } != false
                             ) return@synchronized
                             // All callback diagnostics are attributed to the window that
                             // submitted this task, never whichever window is currently active.
