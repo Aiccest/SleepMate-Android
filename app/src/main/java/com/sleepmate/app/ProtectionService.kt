@@ -1502,7 +1502,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val retiredCurrentSession = synchronized(cameraWindowStateLock) {
                                 val stillCurrent = cameraWindowId == windowId &&
                                     cameraOrientationGeneration.get() == resetGeneration &&
-                                    cameraOrientationResetPending
+                                    cameraOrientationResetPending &&
+                                    // The sensor closes/supersedes the gate synchronously,
+                                    // before its coalesced CameraExecutor update increments
+                                    // cameraOrientationGeneration. Do not let an obsolete
+                                    // timeout retire the session during that handoff.
+                                    orientationAdmission.isResetCurrent(resetTicket)
                                 if (stillCurrent &&
                                     resetCompletionHandled.compareAndSet(false, true)
                                 ) {
