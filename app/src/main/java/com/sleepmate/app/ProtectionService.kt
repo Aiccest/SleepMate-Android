@@ -1411,12 +1411,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Close frame admission before changing the coordinate space.
                     // The analyzer uses the same cameraExecutor, while the shared-core
                     // reset completes asynchronously on its detector/validation executors.
-                    val resetGeneration = cameraOrientationGeneration.incrementAndGet()
-                    synchronized(cameraWindowStateLock) {
-                        if (cameraWindowId == windowId) {
-                            cameraOrientationResetPending = true
-                            consecutiveNoFaceFramesInWindow = 0
+                    val resetGeneration = synchronized(cameraWindowStateLock) {
+                        if (cameraWindowId != windowId ||
+                            activeImageAnalysis !== imageAnalysis
+                        ) {
+                            return@applyTargetRotation
                         }
+                        // Generation advance and admission closure are one atomic boundary:
+                        // an analyzer callback cannot slip in between these two operations.
+                        cameraOrientationResetPending = true
+                        consecutiveNoFaceFramesInWindow = 0
+                        cameraOrientationGeneration.incrementAndGet()
                     }
                     imageAnalysis.targetRotation = updatedRotation
                     val orientationReset = try {
