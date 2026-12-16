@@ -1478,18 +1478,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val orientationReset = try {
                         submitDetectorSessionReset(createIfMissing = true)
                     } catch (resetError: Throwable) {
-                        null.also {
-                            invalidateOrientationWindow(resetGeneration, updatedRotation, resetTicket)
-                            try {
-                                SleepMateLog.record(
-                                    this@ProtectionService,
-                                    "ML Kit orientation reset after $source rotation could not be submitted: " +
-                                        "${resetError.javaClass.simpleName}: ${resetError.message ?: "no message"}"
-                                )
-                            } catch (_: Throwable) {
-                                // Rotation diagnostics must not interrupt camera analysis.
-                            }
+                        try {
+                            SleepMateLog.record(
+                                this@ProtectionService,
+                                "ML Kit orientation reset after $source rotation could not be submitted: " +
+                                    "${resetError.javaClass.simpleName}: ${resetError.message ?: "no message"}"
+                            )
+                        } catch (_: Throwable) {
+                            // Rotation diagnostics must not interrupt camera analysis.
                         }
+                        null
                     }
                     if (orientationReset == null) {
                         // A live camera window without its shared detector is not a
