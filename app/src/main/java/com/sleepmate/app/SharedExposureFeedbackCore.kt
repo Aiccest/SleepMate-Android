@@ -89,10 +89,16 @@ internal class SharedExposureFeedbackCore {
     fun onCaptureFeedback(aeLockEnabled: Boolean?, manualExposureEnabled: Boolean?) {
         val expectedAe = expectedAeLockFeedback
         val expectedManual = expectedManualFeedback
-        if ((expectedAe != null && aeLockEnabled != expectedAe) ||
-            (expectedManual != null && manualExposureEnabled != expectedManual)
+        // Missing metadata is not contradictory feedback. Keep waiting for the
+        // field that confirms the requested mode, while still accepting any
+        // independently available, non-conflicting state.
+        if (expectedAe != null && aeLockEnabled != null && aeLockEnabled != expectedAe) return
+        if (expectedManual != null && manualExposureEnabled != null &&
+            manualExposureEnabled != expectedManual
         ) return
-        if (expectedAe != null || expectedManual != null) cancelExpectedCaptureFeedback()
+        val aeConfirmed = expectedAe != null && aeLockEnabled == expectedAe
+        val manualConfirmed = expectedManual != null && manualExposureEnabled == expectedManual
+        if (aeConfirmed || manualConfirmed) cancelExpectedCaptureFeedback()
         if (aeLockEnabled != null) aeLockActiveState = aeLockEnabled
         if (manualExposureEnabled != null) {
             manualModeActiveState = manualExposureEnabled
