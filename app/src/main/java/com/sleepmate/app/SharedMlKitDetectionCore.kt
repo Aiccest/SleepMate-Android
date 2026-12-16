@@ -18,6 +18,26 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal const val LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES = 3
 
 /**
+ * Listener-registration failure is not proof that an asynchronous ML Kit task
+ * has stopped using its input or session. Wait for its terminal state before
+ * allowing the owner to release those resources.
+ */
+internal fun awaitMlKitTaskTerminal(task: Task<*>) {
+    var interrupted = false
+    try {
+        while (!task.isComplete) {
+            try {
+                Thread.sleep(10L)
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+    } finally {
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+}
+
+/**
  * Shared ML Kit recognition pipeline used by formal monitoring and the
  * recognition experiment.
  *
@@ -396,7 +416,7 @@ internal class SharedMlKitDetectionCore(
             // CameraX ImageProxy/NV21 input) until that detector Task is terminal.
             val detectorTask = submittedDetectorTask
             if (detectorTask != null) {
-                awaitDetectorTaskTerminal(detectorTask)
+                awaitMlKitTaskTerminal(detectorTask)
             }
             interruptPendingTargetOnValidationExecutor()
             completion.trySetException(error)
@@ -419,26 +439,6 @@ internal class SharedMlKitDetectionCore(
             if (error is Error) throw error
         }
         return completion.task
-    }
-
-    /**
-     * A failed Task-listener registration is not evidence that detector input
-     * ownership has ended. In this rare fallback, wait for the detector Task's
-     * terminal state before allowing the outer Task to release its frame.
-     */
-    private fun awaitDetectorTaskTerminal(task: Task<*>) {
-        var interrupted = false
-        try {
-            while (!task.isComplete) {
-                try {
-                    Thread.sleep(10L)
-                } catch (_: InterruptedException) {
-                    interrupted = true
-                }
-            }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
     }
 
     /**
@@ -510,7 +510,7 @@ internal class SharedMlKitDetectionCore(
                 }
                 .addOnFailureListener(Executor { command -> command.run() }) { completion.trySetException(it) }
         } catch (error: Exception) {
-            submittedResetTask?.let(::awaitDetectorTaskTerminal)
+            submittedResetTask?.let(::awaitMlKitTaskTerminal)
             completion.trySetException(error)
         } catch (error: OutOfMemoryError) {
             submittedResetTask?.let(::awaitDetectorTaskTerminal)
