@@ -1212,6 +1212,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
             }
         }
+        // A failed asynchronous orientation reset invalidates this window even
+        // if enough valid frames were accumulated before the failure.
+        val cameraWindowInvalidated = AtomicBoolean(false)
         val windowId = synchronized(cameraWindowStateLock) {
             resetOpenEyeConfirmationLocked()
             validFrameAnalyzedInWindow = false
@@ -1395,6 +1398,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 imageAnalysis.targetRotation == updatedRotation
                             ) {
                                 cameraWindowAcceptingFrames = false
+                                cameraWindowInvalidated.set(true)
                                 cameraWindowId++
                                 validFrameAnalyzedInWindow = false
                                 resetOpenEyeConfirmationLocked()
@@ -1548,7 +1552,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             while (
                 SystemClock.elapsedRealtime() - windowStartedAtElapsedMs < CAMERA_WINDOW_MS &&
                 !awakeConfirmedInWindow &&
-                !triggered.get()
+                !triggered.get() &&
+                !cameraWindowInvalidated.get()
             ) {
                 delay(50L)
             }
@@ -1618,7 +1623,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 Long.MAX_VALUE
             }
             val maximumWindowGapMs = maxOf(maxSuccessfulFrameGapMs, leadingGapMs, trailingGapMs)
-            val windowValid = validFrameAnalyzedInWindow &&
+            val windowValid = !cameraWindowInvalidated.get() &&
+                validFrameAnalyzedInWindow &&
                 analyzedFrameCount >= MIN_VALID_ANALYZED_FRAMES &&
                 coverageMs >= MIN_VALID_ANALYSIS_COVERAGE_MS &&
                 maximumWindowGapMs <= MAX_VALID_ANALYSIS_FRAME_GAP_MS &&
