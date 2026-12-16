@@ -93,7 +93,9 @@ internal fun RecognitionExperimentScreen(
     onRequestCamera: () -> Unit,
     onBack: () -> Unit
 ) {
-    // Read configuration so a device rotation recomposes this screen and rebinds CameraX.
+    // Observe configuration for Compose recomposition, but do not key the camera
+    // session to display rotation: the physical-orientation listener updates the
+    // two CameraX use cases in place without tearing down the analyzer.
     @Suppress("UNUSED_VARIABLE")
     val currentConfiguration = LocalConfiguration.current
     val displayRotation = activity.windowManager.defaultDisplay.rotation
@@ -123,7 +125,8 @@ internal fun RecognitionExperimentScreen(
     // Keep page and diagnostic viewport scroll states stable across per-frame updates.
     val experimentPageScrollState = rememberScrollState()
     val liveDiagnosticVerticalScrollState = rememberScrollState()
-    DisposableEffect(activity, cameraGranted, protectionRunning, displayRotation, configurationOrientation, previewView, previewViewSize, previewViewLayoutVersion) {
+    val previewViewMeasured = previewViewSize.width > 0 && previewViewSize.height > 0
+    DisposableEffect(activity, cameraGranted, protectionRunning, previewView, previewViewMeasured, previewViewLayoutVersion) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
         var boundPreview: Preview? = null
@@ -226,7 +229,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
 
-        if (cameraGranted && !protectionRunning && analysisExecutor != null && previewView.isAttachedToWindow && previewViewSize.width > 0 && previewViewSize.height > 0) {
+        if (cameraGranted && !protectionRunning && analysisExecutor != null && previewView.isAttachedToWindow && previewViewMeasured) {
             detector = try {
                 SharedMlKitDetectionCore(
                     activity.applicationContext
