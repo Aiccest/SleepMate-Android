@@ -95,7 +95,6 @@ class MlKitTaskTerminalWaitTest {
     fun listenerAlreadyInvokedBeforeRegistrationThrowsIsHandledOnlyOnce() {
         val source = TaskCompletionSource<Void>()
         source.setResult(null)
-        val handled = AtomicBoolean(false)
         val callbackCount = AtomicInteger(0)
 
         val registrationFailure = registerTerminalListenerOrAwait(
@@ -105,9 +104,7 @@ class MlKitTaskTerminalWaitTest {
                 throw IllegalStateException("registration failed after callback")
             },
             onComplete = {
-                if (handled.compareAndSet(false, true)) {
-                    callbackCount.incrementAndGet()
-                }
+                callbackCount.incrementAndGet()
             }
         )
 
