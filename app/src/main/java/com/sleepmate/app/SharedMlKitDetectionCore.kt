@@ -1,6 +1,5 @@
 package com.sleepmate.app
 
-internal const val LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES = 3
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -15,6 +14,8 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal const val LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES = 3
 
 /**
  * Shared ML Kit recognition pipeline used by formal monitoring and the
