@@ -39,10 +39,8 @@ import kotlin.math.min
  * CameraX use case, creates a detector, changes camera orientation, or writes
  * a second set of recognition diagnostics.
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun RecognitionExperimentScreen(
-    activity: androidx.activity.ComponentActivity,
     protectionRunning: Boolean,
     cameraGranted: Boolean,
     onRequestCamera: () -> Unit,
