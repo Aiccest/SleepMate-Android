@@ -71,7 +71,6 @@ class AwakeEvidencePolicyTest {
                 observationDurationMs = 1000L,
                 unknownRatio = 0.20f,
                 minimumReliableFrames = 5,
-                minimumClosedFrames = 4,
                 minimumObservationDurationMs = 1000L,
                 minimumClosedRatio = 0.80f,
                 maximumUnknownRatio = 0.50f
@@ -89,7 +88,6 @@ class AwakeEvidencePolicyTest {
                 observationDurationMs = 1200L,
                 unknownRatio = 0.10f,
                 minimumReliableFrames = 5,
-                minimumClosedFrames = 4,
                 minimumObservationDurationMs = 1000L,
                 minimumClosedRatio = 0.80f,
                 maximumUnknownRatio = 0.50f
@@ -107,7 +105,6 @@ class AwakeEvidencePolicyTest {
                 observationDurationMs = 1200L,
                 unknownRatio = 0.60f,
                 minimumReliableFrames = 5,
-                minimumClosedFrames = 4,
                 minimumObservationDurationMs = 1000L,
                 minimumClosedRatio = 0.80f,
                 maximumUnknownRatio = 0.50f
@@ -125,7 +122,6 @@ class AwakeEvidencePolicyTest {
                 observationDurationMs = 999L,
                 unknownRatio = 0f,
                 minimumReliableFrames = 5,
-                minimumClosedFrames = 4,
                 minimumObservationDurationMs = 1000L,
                 minimumClosedRatio = 0.80f,
                 maximumUnknownRatio = 0.50f
@@ -143,7 +139,6 @@ class AwakeEvidencePolicyTest {
                 observationDurationMs = 1200L,
                 unknownRatio = 0f,
                 minimumReliableFrames = 5,
-                minimumClosedFrames = 4,
                 minimumObservationDurationMs = 1000L,
                 minimumClosedRatio = 0.80f,
                 maximumUnknownRatio = 0.50f
