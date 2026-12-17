@@ -710,7 +710,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 // input. Reuse the same terminal wait used by timeout handling,
                 // and release the inference slot only after the underlying task ends.
                 try {
-                    awaitInferenceTaskTerminal(inferenceTask)
+                    awaitMlKitTaskTerminal(inferenceTask)
                 } finally {
                     finishInferenceOnce()
                 }
@@ -719,10 +719,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             val detected = try {
                 Tasks.await(inferenceTask, 3, TimeUnit.SECONDS)
             } catch (timeout: java.util.concurrent.TimeoutException) {
-                awaitInferenceTaskTerminal(inferenceTask)
+                awaitMlKitTaskTerminal(inferenceTask)
                 throw timeout
             } catch (interrupted: InterruptedException) {
-                awaitInferenceTaskTerminal(inferenceTask)
+                awaitMlKitTaskTerminal(inferenceTask)
                 throw interrupted
             }
             val mapped = detected.mapNotNull { face ->
@@ -794,28 +794,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         }
     }
 
-    private fun awaitInferenceTaskTerminal(task: Task<*>) {
-        var interrupted = false
-        try {
-            while (!task.isComplete) {
-                try {
-                    Tasks.await(task)
-                } catch (_: InterruptedException) {
-                    interrupted = true
-                } catch (_: java.util.concurrent.ExecutionException) {
-                    // Failure is terminal; the media buffer is no longer in use.
-                } catch (_: java.util.concurrent.CancellationException) {
-                    // Cancellation is also terminal.
-                } catch (_: Exception) {
-                    while (!task.isComplete) {
-                        try { Thread.sleep(10L) } catch (_: InterruptedException) { interrupted = true }
-                    }
-                }
-            }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
-    }
 
     private fun finishInferenceTask() {
         val shouldClose = synchronized(inferenceLifecycleLock) {
