@@ -78,7 +78,8 @@ internal class DetectorSessionPool<T : AutoCloseable>(
         toClose.forEach(::closeSession)
     }
 
-    internal fun activeSessionCount(): Int = synchronized(lock) { sessions.size }
+    /** Number of active, retired, or currently-closing sessions still consuming pool capacity. */
+    internal fun trackedSessionCount(): Int = synchronized(lock) { sessions.size }
 
     /** Acquires the current session without creating a replacement. */
     fun acquireActive(): Lease<T>? = synchronized(lock) {
