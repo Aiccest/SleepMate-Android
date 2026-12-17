@@ -49,6 +49,12 @@ class FormalCameraMirrorTest {
             assertEquals(123L, FormalCameraMirror.snapshot.value.result?.timestampNs)
             assertEquals("OPEN", FormalCameraMirror.snapshot.value.result?.frameState)
 
+            FormalCameraMirror.publishExposure(42L, "曝光反馈测试")
+            subscription.close()
+            assertTrue(FormalCameraMirror.snapshot.value.active)
+            assertNull(FormalCameraMirror.snapshot.value.result)
+            assertEquals("曝光反馈测试", FormalCameraMirror.snapshot.value.exposureDiagnostic)
+
             // A stale completion from a previous window cannot close the current one.
             FormalCameraMirror.endWindow(41L)
             assertTrue(FormalCameraMirror.snapshot.value.active)
