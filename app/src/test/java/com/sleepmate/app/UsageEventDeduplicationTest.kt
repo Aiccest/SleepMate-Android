@@ -108,31 +108,31 @@ class UsageEventDeduplicationTest {
 
     @Test
     fun activityStateFallsBackToEarlierStillResumedActivity() {
-        var state = UsageActivityState()
-        state = reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg.a", "A", Build.VERSION_CODES.Q)
-        state = reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg.b", "B", Build.VERSION_CODES.Q)
-        state = reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_PAUSED, "pkg.b", "B", Build.VERSION_CODES.Q)
-        assertEquals("pkg.a\u0000A", state.latestActivityKey)
-        assertEquals(1, state.resumedCounts["pkg.a\u0000A"])
-        assertFalse(state.resumedCounts.containsKey("pkg.b\u0000B"))
+        val state = UsageActivityState()
+        reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg.a", "A", Build.VERSION_CODES.Q)
+        reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg.b", "B", Build.VERSION_CODES.Q)
+        reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_PAUSED, "pkg.b", "B", Build.VERSION_CODES.Q)
+        assertEquals("pkg.a\\u0000A", state.latestActivityKey)
+        assertEquals(1, state.resumedCounts["pkg.a\\u0000A"])
+        assertFalse(state.resumedCounts.containsKey("pkg.b\\u0000B"))
     }
 
     @Test
     fun sameActivityClassPreservesOverlappingInstanceCount() {
-        var state = UsageActivityState()
-        repeat(2) { state = reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg", "Main", Build.VERSION_CODES.Q) }
-        state = reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_PAUSED, "pkg", "Main", Build.VERSION_CODES.Q)
-        assertEquals(1, state.resumedCounts["pkg\u0000Main"])
-        state = reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_PAUSED, "pkg", "Main", Build.VERSION_CODES.Q)
+        val state = UsageActivityState()
+        repeat(2) { reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg", "Main", Build.VERSION_CODES.Q) }
+        reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_PAUSED, "pkg", "Main", Build.VERSION_CODES.Q)
+        assertEquals(1, state.resumedCounts["pkg\\u0000Main"])
+        reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_PAUSED, "pkg", "Main", Build.VERSION_CODES.Q)
         assertTrue(state.resumedCounts.isEmpty())
         assertEquals(null, state.latestActivityKey)
     }
 
     @Test
     fun deviceRestartClearsReconstructedActivities() {
-        var state = UsageActivityState()
-        state = reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg", "Main", Build.VERSION_CODES.Q)
-        state = reduceUsageActivityState(state, UsageEvents.Event.DEVICE_SHUTDOWN, "android", null, Build.VERSION_CODES.Q)
+        val state = UsageActivityState()
+        reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg", "Main", Build.VERSION_CODES.Q)
+        reduceUsageActivityState(state, UsageEvents.Event.DEVICE_SHUTDOWN, "android", null, Build.VERSION_CODES.Q)
         assertTrue(state.resumedCounts.isEmpty())
         assertEquals(null, state.latestActivityKey)
     }
@@ -145,16 +145,22 @@ class UsageEventDeduplicationTest {
             Triple(UsageEvents.Event.ACTIVITY_PAUSED, "pkg.b", "B"),
             Triple(UsageEvents.Event.ACTIVITY_RESUMED, "pkg.a", "A")
         )
-        fun replay(items: List<Triple<Int, String, String?>>) = items.fold(UsageActivityState()) { state, event ->
-            reduceUsageActivityState(state, event.first, event.second, event.third, Build.VERSION_CODES.Q)
-        }
-        val split = replay(events.take(2)).let { history ->
-            events.drop(2).fold(history) { state, event ->
+        fun replay(items: List<Triple<Int, String, String?>>): UsageActivityState {
+            val state = UsageActivityState()
+            items.forEach { event ->
                 reduceUsageActivityState(state, event.first, event.second, event.third, Build.VERSION_CODES.Q)
             }
+            return state
         }
-        assertEquals(replay(events), split)
-        assertEquals(listOf("pkg.a\u0000A"), replay(events).resumedCounts.keys.toList())
+        val whole = replay(events)
+        val split = replay(events.take(2)).also { history ->
+            events.drop(2).forEach { event ->
+                reduceUsageActivityState(history, event.first, event.second, event.third, Build.VERSION_CODES.Q)
+            }
+        }
+        assertEquals(whole.latestActivityKey, split.latestActivityKey)
+        assertEquals(whole.resumedCounts, split.resumedCounts)
+        assertEquals(listOf("pkg.a\\u0000A"), whole.resumedCounts.keys.toList())
     }
 
     @Test
