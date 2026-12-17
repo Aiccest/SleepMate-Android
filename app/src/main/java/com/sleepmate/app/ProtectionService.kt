@@ -2232,6 +2232,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // the display remains interactive. Recheck at frame admission so a stale
         // foreground snapshot cannot feed ML Kit from the lock screen.
         val keyguardLocked = isKeyguardLockedSafely()
+        // Screen broadcasts update the cached state, but can arrive after a queued
+        // analyzer callback. Confirm the system's live interactive state as well.
+        val deviceInteractive = try {
+            (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: false
+        } catch (_: Exception) {
+            false
+        }
         // Allocate the once-guards before reserving an in-flight detector task.
         // If allocation fails, no task reference has been registered yet.
         val proxyClosed: AtomicBoolean
@@ -2295,9 +2302,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         orientationAdmissionGeneration == null -> "orientation_reset"
                         cameraOrientationResetPending -> "orientation_reset"
                         triggered.get() -> "protection_triggered"
-                        !screenInteractive -> "screen_off"
+                        !screenInteractive || !deviceInteractive -> "screen_off"
                         !shouldAdmitForegroundCameraFrame(
                             screenInteractive = screenInteractive,
+                            deviceInteractive = deviceInteractive,
                             targetAppForeground = targetAppForeground,
                             keyguardLocked = keyguardLocked
                         ) -> "target_not_foreground"
@@ -3846,9 +3854,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 // They remain internal so JVM tests can verify the exact safety conditions.
 internal fun shouldAdmitForegroundCameraFrame(
     screenInteractive: Boolean,
+    deviceInteractive: Boolean,
     targetAppForeground: Boolean,
     keyguardLocked: Boolean
-): Boolean = screenInteractive && targetAppForeground && !keyguardLocked
+): Boolean =
+    screenInteractive && deviceInteractive && targetAppForeground && !keyguardLocked
 
 internal fun isMotionSensorAccuracyReliable(accuracy: Int): Boolean =
     accuracy != SensorManager.SENSOR_STATUS_UNRELIABLE
