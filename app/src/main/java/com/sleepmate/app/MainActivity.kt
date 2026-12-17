@@ -820,7 +820,9 @@ private fun HomeScreen(
                 PermissionLine(
                     "运行通知",
                     activity.notificationsGranted,
-                    onClick = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    // Android 13+ may need the runtime permission; older versions
+                    // can still have app notifications disabled in system settings.
+                    onClick = if (!activity.notificationsGranted) {
                         { activity.requestNotificationsIfNeeded() }
                     } else null
                 )
