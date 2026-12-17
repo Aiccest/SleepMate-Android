@@ -48,6 +48,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -275,6 +277,10 @@ class MainActivity : ComponentActivity() {
                             // Keep one launcher Activity per package before allocating native icon bitmaps.
                             .distinctBy { it.activityInfo?.packageName }
                             .forEach { info ->
+                                // Package/icon loading is synchronous inside this IO block.
+                                // Observe cancellation between packages instead of finishing
+                                // an obsolete full scan after Activity recreation.
+                                currentCoroutineContext().ensureActive()
                                 val appPackage = info.activityInfo?.packageName ?: return@forEach
                                 if (appPackage == packageName) return@forEach
                                 var ownedBitmap: Bitmap? = null
@@ -299,7 +305,7 @@ class MainActivity : ComponentActivity() {
                                     } catch (_: Throwable) {
                                         // Preserve the original icon-loading failure.
                                     }
-                                    if (error is Error) throw error
+                                    if (error is CancellationException || error is Error) throw error
                                 }
                             }
                         val sortedApps = ownedApps.sortedBy { it.label.lowercase() }
