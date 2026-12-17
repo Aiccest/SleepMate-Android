@@ -3358,6 +3358,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     screenInteractive = screenInteractive,
                     deviceInteractive = power.isInteractive,
                     protectionDesired = isProtectionDesired(this),
+                    stopPending = lifecycleRequests.isStopPending(),
                     keyguardUnlocked = !isKeyguardLockedSafely()
                 ).also { allowed ->
                     if (allowed) {
@@ -3483,6 +3484,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         screenInteractive = screenInteractive,
                         deviceInteractive = power.isInteractive,
                         protectionDesired = isProtectionDesired(this),
+                        stopPending = lifecycleRequests.isStopPending(),
                         keyguardUnlocked = !isKeyguardLockedSafely(),
                         adminActive = dpm.isAdminActive(
                             ComponentName(this, SleepGuardAdminReceiver::class.java)
@@ -4059,12 +4061,14 @@ internal fun shouldExecuteProtectionAction(
     screenInteractive: Boolean,
     deviceInteractive: Boolean,
     protectionDesired: Boolean,
-    keyguardUnlocked: Boolean
+    keyguardUnlocked: Boolean,
+    stopPending: Boolean = false
 ): Boolean =
     protectionJobActive &&
         screenInteractive &&
         deviceInteractive &&
         protectionDesired &&
+        !stopPending &&
         keyguardUnlocked
 
 internal fun shouldExecuteDeviceAdminLock(
@@ -4073,12 +4077,14 @@ internal fun shouldExecuteDeviceAdminLock(
     deviceInteractive: Boolean,
     protectionDesired: Boolean,
     keyguardUnlocked: Boolean,
-    adminActive: Boolean
+    adminActive: Boolean,
+    stopPending: Boolean = false
 ): Boolean =
     shouldExecuteProtectionAction(
         protectionJobActive = protectionJobActive,
         screenInteractive = screenInteractive,
         deviceInteractive = deviceInteractive,
         protectionDesired = protectionDesired,
-        keyguardUnlocked = keyguardUnlocked
+        keyguardUnlocked = keyguardUnlocked,
+        stopPending = stopPending
     ) && adminActive
