@@ -183,6 +183,6 @@ class FaceValidationEngineTest {
         engine.resetEvidenceState()
         assertTrue(engine.evidenceGeneration() > generation)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
-        assertTrue(engine.evidenceGeneration() > generation + 1L)
+        assertTrue(engine.evidenceGeneration() > generation)
     }
 }

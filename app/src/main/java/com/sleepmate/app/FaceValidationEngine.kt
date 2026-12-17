@@ -49,8 +49,12 @@ internal class FaceValidationEngine(
     }
 
     fun resetEvidenceState() {
-        endCurrentEvidenceEpoch()
-        targetEvidenceGeneration++
+        if (hasCurrentTarget) {
+            endCurrentEvidenceEpoch()
+        } else {
+            consecutiveUnusableFrames = 0
+            targetEvidenceGeneration++
+        }
         lastSelectionDiagnostic = "目标证据状态已重置"
     }
 
