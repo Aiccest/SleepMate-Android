@@ -369,71 +369,71 @@ internal class SharedMlKitDetectionCore(
         var submittedDetectorTask: Task<MlKitOrientedFrame>? = null
         val handleDetectorCompletion: (Task<MlKitOrientedFrame>) -> Unit = try {
             onceCallback { completedTask ->
-    if (completedTask.isSuccessful) {
-    try {
-    val orientedFrame = completedTask.result
-    ?: throw IllegalStateException("ML Kit detector completed without a frame result")
-    val detection = orientedFrame.detection.copy(
-    evidenceOrientationDegrees = normalizeCameraRotationDegrees(
-    evidenceOrientationDegrees
-    )
-    )
-    // A detector capacity/timeout/resource error is not a
-    // successful empty-face frame. Propagate it through the Task failure path.
-    detection.errorMessage?.let { message ->
-    throw IllegalStateException("ML Kit detection failed: $message")
-    }
-    // Recovery detections are mapped back into the CameraX-normalized
-    // base frame. Reset the current evidence epoch only when CameraX's base orientation changes.
-    val currentRotationDegrees = detection.evidenceOrientationDegrees
-    if (lastEvidenceRotationDegrees != currentRotationDegrees) {
-    validationEngine.resetEvidenceState()
-    lastEvidenceRotationDegrees = currentRotationDegrees
-    }
-    val validation = validationEngine.validateMlKitFrameDetailed(
-    detection.faces,
-    orientedFrame.frameWidth,
-    orientedFrame.frameHeight
-    )
-    val targetIndex = validationEngine.targetMlKitIndexForFrame(
-    detection.faces,
-    validation.acceptedIndexes
-    )
-    val targetFace = targetIndex?.let { detection.faces.getOrNull(it) }
-    completion.setResult(
-    MlKitRecognizedFrame(
-    orientedFrame = orientedFrame,
-    validation = validation,
-    targetIndex = targetIndex,
-    targetFace = targetFace,
-    targetSelectionDiagnostic = validationEngine.selectionDiagnostic(),
-    targetEvidenceGeneration = validationEngine.evidenceGeneration()
-    )
-    )
-    } catch (error: Exception) {
-    validationEngine.onTechnicalFailure()
-    completion.trySetException(error)
-    } catch (error: OutOfMemoryError) {
-    validationEngine.onTechnicalFailure()
-    completion.trySetException(
-    RuntimeException("Shared ML Kit validation ran out of memory", error)
-    )
-                } catch (error: Throwable) {
+if (completedTask.isSuccessful) {
+try {
+val orientedFrame = completedTask.result
+?: throw IllegalStateException("ML Kit detector completed without a frame result")
+val detection = orientedFrame.detection.copy(
+evidenceOrientationDegrees = normalizeCameraRotationDegrees(
+evidenceOrientationDegrees
+)
+)
+// A detector capacity/timeout/resource error is not a
+// successful empty-face frame. Propagate it through the Task failure path.
+detection.errorMessage?.let { message ->
+throw IllegalStateException("ML Kit detection failed: $message")
+}
+// Recovery detections are mapped back into the CameraX-normalized
+// base frame. Reset the current evidence epoch only when CameraX's base orientation changes.
+val currentRotationDegrees = detection.evidenceOrientationDegrees
+if (lastEvidenceRotationDegrees != currentRotationDegrees) {
+validationEngine.resetEvidenceState()
+lastEvidenceRotationDegrees = currentRotationDegrees
+}
+val validation = validationEngine.validateMlKitFrameDetailed(
+detection.faces,
+orientedFrame.frameWidth,
+orientedFrame.frameHeight
+)
+val targetIndex = validationEngine.targetMlKitIndexForFrame(
+detection.faces,
+validation.acceptedIndexes
+)
+val targetFace = targetIndex?.let { detection.faces.getOrNull(it) }
+completion.setResult(
+MlKitRecognizedFrame(
+orientedFrame = orientedFrame,
+validation = validation,
+targetIndex = targetIndex,
+targetFace = targetFace,
+targetSelectionDiagnostic = validationEngine.selectionDiagnostic(),
+targetEvidenceGeneration = validationEngine.evidenceGeneration()
+)
+)
+} catch (error: Exception) {
+validationEngine.onTechnicalFailure()
+completion.trySetException(error)
+} catch (error: OutOfMemoryError) {
+validationEngine.onTechnicalFailure()
+completion.trySetException(
+RuntimeException("Shared ML Kit validation ran out of memory", error)
+)
+                    } catch (error: Throwable) {
+                        validationEngine.onTechnicalFailure()
+                        completion.trySetException(
+                            error as? Exception ?: RuntimeException("Unexpected ML Kit validation failure", error)
+                        )
+                        if (error is Error) throw error
+                    }
+                } else {
+                    // A technical frame failure breaks only an unconfirmed
+                    // current target evidence epoch on the serialized validation executor.
                     validationEngine.onTechnicalFailure()
                     completion.trySetException(
-                        error as? Exception ?: RuntimeException("Unexpected ML Kit validation failure", error)
+                        completedTask.exception
+                            ?: IllegalStateException("ML Kit detector task was canceled")
                     )
-                    if (error is Error) throw error
                 }
-            } else {
-                // A technical frame failure breaks only an unconfirmed
-                // current target evidence epoch on the serialized validation executor.
-                validationEngine.onTechnicalFailure()
-                completion.trySetException(
-                    completedTask.exception
-                        ?: IllegalStateException("ML Kit detector task was canceled")
-                )
-            }
             }
         } catch (error: Throwable) {
             // Callback construction precedes detector submission. If allocation
