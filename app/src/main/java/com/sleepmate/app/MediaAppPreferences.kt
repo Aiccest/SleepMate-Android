@@ -59,33 +59,4 @@ object MediaAppPreferences {
         }
     }
 
-    /**
-     * True once the user has made a selection, including an explicitly empty selection.
-     * This prevents a later app refresh from overwriting the user's choices.
-     */
-    fun hasSavedSelection(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .contains(KEY_SELECTED_PACKAGES)
-
-    /**
-     * Initializes a first-install selection only when no selection has ever been saved.
-     */
-    fun initializeDefaultSelection(context: Context, packages: Set<String>): Set<String> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.contains(KEY_SELECTED_PACKAGES)) {
-            return prefs.getStringSet(KEY_SELECTED_PACKAGES, null)
-                ?.toSet()
-                ?: throw IllegalStateException("Saved selected-app preference is null")
-        }
-        val defaults = packages.toSet()
-        if (!prefs.edit().putStringSet(KEY_SELECTED_PACKAGES, defaults).commit()) {
-            try {
-                prefs.edit().remove(KEY_SELECTED_PACKAGES).apply()
-            } catch (_: Exception) {
-                // Keep the initialization failure as the primary error.
-            }
-            throw IllegalStateException("Unable to persist default selected media apps")
-        }
-        return defaults
-    }
 }
