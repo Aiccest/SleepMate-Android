@@ -486,6 +486,9 @@ object SleepMateLog {
         if (last != null && !last.clear && last.epoch == clearEpoch) {
             writeOperations.removeLast()
             last.entries.addAll(batch)
+            // Reinsert the mutated operation: removeLast() detached the object
+            // from the deque, so mutating it alone would silently drop this batch.
+            writeOperations.addLast(last)
         } else {
             writeOperations.addLast(WriteOperation(epoch = clearEpoch, entries = batch.toMutableList()))
         }
