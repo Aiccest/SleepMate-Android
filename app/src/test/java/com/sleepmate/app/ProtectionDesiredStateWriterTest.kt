@@ -108,6 +108,21 @@ class ProtectionDesiredStateWriterTest {
     }
 
     @Test
+    fun fatalRollbackErrorIsNotSwallowed() {
+        val preferences = FakePreferences(initial = true).apply {
+            commitFailure = IllegalStateException("commit failed")
+            restoreFailure = AssertionError("fatal rollback failure")
+        }
+
+        try {
+            ProtectionDesiredStateWriter(preferences, "protection_enabled").setDesired(false)
+            throw AssertionError("Expected fatal rollback failure")
+        } catch (expected: AssertionError) {
+            assertEquals("fatal rollback failure", expected.message)
+        }
+    }
+
+    @Test
     fun corruptStoredValueUsesDisabledRollbackBaselineAndCanBeRepaired() {
         val preferences = FakePreferences(initial = true).apply {
             corruptRead = true
