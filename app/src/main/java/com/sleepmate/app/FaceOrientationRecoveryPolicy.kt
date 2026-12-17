@@ -108,9 +108,9 @@ internal object FaceOrientationRecoveryPolicy {
     fun shouldResetLockedRotation(lockedBaseRotation: Int, currentBaseRotation: Int): Boolean =
         lockedBaseRotation != normalizeCameraRotationDegrees(currentBaseRotation)
 
-    /** Count consecutive no-face frames; a detected face resets the sequence. */
-    fun nextMissingFaceFrameCount(current: Int, faceDetected: Boolean): Int =
-        if (faceDetected) 0 else (current + 1).coerceAtMost(LOCK_RELEASE_MISSING_FACE_FRAMES)
+    /** Count consecutive frames with no eligible face; any positive face count resets the sequence. */
+    fun nextMissingFaceFrameCount(current: Int, eligibleFaceCount: Int): Int =
+        if (eligibleFaceCount > 0) 0 else (current + 1).coerceAtMost(LOCK_RELEASE_MISSING_FACE_FRAMES)
 
     fun shouldReleaseLockedRotation(missingFrames: Int): Boolean =
         missingFrames >= LOCK_RELEASE_MISSING_FACE_FRAMES
