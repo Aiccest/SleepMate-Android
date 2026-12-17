@@ -11,10 +11,7 @@ package com.sleepmate.app
  * remain with the caller.
  */
 internal class OrientationFrameAdmission(initialRotation: Int) {
-    class ResetTicket internal constructor(
-        val generation: Long,
-        val rotation: Int
-    )
+    class ResetTicket internal constructor
 
     enum class ResetResult {
         REOPENED,
@@ -68,7 +65,7 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
         ) {
             null
         } else {
-            ResetTicket(generation, requestedRotation).also {
+            ResetTicket().also {
                 activeResetTicket = it
             }
         }
@@ -76,10 +73,7 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
 
     /** True only while this exact reset ticket still owns the current orientation. */
     fun isResetCurrent(ticket: ResetTicket): Boolean = synchronized(lock) {
-        !closed && !healthy &&
-            ticket.generation == generation &&
-            ticket.rotation == requestedRotation &&
-            activeResetTicket === ticket
+        !closed && !healthy && activeResetTicket === ticket
     }
 
     /**
@@ -89,10 +83,7 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
     fun completeReset(ticket: ResetTicket, succeeded: Boolean): ResetResult =
         synchronized(lock) {
             if (closed) return@synchronized ResetResult.CLOSED
-            if (ticket.generation != generation ||
-                ticket.rotation != requestedRotation ||
-                activeResetTicket !== ticket
-            ) return@synchronized ResetResult.STALE
+            if (activeResetTicket !== ticket) return@synchronized ResetResult.STALE
             activeResetTicket = null
             if (!succeeded) return@synchronized ResetResult.FAILED
             healthy = true
