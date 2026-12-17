@@ -100,6 +100,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var lastSensorEventAtElapsedMs = 0L
     @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var firstAcceptedFaceResultElapsedMs = 0L
+    @Volatile private var firstMlKitResultCompletedAtElapsedMs = 0L
     @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var maxSuccessfulFrameGapMs = 0L
     @Volatile private var awakeConfirmedInWindow = false
@@ -1311,6 +1312,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             lastAwakeEvidenceFrameAtElapsedMs = 0L
             firstSuccessfulFrameArrivalElapsedMs = 0L
             firstAcceptedFaceResultElapsedMs = 0L
+            firstMlKitResultCompletedAtElapsedMs = 0L
             lastSuccessfulFrameArrivalElapsedMs = 0L
             maxSuccessfulFrameGapMs = 0L
             cameraTaskDrainTimedOutInWindow = false
@@ -1909,7 +1911,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "camera window #$windowId: valid=$windowValid frames=$analyzedFrameCount " +
                         "faceFrames=$framesWithFaceInWindow validEyeFrames=$reliableEyeFramesInWindow " +
                         "unknownFrames=$unknownEyeFramesInWindow awakeConfirmed=$awakeConfirmedInWindow sleepCandidate=$sleepCandidateInWindow " +
-                        "firstMlKitResultMs=${if (firstSuccessfulFrameArrivalElapsedMs > 0L) leadingGapMs else -1L} " +
+                        "firstMlKitResultMs=${if (firstMlKitResultCompletedAtElapsedMs > 0L) firstMlKitResultCompletedAtElapsedMs - windowStartedAtElapsedMs else -1L} " +
                         "firstAcceptedFaceMs=${if (firstAcceptedFaceResultElapsedMs > 0L) firstAcceptedFaceResultElapsedMs - windowStartedAtElapsedMs else -1L} " +
                         "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs"
                 )
@@ -2540,6 +2542,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             }
                             // The detector recovery executor and validation executor are both
                             // single-threaded, so successful frame callbacks preserve submission order.
+                            val resultCompletedAtElapsedMs = SystemClock.elapsedRealtime()
+                            if (firstMlKitResultCompletedAtElapsedMs == 0L) {
+                                firstMlKitResultCompletedAtElapsedMs = resultCompletedAtElapsedMs
+                            }
                             if (analyzedFrameCount == 0) {
                                 firstSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
                             } else {
@@ -2599,7 +2605,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (quality.acceptedFaceCount > 0) {
                                 framesWithFaceInWindow++
                                 if (firstAcceptedFaceResultElapsedMs == 0L) {
-                                    firstAcceptedFaceResultElapsedMs = frameArrivalElapsedMs
+                                    firstAcceptedFaceResultElapsedMs = resultCompletedAtElapsedMs
                                 }
                             }
                             val targetIndex = quality.targetIndex
