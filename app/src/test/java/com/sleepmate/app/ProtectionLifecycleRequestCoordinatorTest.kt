@@ -25,6 +25,20 @@ class ProtectionLifecycleRequestCoordinatorTest {
     }
 
     @Test
+    fun recoveryNoticeIsBlockedWhileStopIsPendingEvenIfStoredChoiceStillReadsEnabled() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+
+        coordinator.markStopPending()
+
+        assertFalse(coordinator.shouldRestore(desiredEnabled = true))
+        assertFalse(coordinator.shouldRestore(desiredEnabled = false))
+
+        coordinator.clearStopPending()
+
+        assertTrue(coordinator.shouldRestore(desiredEnabled = true))
+    }
+
+    @Test
     fun explicitNewStartClearsStopGateBeforeItsDelivery() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
