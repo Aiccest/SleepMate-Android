@@ -586,6 +586,9 @@ private fun SleepMateApp(activity: MainActivity) {
                                     "保护启动失败；未确认开启状态已持久化：${error.javaClass.simpleName}: ${error.message}"
                                 )
                                 android.util.Log.e("SleepMate", "Unable to start protection service", error)
+                                // Publish only if the explicit start intent remains
+                                // enabled and no service actually reached foreground.
+                                ProtectionService.notifyRecoveryRequired(activity, "等待系统允许恢复")
                                 android.widget.Toast.makeText(
                                     activity,
                                     "保护启动失败，请检查应用存储状态后重试",
