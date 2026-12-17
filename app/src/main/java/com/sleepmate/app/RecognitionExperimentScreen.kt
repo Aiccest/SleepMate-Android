@@ -635,7 +635,7 @@ internal fun RecognitionExperimentScreen(
                                 analysis
                             )
                         }
-                        exposureController = CameraExposureController(boundCamera, analysisExecutor) { message ->
+                        exposureController = CameraExposureController(boundCamera) { message ->
                             ContextCompat.getMainExecutor(activity).execute {
                                 if (!disposed.get()) exposureDiagnostic = message
                             }
