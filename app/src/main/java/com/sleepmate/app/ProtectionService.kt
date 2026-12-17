@@ -1849,6 +1849,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Stop new frames first, then wait boundedly for leases on the active
             // detector session. Retired sessions may still finish independently;
             // their Tasks cannot contribute results to this window.
+            withContext(NonCancellable + Dispatchers.Main) {
                 runCameraCleanupStep("close window exposure controller") {
                     exposureController?.close()
                 }
