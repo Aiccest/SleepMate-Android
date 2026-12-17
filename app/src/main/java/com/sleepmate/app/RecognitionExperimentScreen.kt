@@ -1024,8 +1024,6 @@ internal fun RecognitionExperimentScreen(
                         Box(Modifier.fillMaxWidth().height(280.dp)) {
                             AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().onSizeChanged { previewViewSize = it })
                             LiveFaceOverlayCanvas(faces = liveOverlays, modifier = Modifier.fillMaxSize())
-                            if (!cameraReady) Text("等待摄像头预览启动……", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
-                            else if (liveOverlays.isEmpty()) Text("当前分析帧没有唯一合格人脸", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp), color = MaterialTheme.colorScheme.error)
                         }
                         Text("黄色细框：当前目标 · 黄色点：眼睛位置", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("眼标记：位置 · 双眼概率：下方参数", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
