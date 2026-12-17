@@ -530,7 +530,7 @@ internal class CameraExposureController(
                 if (it is Error) throw it
                 if (!closed) {
                     lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
-                    runCatching { emitDiagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError") }
+                    emitDiagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError")
                 }
             } finally {
                 finishControlRequest()
