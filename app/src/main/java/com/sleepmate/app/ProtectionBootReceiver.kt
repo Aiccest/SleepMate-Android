@@ -22,7 +22,7 @@ class ProtectionBootReceiver : BroadcastReceiver() {
             // service from the background. Keep the saved user choice unchanged;
             // MainActivity retries when the user next opens the app.
             SleepMateLog.add(context, "${reason}后自动恢复失败：${e.javaClass.simpleName}: ${e.message}；保留原保护开启状态，等待用户打开应用重试")
-            ProtectionService.notifyRecoveryRequired(context, "需要打开应用恢复保护")
+            ProtectionService.notifyRecoveryRequired(context, "需要打开应用恢复")
             Log.w("SleepMate", "$reason recovery deferred: ${e.javaClass.simpleName}: ${e.message}", e)
         }
     }
