@@ -1278,6 +1278,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var analysis: ImageAnalysis? = null
         var provider: ProcessCameraProvider? = null
         var exposureController: CameraExposureController? = null
+        var exposureSummary: String? = null
         var displayManager: android.hardware.display.DisplayManager? = null
         var displayRotationListener: android.hardware.display.DisplayManager.DisplayListener? = null
         var orientationEventListener: android.view.OrientationEventListener? = null
@@ -1780,6 +1781,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // their Tasks cannot contribute results to this window.
             withContext(NonCancellable + Dispatchers.Main) {
                 val closingExposureController = exposureController
+                runCameraCleanupStep("capture window exposure summary") {
+                    exposureSummary = closingExposureController?.summary()
+                }
                 runCameraCleanupStep("close window exposure controller") {
                     closingExposureController?.close()
                 }
@@ -1878,7 +1882,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
             }
             if (shouldCollectVerboseCameraDiagnostics()) {
-                SleepMateLog.addCameraVerbose(this, "camera exposure window summary: ${exposureController?.summary() ?: "unavailable"}")
+                SleepMateLog.addCameraVerbose(this, "camera exposure window summary: ${exposureSummary ?: "unavailable"}")
             }
             CameraWindowResult(
                 analysisWindowValid = windowValid,
@@ -1924,6 +1928,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
             withContext(NonCancellable + Dispatchers.Main) {
                 val closingExposureController = exposureController
+                if (exposureSummary == null) {
+                    runCameraCleanupStep("capture window exposure summary in finally") {
+                        exposureSummary = closingExposureController?.summary()
+                    }
+                }
                 runCameraCleanupStep("close window exposure controller in finally") {
                     closingExposureController?.close()
                 }
