@@ -627,7 +627,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             // synchronous wait, so a timed-out inference retains its input until
             // ML Kit itself reaches a terminal state. The guard releases once.
             try {
-                // Use a direct completion executor: releasing the inference input
+                // Use a direct completion executor: releasing the inference slot
                 // must not depend on a UI/default executor remaining available.
                 inferenceTask.addOnCompleteListener(
                     java.util.concurrent.Executor { command -> command.run() }
@@ -637,7 +637,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             } catch (error: Throwable) {
                 // Registration failure does not mean ML Kit stopped reading the
                 // input. Reuse the same terminal wait used by timeout handling,
-                // and release the input/capacity only after the underlying task ends.
+                // and release the inference slot only after the underlying task ends.
                 try {
                     awaitInferenceTaskTerminal(inferenceTask)
                 } finally {
@@ -701,8 +701,8 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         } catch (error: InterruptedException) {
             // Tasks.await clears the interrupt when it throws. Preserve the
             // worker's cancellation signal while reporting a technical failure,
-            // never a no-face result. The completion listener retains bitmap
-            // ownership, while the caller retains any external MediaImage frame.
+            // never a no-face result. The completion listener retains the task slot, while the caller retains
+            // the external MediaImage frame until this Task becomes terminal.
             Thread.currentThread().interrupt()
             MlKitFaceDetectionResult(
                 0, 0, System.nanoTime() - started, emptyList(),
