@@ -2140,18 +2140,25 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             task.addOnCompleteListener(java.util.concurrent.Executor { command -> command.run() }) {
                 lease.close()
             }
-        } catch (_: Throwable) {
+        } catch (registrationError: Throwable) {
             // Retry with the Task API's default completion executor. The first
             // registration normally uses an inline executor, but an exceptional
             // registration failure should not permanently pin a completed reset
             // lease when the platform can still accept a main-thread callback.
+            var fatalRegistrationError = registrationError as? Error
             try {
                 task.addOnCompleteListener { lease.close() }
-            } catch (_: Throwable) {
+            } catch (fallbackError: Throwable) {
+                if (fatalRegistrationError == null) {
+                    fatalRegistrationError = fallbackError as? Error
+                }
                 // Never release a lease while the reset may still be running.
                 // If both registrations fail, retain it as a bounded safety barrier.
                 if (task.isComplete) lease.close()
             }
+            // Cleanup remains scheduled where possible, but fatal VM/runtime
+            // failures must still reach the service's fatal-error path.
+            fatalRegistrationError?.let { throw it }
         }
         task
     }
