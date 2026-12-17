@@ -116,8 +116,9 @@ internal class DetectorSessionPool<T : AutoCloseable>(
         if (session == null) return
         try {
             closeResource(session.resource)
-        } catch (_: Throwable) {
-            // Resource cleanup must not corrupt pool accounting or release paths.
+        } catch (_: Exception) {
+            // A close failure must not corrupt pool accounting or block other releases.
+            // Fatal Errors still propagate after the session is removed below.
         } finally {
             synchronized(lock) { sessions.remove(session) }
         }
