@@ -8,7 +8,6 @@ class MlKitFrameQualityTest {
 
     private fun quality(left: Float?, right: Float?): MlKitFrameQuality {
         val face = MlKitFaceBox(
-            score = 1f,
             left = 100f,
             top = 100f,
             right = 220f,
