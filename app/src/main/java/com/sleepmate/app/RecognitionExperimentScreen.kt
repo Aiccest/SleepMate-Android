@@ -105,7 +105,6 @@ internal fun RecognitionExperimentScreen(
     @Suppress("UNUSED_VARIABLE")
     val currentConfiguration = LocalConfiguration.current
     val displayRotation = activity.windowManager.defaultDisplay.rotation
-    val configurationOrientation = currentConfiguration.orientation
     var previewViewLayoutVersion by remember { mutableStateOf(0) }
     val previewView = remember(activity) {
         PreviewView(activity).apply {
