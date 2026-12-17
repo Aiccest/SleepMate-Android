@@ -485,7 +485,7 @@ internal fun RecognitionExperimentScreen(
                                         }
                                         val diagnostic = String.format(
                                             Locale.US,
-                                            "人脸：%d\n合格：%d\n目标：%s\n左眼：%s\n右眼：%s\n旋转：%+d°\n探测：%d\n耗时：%.1f ms\n帧：%s\n锁定：%s",
+                                            "人脸：%d\n合格：%d\n目标：%s\n左眼：%s\n右眼：%s\n旋转：%+d°\n探测：%d\n耗时：%.1f ms\n帧：%s\n选择：%s",
                                             quality.faceCount,
                                             quality.acceptedFaceCount,
                                             targetIndex?.let { "F${it + 1}" } ?: "--",
@@ -495,7 +495,7 @@ internal fun RecognitionExperimentScreen(
                                             detection.recoveryAttempts,
                                             detection.elapsedNanos / 1_000_000.0,
                                             quality.frameState,
-                                            if (recognizedFrame.targetFace != null) "已锁定" else "未锁定"
+                                            if (recognizedFrame.targetFace != null) "当前帧唯一合格人脸" else "当前帧无唯一目标"
                                         ) + "\n原因：${quality.unknownCause ?: "无"}" +
                                             "\n来源：正式识别链路" +
                                             "\n方向链路：displayRotation=${displayRotation}；configurationOrientation=${configurationOrientation}" +
