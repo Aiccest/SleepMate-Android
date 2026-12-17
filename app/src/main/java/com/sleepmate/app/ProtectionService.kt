@@ -102,7 +102,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var maxSuccessfulFrameGapMs = 0L
     @Volatile private var awakeConfirmedInWindow = false
-    // Decision evidence is scoped to one tracked target generation; diagnostic totals remain window-wide.
+    // Decision evidence is scoped to one usable single-face evidence generation; diagnostic totals remain window-wide.
     @Volatile private var lastTargetEvidenceGenerationInWindow: Long? = null
     @Volatile private var awakeEvidenceReliableFramesInWindow = 0
     @Volatile private var awakeEvidenceUnknownFramesInWindow = 0
@@ -2493,7 +2493,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 triggered.get() || awakeConfirmedInWindow || sleepCandidateInWindow
                             ) return@synchronized
                             if (lastTargetEvidenceGenerationInWindow != currentTargetEvidenceGeneration) {
-                                // Never combine eye evidence from two tracked subjects or coordinate spaces.
+                                // Never combine eye evidence across distinct single-face evidence generations or coordinate spaces.
                                 lastTargetEvidenceGenerationInWindow = currentTargetEvidenceGeneration
                                 awakeConfirmedInWindow = false
                                 awakeEvidenceReliableFramesInWindow = 0
@@ -2553,7 +2553,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 )
                             }
 
-                            // Validation and stable complete-eye target selection are
+                            // Geometric admission and current-frame unique-face selection are
                             // performed once by the shared recognition core.
                             val quality = recognizedFrame.quality
                             val validationFailed = recognizedFrame.validationErrorMessage != null
