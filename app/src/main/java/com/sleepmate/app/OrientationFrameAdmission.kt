@@ -11,10 +11,9 @@ package com.sleepmate.app
  * remain with the caller.
  */
 internal class OrientationFrameAdmission(initialRotation: Int) {
-    data class ResetTicket internal constructor(
+    class ResetTicket internal constructor(
         val generation: Long,
-        val rotation: Int,
-        internal val attemptId: Long
+        val rotation: Int
     )
 
     enum class ResetResult {
@@ -29,7 +28,6 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
     private var generation = 0L
     private var healthy = true
     private var closed = false
-    private var nextResetAttemptId = 0L
     private var activeResetTicket: ResetTicket? = null
     // KEEP_ONLY_LATEST can deliver one frame buffered before the rotation request
     // after the detector reset has already completed. Drop the first matching frame.
@@ -70,7 +68,7 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
         ) {
             null
         } else {
-            ResetTicket(generation, requestedRotation, ++nextResetAttemptId).also {
+            ResetTicket(generation, requestedRotation).also {
                 activeResetTicket = it
             }
         }
@@ -81,7 +79,7 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
         !closed && !healthy &&
             ticket.generation == generation &&
             ticket.rotation == requestedRotation &&
-            activeResetTicket == ticket
+            activeResetTicket === ticket
     }
 
     /**
@@ -93,7 +91,7 @@ internal class OrientationFrameAdmission(initialRotation: Int) {
             if (closed) return@synchronized ResetResult.CLOSED
             if (ticket.generation != generation ||
                 ticket.rotation != requestedRotation ||
-                activeResetTicket != ticket
+                activeResetTicket !== ticket
             ) return@synchronized ResetResult.STALE
             activeResetTicket = null
             if (!succeeded) return@synchronized ResetResult.FAILED
