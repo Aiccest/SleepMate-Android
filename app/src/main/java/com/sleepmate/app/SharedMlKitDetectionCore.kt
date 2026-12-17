@@ -52,23 +52,37 @@ internal fun <T> onceCallback(callback: (T) -> Unit): (T) -> Unit {
 }
 
 /**
- * Register one terminal listener. If registration throws, wait for the task
- * itself to finish before delivering the terminal result through the same
- * completion path. The caller owns exactly-once handling when a listener may
- * have run before registration surfaced an exception.
+ * Register one terminal listener. If registration fails, observe terminal state
+ * on a daemon waiter instead of blocking the caller (which may be Main). If even
+ * the waiter cannot be started, the caller retains its in-flight lease.
  */
-internal fun <T> registerTerminalListenerOrAwait(
+internal fun <T> registerTerminalListenerOrDispatchWaiter(
     task: Task<T>,
     registerListener: ((Task<T>) -> Unit) -> Unit,
-    onComplete: (Task<T>) -> Unit
+    onComplete: (Task<T>) -> Unit,
+    dispatchWaiter: (() -> Unit) -> Boolean = { wait ->
+        try {
+            Thread(wait, "SleepMate-MlKit-Terminal-Wait").apply {
+                isDaemon = true
+                start()
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
 ): Throwable? {
     val handleCompletionOnce = onceCallback(onComplete)
     return try {
         registerListener(handleCompletionOnce)
         null
     } catch (error: Throwable) {
-        awaitMlKitTaskTerminal(task)
-        handleCompletionOnce(task)
+        // The once-guard also covers a listener that was attached before the
+        // registration call surfaced its exception.
+        dispatchWaiter {
+            awaitMlKitTaskTerminal(task)
+            handleCompletionOnce(task)
+        }
         error
     }
 }
@@ -592,7 +606,7 @@ internal class SharedMlKitDetectionCore(
             // A single terminal listener avoids partially registering success
             // and failure callbacks. The direct executor preserves detector
             // ordering before any later frame can enqueue validation work.
-            val listenerRegistrationError = registerTerminalListenerOrAwait(
+            val listenerRegistrationError = registerTerminalListenerOrDispatchWaiter(
                 task = resetTask,
                 registerListener = { listener ->
                     resetTask.addOnCompleteListener(
@@ -603,12 +617,8 @@ internal class SharedMlKitDetectionCore(
                 },
                 onComplete = finishReset
             )
-            if (listenerRegistrationError != null && !resetTask.isSuccessful) {
-                completion.trySetException(
-                    listenerRegistrationError as? Exception
-                        ?: RuntimeException("Unable to register ML Kit reset completion listener", listenerRegistrationError)
-                )
-            }
+            // The helper either dispatches a terminal waiter or retains the lease
+            // when dispatch is impossible. Do not complete early on registration error.
             if (listenerRegistrationError is Error) throw listenerRegistrationError
         } catch (error: Throwable) {
             if (submittedResetTask == null) {
