@@ -300,6 +300,16 @@ internal class SharedMlKitDetectionCore(
         return FormalFrameSubmission(task, prepared)
     }
 
+    /** Low-light inference using the owned NV21 buffer prepared from this frame. */
+    fun detectAndValidateAsync(
+        nv21Buffer: java.nio.ByteBuffer,
+        width: Int,
+        height: Int,
+        rotationDegrees: Int
+    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(rotationDegrees) {
+        detector.detectUprightAsync(nv21Buffer, width, height, rotationDegrees)
+    }
+
     /** Formal MediaImage inference; no Bitmap callback exists on this path. */
     fun detectAndValidateAsync(
         mediaImage: Image,
