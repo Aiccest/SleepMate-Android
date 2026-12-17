@@ -1875,6 +1875,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     if (shouldCollectVerboseCameraDiagnostics()) {
                         SleepMateLog.addCameraVerbose(this@ProtectionService, message)
                     }
+                    FormalCameraMirror.publishExposure(windowId, message)
                 }
             } catch (exposureError: Exception) {
                 try {
@@ -2035,7 +2036,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "camera window #$windowId failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
             throw e
         } finally {
-            FormalCameraMirror.endWindow(windowId)
             // Close frame admission and invalidate the window before unregistering.
             // Any already-posted rotation callback will then fail its window-token check.
             synchronized(cameraWindowStateLock) {
@@ -2104,6 +2104,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } ?: false
                 if (!activeSessionLeasesDrained) detectorSessions.retireActive()
             }
+            exposureSummary?.let { FormalCameraMirror.publishExposure(windowId, "本窗口曝光总结：$it") }
+            FormalCameraMirror.endWindow(windowId)
         }
     }
 
@@ -2788,6 +2790,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     windowId,
                                     FormalCameraMirror.FrameResult(
                                         timestampNs = proxy.imageInfo.timestamp,
+                                        cameraRotationDegrees = rotation,
                                         frameWidth = orientedWidth,
                                         frameHeight = orientedHeight,
                                         faceCount = quality.faceCount,
