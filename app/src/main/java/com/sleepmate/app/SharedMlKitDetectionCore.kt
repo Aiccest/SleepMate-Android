@@ -8,6 +8,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.ExperimentalGetImage
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.android.gms.tasks.Tasks
 import java.io.Closeable
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -26,9 +27,23 @@ internal fun awaitMlKitTaskTerminal(task: Task<*>) {
     try {
         while (!task.isComplete) {
             try {
-                Thread.sleep(10L)
+                Tasks.await(task)
             } catch (_: InterruptedException) {
                 interrupted = true
+            } catch (_: java.util.concurrent.ExecutionException) {
+                // A failed task is terminal; its input is no longer in use.
+            } catch (_: java.util.concurrent.CancellationException) {
+                // Cancellation is also terminal.
+            } catch (_: Exception) {
+                // If the Task API cannot wait in this context, retain the resource
+                // until its explicit terminal flag is observable.
+                while (!task.isComplete) {
+                    try {
+                        Thread.sleep(10L)
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
             }
         }
     } finally {
