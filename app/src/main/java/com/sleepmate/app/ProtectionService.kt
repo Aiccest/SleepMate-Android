@@ -246,12 +246,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Keep permission reconciliation alive even when Usage
                     // Access is currently revoked; refreshForegroundState will
                     // remain unknown until a successful query becomes possible.
+                    // startForegroundMonitor launches on Main.immediate and performs
+                    // its first refresh synchronously on this receiver thread. Do not
+                    // issue a second UsageEvents query or reschedule the same detection.
                     startForegroundMonitor()
-                    val foregroundStateRefreshed = refreshForegroundState()
-                    // Only reconcile immediately from a successful UsageEvents
-                    // snapshot. On query failure, keep monitoring for the next
-                    // successful poll instead of trusting stale pre-screen-off state.
-                    if (foregroundStateRefreshed) resumeMonitoringIfEligible()
                     if (!foregroundStateKnown) {
                         updateNotification("无法确认所选应用是否在前台；正在恢复前台状态")
                     } else if (!targetAppForeground) {
