@@ -19,7 +19,8 @@ internal object ExposureCompletionFallback {
             true
         } catch (_: Throwable) {
             // Never run a potentially unbounded hardware wait on the caller (often Main).
-            // The request remains reserved; camera teardown will detach the use case.
+            // The request remains reserved. The controller's close path separately
+            // clears submitted Camera2 interop options if no waiter can drain it.
             false
         }
     }
