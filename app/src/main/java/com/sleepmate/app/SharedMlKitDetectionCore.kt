@@ -128,7 +128,6 @@ internal data class MlKitRecognizedFrame(
     val validation: FaceFrameValidation,
     val targetIndex: Int?,
     val targetFace: MlKitFaceBox?,
-    val validationErrorMessage: String? = null,
     val targetSelectionDiagnostic: String = "未提供目标选择诊断",
     val targetEvidenceGeneration: Long = 0L
 ) {
@@ -155,7 +154,6 @@ internal data class MlKitRecognizedFrame(
                 left!! >= SharedMlKitDetectionCore.LEFT_EYE_OPEN_THRESHOLD &&
                 right!! >= SharedMlKitDetectionCore.RIGHT_EYE_OPEN_THRESHOLD
             val unknownCause = if (probabilitiesValid) null else when {
-                validationErrorMessage != null -> "VALIDATION_ERROR"
                 faces.isEmpty() -> "NO_FACE"
                 acceptedCount == 0 -> "FACE_REJECTED"
                 targetFace == null -> "NO_UNIQUE_TARGET"
