@@ -171,5 +171,11 @@ class UsageEventDeduplicationTest {
         assertTrue(hasUsageEventQueryClockRollback(100L, 94L, 5L))
         assertFalse(hasUsageEventQueryClockRollback(100L, 101L, 5L))
     }
+    @Test
+    fun smallWallClockRollbackDoesNotMoveIncrementalQueryAnchorBackwards() {
+        assertEquals(100L, advanceUsageEventQueryAnchor(100L, 96L))
+        assertEquals(101L, advanceUsageEventQueryAnchor(100L, 101L))
+        assertEquals(100L, advanceUsageEventQueryAnchor(0L, 100L))
+    }
 
 }
