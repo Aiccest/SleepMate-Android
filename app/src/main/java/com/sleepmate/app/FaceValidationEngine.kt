@@ -87,8 +87,7 @@ internal class FaceValidationEngine(
      */
     fun targetMlKitIndexForFrame(
         candidates: List<MlKitFaceBox>,
-        acceptedIndexes: Set<Int>,
-        reacquisitionAmbiguousIndexes: Set<Int> = emptySet()
+        acceptedIndexes: Set<Int>
     ): Int? {
         val finiteAcceptedIndexes = acceptedIndexes.filter { index ->
             candidates.getOrNull(index)?.let { face ->
@@ -106,15 +105,13 @@ internal class FaceValidationEngine(
         }
         return targetIndexForBoxes(
             boxes,
-            finiteAcceptedIndexes,
-            reacquisitionAmbiguousIndexes
+            finiteAcceptedIndexes
         )
     }
 
     private fun targetIndexForBoxes(
         boxes: List<TrackBox>,
-        acceptedIndexes: Set<Int>,
-        reacquisitionAmbiguousIndexes: Set<Int> = emptySet()
+        acceptedIndexes: Set<Int>
     ): Int? {
         val eligible = acceptedIndexes.mapNotNull { index ->
             boxes.getOrNull(index)?.takeIf {
@@ -145,32 +142,13 @@ internal class FaceValidationEngine(
 
         val currentLockedBox = lockedBox
         if (currentLockedBox != null) {
-            // Keep the stronger threshold for selecting a continuation, but
-            // use the more tolerant acquisition threshold to detect plausible
-            // competing boxes. A second face just below 0.35 must not be ignored
-            // when another face barely clears 0.35.
-            val plausibleMatches = eligible
+            // Continue only when exactly one accepted face has a strong
+            // overlap with the previous box. Weak secondary overlaps and
+            // rejected detections do not create a separate identity heuristic.
+            val matches = eligible
                 .map { it.first to overlap(currentLockedBox, it.second) }
-                .filter { it.second >= MIN_TRACK_IOU }
-                .sortedByDescending { it.second }
-            val matches = plausibleMatches.filter { it.second >= MIN_LOCKED_TRACK_IOU }
-
-            // A rejected-but-visible face can also be a plausible competitor.
-            // Distant rejected detections remain irrelevant; near-threshold
-            // overlaps are enough to make an otherwise unique strong match
-            // ambiguous.
-            val rejectedCompetitors = reacquisitionAmbiguousIndexes.mapNotNull { index ->
-                boxes.getOrNull(index)?.takeIf { box ->
-                    box.width > 0 && box.height > 0 &&
-                        overlap(currentLockedBox, box) >= MIN_TRACK_IOU
-                }
-            }
-
-            // A single-subject monitor must not guess when multiple accepted
-            // faces match the locked box, or when a rejected visible face could
-            // be the old target competing with the sole accepted match.
-            // Treat the frame like a miss and emit UNKNOWN.
-            if (plausibleMatches.size > 1 || (matches.size == 1 && rejectedCompetitors.isNotEmpty())) {
+                .filter { it.second >= MIN_LOCKED_TRACK_IOU }
+            if (matches.size > 1) {
                 lockedMisses++
                 if (lockedMisses > MAX_LOCKED_MISSES) {
                     lockedBox = null
@@ -178,7 +156,7 @@ internal class FaceValidationEngine(
                     targetTrackingGeneration++
                     lastTrackingDiagnostic = "原锁定目标连续丢失或匹配存在歧义；等待单一合格人脸稳定重新获取"
                 } else {
-                    lastTrackingDiagnostic = "已锁定目标匹配存在歧义；本帧不选择人脸（missed=$lockedMisses）"
+                    lastTrackingDiagnostic = "多个合格人脸都与原目标重叠；本帧不选择人脸（missed=$lockedMisses）"
                 }
                 return null
             }
@@ -278,35 +256,6 @@ internal class FaceValidationEngine(
         }
         return FaceFrameValidation(accepted, reports)
     }
-
-    /**
-     * During reacquisition, visible detections rejected only by target-size or strict
-     * frame-boundary gates still indicate a possible competing person. Ignore invalid
-     * geometry and boxes wholly outside the image; they cannot establish competition.
-     */
-    fun reacquisitionAmbiguousIndexes(
-        candidates: List<MlKitFaceBox>,
-        validation: FaceFrameValidation,
-        frameWidth: Int,
-        frameHeight: Int
-    ): Set<Int> = validation.candidates.asSequence()
-        .filter { report ->
-            if (report.accepted) return@filter false
-            val isPlausibleRejection = when (report.rejectionReason) {
-                "face_too_small", "face_bounds_exceed_image" -> true
-                else -> false
-            }
-            if (!isPlausibleRejection) return@filter false
-            candidates.getOrNull(report.index)?.let { face ->
-                face.left.isFinite() && face.top.isFinite() &&
-                    face.right.isFinite() && face.bottom.isFinite() &&
-                    face.right > face.left && face.bottom > face.top &&
-                    face.right > 0f && face.bottom > 0f &&
-                    face.left < frameWidth && face.top < frameHeight
-            } == true
-        }
-        .map { it.index }
-        .toSet()
 
     fun diagnosticSnapshot(candidates: List<MlKitFaceBox>, frameWidth: Int, frameHeight: Int): String {
         if (candidates.isEmpty()) return "candidates=0"
