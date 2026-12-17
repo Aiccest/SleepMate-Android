@@ -304,21 +304,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         screenInteractive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
-        // A service can be recreated before its start request is redelivered on some
-        // device builds. If no onStartCommand arrives, make one bounded recovery request
-        // from this newly-created instance instead of waiting for MainActivity to open.
-        android.os.Handler(mainLooper).postDelayed({
-            if (lastStartId == 0 && !lifecycleRequests.isPending() && !lifecycleRequests.isStopPending() && isProtectionDesired(this) && !running.value) {
-                SleepMateLog.add(this, "服务恢复诊断：实例创建250毫秒后仍未收到onStartCommand；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；running=${running.value}；期望保持开启=true；动作=主动补发一次RECOVER启动请求")
-                try {
-                    requestServiceStart(this, ACTION_RECOVER)
-                    SleepMateLog.add(this, "服务恢复请求已提交；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=$ACTION_RECOVER")
-                } catch (e: Exception) {
-                    SleepMateLog.add(this, "实例创建后的RECOVER补发失败：${e.javaClass.simpleName}: ${e.message}")
-                    Log.e(TAG, "延迟服务恢复请求失败", e)
-                }
-            }
-        }, 250L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
