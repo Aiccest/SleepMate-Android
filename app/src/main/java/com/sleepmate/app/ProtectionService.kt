@@ -1848,7 +1848,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs drainTimeout=$cameraTaskDrainTimedOutInWindow " +
                         "faceMissing=$faceMissingFramesInWindow validationRejected=$validationRejectedFramesInWindow " +
                         "faceCandidates=$faceCandidatesInWindow reject(invalidFrameDimensions=$rejectedInvalidFrameDimensionsInWindow,invalidFaceBounds=$rejectedInvalidFaceBoundsInWindow,boundsOutside=$rejectedFaceBoundsOutsideImageInWindow,boundsExceed=$rejectedFaceBoundsExceedImageInWindow,tooSmall=$rejectedFaceTooSmallInWindow) " +
-                        "openFrames=$bothEyesOpenFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
+                        "openFrames=$bothEyesOpenFramesInWindow closedEyeFrames=$awakeEvidenceClosedFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
                         "recognitionQuality(faceFramePct=${if (analyzedFrameCount > 0) String.format(java.util.Locale.US, "%.1f", framesWithFaceInWindow.toFloat() / analyzedFrameCount * 100f) else "0.0"}," +
                         "validBilateralEyePct=${if (analyzedFrameCount > 0) String.format(java.util.Locale.US, "%.1f", reliableEyeFramesInWindow.toFloat() / analyzedFrameCount * 100f) else "0.0"}) " +
                         "unknownCause(noFace=$unknownNoFaceFramesInWindow,faceRejected=$unknownFaceRejectedFramesInWindow,trackingNoTarget=$unknownTrackingNoTargetFramesInWindow,eyeProbabilityInvalid=$unknownEyeProbabilityInvalidFramesInWindow,validationError=$unknownValidationErrorFramesInWindow) " +
@@ -1862,7 +1862,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     this,
                     "camera window #$windowId: valid=$windowValid frames=$analyzedFrameCount " +
                         "faceFrames=$framesWithFaceInWindow validEyeFrames=$reliableEyeFramesInWindow " +
-                        "unknownFrames=$unknownEyeFramesInWindow awakeConfirmed=$awakeConfirmedInWindow " +
+                        "unknownFrames=$unknownEyeFramesInWindow awakeConfirmed=$awakeConfirmedInWindow sleepCandidate=$sleepCandidateInWindow " +
                         "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs"
                 )
             }
@@ -2469,7 +2469,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // target-generation change revoke the already-confirmed result.
                             if (!screenInteractive ||
                                 (foregroundStateKnown && !targetAppForeground) ||
-                                triggered.get() || awakeConfirmedInWindow
+                                triggered.get() || awakeConfirmedInWindow || sleepCandidateInWindow
                             ) return@synchronized
                             if (lastTargetTrackingGenerationInWindow != currentTargetTrackingGeneration) {
                                 // Never combine eye evidence from two tracked subjects or coordinate spaces.
@@ -2604,7 +2604,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val unknownRatio = if (eyeStateFrames > 0) {
                                 awakeEvidenceUnknownFramesInWindow.toFloat() / eyeStateFrames
                             } else 1f
-                            if (frameState == "OPEN" || frameState == "NOT_BOTH_OPEN") {
+                            if (frameState == "OPEN" || frameState == "CLOSED" || frameState == "NOT_BOTH_OPEN") {
                                 // Observation duration follows capture timestamps, not callback
                                 // execution time; ML Kit may deliver completed tasks out of order.
                                 if (firstAwakeEvidenceFrameAtElapsedMs == 0L ||
