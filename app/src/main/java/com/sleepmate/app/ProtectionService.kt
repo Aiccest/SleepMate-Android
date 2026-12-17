@@ -315,23 +315,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
             ?.takeIf { it >= 0L }
         SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
-        if (intent?.action == ACTION_STOP) {
-            lifecycleRequests.withLock {
-                try {
-                    setProtectionDesired(this, false)
-                } catch (error: Exception) {
-                    Log.e(TAG, "Unable to persist protection-disabled state for ACTION_STOP", error)
-                } finally {
-                    lifecycleRequests.markStopPending()
-                    lifecycleRequests.clearDelivered(deliveredStartRequestId)
-                }
-            }
-            // Do not let an older stop request cancel a newer start request
-            // that Android has already queued for this service instance.
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-
         // Keep the request marked pending until the foreground transition has
         // succeeded or the saved desired state has rejected this delivery.
         // Serialize that decision with explicit start/stop calls so a stop
@@ -3563,7 +3546,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         const val ACTION_START = "com.sleepmate.app.START"
-        const val ACTION_STOP = "com.sleepmate.app.STOP"
         const val ACTION_RECOVER = "com.sleepmate.app.RECOVER"
         const val ACTION_SELECTION_CHANGED = "com.sleepmate.app.SELECTION_CHANGED"
         private const val ACTION_RECONCILE = "com.sleepmate.app.RECONCILE"
