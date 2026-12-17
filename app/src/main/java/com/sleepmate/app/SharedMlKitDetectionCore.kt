@@ -78,10 +78,10 @@ internal fun <T> registerTerminalListenerOrAwait(
  *
  * The detector owns image-space orientation recovery and ML Kit inference.
  * This class then applies the same visible-area/face-box validation and
- * single-target bounding-box tracking for every caller. Eye probabilities
+ * per-frame unique-face selection for every caller. Eye probabilities
  * are evaluated independently and missing probabilities remain UNKNOWN.
  *
- * Each camera session owns one instance so tracking state is isolated between
+ * Each camera session owns one instance so evidence state is isolated between
  * sessions, while both screens execute identical recognition logic.
  */
 internal data class PreparedMlKitCameraFrame(
@@ -321,7 +321,7 @@ internal class SharedMlKitDetectionCore(
     }
 
     private fun detectAndValidateAsync(
-        trackingOrientationDegrees: Int,
+        evidenceOrientationDegrees: Int,
         detectUpright: () -> Task<MlKitOrientedFrame>
     ): Task<MlKitRecognizedFrame> {
         val completion = TaskCompletionSource<MlKitRecognizedFrame>()
@@ -365,8 +365,8 @@ internal class SharedMlKitDetectionCore(
                     val orientedFrame = completedTask.result
                         ?: throw IllegalStateException("ML Kit detector completed without a frame result")
                     val detection = orientedFrame.detection.copy(
-                        trackingOrientationDegrees = normalizeCameraRotationDegrees(
-                            trackingOrientationDegrees
+                        evidenceOrientationDegrees = normalizeCameraRotationDegrees(
+                            evidenceOrientationDegrees
                         )
                     )
                     // A detector capacity/timeout/resource error is not a
@@ -375,8 +375,8 @@ internal class SharedMlKitDetectionCore(
                         throw IllegalStateException("ML Kit detection failed: $message")
                     }
                     // Recovery detections are mapped back into the CameraX-normalized
-                    // base frame. Reset IoU tracking only when CameraX's base orientation changes.
-                    val currentRotationDegrees = detection.trackingOrientationDegrees
+                    // base frame. Reset the current evidence epoch only when CameraX's base orientation changes.
+                    val currentRotationDegrees = detection.evidenceOrientationDegrees
                     if (lastEvidenceRotationDegrees != currentRotationDegrees) {
                         validationEngine.resetTracking()
                         lastEvidenceRotationDegrees = currentRotationDegrees
@@ -526,10 +526,10 @@ internal class SharedMlKitDetectionCore(
                             completion.trySetException(error)
                         } catch (error: OutOfMemoryError) {
                             completion.trySetException(
-                                RuntimeException("ML Kit tracking reset ran out of memory", error)
+                                RuntimeException("ML Kit evidence-state reset ran out of memory", error)
                             )
                         } catch (error: Throwable) {
-                            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit tracking reset failure", error))
+                            completion.trySetException(error as? Exception ?: RuntimeException("Unexpected ML Kit evidence-state reset failure", error))
                             if (error is Error) throw error
                         }
                     }

@@ -153,8 +153,8 @@ internal data class MlKitFaceDetectionResult(
     val faces: List<MlKitFaceBox>,
     val errorMessage: String? = null,
     val recoveryRotationDegrees: Int = 0,
-    /** Rotation key for the coordinate space used by validation/tracking. */
-    val trackingOrientationDegrees: Int = 0,
+    /** Rotation key for the coordinate space used by validation and evidence accounting. */
+    val evidenceOrientationDegrees: Int = 0,
     val recoveryAttempts: Int = 0,
 )
 
