@@ -39,6 +39,7 @@ internal object FormalCameraMirror {
 
     data class FrameResult(
         val timestampNs: Long,
+        val cameraRotationDegrees: Int,
         val frameWidth: Int,
         val frameHeight: Int,
         val faceCount: Int,
@@ -58,6 +59,7 @@ internal object FormalCameraMirror {
         val active: Boolean = false,
         val windowId: Long = -1L,
         val status: String = "等待正式摄像头窗口",
+        val exposureDiagnostic: String = "等待正式曝光反馈",
         val bitmap: Bitmap? = null,
         val bitmapTimestampNs: Long = -1L,
         val result: FrameResult? = null
@@ -105,7 +107,8 @@ internal object FormalCameraMirror {
         mutableSnapshot.value = Snapshot(
             active = true,
             windowId = windowId,
-            status = "正式摄像头窗口已启动；等待首帧"
+            status = "正式摄像头窗口已启动；等待首帧",
+            exposureDiagnostic = "曝光反馈初始化中"
         )
         lastCopyAtMs.set(0L)
         pendingInput.set(null)
@@ -131,8 +134,17 @@ internal object FormalCameraMirror {
             else Snapshot(
                 active = false,
                 windowId = windowId,
-                status = reason
+                status = reason,
+                exposureDiagnostic = current.exposureDiagnostic
             )
+        }
+    }
+
+    fun publishExposure(windowId: Long, message: String) {
+        if (subscribers.get() <= 0) return
+        mutableSnapshot.update { current ->
+            if (!current.active || current.windowId != windowId) current
+            else current.copy(exposureDiagnostic = message)
         }
     }
 
