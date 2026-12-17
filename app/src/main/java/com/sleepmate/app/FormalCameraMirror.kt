@@ -12,12 +12,127 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
+
+internal data class PreviewYuvPlane(
+    val buffer: ByteBuffer,
+    val rowStride: Int,
+    val pixelStride: Int
+)
+
+internal data class Nv21PreviewBuffer(
+    val width: Int,
+    val height: Int,
+    val bytes: ByteArray
+)
+
+/**
+ * Pure YUV_420_888 sampler. Kept independent of ImageProxy so rotation and
+ * row/pixel-stride handling can be verified with ordinary JVM tests.
+ */
+internal fun downsampleYuv420ToNv21(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    rotationDegrees: Int,
+    yPlane: PreviewYuvPlane,
+    uPlane: PreviewYuvPlane,
+    vPlane: PreviewYuvPlane,
+    maxEdge: Int = 320
+): Nv21PreviewBuffer? {
+    if (sourceWidth < 2 || sourceHeight < 2 || maxEdge < 2) return null
+    if (listOf(yPlane, uPlane, vPlane).any {
+            it.rowStride <= 0 || it.pixelStride <= 0
+        }
+    ) return null
+
+    val rotation = normalizeCameraRotationDegrees(rotationDegrees)
+    if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) return null
+    val frameWidth = if (rotation == 90 || rotation == 270) sourceHeight else sourceWidth
+    val frameHeight = if (rotation == 90 || rotation == 270) sourceWidth else sourceHeight
+    val scale = min(1.0, maxEdge.toDouble() / maxOf(frameWidth, frameHeight))
+    val outWidth = ((frameWidth * scale).toInt().coerceAtLeast(2) / 2) * 2
+    val outHeight = ((frameHeight * scale).toInt().coerceAtLeast(2) / 2) * 2
+
+    val yBuffer = yPlane.buffer.duplicate()
+    val uBuffer = uPlane.buffer.duplicate()
+    val vBuffer = vPlane.buffer.duplicate()
+    val yBase = yBuffer.position()
+    val uBase = uBuffer.position()
+    val vBase = vBuffer.position()
+    val output = ByteArray(outWidth * outHeight * 3 / 2)
+
+    fun orientedX(outputX: Int): Int =
+        ((outputX.toDouble() + 0.5) * frameWidth / outWidth).toInt().coerceIn(0, frameWidth - 1)
+    fun orientedY(outputY: Int): Int =
+        ((outputY.toDouble() + 0.5) * frameHeight / outHeight).toInt().coerceIn(0, frameHeight - 1)
+    fun sourceX(outputX: Int, outputY: Int): Int {
+        val x = orientedX(outputX)
+        val y = orientedY(outputY)
+        return when (rotation) {
+            90 -> y
+            180 -> sourceWidth - 1 - x
+            270 -> sourceWidth - 1 - y
+            else -> x
+        }
+    }
+    fun sourceY(outputX: Int, outputY: Int): Int {
+        val x = orientedX(outputX)
+        val y = orientedY(outputY)
+        return when (rotation) {
+            90 -> sourceHeight - 1 - x
+            180 -> sourceHeight - 1 - y
+            270 -> x
+            else -> y
+        }
+    }
+
+    fun readSample(planeBuffer: ByteBuffer, base: Int, rowStride: Int, pixelStride: Int, x: Int, y: Int): Int {
+        val offset = base.toLong() + y.toLong() * rowStride + x.toLong() * pixelStride
+        if (offset < base.toLong() || offset >= planeBuffer.limit().toLong()) return -1
+        return planeBuffer.get(offset.toInt()).toInt() and 0xff
+    }
+
+    var outputOffset = 0
+    for (row in 0 until outHeight) {
+        for (column in 0 until outWidth) {
+            val sx = sourceX(column, row)
+            val sy = sourceY(column, row)
+            val sample = readSample(
+                yBuffer, yBase, yPlane.rowStride, yPlane.pixelStride, sx, sy
+            )
+            if (sample < 0) return null
+            output[outputOffset++] = sample.toByte()
+        }
+    }
+
+    // NV21 chroma is VU-interleaved. Sample each output 2x2 block from
+    // its corresponding source chroma location, respecting plane strides.
+    for (row in 0 until outHeight step 2) {
+        for (column in 0 until outWidth step 2) {
+            val sx = sourceX(column, row)
+            val sy = sourceY(column, row)
+            val chromaX = sx / 2
+            val chromaY = sy / 2
+            val v = readSample(
+                vBuffer, vBase, vPlane.rowStride, vPlane.pixelStride, chromaX, chromaY
+            )
+            val u = readSample(
+                uBuffer, uBase, uPlane.rowStride, uPlane.pixelStride, chromaX, chromaY
+            )
+            if (v < 0 || u < 0) return null
+            output[outputOffset++] = v.toByte()
+            output[outputOffset++] = u.toByte()
+        }
+    }
+
+    return Nv21PreviewBuffer(outWidth, outHeight, output)
+}
 
 /**
  * Read-only, optional UI mirror of the formal camera pipeline.
@@ -286,91 +401,34 @@ internal object FormalCameraMirror {
 
     private fun copyPreviewInput(windowId: Long, proxy: ImageProxy): PreviewInput? {
         if (proxy.format != ImageFormat.YUV_420_888 || proxy.planes.size < 3) return null
-        val sourceWidth = proxy.width
-        val sourceHeight = proxy.height
-        if (sourceWidth < 2 || sourceHeight < 2) return null
-        val rotation = normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)
-        if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) return null
-        val frameWidth = if (rotation == 90 || rotation == 270) sourceHeight else sourceWidth
-        val frameHeight = if (rotation == 90 || rotation == 270) sourceWidth else sourceHeight
-        val scale = min(1.0, PREVIEW_MAX_EDGE.toDouble() / maxOf(frameWidth, frameHeight))
-        val outWidth = ((frameWidth * scale).toInt().coerceAtLeast(2) / 2) * 2
-        val outHeight = ((frameHeight * scale).toInt().coerceAtLeast(2) / 2) * 2
-        val yPlane = proxy.planes[0]
-        val uPlane = proxy.planes[1]
-        val vPlane = proxy.planes[2]
-        val yBuffer = yPlane.buffer.duplicate()
-        val uBuffer = uPlane.buffer.duplicate()
-        val vBuffer = vPlane.buffer.duplicate()
-        val yBase = yBuffer.position()
-        val uBase = uBuffer.position()
-        val vBase = vBuffer.position()
-        val output = ByteArray(outWidth * outHeight * 3 / 2)
-
-        fun orientedX(outputX: Int): Int =
-            ((outputX.toDouble() + 0.5) * frameWidth / outWidth).toInt().coerceIn(0, frameWidth - 1)
-        fun orientedY(outputY: Int): Int =
-            ((outputY.toDouble() + 0.5) * frameHeight / outHeight).toInt().coerceIn(0, frameHeight - 1)
-        fun sourceX(outputX: Int, outputY: Int): Int {
-            val x = orientedX(outputX)
-            val y = orientedY(outputY)
-            return when (rotation) {
-                90 -> y
-                180 -> sourceWidth - 1 - x
-                270 -> sourceWidth - 1 - y
-                else -> x
-            }
-        }
-        fun sourceY(outputX: Int, outputY: Int): Int {
-            val x = orientedX(outputX)
-            val y = orientedY(outputY)
-            return when (rotation) {
-                90 -> sourceHeight - 1 - x
-                180 -> sourceHeight - 1 - y
-                270 -> x
-                else -> y
-            }
-        }
-
-        fun readSample(buffer: java.nio.ByteBuffer, base: Int, rowStride: Int, pixelStride: Int, x: Int, y: Int): Int {
-            val offset = base.toLong() + y.toLong() * rowStride + x.toLong() * pixelStride
-            if (offset < base.toLong() || offset >= buffer.limit().toLong()) return -1
-            return buffer.get(offset.toInt()).toInt() and 0xff
-        }
-
-        var outputOffset = 0
-        for (row in 0 until outHeight) {
-            for (column in 0 until outWidth) {
-                val sx = sourceX(column, row)
-                val sy = sourceY(column, row)
-                val sample = readSample(yBuffer, yBase, yPlane.rowStride, yPlane.pixelStride, sx, sy)
-                if (sample < 0) return null
-                output[outputOffset++] = sample.toByte()
-            }
-        }
-
-        // NV21 chroma is VU-interleaved. Sample each output 2x2 block from
-        // its corresponding source chroma location, respecting plane strides.
-        for (row in 0 until outHeight step 2) {
-            for (column in 0 until outWidth step 2) {
-                val sx = sourceX(column, row)
-                val sy = sourceY(column, row)
-                val chromaX = sx / 2
-                val chromaY = sy / 2
-                val v = readSample(vBuffer, vBase, vPlane.rowStride, vPlane.pixelStride, chromaX, chromaY)
-                val u = readSample(uBuffer, uBase, uPlane.rowStride, uPlane.pixelStride, chromaX, chromaY)
-                if (v < 0 || u < 0) return null
-                output[outputOffset++] = v.toByte()
-                output[outputOffset++] = u.toByte()
-            }
-        }
+        val preview = downsampleYuv420ToNv21(
+            sourceWidth = proxy.width,
+            sourceHeight = proxy.height,
+            rotationDegrees = proxy.imageInfo.rotationDegrees,
+            yPlane = PreviewYuvPlane(
+                proxy.planes[0].buffer,
+                proxy.planes[0].rowStride,
+                proxy.planes[0].pixelStride
+            ),
+            uPlane = PreviewYuvPlane(
+                proxy.planes[1].buffer,
+                proxy.planes[1].rowStride,
+                proxy.planes[1].pixelStride
+            ),
+            vPlane = PreviewYuvPlane(
+                proxy.planes[2].buffer,
+                proxy.planes[2].rowStride,
+                proxy.planes[2].pixelStride
+            ),
+            maxEdge = PREVIEW_MAX_EDGE
+        ) ?: return null
 
         return PreviewInput(
             windowId = windowId,
             timestampNs = proxy.imageInfo.timestamp,
-            width = outWidth,
-            height = outHeight,
-            nv21 = output
+            width = preview.width,
+            height = preview.height,
+            nv21 = preview.bytes
         )
     }
 
