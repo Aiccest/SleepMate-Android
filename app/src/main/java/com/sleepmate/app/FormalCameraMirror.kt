@@ -85,25 +85,37 @@ internal object FormalCameraMirror {
         Thread(runnable, "SleepMate-Preview-Mirror").apply { isDaemon = true }
     }
 
-    fun subscribe(): Closeable {
-        subscribers.incrementAndGet()
-        val closed = AtomicBoolean(false)
-        return Closeable {
-            if (closed.compareAndSet(false, true) && subscribers.decrementAndGet() == 0) {
-                pendingInput.set(null)
-                mutableSnapshot.update { current ->
-                    current.copy(
-                        bitmap = null,
-                        bitmapTimestampNs = -1L,
-                        result = null,
-                        status = if (current.active) "正式摄像头运行中；等待实验页订阅" else "等待正式摄像头窗口"
-                    )
-                }
-            }
+    private inline fun safely(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: Throwable) {
+            // The mirror is optional; its failures must never escape into formal monitoring.
         }
     }
 
-    fun beginWindow(windowId: Long) {
+    fun subscribe(): Closeable {
+        subscribers.incrementAndGet()
+        val closed = AtomicBoolean(false)
+        val subscription = Closeable {
+            safely {
+                if (closed.compareAndSet(false, true) && subscribers.decrementAndGet() == 0) {
+                    pendingInput.set(null)
+                    mutableSnapshot.update { current ->
+                        current.copy(
+                            bitmap = null,
+                            bitmapTimestampNs = -1L,
+                            result = null,
+                            status = if (current.active) "正式摄像头运行中；等待实验页订阅" else "等待正式摄像头窗口"
+                        )
+                    }
+                }
+            }
+        }
+        subscribers.incrementAndGet()
+        return subscription
+    }
+
+    fun beginWindow(windowId: Long) = safely {
         mutableSnapshot.value = Snapshot(
             active = true,
             windowId = windowId,
@@ -114,7 +126,7 @@ internal object FormalCameraMirror {
         pendingInput.set(null)
     }
 
-    fun clearFrame(windowId: Long, reason: String) {
+    fun clearFrame(windowId: Long, reason: String) = safely {
         pendingInput.set(null)
         mutableSnapshot.update { current ->
             if (!current.active || current.windowId != windowId) current
@@ -127,7 +139,7 @@ internal object FormalCameraMirror {
         }
     }
 
-    fun endWindow(windowId: Long, reason: String = "正式摄像头窗口已结束") {
+    fun endWindow(windowId: Long, reason: String = "正式摄像头窗口已结束") = safely {
         pendingInput.set(null)
         mutableSnapshot.update { current ->
             if (current.windowId != windowId) current
@@ -140,15 +152,15 @@ internal object FormalCameraMirror {
         }
     }
 
-    fun publishExposure(windowId: Long, message: String) {
-        if (subscribers.get() <= 0) return
+    fun publishExposure(windowId: Long, message: String) = safely {
+        if (subscribers.get() <= 0) return@safely
         mutableSnapshot.update { current ->
             if (subscribers.get() <= 0 || !current.active || current.windowId != windowId) current
             else current.copy(exposureDiagnostic = message)
         }
     }
 
-    fun stopAll(reason: String = "正式摄像头服务已停止") {
+    fun stopAll(reason: String = "正式摄像头服务已停止") = safely {
         pendingInput.set(null)
         mutableSnapshot.value = Snapshot(active = false, status = reason)
     }
@@ -185,8 +197,8 @@ internal object FormalCameraMirror {
         }
     }
 
-    fun publishResult(windowId: Long, result: FrameResult) {
-        if (subscribers.get() <= 0) return
+    fun publishResult(windowId: Long, result: FrameResult) = safely {
+        if (subscribers.get() <= 0) return@safely
         mutableSnapshot.update { current ->
             if (subscribers.get() <= 0 || !current.active || current.windowId != windowId) current
             else {
