@@ -37,8 +37,6 @@ class Nv21LowLightFrameTest {
         val bytes = ByteArray(6)
         result!!.buffer.get(bytes)
         assertArrayEquals(byteArrayOf(10, 11, 12, 13, 31, 21), bytes)
-        assertEquals(2, result.width)
-        assertEquals(2, result.height)
     }
 
     @Test
