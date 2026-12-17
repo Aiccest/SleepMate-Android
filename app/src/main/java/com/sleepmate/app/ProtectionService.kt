@@ -3603,7 +3603,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         explicitRestartAfterStop
                     )
                 ) return@withLock
-                val requestId = lifecycleRequests.tryMarkPending(action) ?: return@withLock
+                val requestId = lifecycleRequests.tryMarkPending() ?: return@withLock
                 val intent = Intent(context, ProtectionService::class.java)
                     .setAction(action)
                     .putExtra(EXTRA_START_REQUEST_ID, requestId)
