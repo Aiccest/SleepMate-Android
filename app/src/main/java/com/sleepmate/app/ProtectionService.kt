@@ -2948,29 +2948,32 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     }
                 } catch (cleanupRegistrationError: Throwable) {
-                    // Listener registration can fail even though the detector Task
-                    // is still progressing. Its terminal state is independent of
-                    // cameraExecutor, so wait here rather than pinning the frame forever.
-                    try {
-                        awaitMlKitTaskTerminal(submittedTask)
-                        val cleanup: () -> Unit = {
-                            try {
-                                releaseFrameResources?.invoke()
-                            } finally {
-                                finishDetectorTaskOnce?.invoke() ?: run {
-                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                    // Keep the single CameraX analyzer executor free while waiting
+                    // for ML Kit's terminal state. If no waiter can start, retain ownership.
+                    val waitDispatched = try {
+                        dispatchMlKitTaskTerminalWait(submittedTask) {
+                            val cleanup: () -> Unit = {
+                                try {
+                                    releaseFrameResources?.invoke()
+                                } finally {
+                                    finishDetectorTaskOnce?.invoke() ?: run {
+                                        if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                                    }
                                 }
+                                Unit
                             }
-                            Unit
-                        }
-                        try {
-                            cameraExecutor.execute(cleanup)
-                        } catch (_: Throwable) {
-                            cleanup()
+                            try {
+                                cameraExecutor.execute(cleanup)
+                            } catch (_: Throwable) {
+                                cleanup()
+                            }
                         }
                     } catch (waitError: Throwable) {
-                        // Retain ownership if terminal completion cannot be established.
-                        try { Log.e(TAG, "Unable to await submitted ML Kit task after callback registration failure", waitError) } catch (_: Throwable) {}
+                        try { Log.e(TAG, "Unable to start ML Kit terminal waiter after callback registration failure", waitError) } catch (_: Throwable) {}
+                        false
+                    }
+                    if (!waitDispatched) {
+                        try { Log.e(TAG, "ML Kit terminal waiter unavailable; retaining frame lease", cleanupRegistrationError) } catch (_: Throwable) {}
                     }
                 }
                 try {
@@ -3038,27 +3041,32 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     }
                 } catch (cleanupRegistrationError: Throwable) {
-                    // The task runs on ML Kit/validation executors, not cameraExecutor.
-                    // Waiting here is safer than leaking its frame lease indefinitely.
-                    try {
-                        awaitMlKitTaskTerminal(submittedTask)
-                        val cleanup: () -> Unit = {
-                            try {
-                                releaseFrameResources?.invoke()
-                            } finally {
-                                finishDetectorTaskOnce?.invoke() ?: run {
-                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                    // Do not block cameraExecutor while the already-submitted task drains.
+                    // If the daemon waiter cannot start, retain the proxy and lease.
+                    val waitDispatched = try {
+                        dispatchMlKitTaskTerminalWait(submittedTask) {
+                            val cleanup: () -> Unit = {
+                                try {
+                                    releaseFrameResources?.invoke()
+                                } finally {
+                                    finishDetectorTaskOnce?.invoke() ?: run {
+                                        if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                                    }
                                 }
+                                Unit
                             }
-                            Unit
-                        }
-                        try {
-                            cameraExecutor.execute(cleanup)
-                        } catch (_: Throwable) {
-                            cleanup()
+                            try {
+                                cameraExecutor.execute(cleanup)
+                            } catch (_: Throwable) {
+                                cleanup()
+                            }
                         }
                     } catch (waitError: Throwable) {
-                        try { Log.e(TAG, "Unable to await submitted ML Kit task after OOM cleanup registration failure", waitError) } catch (_: Throwable) {}
+                        try { Log.e(TAG, "Unable to start ML Kit terminal waiter after OOM cleanup registration failure", waitError) } catch (_: Throwable) {}
+                        false
+                    }
+                    if (!waitDispatched) {
+                        try { Log.e(TAG, "ML Kit terminal waiter unavailable after OOM; retaining frame lease", cleanupRegistrationError) } catch (_: Throwable) {}
                     }
                 }
                 try { Log.e(TAG, "OOM while registering ML Kit callbacks after submission", e) } catch (_: Throwable) {}
@@ -3139,34 +3147,39 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     }
                 } catch (cleanupRegistrationError: Throwable) {
-                    // If the fallback listener also cannot be installed, wait for
-                    // the detector's own terminal state before releasing its input.
-                    try {
-                        awaitMlKitTaskTerminal(submittedTask)
-                        val cleanup: () -> Unit = {
-                            try {
-                                releaseFrameResources?.invoke()
-                            } finally {
+                    // Never block cameraExecutor waiting for ML Kit. The waiter
+                    // propagates the fatal error only after the proxy and lease are released.
+                    val waitDispatched = try {
+                        dispatchMlKitTaskTerminalWait(submittedTask) {
+                            val cleanup: () -> Unit = {
                                 try {
-                                    finishDetectorTaskOnce?.invoke() ?: run {
-                                        if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
-                                    }
+                                    releaseFrameResources?.invoke()
                                 } finally {
-                                    // ML Kit no longer owns the proxy. Propagate the fatal
-                                    // analyzer error only after both resources are released.
-                                    throw error
+                                    try {
+                                        finishDetectorTaskOnce?.invoke() ?: run {
+                                            if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                                        }
+                                    } finally {
+                                        throw error
+                                    }
                                 }
+                                Unit
                             }
-                            Unit
-                        }
-                        try {
-                            cameraExecutor.execute(cleanup)
-                        } catch (_: Throwable) {
-                            cleanup()
+                            try {
+                                cameraExecutor.execute(cleanup)
+                            } catch (_: Throwable) {
+                                cleanup()
+                            }
                         }
                     } catch (waitError: Throwable) {
                         try {
-                            Log.e(TAG, "Unable to await submitted ML Kit task after fatal cleanup registration failure", waitError)
+                            Log.e(TAG, "Unable to start ML Kit terminal waiter after fatal cleanup registration failure", waitError)
+                        } catch (_: Throwable) {}
+                        false
+                    }
+                    if (!waitDispatched) {
+                        try {
+                            Log.e(TAG, "ML Kit terminal waiter unavailable after fatal analyzer failure; retaining frame lease", cleanupRegistrationError)
                         } catch (_: Throwable) {}
                     }
                 }
