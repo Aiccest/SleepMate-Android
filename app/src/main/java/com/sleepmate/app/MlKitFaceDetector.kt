@@ -380,7 +380,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     ): Int? {
         val eligibleIndexes = result.faces.indices.filter { index ->
             val face = result.faces[index]
-            (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+            (face.right - face.left) / frameWidth.toFloat() >= FaceValidationEngine.MIN_FACE_WIDTH_RATIO &&
                 faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
         }
         // The formal monitor tracks one subject. Any second eligible face makes
