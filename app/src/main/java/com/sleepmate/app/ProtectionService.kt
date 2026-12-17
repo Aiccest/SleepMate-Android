@@ -922,14 +922,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (registrationAtElapsedMs <= 0L || sampleAtElapsedMs < registrationAtElapsedMs) {
             return
         }
-        // Never interpret malformed/non-finite sensor payloads as a still sample:
-        // NaN comparisons are false and could otherwise start the stillness timer.
-        val values = event.values
-        if (values.size < 3 || !values[0].isFinite() || !values[1].isFinite() || !values[2].isFinite()) {
-            SleepMateLog.record(this, "motion sensor sample invalid: expected 3 finite accelerometer axes")
-            return
-        }
         val now = SystemClock.elapsedRealtime()
+        val previousSensorEventAt = lastSensorEventAtElapsedMs
         if (!isFreshMotionSensorSample(
                 sampleAtElapsedMs,
                 now,
@@ -937,7 +931,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SENSOR_EVENT_STALE_TIMEOUT_MS
             )
         ) {
-            val previousSensorEventAt = lastSensorEventAtElapsedMs
             if (shouldResetStillnessForStaleSample(
                     previousSensorEventAt,
                     now,
@@ -945,13 +938,32 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
             ) {
                 stillSince = 0L
+                motionReference = null
             }
             return
         }
-        val previousSensorEventAt = lastSensorEventAtElapsedMs
-        // Ignore duplicate or out-of-order callbacks; they cannot extend a
-        // continuous stillness interval or refresh the sensor-stream timestamp.
+        // Ignore duplicate or out-of-order callbacks before inspecting payloads;
+        // an old malformed callback must not reset a newer valid sensor interval.
         if (previousSensorEventAt > 0L && sampleAtElapsedMs <= previousSensorEventAt) {
+            return
+        }
+        // A fresh malformed sample proves that this interval has no usable
+        // motion evidence. Break stillness immediately rather than letting its
+        // elapsed time count toward the sleep-detection trigger.
+        val values = event.values
+        if (values.size < 3 || !values[0].isFinite() || !values[1].isFinite() || !values[2].isFinite()) {
+            if (shouldResetStillnessForInvalidSample(
+                    sampleAtElapsedMs,
+                    now,
+                    registrationAtElapsedMs,
+                    previousSensorEventAt,
+                    SENSOR_EVENT_STALE_TIMEOUT_MS
+                )
+            ) {
+                stillSince = 0L
+                motionReference = null
+            }
+            SleepMateLog.record(this, "motion sensor sample invalid: expected 3 finite accelerometer axes; stillness continuity reset")
             return
         }
         if (previousSensorEventAt == 0L) {
@@ -3889,6 +3901,19 @@ internal fun shouldResetStillnessForStaleSample(
     staleTimeoutMs: Long
 ): Boolean = previousSampleAtElapsedMs > 0L &&
     currentSampleAtElapsedMs - previousSampleAtElapsedMs > staleTimeoutMs
+
+internal fun shouldResetStillnessForInvalidSample(
+    sampleAtElapsedMs: Long,
+    nowElapsedMs: Long,
+    registrationAtElapsedMs: Long,
+    previousSampleAtElapsedMs: Long,
+    staleTimeoutMs: Long
+): Boolean = isFreshMotionSensorSample(
+    sampleAtElapsedMs,
+    nowElapsedMs,
+    registrationAtElapsedMs,
+    staleTimeoutMs
+) && (previousSampleAtElapsedMs <= 0L || sampleAtElapsedMs > previousSampleAtElapsedMs)
 
 internal fun shouldShutdownCameraExecutor(
     detectorClosing: Boolean,
