@@ -283,7 +283,6 @@ object SleepMateLog {
         "noFace" to "未检测到人脸",
         "faceRejected" to "人脸验证未通过",
         "eyeProbabilityInvalid" to "眼睛睁开概率无效",
-        "validationError" to "人脸验证错误",
         "lastLeft" to "最近一次左眼睁眼概率",
         "lastRight" to "最近一次右眼睁眼概率",
         "awakeAtWindowEnd" to "检测窗口结束时已确认清醒",
