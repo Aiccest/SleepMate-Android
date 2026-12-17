@@ -97,4 +97,29 @@ class FormalCameraMirrorTest {
         assertNull(FormalCameraMirror.snapshot.value.result)
         FormalCameraMirror.endWindow(77L)
     }
+
+    @Test
+    fun closingOneOfMultipleSubscribersKeepsMirrorStateForRemainingSubscriber() {
+        FormalCameraMirror.stopAll()
+        val first = FormalCameraMirror.subscribe()
+        val second = FormalCameraMirror.subscribe()
+        try {
+            FormalCameraMirror.beginWindow(99L)
+            FormalCameraMirror.publishResult(99L, result(999L))
+
+            first.close()
+
+            assertTrue(FormalCameraMirror.snapshot.value.active)
+            assertEquals(999L, FormalCameraMirror.snapshot.value.result?.timestampNs)
+
+            second.close()
+
+            assertTrue(FormalCameraMirror.snapshot.value.active)
+            assertNull(FormalCameraMirror.snapshot.value.result)
+        } finally {
+            first.close()
+            second.close()
+            FormalCameraMirror.stopAll()
+        }
+    }
 }
