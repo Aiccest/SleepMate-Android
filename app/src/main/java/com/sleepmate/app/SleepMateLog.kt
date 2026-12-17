@@ -500,13 +500,13 @@ object SleepMateLog {
         writerScheduled = true
         try {
             writeExecutor.execute { drainWriteOperations(context.applicationContext) }
-        } catch (error: Throwable) {
-            // Thread creation/queue submission can fail under memory pressure.
+        } catch (error: Exception) {
+            // Ordinary thread creation/queue submission failures leave records queued for retry.
             // Keep the queued records and make a later enqueue able to retry.
             writerScheduled = false
             try {
                 android.util.Log.e("SleepMateLog", "Unable to schedule diagnostic log writer", error)
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 // Logging failure must not escape into camera/service callbacks.
             }
         }
@@ -588,7 +588,7 @@ object SleepMateLog {
                 }
                 try {
                     android.util.Log.e("SleepMateLog", "Diagnostic log persistence failed; queued data retained for retry", error)
-                } catch (_: Throwable) {
+                } catch (_: Exception) {
                     // Preserve the writer's queue/epoch recovery even if logging fails.
                 }
                 if (error is Error) throw error
@@ -804,15 +804,15 @@ object SleepMateLog {
             val rollback = preferences.edit()
             if (hadStoredValue) rollback.putBoolean(key, previousValue) else rollback.remove(key)
             rollback.apply()
-        } catch (_: Throwable) {
-            // Preserve the original preference-write failure.
+        } catch (_: Exception) {
+            // Preserve the original preference-write failure; fatal Errors still propagate.
         }
     }
 
     private fun reportAppendFailure(error: Exception) {
         try {
             android.util.Log.e("SleepMateLog", "Unable to append diagnostic log entry", error)
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // The diagnostic failure reporter must not become a second failure path.
         }
     }
