@@ -10,6 +10,7 @@ class FormalCameraMirrorTest {
 
     private fun result(timestampNs: Long = 123L) = FormalCameraMirror.FrameResult(
         timestampNs = timestampNs,
+        cameraRotationDegrees = 0,
         frameWidth = 640,
         frameHeight = 480,
         faceCount = 1,
