@@ -62,7 +62,8 @@ internal object FormalCameraMirror {
         val exposureDiagnostic: String = "等待正式曝光反馈",
         val bitmap: Bitmap? = null,
         val bitmapTimestampNs: Long = -1L,
-        val result: FrameResult? = null
+        val result: FrameResult? = null,
+        val displayResult: FrameResult? = null
     )
 
     private data class PreviewInput(
@@ -104,6 +105,7 @@ internal object FormalCameraMirror {
                             bitmap = null,
                             bitmapTimestampNs = -1L,
                             result = null,
+                            displayResult = null,
                             status = if (current.active) "正式摄像头运行中；等待实验页订阅" else "等待正式摄像头窗口"
                         )
                     }
@@ -133,7 +135,8 @@ internal object FormalCameraMirror {
                 status = reason,
                 bitmap = null,
                 bitmapTimestampNs = -1L,
-                result = null
+                result = null,
+                displayResult = null
             )
         }
     }
@@ -182,7 +185,7 @@ internal object FormalCameraMirror {
                     status = "正式识别帧已接收",
                     bitmap = null,
                     bitmapTimestampNs = input.timestampNs,
-                    result = current.result?.takeIf { it.timestampNs == input.timestampNs }
+                    displayResult = current.result?.takeIf { it.timestampNs == input.timestampNs }
                 )
             }
             val updated = mutableSnapshot.value
@@ -204,9 +207,8 @@ internal object FormalCameraMirror {
                 val sameFrame = current.bitmapTimestampNs == result.timestampNs
                 current.copy(
                     status = "正式 ML Kit 结果已更新",
-                    bitmap = current.bitmap.takeIf { sameFrame },
-                    bitmapTimestampNs = current.bitmapTimestampNs.takeIf { sameFrame } ?: -1L,
-                    result = result
+                    result = result,
+                    displayResult = if (sameFrame) result else current.displayResult
                 )
             }
         }
