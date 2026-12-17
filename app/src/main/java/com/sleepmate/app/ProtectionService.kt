@@ -3621,7 +3621,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // LifecycleOwner reaches DESTROYED. If explicit unbind still failed,
                 // verify the provider's actual binding state before retaining the
                 // executor forever. shutdown() still drains callbacks already queued.
-                val providerReportsDetached = if (!detachedAfterDestroy && lingeringProvider != null) {
+                val providerReportsDetached = if (
+                    !detachedAfterDestroy && !analyzerClearedAfterDestroy && lingeringProvider != null
+                ) {
                     runCameraCleanupStep("verify analysis detached by destroyed lifecycle") {
                         if (lingeringProvider.isBound(lingeringAnalysis)) {
                             throw IllegalStateException("CameraX still reports the analysis use case as bound")
