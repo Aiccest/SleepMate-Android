@@ -711,15 +711,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    private fun resumeMonitoringIfEligible() {
-        if (!screenInteractive || !targetAppForeground || triggered.get()) return
-        lastActivityAt = SystemClock.elapsedRealtime()
-        stillSince = 0L
-        val intervalMinutes = DetectionIntervalPreferences.getMinutes(this)
-        updateNotification("屏幕已亮起且所选应用仍在前台；${intervalMinutes}分钟后启动静止检测")
-        scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
-    }
-
     private fun registerMotionSensor() {
         // A failed unregister leaves the platform listener's ownership uncertain.
         // Its callback admission has already been closed by clearing the registration
