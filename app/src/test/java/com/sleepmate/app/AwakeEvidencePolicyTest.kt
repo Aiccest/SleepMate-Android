@@ -152,6 +152,17 @@ class AwakeEvidencePolicyTest {
     }
 
     @Test
+    fun primaryAwakeRuleCannotBeOverriddenBySleepCandidate() {
+        assertEquals(
+            "original_thresholds",
+            resolveEyeEvidenceDecisionReason(
+                awakeConfirmationReason = "original_thresholds",
+                sleepCandidateReason = "reliable_bilateral_closed_eye_evidence"
+            )
+        )
+    }
+
+    @Test
     fun awakeFallbackRemainsAvailableWhenSleepEvidenceIsInsufficient() {
         assertEquals(
             "open_frames_gte_unknown_frames",
