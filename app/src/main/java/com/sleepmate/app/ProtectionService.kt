@@ -2090,8 +2090,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // frontal pose, or a particular face size. A profile may expose only one eye;
     // at least one eye landmark plus a nose or mouth landmark is therefore enough.
     private fun finishDetectorTask(lease: DetectorSessionPool.Lease<SharedMlKitDetectionCore>?) {
-        val remaining = inFlightDetectorTasks.decrementAndGet()
-        if (remaining < 0) inFlightDetectorTasks.set(0)
+        // Every admitted frame reserves once and releases through its once-guarded
+        // terminal path; the pre-submission failure path can release only once as well.
+        inFlightDetectorTasks.decrementAndGet()
         lease?.close()
         closeDetectorIfIdle()
     }
