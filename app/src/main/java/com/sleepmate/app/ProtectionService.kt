@@ -3657,17 +3657,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     lifecycleRequests.clear()
                     try {
                         context.stopService(Intent(context, ProtectionService::class.java))
-                        // A recovery notice may be an ordinary posted notification
-                        // when no service instance exists to own/remove its FGS notice.
-                        // Clear that stale notice after requesting the stop. If the
-                        // service is still foreground, Android removes its FGS notice
-                        // as the service actually stops.
-                        context.getSystemService(NotificationManager::class.java)
-                            .cancel(NOTIFICATION_ID)
                     } catch (error: Exception) {
                         lifecycleRequests.clearStopPending()
                         Log.e(TAG, "Unable to stop protection service", error)
                         throw error
+                    }
+                    // A recovery notice may be an ordinary posted notification
+                    // when no service instance exists to own/remove its FGS notice.
+                    // Clear that stale notice after requesting the stop. If the
+                    // service is still foreground, Android removes its FGS notice
+                    // as the service actually stops.
+                    try {
+                        context.getSystemService(NotificationManager::class.java)
+                            .cancel(NOTIFICATION_ID)
+                    } catch (error: Exception) {
+                        // Notification cleanup must not turn a successful stop into
+                        // a reported service-stop failure.
+                        Log.w(TAG, "Unable to clear protection notification after stop", error)
                     }
                 }
                 desiredStatePersisted
