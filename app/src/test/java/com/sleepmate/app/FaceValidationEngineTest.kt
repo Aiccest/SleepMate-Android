@@ -168,12 +168,12 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun resetTrackingEndsCurrentEvidenceEpoch() {
+    fun resetEvidenceStateEndsCurrentEvidenceEpoch() {
         val engine = FaceValidationEngine()
         val candidate = face(100f, 100f, 220f, 220f)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
         val generation = engine.evidenceGeneration()
-        engine.resetTracking()
+        engine.resetEvidenceState()
         assertTrue(engine.evidenceGeneration() > generation)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
         assertTrue(engine.evidenceGeneration() > generation + 1L)

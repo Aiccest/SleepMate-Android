@@ -35,22 +35,22 @@ internal class FaceValidationEngine(
 
     private var hasCurrentTarget = false
     private var targetEvidenceGeneration = 0L
-    private var lastTrackingDiagnostic: String = "尚无跟踪帧"
+    private var lastSelectionDiagnostic: String = "尚无目标选择帧"
 
-    fun selectionDiagnostic(): String = lastTrackingDiagnostic
+    fun selectionDiagnostic(): String = lastSelectionDiagnostic
 
     fun evidenceGeneration(): Long = targetEvidenceGeneration
 
     /** A technical failure breaks continuity but is not counted as a missing-face frame. */
     fun onTechnicalFailure() {
         endCurrentEvidenceEpoch()
-        lastTrackingDiagnostic = "检测技术失败；结束当前目标证据段，等待下一张唯一合格人脸"
+        lastSelectionDiagnostic = "检测技术失败；结束当前目标证据段，等待下一张唯一合格人脸"
     }
 
-    fun resetTracking() {
+    fun resetEvidenceState() {
         endCurrentEvidenceEpoch()
         targetEvidenceGeneration++
-        lastTrackingDiagnostic = "目标证据状态已重置"
+        lastSelectionDiagnostic = "目标证据状态已重置"
     }
 
     /**
@@ -72,7 +72,7 @@ internal class FaceValidationEngine(
         val targetIndex = eligibleIndexes.singleOrNull()
         if (targetIndex == null) {
             endCurrentEvidenceEpoch()
-            lastTrackingDiagnostic = if (eligibleIndexes.size > 1) {
+            lastSelectionDiagnostic = if (eligibleIndexes.size > 1) {
                 "当前帧存在多张合格人脸；不选择目标"
             } else {
                 "当前帧没有合格人脸"
@@ -84,7 +84,7 @@ internal class FaceValidationEngine(
             targetEvidenceGeneration++
             hasCurrentTarget = true
         }
-        lastTrackingDiagnostic = "当前帧唯一合格人脸（Face ${targetIndex + 1}）"
+        lastSelectionDiagnostic = "当前帧唯一合格人脸（Face ${targetIndex + 1}）"
         return targetIndex
     }
 

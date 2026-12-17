@@ -191,8 +191,8 @@ internal data class MlKitOrientedFrame(
  * ML Kit face-detection adapter shared by formal monitoring and the recognition
  * experiment. It returns face boxes, eye probabilities, and posture landmarks in
  * upright-frame coordinates. Side-lying recovery uses rotation metadata rather
- * than materializing a rotated frame. Stable target tracking and identity
- * protection are applied downstream by FaceValidationEngine.
+ * than materializing a rotated frame. Single-face geometric admission and evidence
+ * continuity are applied downstream by FaceValidationEngine.
  */
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector

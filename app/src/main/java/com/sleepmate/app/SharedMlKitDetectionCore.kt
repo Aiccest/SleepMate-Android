@@ -378,7 +378,7 @@ internal class SharedMlKitDetectionCore(
                     // base frame. Reset the current evidence epoch only when CameraX's base orientation changes.
                     val currentRotationDegrees = detection.evidenceOrientationDegrees
                     if (lastEvidenceRotationDegrees != currentRotationDegrees) {
-                        validationEngine.resetTracking()
+                        validationEngine.resetEvidenceState()
                         lastEvidenceRotationDegrees = currentRotationDegrees
                     }
                     val validation = validationEngine.validateMlKitFrameDetailed(
@@ -519,7 +519,7 @@ internal class SharedMlKitDetectionCore(
                 try {
                     validationExecutor.execute {
                         try {
-                            validationEngine.resetTracking()
+                            validationEngine.resetEvidenceState()
                             lastEvidenceRotationDegrees = null
                             completion.trySetResult(null)
                         } catch (error: Exception) {
