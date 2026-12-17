@@ -23,22 +23,22 @@ class DetectorSessionPoolTest {
         pool.retireActive()
 
         assertEquals(0, old.closeCount)
-        assertEquals(1, pool.activeSessionCount())
+        assertEquals(1, pool.trackedSessionCount())
 
         val new = FakeDetector()
         val newLease = pool.acquireOrCreate { new }!!
         assertSame(new, newLease.resource)
-        assertEquals(2, pool.activeSessionCount())
+        assertEquals(2, pool.trackedSessionCount())
 
         oldLease.close()
         oldLease.close()
         assertEquals(1, old.closeCount)
-        assertEquals(1, pool.activeSessionCount())
+        assertEquals(1, pool.trackedSessionCount())
 
         newLease.close()
         pool.closeAll()
         assertEquals(1, new.closeCount)
-        assertEquals(0, pool.activeSessionCount())
+        assertEquals(0, pool.trackedSessionCount())
     }
 
     @Test
@@ -118,7 +118,7 @@ class DetectorSessionPoolTest {
 
         currentTask.setException(IllegalStateException("simulated ML Kit failure"))
         assertEquals(1, current.closeCount)
-        assertEquals(0, pool.activeSessionCount())
+        assertEquals(0, pool.trackedSessionCount())
     }
 
     @Test
@@ -131,7 +131,7 @@ class DetectorSessionPoolTest {
         pool.retireActive()
 
         assertNull(pool.acquireOrCreate { FakeDetector() })
-        assertEquals(2, pool.activeSessionCount())
+        assertEquals(2, pool.trackedSessionCount())
 
         oldLease.close()
         val replacement = pool.acquireOrCreate { FakeDetector() }
@@ -157,7 +157,7 @@ class DetectorSessionPoolTest {
         assertTrue(closeStarted.await(2, java.util.concurrent.TimeUnit.SECONDS))
 
         assertNull(pool.acquireOrCreate { AutoCloseable {} })
-        assertEquals(1, pool.activeSessionCount())
+        assertEquals(1, pool.trackedSessionCount())
 
         allowCloseToFinish.countDown()
         retireThread.join(2000)
@@ -181,6 +181,6 @@ class DetectorSessionPoolTest {
 
         lease.close()
         assertEquals(1, detector.closeCount)
-        assertTrue(pool.activeSessionCount() == 0)
+        assertTrue(pool.trackedSessionCount() == 0)
     }
 }
