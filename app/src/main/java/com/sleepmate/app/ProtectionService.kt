@@ -3669,3 +3669,36 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 }
+
+// Small predicates used only by ProtectionService stay beside their call sites.
+// They remain internal so JVM tests can verify the exact safety conditions.
+internal fun shouldResetStillnessForStaleSample(
+    previousSampleAtElapsedMs: Long,
+    currentSampleAtElapsedMs: Long,
+    staleTimeoutMs: Long
+): Boolean = previousSampleAtElapsedMs > 0L &&
+    currentSampleAtElapsedMs - previousSampleAtElapsedMs > staleTimeoutMs
+
+internal fun shouldShutdownCameraExecutor(
+    detectorClosing: Boolean,
+    inFlightDetectorTasks: Int,
+    cameraAnalysisDetached: Boolean
+): Boolean = detectorClosing && inFlightDetectorTasks == 0 && cameraAnalysisDetached
+
+internal fun isCameraAnalysisDetached(
+    unbindSucceeded: Boolean,
+    providerReportsDetached: Boolean
+): Boolean = unbindSucceeded || providerReportsDetached
+
+internal fun shouldExecuteDeviceAdminLock(
+    protectionJobActive: Boolean,
+    screenInteractive: Boolean,
+    deviceInteractive: Boolean,
+    protectionDesired: Boolean,
+    adminActive: Boolean
+): Boolean =
+    protectionJobActive &&
+        screenInteractive &&
+        deviceInteractive &&
+        protectionDesired &&
+        adminActive
