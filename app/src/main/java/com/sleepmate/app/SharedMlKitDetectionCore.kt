@@ -334,7 +334,18 @@ internal class SharedMlKitDetectionCore(
         }
         // Keep the ML Kit detector alive until both inference and the serialized
         // validation callback have completed, even if the owning screen/service closes.
-        val finishInFlightOnce = onceCallback { finishInFlightTask() }
+        // If allocating the once-guard itself fails, release the reservation directly;
+        // no detector Task has been submitted yet.
+        val finishInFlightOnce = try {
+            onceCallback { finishInFlightTask() }
+        } catch (error: Throwable) {
+            try {
+                finishInFlightTask()
+            } catch (_: Throwable) {
+                // Preserve the original allocation failure.
+            }
+            throw error
+        }
         try {
             completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
                 finishInFlightOnce()
@@ -356,7 +367,8 @@ internal class SharedMlKitDetectionCore(
         }
 
         var submittedDetectorTask: Task<MlKitOrientedFrame>? = null
-        val handleDetectorCompletion: (Task<MlKitOrientedFrame>) -> Unit = onceCallback { completedTask ->
+        val handleDetectorCompletion: (Task<MlKitOrientedFrame>) -> Unit = try {
+            onceCallback { completedTask ->
             if (completedTask.isSuccessful) {
                 try {
                     val orientedFrame = completedTask.result
@@ -422,6 +434,16 @@ internal class SharedMlKitDetectionCore(
                         ?: IllegalStateException("ML Kit detector task was canceled")
                 )
             }
+            }
+        } catch (error: Throwable) {
+            // Callback construction precedes detector submission. If allocation
+            // fails here, no ML Kit task owns the frame and the lease can be released.
+            try {
+                finishInFlightOnce()
+            } catch (_: Throwable) {
+                // Preserve the original allocation failure.
+            }
+            throw error
         }
         try {
             val detectorTask = detectUpright()
@@ -489,7 +511,16 @@ internal class SharedMlKitDetectionCore(
         }
         // Register completion accounting before submitting work so every
         // accepted reset releases its in-flight reference on success or failure.
-        val finishInFlightOnce = onceCallback { finishInFlightTask() }
+        val finishInFlightOnce = try {
+            onceCallback { finishInFlightTask() }
+        } catch (error: Throwable) {
+            try {
+                finishInFlightTask()
+            } catch (_: Throwable) {
+                // Preserve the original allocation failure.
+            }
+            throw error
+        }
         try {
             completion.task.addOnCompleteListener(Executor { command -> command.run() }) {
                 finishInFlightOnce()
@@ -507,7 +538,8 @@ internal class SharedMlKitDetectionCore(
             return completion.task
         }
         var submittedResetTask: Task<Void>? = null
-        val finishReset: (Task<Void>) -> Unit = { completedTask ->
+        val finishReset: (Task<Void>) -> Unit = try {
+            { completedTask ->
             if (!completedTask.isSuccessful) {
                 completion.trySetException(
                     completedTask.exception
@@ -538,6 +570,16 @@ internal class SharedMlKitDetectionCore(
                     if (error is Error) throw error
                 }
             }
+            }
+        } catch (error: Throwable) {
+            // The completion listener is installed, but no reset has been submitted.
+            // Release the lease directly if the reset callback cannot be allocated.
+            try {
+                finishInFlightOnce()
+            } catch (_: Throwable) {
+                // Preserve the original allocation failure.
+            }
+            throw error
         }
         try {
             val resetTask = detector.resetOrientationRecoveryAsync()
