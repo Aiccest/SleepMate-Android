@@ -11,7 +11,7 @@ package com.sleepmate.app
  * remain with the caller.
  */
 internal class OrientationFrameAdmission(initialRotation: Int) {
-    class ResetTicket internal constructor
+    class ResetTicket internal constructor()
 
     enum class ResetResult {
         REOPENED,
