@@ -182,7 +182,6 @@ internal data class MlKitRecognizedFrame(
     val validation: FaceFrameValidation,
     val targetIndex: Int?,
     val targetFace: MlKitFaceBox?,
-    val targetSelectionDiagnostic: String = "未提供目标选择诊断",
     val targetEvidenceGeneration: Long = 0L
 ) {
     val frameWidth: Int
@@ -462,7 +461,6 @@ internal class SharedMlKitDetectionCore(
                                 validation = validation,
                                 targetIndex = targetIndex,
                                 targetFace = targetFace,
-                                targetSelectionDiagnostic = validationEngine.selectionDiagnostic(),
                                 targetEvidenceGeneration = validationEngine.evidenceGeneration()
                             )
                         )
