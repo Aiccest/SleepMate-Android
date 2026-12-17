@@ -40,6 +40,7 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.Observer
 import kotlinx.coroutines.*
@@ -3614,6 +3615,21 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         openAppIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
+                    val notificationManager = context.getSystemService(NotificationManager::class.java)
+                    val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                    val runtimePermissionGranted = Build.VERSION.SDK_INT < 33 ||
+                        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                        PackageManager.PERMISSION_GRANTED
+                    val channelEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                        notificationManager.getNotificationChannel(PROTECTION_NOTIFICATION_CHANNEL_ID)
+                            ?.importance != NotificationManager.IMPORTANCE_NONE
+                    if (!notificationsEnabled || !runtimePermissionGranted || !channelEnabled) {
+                        SleepMateLog.add(
+                            context,
+                            "保护恢复通知未能显示；通知开关=$notificationsEnabled；运行时权限=$runtimePermissionGranted；通知渠道=$channelEnabled；内容=$message"
+                        )
+                        return@withLock
+                    }
                     val notice = NotificationCompat.Builder(context, PROTECTION_NOTIFICATION_CHANNEL_ID)
                         .setContentIntent(contentPendingIntent)
                         .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
@@ -3622,8 +3638,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         .setOngoing(true)
                         .setOnlyAlertOnce(true)
                         .build()
-                    context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notice)
-                    SleepMateLog.add(context, "保护恢复通知已发布；内容=$message")
+                    notificationManager.notify(NOTIFICATION_ID, notice)
+                    SleepMateLog.add(context, "保护恢复通知发布请求已提交；内容=$message")
                 } catch (error: Exception) {
                     SleepMateLog.add(
                         context,
