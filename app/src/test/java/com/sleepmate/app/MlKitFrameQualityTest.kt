@@ -76,4 +76,20 @@ class MlKitFrameQualityTest {
             assertEquals("EYE_PROBABILITY_INVALID", result.unknownCause)
         }
     }
+
+    @Test
+    fun bothEyesBelowOpenThresholdAreClosed() {
+        val result = quality(0.10f, 0.20f)
+
+        assertEquals("CLOSED", result.frameState)
+        assertEquals(true, result.bothEyesClosed)
+    }
+
+    @Test
+    fun oneEyeBelowOpenThresholdIsNotBilateralClosedEvidence() {
+        val result = quality(0.10f, 0.90f)
+
+        assertEquals("NOT_BOTH_OPEN", result.frameState)
+        assertEquals(false, result.bothEyesClosed)
+    }
 }
