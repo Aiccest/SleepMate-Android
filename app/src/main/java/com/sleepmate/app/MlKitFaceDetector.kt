@@ -422,81 +422,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     }
 
     private fun detectOnce(image: Image, rotation: Int, width: Int, height: Int): MlKitFaceDetectionResult =
-        detectOnce(width, height) { InputImage.fromMediaImage(image, rotation) to null }
+        detectOnce(width, height) { InputImage.fromMediaImage(image, rotation) }
 
     /**
-     * Low-light path: ML Kit consumes a tightly packed NV21 buffer. The buffer
-     * remains strongly reachable until the underlying ML Kit task is terminal;
-     * timeout handling therefore waits for task completion before returning.
-     */
-    fun detectUprightAsync(
-        nv21Buffer: java.nio.ByteBuffer,
-        width: Int,
-        height: Int,
-        rotationDegrees: Int
-    ): Task<MlKitOrientedFrame> {
-        val completion = TaskCompletionSource<MlKitOrientedFrame>()
-        try {
-            recoveryExecutor.execute {
-                try {
-                    completion.setResult(detectUprightNv21(nv21Buffer, width, height, rotationDegrees))
-                } catch (error: Exception) {
-                    completion.trySetException(error)
-                } catch (error: OutOfMemoryError) {
-                    completion.trySetException(RuntimeException("NV21 ML Kit detection ran out of memory", error))
-                } catch (error: Throwable) {
-                    completion.trySetException(
-                        error as? Exception ?: RuntimeException("Unexpected NV21 detection failure", error)
-                    )
-                    if (error is Error) throw error
-                }
-            }
-        } catch (error: Throwable) {
-            completion.trySetException(
-                error as? Exception ?: RuntimeException("Unable to submit NV21 detection", error)
-            )
-            if (error is Error) throw error
-        }
-        return completion.task
-    }
-
-    private fun detectUprightNv21(
-        nv21Buffer: java.nio.ByteBuffer,
-        width: Int,
-        height: Int,
-        rotationDegrees: Int
-    ): MlKitOrientedFrame {
-        val started = System.nanoTime()
-        val rotation = normalizeCameraRotationDegrees(rotationDegrees)
-        val dimensions = orientedFrameDimensions(width, height, rotation)
-            ?: return MlKitOrientedFrame(MlKitFaceDetectionResult(
-                    0, 0, System.nanoTime() - started, emptyList(),
-                    "Invalid NV21 frame dimensions or rotation"
-                ),
-                0, 0
-            )
-        return detectUprightFrame(
-            rotation,
-            dimensions.first,
-            dimensions.second,
-            "Unable to map recovered NV21 coordinates to CameraX space"
-        ) { combinedRotation, frameWidth, frameHeight ->
-            // InputImage keeps the source buffer dimensions; ML Kit reports face
-            // geometry in the rotation-adjusted coordinate space. Keep those
-            // dimensions separate when evaluating visibility/eligible faces.
-            detectOnce(
-                nv21Buffer,
-                width,
-                height,
-                frameWidth,
-                frameHeight,
-                combinedRotation
-            )
-        }
-    }
-
-    /**
-     * Shared orientation-recovery state machine for MediaImage and NV21 inputs.
+     * Shared orientation-recovery state machine for MediaImage input.
      * Each caller supplies only its format-specific ML Kit inference operation.
      */
     private fun detectUprightFrame(
@@ -655,28 +584,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     }
 
     private fun detectOnce(
-        nv21Buffer: java.nio.ByteBuffer,
-        sourceWidth: Int,
-        sourceHeight: Int,
         frameWidth: Int,
         frameHeight: Int,
-        rotationDegrees: Int
-    ): MlKitFaceDetectionResult =
-        detectOnce(frameWidth, frameHeight) {
-            val buffer = nv21Buffer.duplicate().apply { position(0) }
-            InputImage.fromByteBuffer(
-                buffer,
-                sourceWidth,
-                sourceHeight,
-                rotationDegrees,
-                InputImage.IMAGE_FORMAT_NV21
-            ) to null
-        }
-
-    private fun detectOnce(
-        frameWidth: Int,
-        frameHeight: Int,
-        inputFactory: () -> Pair<InputImage, (() -> Unit)?>
+        inputFactory: () -> InputImage
     ): MlKitFaceDetectionResult {
         val started = System.nanoTime()
         return try {
@@ -691,30 +601,26 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             if (!reserved) {
                 throw IllegalStateException("ML Kit detector is closing")
             }
-            val inputAndRelease = try {
+            val inputImage = try {
                 inputFactory()
             } catch (error: Throwable) {
                 finishInferenceTask()
                 throw error
             }
             val released = try { AtomicBoolean(false) } catch (error: Throwable) {
-                try { inputAndRelease.second?.invoke() } finally { finishInferenceTask() }
+                finishInferenceTask()
                 throw error
             }
-            val releaseInferenceOwnership: () -> Unit = try {
-                {
-                    if (released.compareAndSet(false, true)) {
-                        try { inputAndRelease.second?.invoke() } finally { finishInferenceTask() }
-                    }
-                }
+            val finishInferenceOnce: () -> Unit = try {
+                { if (released.compareAndSet(false, true)) finishInferenceTask() }
             } catch (error: Throwable) {
-                try { inputAndRelease.second?.invoke() } finally { finishInferenceTask() }
+                finishInferenceTask()
                 throw error
             }
             val inferenceTask = try {
-                detector.process(inputAndRelease.first)
+                detector.process(inputImage)
             } catch (error: Throwable) {
-                releaseInferenceOwnership()
+                finishInferenceOnce()
                 throw error
             }
             // This listener follows the underlying Google Task, not the 3-second
@@ -726,7 +632,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 inferenceTask.addOnCompleteListener(
                     java.util.concurrent.Executor { command -> command.run() }
                 ) {
-                    releaseInferenceOwnership()
+                    finishInferenceOnce()
                 }
             } catch (error: Throwable) {
                 // Registration failure does not mean ML Kit stopped reading the
@@ -735,7 +641,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 try {
                     awaitInferenceTaskTerminal(inferenceTask)
                 } finally {
-                    releaseInferenceOwnership()
+                    finishInferenceOnce()
                 }
                 throw error
             }
