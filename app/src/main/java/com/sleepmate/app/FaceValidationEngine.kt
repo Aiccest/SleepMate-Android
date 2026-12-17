@@ -29,7 +29,7 @@ internal class FaceValidationEngine(
     private val minimumVisibleAreaRatio: Float = PRODUCTION_MINIMUM_VISIBLE_AREA_RATIO
 ) {
     init {
-        require(minimumVisibleAreaRatio in 0.45f..1f) {
+        require(minimumVisibleAreaRatio in PRODUCTION_MINIMUM_VISIBLE_AREA_RATIO..1f) {
             "minimumVisibleAreaRatio must be between 0.45 and 1"
         }
     }
