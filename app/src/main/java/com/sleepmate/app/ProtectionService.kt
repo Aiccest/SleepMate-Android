@@ -2422,10 +2422,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             return
         }
-        // Snapshot the user's diagnostic switches once per admitted frame.
-        // Repeated SharedPreferences reads inside cameraWindowStateLock add avoidable
-        // work to frame admission and result accounting.
-        val collectVerboseDiagnostics = shouldCollectVerboseCameraDiagnostics()
         var releaseFrameResources: (() -> Unit)? = null
         var finishDetectorTaskOnce: (() -> Unit)? = null
         var closeProxyOnce: (() -> Unit)? = null
@@ -2448,6 +2444,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Continue releasing every other owned resource.
                 }
             }
+            // Snapshot after cleanup ownership is established so even a preference
+            // read failure follows the normal proxy/lease release path.
+            val collectVerboseDiagnostics = shouldCollectVerboseCameraDiagnostics()
             if (collectVerboseDiagnostics &&
                 cameraInputDiagnosticFramesLoggedInWindow.getAndIncrement() == 0
             ) {
