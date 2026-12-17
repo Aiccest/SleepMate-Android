@@ -3528,7 +3528,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MOVEMENT_THRESHOLD = 1.0f
         private const val TAG = "SleepMate"
         // Keep the legacy channel ID: Android persists channel identity and user-controlled settings by ID.
-        private const val PROTECTION_NOTIFICATION_PROTECTION_NOTIFICATION_CHANNEL_ID = "sleepguard_protection"
+        private const val PROTECTION_NOTIFICATION_CHANNEL_ID = "sleepguard_protection"
         private const val NOTIFICATION_ID = 1001
 
         private fun requestServiceStart(
