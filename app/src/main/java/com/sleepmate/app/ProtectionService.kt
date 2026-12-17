@@ -74,9 +74,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private lateinit var sensorManager: SensorManager
     private lateinit var usageStatsManager: UsageStatsManager
 
-    private var targetAppForeground = false
+    @Volatile private var targetAppForeground = false
     // False means foreground state is unknown, not that the selected app is backgrounded.
-    private var foregroundStateKnown = false
+    @Volatile private var foregroundStateKnown = false
     private var lastForegroundPackage: String? = null
     private var lastForegroundEventTimestamp = 0L
     private var lastUsageEventQueryAt = 0L
@@ -740,14 +740,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         SleepMateLog.add(this, "所选应用前台状态变为未知：$reason；暂停检测但不判定为用户离开应用")
         detectionJob?.cancel()
         detectionJob = null
-        cameraJob?.cancel()
-        cameraJob = null
-        unregisterMotionSensor("前台状态未知", "暂停检测")
+        // Unknown is not proof that the user left the selected app. Stop admitting
+        // additional frames, but keep the current window ID and its accumulated
+        // evidence so already-submitted ML Kit tasks can finish and be settled.
+        // A later confirmed-background result still invalidates/cancels the window
+        // through setTargetAppForeground(false).
         synchronized(cameraWindowStateLock) {
             cameraWindowAcceptingFrames = false
-            cameraWindowId++
-            resetOpenEyeConfirmationLocked()
         }
+        unregisterMotionSensor("前台状态未知", "暂停新检测")
         updateNotification("无法确认所选应用是否在前台；请检查使用情况访问权限")
     }
 
@@ -1112,7 +1113,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (!triggered.get()) unregisterMotionSensor("摄像头检测结束", "根据检测结果安排下一轮")
             }
 
-            if (!isActive || !screenInteractive || !targetAppForeground || triggered.get()) {
+            if (!isActive || !screenInteractive ||
+                (foregroundStateKnown && !targetAppForeground) || triggered.get()
+            ) {
                 return@launch
             }
 
@@ -2449,7 +2452,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // Awake confirmation is a terminal decision for this camera window.
                             // Later in-flight frames may still complete, but must not let a
                             // target-generation change revoke the already-confirmed result.
-                            if (!screenInteractive || !targetAppForeground ||
+                            if (!screenInteractive ||
+                                (foregroundStateKnown && !targetAppForeground) ||
                                 triggered.get() || awakeConfirmedInWindow
                             ) return@synchronized
                             if (lastTargetTrackingGenerationInWindow != currentTargetTrackingGeneration) {
@@ -3019,7 +3023,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun enterSleepCandidate(reason: String) {
-        if (!screenInteractive || !targetAppForeground || !isProtectionDesired(this)) {
+        if (!screenInteractive ||
+            (foregroundStateKnown && !targetAppForeground) ||
+            !isProtectionDesired(this)
+        ) {
             SleepMateLog.record(
                 this,
                 "sleep candidate not started because monitoring is no longer eligible reason=$reason screenOn=$screenInteractive foreground=$targetAppForeground"
