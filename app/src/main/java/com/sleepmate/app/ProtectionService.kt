@@ -955,6 +955,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         )
         val now = SystemClock.elapsedRealtime()
         val previousSensorEventAt = lastSensorEventAtElapsedMs
+        if (previousSensorEventAt == 0L) {
+            SleepMateLog.record(
+                this,
+                "motion sensor first valid sample received; registrationToSampleMs=" +
+                    (sampleAtElapsedMs - sensorRegisteredAtElapsedMs).coerceAtLeast(0L)
+            )
+        }
         // A fresh callback after a long delivery gap cannot continue an older
         // stillness interval: no sensor evidence exists for the missing period.
         if (MotionSampleContinuityPolicy.shouldResetStillness(
@@ -1215,6 +1222,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         val providerRequestAtElapsedMs = SystemClock.elapsedRealtime()
         val future = ProcessCameraProvider.getInstance(this)
+        val detectorResetStartedAtElapsedMs = SystemClock.elapsedRealtime()
         val sessionReset = submitDetectorSessionReset(createIfMissing = true)
             ?: throw IllegalStateException("No detector session capacity is available")
         sessionReset.let { task ->
@@ -1240,6 +1248,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
             }
         }
+        val detectorResetCompletedAtElapsedMs = SystemClock.elapsedRealtime()
         // A failed asynchronous orientation reset invalidates this window even
         // if enough valid frames were accumulated before the failure.
         val cameraWindowInvalidated = AtomicBoolean(false)
@@ -1370,6 +1379,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } ?: throw IllegalStateException("Camera provider initialization timed out")
             }
             provider = resolvedProvider
+            val providerReadyAtElapsedMs = SystemClock.elapsedRealtime()
             val frontCameraAvailable = resolvedProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
             SleepMateLog.record(this, "camera provider ready; frontCameraAvailable=$frontCameraAvailable")
 
@@ -1744,9 +1754,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 throw CancellationException("Camera window was invalidated before CameraX bind")
             }
             SleepMateLog.record(this, "binding front camera to service lifecycle")
+            val bindStartedAtElapsedMs = SystemClock.elapsedRealtime()
             val boundCamera = withContext(Dispatchers.Main) {
                 resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
             }
+            val bindCompletedAtElapsedMs = SystemClock.elapsedRealtime()
+            SleepMateLog.record(
+                this,
+                "camera startup timing: detectorResetMs=${detectorResetCompletedAtElapsedMs - detectorResetStartedAtElapsedMs} " +
+                    "providerRequestToReadyMs=${providerReadyAtElapsedMs - providerRequestAtElapsedMs} " +
+                    "providerReadyToBindStartMs=${bindStartedAtElapsedMs - providerReadyAtElapsedMs} " +
+                    "bindMs=${bindCompletedAtElapsedMs - bindStartedAtElapsedMs} " +
+                    "requestToBindMs=${bindCompletedAtElapsedMs - providerRequestAtElapsedMs}"
+            )
             exposureController = try {
                 CameraExposureController(boundCamera, cameraExecutor) { message ->
                     if (shouldCollectVerboseCameraDiagnostics()) {
