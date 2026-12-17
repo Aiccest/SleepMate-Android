@@ -207,7 +207,9 @@ internal class SharedMlKitDetectionCore(
 
     private fun finishInFlightTask() {
         val shouldCloseDetector = synchronized(lifecycleLock) {
-            inFlightTasks = (inFlightTasks - 1).coerceAtLeast(0)
+            // Every accepted frame/reset increments once and releases through
+            // an AtomicBoolean-guarded terminal callback; underflow is impossible.
+            inFlightTasks--
             if (closed.get() && inFlightTasks == 0 && !detectorCloseStarted) {
                 detectorCloseStarted = true
                 true
