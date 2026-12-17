@@ -322,7 +322,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     // until the underlying Google Task itself reaches a terminal state.
     private val inferenceLifecycleLock = Any()
     private var pendingInferenceTasks = 0
-    private val maxPendingInferenceTasks = 3
     private var recoveryExecutorTerminated = false
     private var closeRequested = false
     private var detectorClosed = false
@@ -791,24 +790,16 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     ): MlKitFaceDetectionResult {
         val started = System.nanoTime()
         return try {
-            // Bound retained copies when ML Kit Tasks time out but keep running.
-            // Reserve capacity before allocating so concurrent callers cannot exceed
-            // the limit. A saturated detector is a technical failure, never NO_FACE.
+            // All inference runs on the single-threaded recovery executor. Reserve
+            // the active task so close() cannot close ML Kit before its Task is terminal.
             val reserved = synchronized(inferenceLifecycleLock) {
-                if (closeRequested || detectorClosed ||
-                    pendingInferenceTasks >= maxPendingInferenceTasks
-                ) false else {
+                if (closeRequested || detectorClosed) false else {
                     pendingInferenceTasks++
                     true
                 }
             }
             if (!reserved) {
-                val pendingCount = synchronized(inferenceLifecycleLock) {
-                    pendingInferenceTasks
-                }
-                throw IllegalStateException(
-                    "ML Kit inference capacity unavailable (pending=$pendingCount)"
-                )
+                throw IllegalStateException("ML Kit detector is closing")
             }
             val inputAndRelease = try {
                 inputFactory()
