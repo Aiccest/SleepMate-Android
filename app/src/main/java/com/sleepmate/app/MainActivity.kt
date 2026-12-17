@@ -184,6 +184,7 @@ class MainActivity : ComponentActivity() {
                     "${error.javaClass.simpleName}: ${error.message ?: "no_message"}"
             )
             android.util.Log.w("SleepMate", "$reason automatic protection recovery failed", error)
+            ProtectionService.notifyRecoveryRequired(this, "需要打开应用恢复保护")
         }
     }
 
@@ -464,7 +465,6 @@ private fun SleepMateApp(activity: MainActivity) {
         ThemeMode.DARK -> true
     }
     val running by ProtectionService.running.collectAsState()
-    val protectionDesired by ProtectionService.protectionDesired.collectAsState()
     var selectedPackages by remember {
         mutableStateOf(
             try {
@@ -518,7 +518,6 @@ private fun SleepMateApp(activity: MainActivity) {
                 Screen.HOME -> HomeScreen(
                     activity = activity,
                     running = running,
-                    protectionDesired = protectionDesired,
                     selectedCount = selectedPackages.size,
                     onSettings = { screen = Screen.SETTINGS.name },
                     onStart = {
@@ -673,7 +672,6 @@ private fun PageContentCard(
 private fun HomeScreen(
     activity: MainActivity,
     running: Boolean,
-    protectionDesired: Boolean,
     selectedCount: Int,
     onSettings: () -> Unit,
     onStart: () -> Unit,
@@ -731,11 +729,7 @@ private fun HomeScreen(
                         enabled = !running,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     ) {
-                        Text(
-                            if (protectionDesired) "恢复保护" else "启用保护",
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Text("启用保护", maxLines = 1, softWrap = false)
                     }
                 }
                 Row(
@@ -744,30 +738,19 @@ private fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        when {
-                            running -> "保护服务已启动"
-                            protectionDesired -> "保护已开启，服务尚未运行"
-                            else -> "已停止"
-                        },
+                        if (running) "保护服务已启动" else "已停止",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyLarge
                     )
                     OutlinedButton(
                         onClick = onStop,
-                        enabled = running || protectionDesired,
+                        enabled = running,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         Text("停止保护", maxLines = 1, softWrap = false)
                     }
                 }
                 Text("已选择 $selectedCount 个应用保护", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!running && protectionDesired) {
-                    Text(
-                        "当前保护服务尚未运行，睡眠监测暂未执行；可尝试恢复保护。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
                 if (running && !activity.usageAccessGranted) {
                     Text(
                         "尚未获得使用情况访问权限，暂时无法识别前台应用。",
