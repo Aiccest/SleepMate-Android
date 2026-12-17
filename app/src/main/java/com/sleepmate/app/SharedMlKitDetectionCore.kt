@@ -56,22 +56,6 @@ internal fun <T> onceCallback(callback: (T) -> Unit): (T) -> Unit {
     }
 }
 
-internal fun <T> registerTerminalListenerOrAwait(
-    task: Task<T>,
-    registerListener: ((Task<T>) -> Unit) -> Unit,
-    onComplete: (Task<T>) -> Unit
-): Throwable? {
-    val handleCompletionOnce = onceCallback(onComplete)
-    return try {
-        registerListener(handleCompletionOnce)
-        null
-    } catch (error: Throwable) {
-        awaitMlKitTaskTerminal(task)
-        handleCompletionOnce(task)
-        error
-    }
-}
-
 /**
  * Shared ML Kit recognition pipeline used by formal monitoring and the
  * recognition experiment.
