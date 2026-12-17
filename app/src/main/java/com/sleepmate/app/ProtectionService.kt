@@ -2619,8 +2619,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Both the formal service and the recognition monitor enter the
             // exact same frame-preparation/inference path here.
             taskCompletionExecutor = java.util.concurrent.Executor { command -> command.run() }
-            // Optional, throttled display copy. This does not change formal admission or ML Kit input.
-            FormalCameraMirror.offerFrame(windowId, proxy)
+            // Submit formal inference first. The optional mirror copy still reads this live
+            // ImageProxy synchronously, but cannot delay submission of the current ML Kit task.
             val formalSubmission = activeDetector.detectFormalFrame(
                 proxy,
                 enableLowLightFallback
@@ -2634,6 +2634,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
             }
+            // Best-effort preview sampling is deliberately after formal ML Kit submission.
+            FormalCameraMirror.offerFrame(windowId, proxy)
             val preparedFrame = formalSubmission.preparedFrame
             if (collectVerboseDiagnostics &&
                 preparedFrame?.enhancementDiagnostic != null &&
