@@ -75,4 +75,12 @@ class MotionSampleContinuityPolicyTest {
             )
         )
     }
+    @Test
+    fun failedUnregisterCannotMasqueradeAsAValidSensorRegistration() {
+        assertFalse(isMotionSensorRegistrationUsable(false, 0L))
+        assertFalse(isMotionSensorRegistrationUsable(true, 0L))
+        assertFalse(isMotionSensorRegistrationUsable(false, 10_000L))
+        assertTrue(isMotionSensorRegistrationUsable(true, 10_000L))
+    }
+
 }
