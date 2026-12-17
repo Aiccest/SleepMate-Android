@@ -59,4 +59,26 @@ class CameraExecutorShutdownPolicyTest {
     fun successfulUnbindRemainsSufficientDetachmentProof() {
         assertTrue(isCameraAnalysisDetached(unbindSucceeded = true, providerReportsDetached = false))
     }
+
+    @Test
+    fun successfulAnalyzerClearIsSufficientForExecutorSafetyAfterDestroy() {
+        assertTrue(
+            isCameraAnalysisDetached(
+                unbindSucceeded = false,
+                providerReportsDetached = false,
+                analyzerCleared = true
+            )
+        )
+    }
+
+    @Test
+    fun failedAnalyzerClearAndFailedUnbindKeepExecutorAttached() {
+        assertFalse(
+            isCameraAnalysisDetached(
+                unbindSucceeded = false,
+                providerReportsDetached = false,
+                analyzerCleared = false
+            )
+        )
+    }
 }
