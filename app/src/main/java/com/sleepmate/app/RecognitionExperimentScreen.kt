@@ -156,9 +156,9 @@ internal fun RecognitionExperimentScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
 
-                        // Parameters must belong to the exact bitmap currently shown.
-                        // Never fall back to a result from another frame.
-                        val result = mirror.displayResult
+                        // Parameters are shown only beside a decoded bitmap and must
+                        // belong to that exact frame; never fall back to another result.
+                        val result = if (mirror.bitmap != null) mirror.displayResult else null
                         if (result != null) {
                             val left = result.leftEyeProbability
                                 ?.takeIf { it.isFinite() }
