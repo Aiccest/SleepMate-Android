@@ -2530,7 +2530,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // a separately bounded low-light fallback, never a per-frame default.
             // Only use Gamma + CLAHE after repeated no-face results in a genuinely
             // dark raw Y-plane sample. Limit it to one fallback frame per camera
-            // window; the frame still follows the normal 1+1 inference budget.
+            // window; the frame still follows the same bounded base-frame and evidence-gated orientation-recovery path.
             val enableLowLightFallback = synchronized(cameraWindowStateLock) {
                 if (windowId == cameraWindowId &&
                     consecutiveNoFaceFramesInWindow >= LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES &&
