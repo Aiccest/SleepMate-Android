@@ -36,6 +36,29 @@ internal fun awaitMlKitTaskTerminal(task: Task<*>) {
     }
 }
 
+/**
+ * Observe an ML Kit task's terminal state without blocking the caller's executor.
+ * If no waiter can be started, the owner must retain its in-flight resource lease.
+ */
+internal fun dispatchMlKitTaskTerminalWait(
+    task: Task<*>,
+    onTerminal: () -> Unit,
+    dispatchWaiter: (() -> Unit) -> Boolean = { wait ->
+        try {
+            Thread({ wait() }, "SleepMate-MlKit-Terminal-Wait").apply {
+                isDaemon = true
+                start()
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+): Boolean = dispatchWaiter {
+    awaitMlKitTaskTerminal(task)
+    onTerminal()
+}
+
 /** Ensure a completion callback is delivered at most once. */
 internal fun onceCallback(callback: () -> Unit): () -> Unit {
     val handled = AtomicBoolean(false)
@@ -79,10 +102,11 @@ internal fun <T> registerTerminalListenerOrDispatchWaiter(
     } catch (error: Throwable) {
         // The once-guard also covers a listener that was attached before the
         // registration call surfaced its exception.
-        dispatchWaiter {
-            awaitMlKitTaskTerminal(task)
-            handleCompletionOnce(task)
-        }
+        dispatchMlKitTaskTerminalWait(
+            task = task,
+            onTerminal = { handleCompletionOnce(task) },
+            dispatchWaiter = dispatchWaiter
+        )
         error
     }
 }
