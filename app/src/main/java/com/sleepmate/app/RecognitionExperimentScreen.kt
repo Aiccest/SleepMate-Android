@@ -341,8 +341,8 @@ internal fun RecognitionExperimentScreen(
                                 return@setAnalyzer
                             }
                             val frameFinished = AtomicBoolean(false)
-                            fun finishFrame() {
-                                if (!frameFinished.compareAndSet(false, true)) return
+                            fun finishFrame(): Boolean {
+                                if (!frameFinished.compareAndSet(false, true)) return false
                                 try {
                                     // PreviewView owns display rendering; no frame bitmap is retained.
                                 } finally {
@@ -351,6 +351,7 @@ internal fun RecognitionExperimentScreen(
                                     inFlight.decrementAndGet()
                                     finishIfDrained()
                                 }
+                                return true
                             }
                             // The core may submit ML Kit work before allocating its
                             // FormalFrameSubmission wrapper. Capture that Task immediately so
@@ -600,18 +601,45 @@ internal fun RecognitionExperimentScreen(
                                     // The regular completion callback may already be registered;
                                     // finishFrame() is idempotent, so this is also a safe fallback
                                     // for wrapper-allocation or listener-registration failures.
+                                    val terminalCleanup: () -> Unit = {
+                                        if (finishFrame() && error is Error) throw error
+                                    }
                                     try {
                                         submittedTask.addOnCompleteListener(
                                             java.util.concurrent.Executor { command -> command.run() }
                                         ) {
-                                            finishFrame()
+                                            terminalCleanup()
                                         }
-                                    } catch (_: Throwable) {
-                                        // Retain the frame and in-flight barrier rather than
-                                        // closing a MediaImage whose ML Kit task may still run.
+                                    } catch (cleanupRegistrationError: Throwable) {
+                                        // Do not block the analyzer executor if listener registration
+                                        // failed. A daemon waiter preserves input lifetime and frees
+                                        // the frame only after ML Kit reaches its terminal state.
+                                        val waitDispatched = try {
+                                            dispatchMlKitTaskTerminalWait(submittedTask) {
+                                                terminalCleanup()
+                                            }
+                                        } catch (waitError: Throwable) {
+                                            runCatchingException {
+                                                android.util.Log.e(
+                                                    "SleepMateExperiment",
+                                                    "Unable to start ML Kit terminal waiter after experiment callback registration failure",
+                                                    waitError
+                                                )
+                                            }
+                                            false
+                                        }
+                                        if (!waitDispatched) {
+                                            runCatchingException {
+                                                android.util.Log.e(
+                                                    "SleepMateExperiment",
+                                                    "ML Kit terminal waiter unavailable; retaining experiment frame lease",
+                                                    cleanupRegistrationError
+                                                )
+                                            }
+                                        }
                                     }
-                                    // Do not throw through CameraX after submission: CameraX
-                                    // could close the proxy before ML Kit reaches terminal state.
+                                    // Do not throw through CameraX while ML Kit owns the proxy.
+                                    // A fatal Error is propagated only after terminal cleanup.
                                 }
                             }
                         }
