@@ -128,7 +128,7 @@ internal object FormalCameraMirror {
     }
 
     fun clearFrame(windowId: Long, reason: String) = safely {
-        pendingInput.set(null)
+        pendingInput.updateAndGet { pending -> if (pending?.windowId == windowId) null else pending }
         mutableSnapshot.update { current ->
             if (!current.active || current.windowId != windowId) current
             else current.copy(
@@ -142,7 +142,7 @@ internal object FormalCameraMirror {
     }
 
     fun endWindow(windowId: Long, reason: String = "正式摄像头窗口已结束") = safely {
-        pendingInput.set(null)
+        pendingInput.updateAndGet { pending -> if (pending?.windowId == windowId) null else pending }
         mutableSnapshot.update { current ->
             if (current.windowId != windowId) current
             else Snapshot(
