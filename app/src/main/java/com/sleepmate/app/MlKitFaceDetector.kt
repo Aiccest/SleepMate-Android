@@ -515,7 +515,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     }
 
     private fun detectOnce(image: Image, rotation: Int, width: Int, height: Int): MlKitFaceDetectionResult =
-        detectOnce(width, height, true) { InputImage.fromMediaImage(image, rotation) to null }
+        detectOnce(width, height) { InputImage.fromMediaImage(image, rotation) to null }
 
     /**
      * Low-light path: ML Kit consumes a tightly packed NV21 buffer. The buffer
@@ -773,7 +773,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         frameHeight: Int,
         rotationDegrees: Int
     ): MlKitFaceDetectionResult =
-        detectOnce(frameWidth, frameHeight, true) {
+        detectOnce(frameWidth, frameHeight) {
             val buffer = nv21Buffer.duplicate().apply { position(0) }
             InputImage.fromByteBuffer(
                 buffer,
@@ -787,7 +787,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     private fun detectOnce(
         frameWidth: Int,
         frameHeight: Int,
-        waitForTaskAfterTimeout: Boolean,
         inputFactory: () -> Pair<InputImage, (() -> Unit)?>
     ): MlKitFaceDetectionResult {
         val started = System.nanoTime()
@@ -862,10 +861,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             val detected = try {
                 Tasks.await(inferenceTask, 3, TimeUnit.SECONDS)
             } catch (timeout: java.util.concurrent.TimeoutException) {
-                if (waitForTaskAfterTimeout) awaitInferenceTaskTerminal(inferenceTask)
+                awaitInferenceTaskTerminal(inferenceTask)
                 throw timeout
             } catch (interrupted: InterruptedException) {
-                if (waitForTaskAfterTimeout) awaitInferenceTaskTerminal(inferenceTask)
+                awaitInferenceTaskTerminal(inferenceTask)
                 throw interrupted
             }
             val mapped = detected.mapNotNull { face ->
