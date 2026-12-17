@@ -76,6 +76,7 @@ internal object FormalCameraMirror {
     val snapshot: StateFlow<Snapshot> = mutableSnapshot.asStateFlow()
 
     private val subscribers = AtomicInteger(0)
+    val hasSubscribers: Boolean get() = subscribers.get() > 0
     private val lastCopyAtMs = AtomicLong(0L)
     private val pendingInput = AtomicReference<PreviewInput?>(null)
     private val conversionScheduled = AtomicBoolean(false)
@@ -85,9 +86,9 @@ internal object FormalCameraMirror {
 
     fun subscribe(): Closeable {
         subscribers.incrementAndGet()
+        val closed = AtomicBoolean(false)
         return Closeable {
-            val remaining = subscribers.updateAndGet { (it - 1).coerceAtLeast(0) }
-            if (remaining == 0) {
+            if (closed.compareAndSet(false, true) && subscribers.decrementAndGet() == 0) {
                 pendingInput.set(null)
                 mutableSnapshot.value = mutableSnapshot.value.copy(
                     bitmap = null,
@@ -250,32 +251,45 @@ internal object FormalCameraMirror {
         val vBase = vBuffer.position()
         val output = ByteArray(outWidth * outHeight * 3 / 2)
 
-        fun sourcePoint(outputX: Int, outputY: Int): Pair<Int, Int> {
-            val orientedX = ((outputX.toDouble() + 0.5) * frameWidth / outWidth).toInt()
-                .coerceIn(0, frameWidth - 1)
-            val orientedY = ((outputY.toDouble() + 0.5) * frameHeight / outHeight).toInt()
-                .coerceIn(0, frameHeight - 1)
+        fun orientedX(outputX: Int): Int =
+            ((outputX.toDouble() + 0.5) * frameWidth / outWidth).toInt().coerceIn(0, frameWidth - 1)
+        fun orientedY(outputY: Int): Int =
+            ((outputY.toDouble() + 0.5) * frameHeight / outHeight).toInt().coerceIn(0, frameHeight - 1)
+        fun sourceX(outputX: Int, outputY: Int): Int {
+            val x = orientedX(outputX)
+            val y = orientedY(outputY)
             return when (rotation) {
-                90 -> orientedY to (sourceHeight - 1 - orientedX)
-                180 -> (sourceWidth - 1 - orientedX) to (sourceHeight - 1 - orientedY)
-                270 -> (sourceWidth - 1 - orientedY) to orientedX
-                else -> orientedX to orientedY
+                90 -> y
+                180 -> sourceWidth - 1 - x
+                270 -> sourceWidth - 1 - y
+                else -> x
+            }
+        }
+        fun sourceY(outputX: Int, outputY: Int): Int {
+            val x = orientedX(outputX)
+            val y = orientedY(outputY)
+            return when (rotation) {
+                90 -> sourceHeight - 1 - x
+                180 -> sourceHeight - 1 - y
+                270 -> x
+                else -> y
             }
         }
 
-        fun readSample(buffer: java.nio.ByteBuffer, base: Int, rowStride: Int, pixelStride: Int, x: Int, y: Int): Byte? {
+        fun readSample(buffer: java.nio.ByteBuffer, base: Int, rowStride: Int, pixelStride: Int, x: Int, y: Int): Int {
             val offset = base.toLong() + y.toLong() * rowStride + x.toLong() * pixelStride
-            if (offset < base.toLong() || offset >= buffer.limit().toLong()) return null
-            return buffer.get(offset.toInt())
+            if (offset < base.toLong() || offset >= buffer.limit().toLong()) return -1
+            return buffer.get(offset.toInt()).toInt() and 0xff
         }
 
         var outputOffset = 0
         for (row in 0 until outHeight) {
             for (column in 0 until outWidth) {
-                val (sourceX, sourceY) = sourcePoint(column, row)
-                output[outputOffset++] = readSample(
-                    yBuffer, yBase, yPlane.rowStride, yPlane.pixelStride, sourceX, sourceY
-                ) ?: return null
+                val sx = sourceX(column, row)
+                val sy = sourceY(column, row)
+                val sample = readSample(yBuffer, yBase, yPlane.rowStride, yPlane.pixelStride, sx, sy)
+                if (sample < 0) return null
+                output[outputOffset++] = sample.toByte()
             }
         }
 
@@ -283,15 +297,15 @@ internal object FormalCameraMirror {
         // its corresponding source chroma location, respecting plane strides.
         for (row in 0 until outHeight step 2) {
             for (column in 0 until outWidth step 2) {
-                val (sourceX, sourceY) = sourcePoint(column, row)
-                val chromaX = sourceX / 2
-                val chromaY = sourceY / 2
+                val sx = sourceX(column, row)
+                val sy = sourceY(column, row)
+                val chromaX = sx / 2
+                val chromaY = sy / 2
                 val v = readSample(vBuffer, vBase, vPlane.rowStride, vPlane.pixelStride, chromaX, chromaY)
-                    ?: return null
                 val u = readSample(uBuffer, uBase, uPlane.rowStride, uPlane.pixelStride, chromaX, chromaY)
-                    ?: return null
-                output[outputOffset++] = v
-                output[outputOffset++] = u
+                if (v < 0 || u < 0) return null
+                output[outputOffset++] = v.toByte()
+                output[outputOffset++] = u.toByte()
             }
         }
 
