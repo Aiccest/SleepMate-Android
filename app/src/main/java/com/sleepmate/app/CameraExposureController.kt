@@ -35,7 +35,7 @@ internal class CameraExposureController(
     private var pendingControlRequests = 0
     // If listener registration and fallback worker creation both fail, no waiter
     // can release the request count. close() must still clear submitted interop options.
-    @Volatile private var completionDrainUnavailable = false
+    private var completionDrainUnavailable = false
     private val completionExecutor = Executor { command -> command.run() }
     private val exposureState = camera.cameraInfo.exposureState
     private val camera2Info = runCatching { Camera2CameraInfo.from(camera.cameraInfo) }.getOrNull()
