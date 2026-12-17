@@ -114,7 +114,7 @@ private object ThemePreferences {
                 if (hadStoredValue) rollback.putString(KEY_THEME_MODE, previousValue)
                 else rollback.remove(KEY_THEME_MODE)
                 rollback.apply()
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 // Preserve the original persistence failure.
             }
         }
@@ -202,14 +202,14 @@ class MainActivity : ComponentActivity() {
             retiredAppIconBitmaps.forEach { bitmap ->
                 try {
                     bitmap.takeIf { !it.isRecycled }?.recycle()
-                } catch (_: Throwable) {
+                } catch (_: Exception) {
                     // Continue releasing the remaining launcher icons.
                 }
             }
             installedMonitorApps.forEach { app ->
                 try {
                     app.icon.takeIf { !it.isRecycled }?.recycle()
-                } catch (_: Throwable) {
+                } catch (_: Exception) {
                     // Continue releasing the remaining launcher icons.
                 }
             }
@@ -302,7 +302,7 @@ class MainActivity : ComponentActivity() {
                                 } catch (error: Throwable) {
                                     try {
                                         ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
-                                    } catch (_: Throwable) {
+                                    } catch (_: Exception) {
                                         // Preserve the original icon-loading failure.
                                     }
                                     if (error is CancellationException || error is Error) throw error
@@ -318,7 +318,7 @@ class MainActivity : ComponentActivity() {
                         ownedApps.forEach { app ->
                             try {
                                 app.icon.takeIf { !it.isRecycled }?.recycle()
-                            } catch (_: Throwable) {
+                            } catch (_: Exception) {
                                 // Continue releasing the remaining icons.
                             }
                         }
@@ -335,7 +335,7 @@ class MainActivity : ComponentActivity() {
                     if (previousApp != null) {
                         try {
                             loadedApp.icon.takeIf { !it.isRecycled }?.recycle()
-                        } catch (_: Throwable) {
+                        } catch (_: Exception) {
                             // Reusing the previous icon is still safe if this redundant
                             // newly loaded bitmap cannot be recycled.
                         }
@@ -361,7 +361,7 @@ class MainActivity : ComponentActivity() {
                 pendingApps?.forEach { app ->
                     try {
                         app.icon.takeIf { !it.isRecycled }?.recycle()
-                    } catch (_: Throwable) {
+                    } catch (_: Exception) {
                         // One failed recycle must not prevent releasing other icons.
                     }
                 }
