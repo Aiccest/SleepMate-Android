@@ -149,7 +149,6 @@ internal fun mapRecoveredFaceBoxToCameraX(
 }
 
 internal data class MlKitFaceBox(
-    val score: Float,
     val left: Float,
     val top: Float,
     val right: Float,
@@ -803,7 +802,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     MlKitFacePoint((mouthLeft.x + mouthRight.x) / 2f, (mouthLeft.y + mouthRight.y) / 2f)
                 } else mouthBottom?.let { MlKitFacePoint(it.x, it.y) }
                 MlKitFaceBox(
-                    score = 1f,
                     left = bounds.left.toFloat(),
                     top = bounds.top.toFloat(),
                     right = bounds.right.toFloat(),
