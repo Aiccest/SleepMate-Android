@@ -88,7 +88,6 @@ internal data class PreparedMlKitCameraFrame(
     val nv21Buffer: java.nio.ByteBuffer,
     val enhancementDiagnostic: String?,
     val preparationNanos: Long = 0L,
-    val normalizationNanos: Long = 0L,
     val samplingNanos: Long = 0L,
     val enhancementNanos: Long = 0L,
     val packingNanos: Long = 0L
