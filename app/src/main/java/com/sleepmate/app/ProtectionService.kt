@@ -107,6 +107,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var awakeEvidenceReliableFramesInWindow = 0
     @Volatile private var awakeEvidenceUnknownFramesInWindow = 0
     @Volatile private var awakeEvidenceOpenFramesInWindow = 0
+    @Volatile private var awakeEvidenceClosedFramesInWindow = 0
+    @Volatile private var sleepCandidateInWindow = false
     @Volatile private var firstAwakeEvidenceFrameAtElapsedMs = 0L
     @Volatile private var lastAwakeEvidenceFrameAtElapsedMs = 0L
     @Volatile private var faceMissingFramesInWindow = 0
@@ -137,7 +139,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
     private data class CameraWindowResult(
         val analysisWindowValid: Boolean,
-        val awakeConfirmed: Boolean
+        val awakeConfirmed: Boolean,
+        val sleepCandidate: Boolean
     )
     private data class CameraFrameAdmission(
         val dropReason: String?,
@@ -1152,7 +1155,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
 
                 else -> {
-                    enterSleepCandidate("camera_window_ended_without_awake_confirmation")
+                    enterSleepCandidate(
+                        if (result.sleepCandidate) "reliable_bilateral_closed_eye_evidence"
+                        else "camera_window_ended_without_awake_confirmation"
+                    )
                 }
             }
         }
@@ -1276,6 +1282,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             awakeEvidenceReliableFramesInWindow = 0
             awakeEvidenceUnknownFramesInWindow = 0
             awakeEvidenceOpenFramesInWindow = 0
+            awakeEvidenceClosedFramesInWindow = 0
+            sleepCandidateInWindow = false
             firstAwakeEvidenceFrameAtElapsedMs = 0L
             lastAwakeEvidenceFrameAtElapsedMs = 0L
             firstSuccessfulFrameArrivalElapsedMs = 0L
@@ -1739,6 +1747,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             while (
                 SystemClock.elapsedRealtime() - windowStartedAtElapsedMs < CAMERA_WINDOW_MS &&
                 !awakeConfirmedInWindow &&
+                !sleepCandidateInWindow &&
                 !triggered.get() &&
                 !cameraWindowInvalidated.get()
             ) {
@@ -1752,9 +1761,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SystemClock.elapsedRealtime()
             }
             val endedEarlyForAwake = awakeConfirmedInWindow
+            val endedEarlyForSleepCandidate = sleepCandidateInWindow
             SleepMateLog.record(
                 this,
-                "camera analysis ended; reason=${if (endedEarlyForAwake) "awake_confirmed" else "10_second_timeout_or_protection"} " +
+                "camera analysis ended; reason=${when {
+                    endedEarlyForAwake -> "awake_confirmed"
+                    endedEarlyForSleepCandidate -> "reliable_bilateral_closed_eye_evidence"
+                    else -> "10_second_timeout_or_protection"
+                }} " +
                     "elapsedMs=${windowEndedAtElapsedMs - windowStartedAtElapsedMs}; detaching analysis"
             )
             // Stop new frames first, then allow every already-submitted ML Kit task
@@ -1857,7 +1871,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             CameraWindowResult(
                 analysisWindowValid = windowValid,
-                awakeConfirmed = awakeConfirmedInWindow
+                awakeConfirmed = awakeConfirmedInWindow,
+                sleepCandidate = sleepCandidateInWindow
             )
         } catch (e: Exception) {
             SleepMateLog.record(this, "camera window #$windowId failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
@@ -2463,6 +2478,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 awakeEvidenceReliableFramesInWindow = 0
                                 awakeEvidenceUnknownFramesInWindow = 0
                                 awakeEvidenceOpenFramesInWindow = 0
+                                awakeEvidenceClosedFramesInWindow = 0
+                                sleepCandidateInWindow = false
                                 firstAwakeEvidenceFrameAtElapsedMs = 0L
                                 lastAwakeEvidenceFrameAtElapsedMs = 0L
                             }
@@ -2552,6 +2569,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     awakeEvidenceOpenFramesInWindow++
                                     awakeEvidenceReliableFramesInWindow++
                                 }
+                                "CLOSED" -> {
+                                    reliableEyeFramesInWindow++
+                                    awakeEvidenceReliableFramesInWindow++
+                                    awakeEvidenceClosedFramesInWindow++
+                                }
                                 "NOT_BOTH_OPEN" -> {
                                     reliableEyeFramesInWindow++
                                     awakeEvidenceReliableFramesInWindow++
@@ -2625,6 +2647,28 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 cameraWindowAcceptingFrames = false
                                 deferredAwakeConfirmationLog =
                                     "awake confirmed in window #$windowId: rule=$awakeConfirmationReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
+                            }
+                            val sleepCandidateReason = if (awakeConfirmedNow) null else {
+                                evaluateSleepCandidateReason(
+                                    reliableEyeFrames = awakeEvidenceReliableFramesInWindow,
+                                    closedEyeFrames = awakeEvidenceClosedFramesInWindow,
+                                    observationDurationMs = eyeStateDuration,
+                                    unknownRatio = unknownRatio,
+                                    minimumReliableFrames = MIN_VALID_EYE_FRAMES,
+                                    minimumClosedFrames = MIN_SLEEP_CLOSED_EYE_FRAMES,
+                                    minimumObservationDurationMs = MIN_AWAKE_OBSERVATION_DURATION_MS,
+                                    minimumClosedRatio = MIN_SLEEP_CLOSED_EYE_RATIO,
+                                    maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
+                                )
+                            }
+                            if (sleepCandidateReason != null && !sleepCandidateInWindow) {
+                                sleepCandidateInWindow = true
+                                // Repeated bilateral CLOSED observations are sufficient
+                                // to end this window early. UNKNOWN and one-eye-closed
+                                // NOT_BOTH_OPEN frames are never counted as sleep evidence.
+                                cameraWindowAcceptingFrames = false
+                                deferredAwakeConfirmationLog =
+                                    "sleep candidate in window #$windowId: rule=$sleepCandidateReason closed=$awakeEvidenceClosedFramesInWindow valid=$reliableEyeFramesInWindow unknown=$awakeEvidenceUnknownFramesInWindow closedPct=${String.format(java.util.Locale.US, "%.1f", awakeEvidenceClosedFramesInWindow.toFloat() / awakeEvidenceReliableFramesInWindow * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
                             }
                         }
                         deferredCameraLogMessages.forEach { message ->
@@ -3458,6 +3502,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         private const val MIN_VALID_EYE_FRAMES = 5
         private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
+        private const val MIN_SLEEP_CLOSED_EYE_FRAMES = 4
+        private const val MIN_SLEEP_CLOSED_EYE_RATIO = 0.80f
         private const val MIN_AWAKE_RATIO = 0.30f
         private const val MAX_UNKNOWN_FRAME_RATIO = 0.50f
         private const val INITIAL_USAGE_EVENT_WINDOW_MS = 24 * 60 * 60 * 1000L
