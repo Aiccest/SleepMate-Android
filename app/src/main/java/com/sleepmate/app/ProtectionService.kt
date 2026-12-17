@@ -185,8 +185,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var serviceCreatedAtElapsed = 0L
     private val triggered = AtomicBoolean(false)
 
-    // Read diagnostic switches at each expensive diagnostic site so a user toggle
-    // takes effect immediately, even while a camera window is already running.
+    // Read diagnostic switches once per admitted frame. A user toggle takes
+    // effect on the next frame without repeated preference reads in callback locks.
     private fun shouldCollectVerboseCameraDiagnostics(): Boolean =
         SleepMateLog.isLoggingEnabled(this) &&
             SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
