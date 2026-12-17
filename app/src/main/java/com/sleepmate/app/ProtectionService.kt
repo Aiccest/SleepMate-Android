@@ -103,7 +103,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var maxSuccessfulFrameGapMs = 0L
     @Volatile private var awakeConfirmedInWindow = false
     // Decision evidence is scoped to one tracked target generation; diagnostic totals remain window-wide.
-    @Volatile private var lastTargetTrackingGenerationInWindow: Long? = null
+    @Volatile private var lastTargetEvidenceGenerationInWindow: Long? = null
     @Volatile private var awakeEvidenceReliableFramesInWindow = 0
     @Volatile private var awakeEvidenceUnknownFramesInWindow = 0
     @Volatile private var awakeEvidenceOpenFramesInWindow = 0
@@ -125,7 +125,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var unknownEyeFramesInWindow = 0
     @Volatile private var unknownNoFaceFramesInWindow = 0
     @Volatile private var unknownFaceRejectedFramesInWindow = 0
-    @Volatile private var unknownTrackingNoTargetFramesInWindow = 0
+    @Volatile private var unknownNoUniqueTargetFramesInWindow = 0
     @Volatile private var unknownEyeProbabilityInvalidFramesInWindow = 0
     @Volatile private var unknownValidationErrorFramesInWindow = 0
     @Volatile private var unknownDiagnosticSamplesInWindow = 0
@@ -1243,7 +1243,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             unknownEyeFramesInWindow = 0
             unknownNoFaceFramesInWindow = 0
             unknownFaceRejectedFramesInWindow = 0
-            unknownTrackingNoTargetFramesInWindow = 0
+            unknownNoUniqueTargetFramesInWindow = 0
             unknownEyeProbabilityInvalidFramesInWindow = 0
             unknownValidationErrorFramesInWindow = 0
             unknownDiagnosticSamplesInWindow = 0
@@ -1255,7 +1255,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitResultDiagnosticSamplesInWindow.set(0)
             lastLeftEyeProbabilityInWindow = null
             lastRightEyeProbabilityInWindow = null
-            lastTargetTrackingGenerationInWindow = null
+            lastTargetEvidenceGenerationInWindow = null
             awakeEvidenceReliableFramesInWindow = 0
             awakeEvidenceUnknownFramesInWindow = 0
             awakeEvidenceOpenFramesInWindow = 0
@@ -1587,7 +1587,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     SleepMateLog.record(
                         this@ProtectionService,
                         "camera $source rotation updated during window #$windowId: $updatedRotation; " +
-                            "frame admission paused until ML Kit orientation/tracking reset completes"
+                            "frame admission paused until ML Kit orientation/target-evidence reset completes"
                     )
                 }
             }
@@ -1860,7 +1860,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "openFrames=$bothEyesOpenFramesInWindow closedEyeFrames=$awakeEvidenceClosedFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
                         "recognitionQuality(faceFramePct=${if (analyzedFrameCount > 0) String.format(java.util.Locale.US, "%.1f", framesWithFaceInWindow.toFloat() / analyzedFrameCount * 100f) else "0.0"}," +
                         "validBilateralEyePct=${if (analyzedFrameCount > 0) String.format(java.util.Locale.US, "%.1f", reliableEyeFramesInWindow.toFloat() / analyzedFrameCount * 100f) else "0.0"}) " +
-                        "unknownCause(noFace=$unknownNoFaceFramesInWindow,faceRejected=$unknownFaceRejectedFramesInWindow,trackingNoTarget=$unknownTrackingNoTargetFramesInWindow,eyeProbabilityInvalid=$unknownEyeProbabilityInvalidFramesInWindow,validationError=$unknownValidationErrorFramesInWindow) " +
+                        "unknownCause(noFace=$unknownNoFaceFramesInWindow,faceRejected=$unknownFaceRejectedFramesInWindow,noUniqueTarget=$unknownNoUniqueTargetFramesInWindow,eyeProbabilityInvalid=$unknownEyeProbabilityInvalidFramesInWindow,validationError=$unknownValidationErrorFramesInWindow) " +
                         "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
                         "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
                         "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
@@ -2456,7 +2456,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     if (!frameResultHandled.compareAndSet(false, true)) return@addOnSuccessListener
                     try {
                         val detection = recognizedFrame.detection
-                        val currentTargetTrackingGeneration = recognizedFrame.targetEvidenceGeneration
+                        val currentTargetEvidenceGeneration = recognizedFrame.targetEvidenceGeneration
                         val orientedWidth = recognizedFrame.frameWidth
                         val orientedHeight = recognizedFrame.frameHeight
                         val faces = detection.faces
@@ -2483,9 +2483,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (!screenInteractive || !foregroundStateKnown || !targetAppForeground ||
                                 triggered.get() || awakeConfirmedInWindow || sleepCandidateInWindow
                             ) return@synchronized
-                            if (lastTargetTrackingGenerationInWindow != currentTargetTrackingGeneration) {
+                            if (lastTargetEvidenceGenerationInWindow != currentTargetEvidenceGeneration) {
                                 // Never combine eye evidence from two tracked subjects or coordinate spaces.
-                                lastTargetTrackingGenerationInWindow = currentTargetTrackingGeneration
+                                lastTargetEvidenceGenerationInWindow = currentTargetEvidenceGeneration
                                 awakeConfirmedInWindow = false
                                 awakeEvidenceReliableFramesInWindow = 0
                                 awakeEvidenceUnknownFramesInWindow = 0
@@ -2605,7 +2605,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     when (unknownCause) {
                                         "NO_FACE" -> unknownNoFaceFramesInWindow++
                                         "FACE_REJECTED" -> unknownFaceRejectedFramesInWindow++
-                                        "TRACKING_NO_TARGET" -> unknownTrackingNoTargetFramesInWindow++
+                                        "NO_UNIQUE_TARGET" -> unknownNoUniqueTargetFramesInWindow++
                                         "EYE_PROBABILITY_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
                                         else -> unknownValidationErrorFramesInWindow++
                                     }
