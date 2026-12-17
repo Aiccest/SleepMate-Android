@@ -131,32 +131,21 @@ internal fun mapRecoveredFaceBoxToCameraX(
                 ?: return null
         }
     }
+    val mappedNose = face.noseCenter?.let {
+        mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null
+    }
+    val mappedMouth = face.mouthCenter?.let {
+        mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null
+    }
     return face.copy(
         left = corners.minOf { it.x },
         top = corners.minOf { it.y },
         right = corners.maxOf { it.x },
         bottom = corners.maxOf { it.y },
-        keypoints = mappedKeys
+        keypoints = mappedKeys,
+        noseCenter = mappedNose,
+        mouthCenter = mappedMouth
     )
-}
-
-/**
- * Map the nose and mouth landmarks accompanying a recovered face back to
- * CameraX space. Eye-line geometry is derived from the mapped face keypoints.
- */
-internal fun mapRecoveredFacePoseToCameraX(
-    pose: MlKitFacePose,
-    baseWidth: Int,
-    baseHeight: Int,
-    recoveryRotationDegrees: Int
-): MlKitFacePose? {
-    val nose = pose.noseCenter?.let {
-        mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null
-    }
-    val mouth = pose.mouthCenter?.let {
-        mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null
-    }
-    return pose.copy(noseCenter = nose, mouthCenter = mouth)
 }
 
 internal data class MlKitFaceBox(
@@ -167,15 +156,8 @@ internal data class MlKitFaceBox(
     val bottom: Float,
     val keypoints: List<MlKitFacePoint>,
     val leftEyeOpenProbability: Float? = null,
-    val rightEyeOpenProbability: Float? = null
-)
-
-/**
- * Minimal image-space landmarks needed for posture recovery. Eye-line angle is
- * derived from the shared face keypoints; contours are disabled in this detector.
- */
-internal data class MlKitFacePose(
-    val eulerZDegrees: Float,
+    val rightEyeOpenProbability: Float? = null,
+    val eulerZDegrees: Float? = null,
     val noseCenter: MlKitFacePoint? = null,
     val mouthCenter: MlKitFacePoint? = null
 )
@@ -185,7 +167,6 @@ internal data class MlKitFaceDetectionResult(
     val eligibleFaceCount: Int,
     val elapsedNanos: Long,
     val faces: List<MlKitFaceBox>,
-    val poseData: List<MlKitFacePose>,
     val errorMessage: String? = null,
     val recoveryRotationDegrees: Int = 0,
     /** Rotation key for the coordinate space used by validation/tracking. */
@@ -206,14 +187,8 @@ internal fun mapRecoveryDetection(
     if (baseWidth <= 0 || baseHeight <= 0 ||
         normalizeCameraRotationDegrees(recoveryRotation) !in setOf(0, 90, 180, 270)
     ) return null
-    if (detection.poseData.size != detection.faces.size) return null
     val mappedFaces = detection.faces.map {
         mapRecoveredFaceBoxToCameraX(it, baseWidth, baseHeight, recoveryRotation) ?: return null
-    }
-    val mappedPoses = detection.poseData.mapIndexed { index, pose ->
-        val mappedFace = mappedFaces.getOrNull(index) ?: return null
-        mapRecoveredFacePoseToCameraX(pose, baseWidth, baseHeight, recoveryRotation)
-            ?: return null
     }
     val eligible = mappedFaces.indices.count { index ->
         val face = mappedFaces[index]
@@ -222,7 +197,6 @@ internal fun mapRecoveryDetection(
     }
     return detection.copy(
         faces = mappedFaces,
-        poseData = mappedPoses,
         eligibleFaceCount = eligible,
         recoveryRotationDegrees = recoveryRotation
     )
@@ -346,7 +320,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             return MlKitOrientedFrame(
                 null,
                 MlKitFaceDetectionResult(
-                    0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                    0, 0, System.nanoTime() - started, emptyList(),
                     "Invalid CameraX MediaImage dimensions or rotation metadata"
                 ),
                 0, 0
@@ -442,7 +416,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val targetIndex = eligibleIndexes.single()
         // A half-turn requires explicit reversed eye/nose/mouth order. If that
         // evidence is absent, retain the lighter eye-line/Euler quarter-turn path.
-        val pose = result.poseData.getOrNull(targetIndex) ?: return null
         val face = result.faces[targetIndex]
         val leftEye = face.keypoints.getOrNull(1)
         val rightEye = face.keypoints.getOrNull(0)
@@ -453,14 +426,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             val eyeCenterY = (leftEye.y + rightEye.y) / 2f
             FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(
                 eyeCenterY = eyeCenterY,
-                noseY = pose.noseCenter?.y,
-                mouthY = pose.mouthCenter?.y,
+                noseY = face.noseCenter?.y,
+                mouthY = face.mouthCenter?.y,
                 faceHeight = face.bottom - face.top,
                 eyeLineAngleDegrees = eyeLineAngle
             )?.let { return it }
         }
         val roll = eyeLineAngle?.takeIf { it.isFinite() }
-            ?: pose.eulerZDegrees.takeIf { it.isFinite() }
+            ?: face.eulerZDegrees?.takeIf { it.isFinite() }
             ?: return null
         return FaceOrientationRecoveryPolicy.quarterTurnForSideLying(roll)
     }
@@ -516,7 +489,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             ?: return MlKitOrientedFrame(
                 null,
                 MlKitFaceDetectionResult(
-                    0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                    0, 0, System.nanoTime() - started, emptyList(),
                     "Invalid NV21 frame dimensions or rotation"
                 ),
                 0, 0
@@ -840,16 +813,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val mouthCenter = if (mouthLeft != null && mouthRight != null) {
                     MlKitFacePoint((mouthLeft.x + mouthRight.x) / 2f, (mouthLeft.y + mouthRight.y) / 2f)
                 } else mouthBottom?.let { MlKitFacePoint(it.x, it.y) }
-                val pose = MlKitFacePose(
+                box.copy(
                     eulerZDegrees = face.headEulerAngleZ,
                     noseCenter = noseCenter,
                     mouthCenter = mouthCenter
                 )
-                Triple(face, box, pose)
             }
 
-            val faces = mapped.map { it.second }
-            val poseData = mapped.map { it.third }
+            val faces = mapped
             MlKitFaceDetectionResult(
                 faceCount = faces.size,
                 eligibleFaceCount = faces.count {
@@ -858,7 +829,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 },
                 elapsedNanos = System.nanoTime() - started,
                 faces = faces,
-                poseData = poseData,
             )
         } catch (error: InterruptedException) {
             // Tasks.await clears the interrupt when it throws. Preserve the
@@ -867,17 +837,17 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             // ownership, while the caller retains any external MediaImage frame.
             Thread.currentThread().interrupt()
             MlKitFaceDetectionResult(
-                0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                0, 0, System.nanoTime() - started, emptyList(),
                 "Interrupted while waiting for ML Kit detection"
             )
         } catch (error: Exception) {
             MlKitFaceDetectionResult(
-                0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                0, 0, System.nanoTime() - started, emptyList(),
                 error.javaClass.simpleName + ": " + (error.message ?: "ML Kit detection failed")
             )
         } catch (error: OutOfMemoryError) {
             MlKitFaceDetectionResult(
-                0, 0, System.nanoTime() - started, emptyList(), emptyList(),
+                0, 0, System.nanoTime() - started, emptyList(),
                 "OutOfMemoryError: " + (error.message ?: "ML Kit detection ran out of memory")
             )
         }
