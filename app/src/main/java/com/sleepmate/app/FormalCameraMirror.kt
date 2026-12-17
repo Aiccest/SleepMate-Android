@@ -89,7 +89,7 @@ internal object FormalCameraMirror {
     private inline fun safely(block: () -> Unit) {
         try {
             block()
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // The mirror is optional; its failures must never escape into formal monitoring.
         }
     }
@@ -194,7 +194,7 @@ internal object FormalCameraMirror {
             ) return
             pendingInput.set(input)
             scheduleConversion()
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // Preview is an optional side channel. Never fail or close the formal frame here.
         }
     }
@@ -236,7 +236,7 @@ internal object FormalCameraMirror {
                     if (pendingInput.get() != null && subscribers.get() > 0) scheduleConversion()
                 }
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             conversionScheduled.set(false)
             pendingInput.set(null)
         }
