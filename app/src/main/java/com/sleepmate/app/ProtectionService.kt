@@ -954,17 +954,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // elapsed time count toward the sleep-detection trigger.
         val values = event.values
         if (values.size < 3 || !values[0].isFinite() || !values[1].isFinite() || !values[2].isFinite()) {
-            if (shouldResetStillnessForInvalidSample(
-                    sampleAtElapsedMs,
-                    now,
-                    registrationAtElapsedMs,
-                    previousSensorEventAt,
-                    SENSOR_EVENT_STALE_TIMEOUT_MS
-                )
-            ) {
-                stillSince = 0L
-                motionReference = null
-            }
+            // Freshness and monotonic ordering were established above, so this
+            // malformed sample definitively breaks the current stillness interval.
+            stillSince = 0L
+            motionReference = null
             if (lastInvalidMotionSampleLogAtElapsedMs == 0L ||
                 now - lastInvalidMotionSampleLogAtElapsedMs >= INVALID_SENSOR_SAMPLE_LOG_INTERVAL_MS
             ) {
@@ -3931,19 +3924,6 @@ internal fun shouldResetStillnessForStaleSample(
     staleTimeoutMs: Long
 ): Boolean = previousSampleAtElapsedMs > 0L &&
     currentSampleAtElapsedMs - previousSampleAtElapsedMs > staleTimeoutMs
-
-internal fun shouldResetStillnessForInvalidSample(
-    sampleAtElapsedMs: Long,
-    nowElapsedMs: Long,
-    registrationAtElapsedMs: Long,
-    previousSampleAtElapsedMs: Long,
-    staleTimeoutMs: Long
-): Boolean = isFreshMotionSensorSample(
-    sampleAtElapsedMs,
-    nowElapsedMs,
-    registrationAtElapsedMs,
-    staleTimeoutMs
-) && (previousSampleAtElapsedMs <= 0L || sampleAtElapsedMs > previousSampleAtElapsedMs)
 
 internal fun shouldShutdownCameraExecutor(
     detectorClosing: Boolean,
