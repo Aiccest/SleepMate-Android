@@ -221,14 +221,20 @@ internal class CameraExposureController(
 
     fun onCaptureResult(result: CaptureResult) {
         if (closed) return
-        latestExposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
-        latestSensitivityIso = result.get(CaptureResult.SENSOR_SENSITIVITY)
+        val manualExposureEnabled = result.get(CaptureResult.CONTROL_AE_MODE)
+            ?.let { it == CaptureRequest.CONTROL_AE_MODE_OFF }
+        // Results from frames already in flight can arrive after a mode switch.
+        // Do not let an old AE frame replace the exposure/ISO baseline used by
+        // manual adjustment once manual mode has been requested or confirmed.
+        if (exposureDecisionCore.shouldAcceptExposureMetadata(manualExposureEnabled)) {
+            latestExposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            latestSensitivityIso = result.get(CaptureResult.SENSOR_SENSITIVITY)
+            latestFrameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION)
+        }
         latestAeState = result.get(CaptureResult.CONTROL_AE_STATE)
-        latestFrameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION)
         exposureDecisionCore.onCaptureFeedback(
             aeLockEnabled = result.get(CaptureResult.CONTROL_AE_LOCK),
-            manualExposureEnabled = result.get(CaptureResult.CONTROL_AE_MODE)
-                ?.let { it == CaptureRequest.CONTROL_AE_MODE_OFF }
+            manualExposureEnabled = manualExposureEnabled
         )
     }
 
