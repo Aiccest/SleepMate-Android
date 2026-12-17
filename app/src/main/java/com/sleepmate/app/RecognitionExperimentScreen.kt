@@ -158,7 +158,9 @@ internal fun RecognitionExperimentScreen(
 
                         // Parameters are shown only beside a decoded bitmap and must
                         // belong to that exact frame; never fall back to another result.
-                        val result = if (mirror.bitmap != null) mirror.displayResult else null
+                        val result = mirror.displayResult?.takeIf {
+                            mirror.bitmap != null && it.timestampNs == mirror.bitmapTimestampNs
+                        }
                         if (result != null) {
                             val left = result.leftEyeProbability
                                 ?.takeIf { it.isFinite() }
