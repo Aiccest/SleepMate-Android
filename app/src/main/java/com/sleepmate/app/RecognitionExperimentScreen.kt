@@ -156,7 +156,7 @@ internal fun RecognitionExperimentScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
 
-                        val result = mirror.result
+                        val result = mirror.displayResult ?: mirror.result
                         if (result != null) {
                             val left = result.leftEyeProbability
                                 ?.takeIf { it.isFinite() }
