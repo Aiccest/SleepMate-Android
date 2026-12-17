@@ -30,8 +30,8 @@ internal class ProtectionDesiredStateWriter(
         fun restorePreviousValue() {
             try {
                 preferences.restoreBoolean(key, hadStoredValue, previousValue)
-            } catch (_: Throwable) {
-                // Preserve the original persistence failure.
+            } catch (_: Exception) {
+                // Preserve the original persistence failure; fatal Errors still propagate.
             }
         }
 
