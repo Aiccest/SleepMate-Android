@@ -37,9 +37,9 @@ internal class FaceValidationEngine(
     private var targetTrackingGeneration = 0L
     private var lastTrackingDiagnostic: String = "尚无跟踪帧"
 
-    fun trackingDiagnostic(): String = lastTrackingDiagnostic
+    fun selectionDiagnostic(): String = lastTrackingDiagnostic
 
-    fun trackingGeneration(): Long = targetTrackingGeneration
+    fun evidenceGeneration(): Long = targetTrackingGeneration
 
     /** A technical failure breaks continuity but is not counted as a missing-face frame. */
     fun onTechnicalFailure() {

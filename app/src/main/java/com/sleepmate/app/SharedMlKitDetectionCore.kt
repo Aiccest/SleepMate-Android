@@ -130,8 +130,8 @@ internal data class MlKitRecognizedFrame(
     val targetIndex: Int?,
     val targetFace: MlKitFaceBox?,
     val validationErrorMessage: String? = null,
-    val targetSelectionDiagnostic: String = "未提供目标跟踪诊断",
-    val targetTrackingGeneration: Long = 0L
+    val targetSelectionDiagnostic: String = "未提供目标选择诊断",
+    val targetEvidenceGeneration: Long = 0L
 ) {
     val frameWidth: Int
         get() = orientedFrame.frameWidth
@@ -159,7 +159,7 @@ internal data class MlKitRecognizedFrame(
                 validationErrorMessage != null -> "VALIDATION_ERROR"
                 faces.isEmpty() -> "NO_FACE"
                 acceptedCount == 0 -> "FACE_REJECTED"
-                targetFace == null -> "TRACKING_NO_TARGET"
+                targetFace == null -> "NO_UNIQUE_TARGET"
                 else -> "EYE_PROBABILITY_INVALID"
             }
             return MlKitFrameQuality(
@@ -188,14 +188,14 @@ internal class SharedMlKitDetectionCore(
     private var closed = false
     private val lifecycleLock = Any()
     private var inFlightTasks = 0
-    // Tracking boxes are expressed in the oriented-frame coordinate space.
-    private var lastTrackingRotationDegrees: Int? = null
+    // Evidence continuity is scoped to the oriented-frame coordinate space.
+    private var lastEvidenceRotationDegrees: Int? = null
 
     private fun interruptPendingTargetOnValidationExecutor() {
         try {
             validationExecutor.execute { validationEngine.onTechnicalFailure() }
         } catch (_: Throwable) {
-            // The core may already be shutting down; no later frame can use this tracker.
+            // The core may already be shutting down; no later frame can use this selector.
         }
     }
 
@@ -345,7 +345,7 @@ internal class SharedMlKitDetectionCore(
         } catch (error: Throwable) {
             // Listener registration itself can fail (for example under memory
             // pressure). This frame never reaches validation, so break any
-            // unconfirmed consecutive-hit sequence on the validation executor.
+            // current target evidence epoch on the validation executor.
             interruptPendingTargetOnValidationExecutor()
             completion.trySetException(
                 error as? Exception ?: RuntimeException("Unable to register detection completion accounting", error)
@@ -377,9 +377,9 @@ internal class SharedMlKitDetectionCore(
                     // Recovery detections are mapped back into the CameraX-normalized
                     // base frame. Reset IoU tracking only when CameraX's base orientation changes.
                     val currentRotationDegrees = detection.trackingOrientationDegrees
-                    if (lastTrackingRotationDegrees != currentRotationDegrees) {
+                    if (lastEvidenceRotationDegrees != currentRotationDegrees) {
                         validationEngine.resetTracking()
-                        lastTrackingRotationDegrees = currentRotationDegrees
+                        lastEvidenceRotationDegrees = currentRotationDegrees
                     }
                     val validation = validationEngine.validateMlKitFrameDetailed(
                         detection.faces,
@@ -397,8 +397,8 @@ internal class SharedMlKitDetectionCore(
                             validation = validation,
                             targetIndex = targetIndex,
                             targetFace = targetFace,
-                            targetSelectionDiagnostic = validationEngine.trackingDiagnostic(),
-                            targetTrackingGeneration = validationEngine.trackingGeneration()
+                            targetSelectionDiagnostic = validationEngine.selectionDiagnostic(),
+                            targetEvidenceGeneration = validationEngine.evidenceGeneration()
                         )
                     )
                 } catch (error: Exception) {
@@ -418,7 +418,7 @@ internal class SharedMlKitDetectionCore(
                 }
             } else {
                 // A technical frame failure breaks only an unconfirmed
-                // consecutive-hit sequence on the serialized validation executor.
+                // current target evidence epoch on the serialized validation executor.
                 validationEngine.onTechnicalFailure()
                 completion.trySetException(
                     completedTask.exception
@@ -520,7 +520,7 @@ internal class SharedMlKitDetectionCore(
                     validationExecutor.execute {
                         try {
                             validationEngine.resetTracking()
-                            lastTrackingRotationDegrees = null
+                            lastEvidenceRotationDegrees = null
                             completion.trySetResult(null)
                         } catch (error: Exception) {
                             completion.trySetException(error)

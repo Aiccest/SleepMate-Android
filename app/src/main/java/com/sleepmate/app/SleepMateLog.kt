@@ -270,7 +270,7 @@ object SleepMateLog {
         "TECHNICAL_INVALID" to "技术性无效",
         "NO_FACE" to "未检测到人脸",
         "FACE_REJECTED" to "人脸验证未通过",
-        "TRACKING_NO_TARGET" to "未能锁定目标人脸",
+        "NO_UNIQUE_TARGET" to "当前帧没有唯一合格人脸",
         "EYE_PROBABILITY_INVALID" to "眼睛睁开概率无效",
         "VALIDATION_ERROR" to "人脸验证发生错误",
         "NOT_BOTH_OPEN" to "双眼未同时达到睁眼标准",

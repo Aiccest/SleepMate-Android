@@ -102,9 +102,9 @@ class FaceValidationEngineTest {
         val engine = FaceValidationEngine()
         val candidate = face(100f, 100f, 220f, 220f)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
-        assertTrue(engine.trackingGeneration() > 0L)
+        assertTrue(engine.evidenceGeneration() > 0L)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
-        assertEquals("当前帧唯一合格人脸（Face 1）", engine.trackingDiagnostic())
+        assertEquals("当前帧唯一合格人脸（Face 1）", engine.selectionDiagnostic())
     }
 
     @Test
@@ -113,7 +113,7 @@ class FaceValidationEngineTest {
         val first = face(100f, 100f, 220f, 220f)
         val second = face(360f, 100f, 480f, 220f)
         assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first, second), setOf(0, 1)))
-        assertEquals("当前帧存在多张合格人脸；不选择目标", engine.trackingDiagnostic())
+        assertEquals("当前帧存在多张合格人脸；不选择目标", engine.selectionDiagnostic())
     }
 
     @Test
@@ -121,14 +121,14 @@ class FaceValidationEngineTest {
         val engine = FaceValidationEngine()
         val candidate = face(100f, 100f, 220f, 220f)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
-        val firstGeneration = engine.trackingGeneration()
+        val firstGeneration = engine.evidenceGeneration()
 
         assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
-        assertTrue(engine.trackingGeneration() > firstGeneration)
-        val missingGeneration = engine.trackingGeneration()
+        assertTrue(engine.evidenceGeneration() > firstGeneration)
+        val missingGeneration = engine.evidenceGeneration()
 
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
-        assertTrue(engine.trackingGeneration() > missingGeneration)
+        assertTrue(engine.evidenceGeneration() > missingGeneration)
     }
 
     @Test
@@ -136,13 +136,13 @@ class FaceValidationEngineTest {
         val engine = FaceValidationEngine()
         val candidate = face(100f, 100f, 220f, 220f)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
-        val firstGeneration = engine.trackingGeneration()
+        val firstGeneration = engine.evidenceGeneration()
 
         engine.onTechnicalFailure()
-        assertTrue(engine.trackingGeneration() > firstGeneration)
+        assertTrue(engine.evidenceGeneration() > firstGeneration)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
-        assertTrue(engine.trackingGeneration() > firstGeneration + 1L)
-        assertTrue(engine.trackingDiagnostic().contains("唯一合格人脸"))
+        assertTrue(engine.evidenceGeneration() > firstGeneration + 1L)
+        assertTrue(engine.selectionDiagnostic().contains("唯一合格人脸"))
     }
 
     @Test
@@ -172,10 +172,10 @@ class FaceValidationEngineTest {
         val engine = FaceValidationEngine()
         val candidate = face(100f, 100f, 220f, 220f)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
-        val generation = engine.trackingGeneration()
+        val generation = engine.evidenceGeneration()
         engine.resetTracking()
-        assertTrue(engine.trackingGeneration() > generation)
+        assertTrue(engine.evidenceGeneration() > generation)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
-        assertTrue(engine.trackingGeneration() > generation + 1L)
+        assertTrue(engine.evidenceGeneration() > generation + 1L)
     }
 }

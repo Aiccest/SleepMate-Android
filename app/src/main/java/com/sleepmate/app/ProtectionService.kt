@@ -2456,7 +2456,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     if (!frameResultHandled.compareAndSet(false, true)) return@addOnSuccessListener
                     try {
                         val detection = recognizedFrame.detection
-                        val currentTargetTrackingGeneration = recognizedFrame.targetTrackingGeneration
+                        val currentTargetTrackingGeneration = recognizedFrame.targetEvidenceGeneration
                         val orientedWidth = recognizedFrame.frameWidth
                         val orientedHeight = recognizedFrame.frameHeight
                         val faces = detection.faces
