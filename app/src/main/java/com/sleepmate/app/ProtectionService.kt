@@ -332,6 +332,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
             // Publish running only after Android has accepted the foreground-service
             // transition. If startForeground throws, callers must not see a live service.
+            protectionDesired.value = true
             running.value = true
         }
         if (!foregroundStarted) {
