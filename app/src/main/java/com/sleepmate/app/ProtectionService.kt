@@ -99,6 +99,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var motionReference: AccelerometerReference? = null
     private var sensorRegisteredAtElapsedMs = 0L
     @Volatile private var lastSensorEventAtElapsedMs = 0L
+    private var lastInvalidMotionSampleLogAtElapsedMs = 0L
     @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var firstAcceptedFaceResultElapsedMs = 0L
     @Volatile private var firstMlKitResultCompletedAtElapsedMs = 0L
@@ -809,6 +810,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         sensorRegisteredAtElapsedMs = if (sensorRegistered) SystemClock.elapsedRealtime() else 0L
         lastSensorEventAtElapsedMs = 0L
+        lastInvalidMotionSampleLogAtElapsedMs = 0L
         stillSince = 0L
         motionReference = null
         SleepMateLog.record(this, "motion sensor register result=$sensorRegistered")
@@ -963,9 +965,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 stillSince = 0L
                 motionReference = null
             }
-            SleepMateLog.record(this, "motion sensor sample invalid: expected 3 finite accelerometer axes; stillness continuity reset")
+            if (lastInvalidMotionSampleLogAtElapsedMs == 0L ||
+                now - lastInvalidMotionSampleLogAtElapsedMs >= INVALID_SENSOR_SAMPLE_LOG_INTERVAL_MS
+            ) {
+                lastInvalidMotionSampleLogAtElapsedMs = now
+                SleepMateLog.record(
+                    this,
+                    "motion sensor sample invalid: expected 3 finite accelerometer axes; stillness continuity reset"
+                )
+            }
             return
         }
+        lastInvalidMotionSampleLogAtElapsedMs = 0L
         if (previousSensorEventAt == 0L) {
             SleepMateLog.record(
                 this,
@@ -3716,6 +3727,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val CAMERA_PROVIDER_TIMEOUT_MS = 10_000L
         private const val SENSOR_INITIAL_SAMPLE_TIMEOUT_MS = 10_000L
         private const val SENSOR_EVENT_STALE_TIMEOUT_MS = 5_000L
+        private const val INVALID_SENSOR_SAMPLE_LOG_INTERVAL_MS = 5_000L
         private const val CAMERA_TASK_DRAIN_TIMEOUT_MS = 5_000L
         private const val MEDIA_PAUSE_SETTLE_MS = 250L
         private const val MOVEMENT_THRESHOLD = 1.0f
