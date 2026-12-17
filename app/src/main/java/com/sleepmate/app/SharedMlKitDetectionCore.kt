@@ -386,16 +386,9 @@ internal class SharedMlKitDetectionCore(
                         orientedFrame.frameWidth,
                         orientedFrame.frameHeight
                     )
-                    val reacquisitionAmbiguousIndexes = validationEngine.reacquisitionAmbiguousIndexes(
-                        detection.faces,
-                        validation,
-                        orientedFrame.frameWidth,
-                        orientedFrame.frameHeight
-                    )
                     val targetIndex = validationEngine.targetMlKitIndexForFrame(
                         detection.faces,
-                        validation.acceptedIndexes,
-                        reacquisitionAmbiguousIndexes
+                        validation.acceptedIndexes
                     )
                     val targetFace = targetIndex?.let { detection.faces.getOrNull(it) }
                     completion.setResult(
