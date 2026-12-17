@@ -210,7 +210,6 @@ class FaceOrientationRecoveryPolicyTest {
         val width = 640
         val height = 480
         val canonicalFace = MlKitFaceBox(
-            score = 1f,
             left = 100f,
             top = 80f,
             right = 300f,
@@ -284,7 +283,6 @@ class FaceOrientationRecoveryPolicyTest {
     fun missingEyeLandmarkDoesNotInvalidateRecoveredFaceMapping() {
         val missingEye = MlKitFacePoint(Float.NaN, Float.NaN)
         val face = MlKitFaceBox(
-            score = 1f,
             left = 100f,
             top = 80f,
             right = 300f,
