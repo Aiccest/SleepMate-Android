@@ -1074,14 +1074,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.record(this@ProtectionService, "camera start skipped: screen is off")
                 return@launch
             }
-            if (isKeyguardLockedSafely()) {
-                markForegroundStateUnknown(
-                    reason = "设备在相机启动前进入锁屏状态",
-                    resetRecoveryThrottle = true,
-                    notificationMessage = "等待解锁后恢复前台监测"
-                )
-                return@launch
-            }
             SleepMateLog.record(this@ProtectionService, "phone still for ${stillFor}ms; starting camera window")
             startCameraCheck()
         }
@@ -1098,6 +1090,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return
         }
         cameraJob = scope.launch {
+            if (isKeyguardLockedSafely()) {
+                markForegroundStateUnknown(
+                    reason = "设备在相机窗口启动前进入锁屏状态",
+                    resetRecoveryThrottle = true,
+                    notificationMessage = "等待解锁后恢复前台监测"
+                )
+                return@launch
+            }
             updateNotification("正在进行最多10秒双眼睁开确认")
             SleepMateLog.record(this@ProtectionService, "camera round started; maximumAnalysisMs=$CAMERA_WINDOW_MS")
             var roundResult: CameraWindowResult? = null
@@ -2247,7 +2247,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         cameraOrientationResetPending -> "orientation_reset"
                         triggered.get() -> "protection_triggered"
                         !screenInteractive -> "screen_off"
-                        keyguardLocked || !targetAppForeground -> "target_not_foreground"
+                        !shouldAdmitForegroundCameraFrame(
+                            screenInteractive = screenInteractive,
+                            targetAppForeground = targetAppForeground,
+                            keyguardLocked = keyguardLocked,
+                            protectionTriggered = false
+                        ) -> "target_not_foreground"
                         // Match the experiment mirror's single-flight sampling:
                         // do not queue stale camera frames behind an unfinished inference.
                         detectorSessions.activeLeaseCount() > 0 -> "detector_busy"
