@@ -3438,9 +3438,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         try {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
             lastNotificationMessage = message
-            SleepMateLog.add(this, "通知刷新完成；instance=$instance；内容=$message")
+            // notify() returning without an exception confirms only that the
+            // update request was submitted; Android/OEM policy may still hide it.
+            SleepMateLog.add(this, "通知更新请求已提交；instance=$instance；内容=$message")
+        } catch (e: SecurityException) {
+            SleepMateLog.add(
+                this,
+                "通知更新被系统拒绝；instance=$instance；异常=${e.javaClass.simpleName}: ${e.message}"
+            )
+            Log.e(TAG, "通知更新被系统拒绝", e)
         } catch (e: Exception) {
-            SleepMateLog.add(this, "通知刷新失败；instance=$instance；异常=${e.javaClass.simpleName}: ${e.message}")
+            SleepMateLog.add(this, "通知更新失败；instance=$instance；异常=${e.javaClass.simpleName}: ${e.message}")
             Log.e(TAG, "通知更新失败", e)
         }
     }
