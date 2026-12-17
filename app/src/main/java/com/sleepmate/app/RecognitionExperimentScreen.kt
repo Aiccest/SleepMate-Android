@@ -893,7 +893,13 @@ internal fun RecognitionExperimentScreen(
                 // unbindAll() would also detach its active ImageAnalysis use case.
                 // Preserve the service's camera ownership; Activity destruction
                 // remains the final detach boundary for this failed experiment cleanup.
-                if (!ProtectionService.running.value) {
+                if (ProtectionService.running.value) {
+                    // Retry only this experiment's use cases; never detach the
+                    // service's unrelated camera bindings as a global fallback.
+                    unbindSucceeded = useCases.all { useCase ->
+                        runCatching { provider?.unbind(useCase) }.isSuccess
+                    }
+                } else {
                     unbindSucceeded = runCatching { provider?.unbindAll() }.isSuccess
                 }
             }
