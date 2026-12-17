@@ -1533,8 +1533,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // reset completes asynchronously on its detector/validation executors.
                     val resetState = synchronized(cameraWindowStateLock) {
                         if (cameraWindowId != windowId ||
-                            activeImageAnalysis !== imageAnalysis
+                            activeImageAnalysis !== imageAnalysis ||
+                            (source == "physical device orientation" &&
+                                !FaceOrientationRecoveryPolicy.isCurrentPhysicalOrientationRequest(
+                                    requestedRotation = updatedRotation,
+                                    requestedGeneration = requestedPhysicalGeneration,
+                                    currentRotation = physicalOrientationTargetRotation.get(),
+                                    currentGeneration = physicalOrientationEventGeneration.get()
+                                ))
                         ) {
+                            // A newer sensor callback may arrive after this queued
+                            // camera-thread update read its rotation. Do not let the
+                            // stale update overwrite the synchronous admission request.
                             null
                         } else {
                             // Keep lock order consistent with frame admission:
