@@ -208,6 +208,13 @@ internal object FormalCameraMirror {
                 updated.bitmapTimestampNs != input.timestampNs || subscribers.get() <= 0
             ) return
             pendingInput.set(input)
+            val latest = mutableSnapshot.value
+            if (!latest.active || latest.windowId != windowId ||
+                latest.bitmapTimestampNs != input.timestampNs || subscribers.get() <= 0
+            ) {
+                pendingInput.compareAndSet(input, null)
+                return
+            }
             scheduleConversion()
         } catch (_: Exception) {
             // Preview is an optional side channel. Never fail or close the formal frame here.
