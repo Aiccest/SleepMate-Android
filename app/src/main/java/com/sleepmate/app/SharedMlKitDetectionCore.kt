@@ -14,6 +14,23 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun <T> registerTerminalListenerOrAwait(
+    task: Task<T>,
+    registerListener: ((Task<T>) -> Unit) -> Unit,
+    onComplete: (Task<T>) -> Unit
+): Throwable? {
+    val handleCompletionOnce = onceCallback(onComplete)
+    return try {
+        registerListener(handleCompletionOnce)
+        null
+    } catch (error: Throwable) {
+        awaitMlKitTaskTerminal(task)
+        handleCompletionOnce(task)
+        error
+    }
+}
+
+
 internal const val LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES = 3
 
 /**
