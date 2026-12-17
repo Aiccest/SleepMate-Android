@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
                     "${error.javaClass.simpleName}: ${error.message ?: "no_message"}"
             )
             android.util.Log.w("SleepMate", "$reason automatic protection recovery failed", error)
-            ProtectionService.notifyRecoveryRequired(this, "需要打开应用恢复保护")
+            ProtectionService.notifyRecoveryRequired(this, "等待系统允许恢复")
         }
     }
 
