@@ -239,7 +239,7 @@ internal object FormalCameraMirror {
             else {
                 val sameFrame = current.bitmapTimestampNs == result.timestampNs
                 current.copy(
-                    status = "正式 ML Kit 结果已更新",
+                    status = if (sameFrame) "正式 ML Kit 同帧结果已更新" else current.status,
                     result = result,
                     displayResult = if (sameFrame) result else current.displayResult
                 )
