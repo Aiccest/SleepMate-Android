@@ -659,7 +659,6 @@ private fun SleepMateApp(activity: MainActivity) {
                 Screen.ABOUT -> AboutScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
                 Screen.LOGS -> LogsScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
                 Screen.RECOGNITION_EXPERIMENT -> RecognitionExperimentScreen(
-                    activity = activity,
                     protectionRunning = running,
                     cameraGranted = activity.cameraGranted,
                     onRequestCamera = { activity.requestCamera() },
