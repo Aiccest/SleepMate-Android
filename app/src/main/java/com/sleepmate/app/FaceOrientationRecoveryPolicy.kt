@@ -9,6 +9,8 @@ import kotlin.math.abs
 internal object FaceOrientationRecoveryPolicy {
     private const val MIN_SIDEWAYS_ROLL_DEGREES = 60f
     private const val MAX_HALF_TURN_EYE_LINE_ANGLE_DEGREES = 25f
+    private const val ORIENTATION_HYSTERESIS_DEGREES = 8
+    private const val LOCK_RELEASE_MISSING_FACE_FRAMES = 3
 
     /**
      * Map OrientationEventListener degrees to CameraX target rotation.
@@ -20,10 +22,9 @@ internal object FaceOrientationRecoveryPolicy {
     /** Keep the current quadrant until the reading clears the 45-degree boundary by 8 degrees. */
     fun cameraTargetRotationForDeviceOrientation(
         orientationDegrees: Int,
-        currentRotation: Int?,
-        hysteresisDegrees: Int = 8
+        currentRotation: Int?
     ): Int? {
-        if (orientationDegrees !in 0..359 || hysteresisDegrees !in 0..44) return null
+        if (orientationDegrees !in 0..359) return null
         val candidate = when (orientationDegrees) {
             in 45 until 135 -> 3 // Surface.ROTATION_270
             in 135 until 225 -> 2 // Surface.ROTATION_180
@@ -38,7 +39,7 @@ internal object FaceOrientationRecoveryPolicy {
             else -> return candidate
         }
         val angularDistance = kotlin.math.abs(((orientationDegrees - currentCenter + 540) % 360) - 180)
-        return if (angularDistance <= 45 + hysteresisDegrees) currentRotation else candidate
+        return if (angularDistance <= 45 + ORIENTATION_HYSTERESIS_DEGREES) currentRotation else candidate
     }
 
     fun quarterTurnForSideLying(eyeLineAngleDegrees: Float?): Int? {
@@ -108,10 +109,9 @@ internal object FaceOrientationRecoveryPolicy {
         lockedBaseRotation != normalizeCameraRotationDegrees(currentBaseRotation)
 
     /** Count consecutive no-face frames; a detected face resets the sequence. */
-    fun nextMissingFaceFrameCount(current: Int, faceDetected: Boolean, releaseAfter: Int = 3): Int {
-        if (releaseAfter <= 0) return 0
-        return if (faceDetected) 0 else (current + 1).coerceAtMost(releaseAfter)
-    }
-    fun shouldReleaseLockedRotation(missingFrames: Int, releaseAfter: Int = 3): Boolean =
-        releaseAfter > 0 && missingFrames >= releaseAfter
+    fun nextMissingFaceFrameCount(current: Int, faceDetected: Boolean): Int =
+        if (faceDetected) 0 else (current + 1).coerceAtMost(LOCK_RELEASE_MISSING_FACE_FRAMES)
+
+    fun shouldReleaseLockedRotation(missingFrames: Int): Boolean =
+        missingFrames >= LOCK_RELEASE_MISSING_FACE_FRAMES
 }
