@@ -249,7 +249,6 @@ class FaceOrientationRecoveryPolicyTest {
             val mapped = requireNotNull(
                 mapRecoveryDetection(
                     MlKitFaceDetectionResult(
-                        faceCount = 1,
                         eligibleFaceCount = 1,
                         elapsedNanos = 0L,
                         faces = listOf(rotatedFace)
@@ -293,7 +292,6 @@ class FaceOrientationRecoveryPolicyTest {
         val mapped = requireNotNull(
             mapRecoveryDetection(
                 MlKitFaceDetectionResult(
-                    faceCount = 1,
                     eligibleFaceCount = 1,
                     elapsedNanos = 0L,
                     faces = listOf(face)
