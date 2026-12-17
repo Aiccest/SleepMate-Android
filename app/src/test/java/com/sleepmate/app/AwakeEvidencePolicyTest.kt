@@ -60,7 +60,6 @@ class AwakeEvidencePolicyTest {
             )
         )
     }
-}
 
     @Test
     fun sleepCandidateRequiresRepeatedBilateralClosedEvidence() {
@@ -151,3 +150,4 @@ class AwakeEvidencePolicyTest {
             )
         )
     }
+}
