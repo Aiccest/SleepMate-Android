@@ -1,8 +1,6 @@
 package com.sleepmate.app
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.media.Image
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.tasks.Task
@@ -41,14 +39,6 @@ internal fun orientedFrameDimensions(
         90, 270 -> sourceHeight to sourceWidth
         else -> null
     }
-}
-
-/** CameraX frame normalization shared by the experiment and formal monitoring. */
-internal fun normalizeCameraFrame(source: Bitmap, rotationDegrees: Int): Bitmap {
-    val normalized = ((rotationDegrees % 360) + 360) % 360
-    if (normalized == 0) return source
-    val matrix = Matrix().apply { postRotate(normalized.toFloat()) }
-    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
 }
 
 private fun faceVisibleAreaRatio(face: MlKitFaceBox, frameWidth: Int, frameHeight: Int): Float {
@@ -201,21 +191,17 @@ internal fun mapRecoveryDetection(
     )
 }
 
-/**
- * ML Kit results in CameraX-normalized coordinates. Formal inference never
- * materializes or rotates a Bitmap; the nullable field remains for compatibility.
- */
+/** ML Kit detection and geometry in CameraX-normalized coordinates. */
 internal data class MlKitOrientedFrame(
-    val bitmap: Bitmap?,
     val detection: MlKitFaceDetectionResult,
-    val frameWidth: Int = bitmap?.width ?: 0,
-    val frameHeight: Int = bitmap?.height ?: 0
+    val frameWidth: Int,
+    val frameHeight: Int
 )
 
 /**
  * ML Kit face-detection adapter shared by formal monitoring and the recognition
  * experiment. It returns face boxes, eye probabilities, pose and contour data in
- * upright-frame coordinates. The formal MediaImage path avoids a full-frame Bitmap
+ * upright-frame coordinates. The formal MediaImage path avoids a full-frame rotated frame copy
  * and uses rotation metadata for side-lying recovery. Stable target tracking
  * and identity protection are applied downstream by FaceValidationEngine.
  */
@@ -239,7 +225,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     // must not survive a change in CameraX's base rotation.
     private var lockedCameraRotationDegrees = -1
     private var lockedMissingFaceFrames = 0
-    // ML Kit Tasks cannot be cancelled by Tasks.await timeout. Bitmap-backed tasks
+    // ML Kit Tasks cannot be cancelled by Tasks.await timeout. ML Kit tasks
     // own an isolated copy; MediaImage-backed tasks retain the caller's ImageProxy
     // until the underlying Google Task itself reaches a terminal state.
     private val inferenceLifecycleLock = Any()
@@ -273,7 +259,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     /**
      * Formal path: MediaImage-only inference. Sideways recovery changes ML Kit's
      * rotation metadata, then maps all image-space outputs back to CameraX space.
-     * No full-frame Bitmap is materialized or rotated.
+     * The detector uses the source image with rotation metadata; it does not create a rotated frame copy.
      */
     fun detectUprightAsync(
         mediaImage: Image,
@@ -316,9 +302,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val dimensions = orientedFrameDimensions(sourceWidth, sourceHeight, normalizedRotation)
         if (dimensions == null || mediaImage.width != sourceWidth || mediaImage.height != sourceHeight) {
             val started = System.nanoTime()
-            return MlKitOrientedFrame(
-                null,
-                MlKitFaceDetectionResult(
+            return MlKitOrientedFrame(MlKitFaceDetectionResult(
                     0, 0, System.nanoTime() - started, emptyList(),
                     "Invalid CameraX MediaImage dimensions or rotation metadata"
                 ),
@@ -485,9 +469,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val started = System.nanoTime()
         val rotation = normalizeCameraRotationDegrees(rotationDegrees)
         val dimensions = orientedFrameDimensions(width, height, rotation)
-            ?: return MlKitOrientedFrame(
-                null,
-                MlKitFaceDetectionResult(
+            ?: return MlKitOrientedFrame(MlKitFaceDetectionResult(
                     0, 0, System.nanoTime() - started, emptyList(),
                     "Invalid NV21 frame dimensions or rotation"
                 ),
@@ -545,9 +527,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 // A detector failure is not evidence that the subject changed
                 // posture. Keep the lock so a transient ML Kit error cannot
                 // force the next frame back into a different coordinate space.
-                return MlKitOrientedFrame(
-                    null,
-                    detection.copy(elapsedNanos = System.nanoTime() - started),
+                return MlKitOrientedFrame(detection.copy(elapsedNanos = System.nanoTime() - started),
                     baseWidth,
                     baseHeight
                 )
@@ -565,9 +545,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             val mapped = mapRecoveryDetection(detection, baseWidth, baseHeight, lockedRotation)
                 ?: run {
                     releaseLockedRotation()
-                    return MlKitOrientedFrame(
-                        null,
-                        detection.copy(
+                    return MlKitOrientedFrame(detection.copy(
                             elapsedNanos = System.nanoTime() - started,
                             errorMessage = mappingFailureMessage
                         ),
@@ -575,9 +553,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                         baseHeight
                     )
                 }
-            return MlKitOrientedFrame(
-                null,
-                mapped.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
+            return MlKitOrientedFrame(mapped.copy(elapsedNanos = System.nanoTime() - started, recoveryAttempts = 1),
                 baseWidth,
                 baseHeight
             )
@@ -585,18 +561,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
         val first = detect(normalizedRotation, baseWidth, baseHeight)
         if (first.errorMessage != null) {
-            return MlKitOrientedFrame(
-                null,
-                first.copy(elapsedNanos = System.nanoTime() - started),
+            return MlKitOrientedFrame(first.copy(elapsedNanos = System.nanoTime() - started),
                 baseWidth,
                 baseHeight
             )
         }
         val now = System.nanoTime()
         if (now - lastRecoveryNanos < 700_000_000L) {
-            return MlKitOrientedFrame(
-                null,
-                first.copy(elapsedNanos = System.nanoTime() - started),
+            return MlKitOrientedFrame(first.copy(elapsedNanos = System.nanoTime() - started),
                 baseWidth,
                 baseHeight
             )
@@ -611,9 +583,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             }
         )
         if (recoveryRotations.isEmpty()) {
-            return MlKitOrientedFrame(
-                null,
-                first.copy(elapsedNanos = System.nanoTime() - started),
+            return MlKitOrientedFrame(first.copy(elapsedNanos = System.nanoTime() - started),
                 baseWidth,
                 baseHeight
             )
@@ -666,9 +636,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             lockedCameraRotationDegrees = normalizedRotation
             lockedUprightRotationDegrees = uniqueRotation
             lockedMissingFaceFrames = 0
-            return MlKitOrientedFrame(
-                null,
-                requireNotNull(recoveredByRotation[uniqueRotation]).copy(
+            return MlKitOrientedFrame(requireNotNull(recoveredByRotation[uniqueRotation]).copy(
                     elapsedNanos = System.nanoTime() - started,
                     recoveryAttempts = recoveryRotations.size
                 ),
@@ -676,9 +644,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 baseHeight
             )
         }
-        return MlKitOrientedFrame(
-            null,
-            first.copy(
+        return MlKitOrientedFrame(first.copy(
                 elapsedNanos = System.nanoTime() - started,
                 errorMessage = recoveryTechnicalErrorMessage,
                 recoveryAttempts = recoveryRotations.size
