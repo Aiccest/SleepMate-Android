@@ -179,6 +179,8 @@ internal object FormalCameraMirror {
      */
     fun offerFrame(windowId: Long, proxy: ImageProxy) {
         if (subscribers.get() <= 0) return
+        val current = mutableSnapshot.value
+        if (!current.active || current.windowId != windowId) return
         val now = android.os.SystemClock.elapsedRealtime()
         val previous = lastCopyAtMs.get()
         if (now - previous < PREVIEW_INTERVAL_MS || !lastCopyAtMs.compareAndSet(previous, now)) return
