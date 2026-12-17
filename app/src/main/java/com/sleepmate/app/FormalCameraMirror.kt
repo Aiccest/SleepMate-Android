@@ -78,6 +78,7 @@ internal object FormalCameraMirror {
     val snapshot: StateFlow<Snapshot> = mutableSnapshot.asStateFlow()
 
     private val subscribers = AtomicInteger(0)
+    private val subscriberLock = Any()
     val hasSubscribers: Boolean get() = subscribers.get() > 0
     private val lastCopyAtMs = AtomicLong(0L)
     private val pendingInput = AtomicReference<PreviewInput?>(null)
@@ -98,21 +99,25 @@ internal object FormalCameraMirror {
         val closed = AtomicBoolean(false)
         val subscription = Closeable {
             safely {
-                if (closed.compareAndSet(false, true) && subscribers.decrementAndGet() == 0) {
-                    pendingInput.set(null)
-                    mutableSnapshot.update { current ->
-                        current.copy(
-                            bitmap = null,
-                            bitmapTimestampNs = -1L,
-                            result = null,
-                            displayResult = null,
-                            status = if (current.active) "正式摄像头运行中；等待实验页订阅" else "等待正式摄像头窗口"
-                        )
+                synchronized(subscriberLock) {
+                    if (closed.compareAndSet(false, true) && subscribers.decrementAndGet() == 0) {
+                        pendingInput.set(null)
+                        mutableSnapshot.update { current ->
+                            current.copy(
+                                bitmap = null,
+                                bitmapTimestampNs = -1L,
+                                result = null,
+                                displayResult = null,
+                                status = if (current.active) "正式摄像头运行中；等待实验页订阅" else "等待正式摄像头窗口"
+                            )
+                        }
                     }
                 }
             }
         }
-        subscribers.incrementAndGet()
+        synchronized(subscriberLock) {
+            subscribers.incrementAndGet()
+        }
         return subscription
     }
 
