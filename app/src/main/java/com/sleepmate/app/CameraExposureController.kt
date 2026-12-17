@@ -287,8 +287,6 @@ internal class CameraExposureController(
             compensationUpper = compensationRange.upper,
             compensationStepEv = compensationStepEv,
             aeLockAvailable = aeLockAvailable,
-            aeLockActive = exposureDecisionCore.aeLockActive,
-            manualModeActive = exposureDecisionCore.manualModeActive,
             manualSensorSupported = manualSensorSupported
         )) {
             SharedExposureFeedbackCore.Decision.None -> Unit
