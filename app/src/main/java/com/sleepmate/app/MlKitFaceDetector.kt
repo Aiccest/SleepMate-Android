@@ -21,10 +21,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
-/**
- * Verifies that a CameraX-normalized frame and MediaImage rotation describe
- * the same upright coordinate space before ML Kit boxes are consumed.
- */
+/** Normalize signed rotation degrees into the [0, 360) range. */
 internal fun normalizeCameraRotationDegrees(rotationDegrees: Int): Int =
     ((rotationDegrees % 360) + 360) % 360
 
