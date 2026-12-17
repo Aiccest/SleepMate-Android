@@ -1,6 +1,5 @@
 package com.sleepmate.app
 
-import com.google.mlkit.vision.face.Face
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -89,23 +88,14 @@ internal class FaceValidationEngine(
         lastTrackingDiagnostic = "跟踪状态已重置"
     }
 
-    fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? =
-        targetIndexForBoxes(candidates.map {
-            val box = it.boundingBox
-            TrackBox(box.left, box.top, box.right, box.bottom)
-        }, acceptedIndexes)
-
     /**
      * Select one validated face by bounding-box continuity. Eye contours and
      * landmark order are deliberately excluded from identity selection; missing
      * eye probabilities are classified as UNKNOWN by the shared core.
      */
-    @Suppress("UNUSED_PARAMETER")
     fun targetMlKitIndexForFrame(
         candidates: List<MlKitFaceBox>,
         acceptedIndexes: Set<Int>,
-        poseData: List<MlKitFacePose>,
-        requireCompleteContours: Boolean = false,
         reacquisitionAmbiguousIndexes: Set<Int> = emptySet()
     ): Int? {
         val finiteAcceptedIndexes = acceptedIndexes.filter { index ->
