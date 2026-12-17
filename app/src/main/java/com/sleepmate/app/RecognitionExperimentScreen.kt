@@ -181,7 +181,6 @@ internal fun RecognitionExperimentScreen(
                             maxLines = 3
                         )
                         if (result == null) {
-                        } else {
                             Text(
                                 "等待正式 ML Kit 首个结果；本页不会启动第二个检测器。",
                                 style = MaterialTheme.typography.bodySmall,
