@@ -1207,6 +1207,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (activeImageAnalysis === leftoverAnalysis) activeImageAnalysis = null
             if (activeCameraProvider === leftoverProvider) activeCameraProvider = null
         }
+        // CameraX provider initialization is independent of ML Kit's serialized
+        // session reset. Start it now so both cold-start operations can progress
+        // concurrently; the camera is still not bound until the reset completes.
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("CAMERA permission not granted")
+        }
+        val future = ProcessCameraProvider.getInstance(this)
         val sessionReset = submitDetectorSessionReset(createIfMissing = true)
             ?: throw IllegalStateException("No detector session capacity is available")
         sessionReset.let { task ->
@@ -1315,9 +1322,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()}"
         )
         try {
-            val cameraPermissionGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-
-            if (!cameraPermissionGranted) throw SecurityException("CAMERA permission not granted")
             SleepMateLog.record(this, "camera permission granted")
             if (shouldCollectVerboseCameraDiagnostics()) {
                 SleepMateLog.addCameraVerbose(
@@ -1327,7 +1331,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
             }
             SleepMateLog.record(this, "waiting for ProcessCameraProvider; timeout=${CAMERA_PROVIDER_TIMEOUT_MS}ms")
-            val future = ProcessCameraProvider.getInstance(this)
             val resolvedProvider = withTimeoutOrNull(CAMERA_PROVIDER_TIMEOUT_MS) {
                 suspendCancellableCoroutine<ProcessCameraProvider> { cont ->
                     // A timed-out provider future may finish much later. Drop the
