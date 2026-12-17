@@ -1070,13 +1070,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
             // The complete configured wait must elapse before the accelerometer
             // is registered. It remains unregistered throughout any remaining wait.
-            if (!(sensorRegistered && lastSensorEventAtElapsedMs == 0L)) {
+            if (!(isMotionSensorRegistrationUsable(sensorRegistered, sensorRegisteredAtElapsedMs) && lastSensorEventAtElapsedMs == 0L)) {
                 updateNotificationIfChanged("检测间隔已结束；正在检查运动传感器状态")
             }
-            if (!sensorRegistered) {
+            if (!isMotionSensorRegistrationUsable(sensorRegistered, sensorRegisteredAtElapsedMs)) {
                 SleepMateLog.record(this@ProtectionService, "完整检测间隔已满足；开始注册运动传感器")
                 registerMotionSensor()
-                if (!sensorRegistered) {
+                if (!isMotionSensorRegistrationUsable(sensorRegistered, sensorRegisteredAtElapsedMs)) {
                     val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
                     SleepMateLog.record(
                         this@ProtectionService,
@@ -3941,6 +3941,11 @@ internal fun shouldAdmitForegroundCameraFrame(
     keyguardLocked: Boolean
 ): Boolean =
     screenInteractive && deviceInteractive && targetAppForeground && !keyguardLocked
+
+internal fun isMotionSensorRegistrationUsable(
+    sensorRegistered: Boolean,
+    registrationAtElapsedMs: Long
+): Boolean = sensorRegistered && registrationAtElapsedMs > 0L
 
 internal fun isMotionSensorAccuracyReliable(accuracy: Int): Boolean =
     accuracy in SensorManager.SENSOR_STATUS_ACCURACY_LOW..SensorManager.SENSOR_STATUS_ACCURACY_HIGH
