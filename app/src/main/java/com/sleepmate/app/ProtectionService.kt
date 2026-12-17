@@ -95,6 +95,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastStartAction: String = "尚未收到启动请求"
     private var lastStartId: Int = 0
     private var sensorRegistered = false
+    private var motionSensorAccuracyReliable = true
     private var sensorRegisteredAtElapsedMs = 0L
     @Volatile private var lastSensorEventAtElapsedMs = 0L
     @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
@@ -777,6 +778,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 return
             }
         }
+        motionSensorAccuracyReliable = true
         val sensor = try {
             sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         } catch (e: Exception) {
@@ -850,6 +852,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // Keep the registration flag only on ordinary unregister failure
                 // so a later lifecycle transition can retry.
                 sensorRegistered = !unregisterSucceeded
+                motionSensorAccuracyReliable = true
                 sensorRegisteredAtElapsedMs = 0L
                 lastSensorEventAtElapsedMs = 0L
                 stillSince = 0L
@@ -902,7 +905,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     override fun onSensorChanged(event: SensorEvent?) {
         // Ignore late callbacks after the accelerometer has been unregistered.
         if (!sensorRegistered || !screenInteractive || !targetAppForeground || triggered.get() ||
-            event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
+            event?.sensor?.type != Sensor.TYPE_ACCELEROMETER || !motionSensorAccuracyReliable
+        ) return
         // SensorEvent.timestamp uses the elapsed-realtime time base. Ignore samples
         // queued before this registration so an old callback cannot seed a new
         // stillness interval or make a stale sensor stream look fresh.
@@ -3374,7 +3378,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         updateNotification("已发送媒体暂停指令；正在返回桌面")
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        if (!sensorRegistered || sensor?.type != Sensor.TYPE_ACCELEROMETER) return
+        val reliable = isMotionSensorAccuracyReliable(accuracy)
+        if (motionSensorAccuracyReliable == reliable) return
+
+        // An unreliable accelerometer report is not evidence of stillness. Drop
+        // the current continuity interval and require a fresh valid sample after
+        // accuracy recovers; the existing sample timeout handles prolonged failure.
+        motionSensorAccuracyReliable = reliable
+        stillSince = 0L
+        lastSensorEventAtElapsedMs = 0L
+        SleepMateLog.record(
+            this,
+            "motion sensor accuracy changed reliable=$reliable status=$accuracy; stillness continuity reset"
+        )
+        updateNotificationIfChanged(
+            if (reliable) "运动传感器数据已恢复；重新累计静止时间"
+            else "运动传感器数据不可靠；暂停静止判断"
+        )
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         SleepMateLog.add(this, "SleepMate最近任务被划掉；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startAction=$lastStartAction；startId=$lastStartId；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}；屏幕亮起=$screenInteractive；目标应用前台=$targetAppForeground；最近识别=$lastForegroundPackage；rootAction=${rootIntent?.action}")
@@ -3802,6 +3825,9 @@ internal fun shouldAdmitForegroundCameraFrame(
     targetAppForeground: Boolean,
     keyguardLocked: Boolean
 ): Boolean = screenInteractive && targetAppForeground && !keyguardLocked
+
+internal fun isMotionSensorAccuracyReliable(accuracy: Int): Boolean =
+    accuracy != SensorManager.SENSOR_STATUS_UNRELIABLE
 
 internal fun isFreshMotionSensorSample(
     sampleAtElapsedMs: Long,
