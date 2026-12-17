@@ -1,8 +1,5 @@
 package com.sleepmate.app
 
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Process-wide coordination for protection-service start/stop requests.
@@ -12,46 +9,49 @@ import java.util.concurrent.atomic.AtomicReference
  */
 internal class ProtectionLifecycleRequestCoordinator {
     private val requestLock = Any()
-    private val nextStartRequestId = AtomicLong(0L)
-    private val pendingStartRequest = AtomicReference<Long?>(null)
-    private val stopPending = AtomicBoolean(false)
+    private var nextStartRequestId = 0L
+    private var pendingStartRequest: Long? = null
+    private var stopPending = false
 
     fun <T> withLock(block: () -> T): T = synchronized(requestLock, block)
 
-    fun tryMarkPending(): Long? {
-        val requestId = nextStartRequestId.incrementAndGet()
-        return if (pendingStartRequest.compareAndSet(null, requestId)) requestId else null
+    fun tryMarkPending(): Long? = synchronized(requestLock) {
+        if (pendingStartRequest != null) return@synchronized null
+        nextStartRequestId++
+        pendingStartRequest = nextStartRequestId
+        nextStartRequestId
     }
 
-    fun clearDelivered(requestId: Long?) {
-        if (requestId == null) return
-        val current = pendingStartRequest.get()
-        if (current == requestId) pendingStartRequest.compareAndSet(current, null)
+    fun clearDelivered(requestId: Long?) = synchronized(requestLock) {
+        if (requestId != null && pendingStartRequest == requestId) {
+            pendingStartRequest = null
+        }
     }
 
-    fun clear() {
-        pendingStartRequest.set(null)
+    fun clear() = synchronized(requestLock) {
+        pendingStartRequest = null
     }
 
-    fun isPending(): Boolean = pendingStartRequest.get() != null
-
-    fun isStopPending(): Boolean = stopPending.get()
-
-    fun markStopPending() {
-        stopPending.set(true)
+    fun isPending(): Boolean = synchronized(requestLock) {
+        pendingStartRequest != null
     }
 
-    fun clearStopPending() {
-        stopPending.set(false)
+    fun isStopPending(): Boolean = synchronized(requestLock) { stopPending }
+
+    fun markStopPending() = synchronized(requestLock) {
+        stopPending = true
+    }
+
+    fun clearStopPending() = synchronized(requestLock) {
+        stopPending = false
     }
 
     /** Called only for a fresh, explicit user start—not for recovery or stale delivery. */
-    fun beginExplicitStart() {
-        clearStopPending()
-    }
+    fun beginExplicitStart() = clearStopPending()
 
-    fun shouldRestore(desiredEnabled: Boolean): Boolean =
-        !stopPending.get() && desiredEnabled
+    fun shouldRestore(desiredEnabled: Boolean): Boolean = synchronized(requestLock) {
+        !stopPending && desiredEnabled
+    }
 
     /**
      * Applies the same serialized decision used when Android delivers a queued
@@ -63,7 +63,7 @@ internal class ProtectionLifecycleRequestCoordinator {
         desiredEnabled: () -> Boolean,
         startForeground: () -> Unit
     ): Boolean = withLock {
-        if (isStopPending() || !desiredEnabled()) {
+        if (stopPending || !desiredEnabled()) {
             clearDelivered(requestId)
             false
         } else {
@@ -82,6 +82,6 @@ internal class ProtectionLifecycleRequestCoordinator {
         explicitRestartAfterStop: Boolean = false
     ): Boolean {
         if (explicitRestartAfterStop) return false
-        return if (isReconcile) !running else running && !stopPending.get()
+        return if (isReconcile) !running else running && !stopPending
     }
 }
