@@ -1414,7 +1414,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         // A newer A→B→A request therefore cannot be invalidated by
                         // this older reset's timeout or failure callback.
                         if (retireDetectorSession) detectorSessions.retireActive()
-                        orientationAdmission.completeReset(resetTicket, false)
                         cameraOrientationResetPending = false
                         cameraWindowAcceptingFrames = false
                         cameraWindowInvalidated.set(true)
