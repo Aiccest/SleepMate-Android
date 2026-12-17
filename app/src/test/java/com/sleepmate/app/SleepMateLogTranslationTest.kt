@@ -13,5 +13,7 @@ class SleepMateLogTranslationTest {
 
         assertTrue(camera.contains("帧识别状态=双眼同时睁开"))
         assertTrue(activity.contains("页面类名=com.example.ReaderActivity"))
+        assertTrue(SleepMateLog.translateDiagnosticMessage("awakeAtWindowEnd").contains("检测窗口结束时已确认清醒"))
+        assertTrue(SleepMateLog.translateDiagnosticMessage("imageNull").contains("图像为空"))
     }
 }
