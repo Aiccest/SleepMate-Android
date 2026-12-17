@@ -57,7 +57,6 @@ internal fun awaitMlKitTaskTerminal(task: Task<*>) {
  */
 internal fun dispatchMlKitTaskTerminalWait(
     task: Task<*>,
-    onTerminal: () -> Unit,
     dispatchWaiter: (() -> Unit) -> Boolean = { wait ->
         try {
             Thread({ wait() }, "SleepMate-MlKit-Terminal-Wait").apply {
@@ -68,7 +67,8 @@ internal fun dispatchMlKitTaskTerminalWait(
         } catch (_: Exception) {
             false
         }
-    }
+    },
+    onTerminal: () -> Unit
 ): Boolean = dispatchWaiter {
     awaitMlKitTaskTerminal(task)
     onTerminal()
