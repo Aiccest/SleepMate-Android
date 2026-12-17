@@ -3170,11 +3170,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         } catch (_: Throwable) {}
                     }
                 }
-                // Do not rethrow after ML Kit has accepted the frame. CameraX treats
-                // an analyzer exception as a failed analysis and closes its ImageProxy
-                // immediately, which would violate ML Kit's input-buffer lifetime.
-                // The completion callback owns release; if registration failed, retain
-                // the in-flight barrier rather than allowing CameraX to close it early.
+                // Do not rethrow from the analyzer callback while ML Kit owns the
+                // frame. The terminal cleanup propagates this fatal error only after
+                // proxy and detector-lease release; if completion cannot be observed,
+                // retain ownership rather than letting CameraX close the input early.
                 try {
                     Log.e(TAG, "Fatal analyzer failure after ML Kit submission; frame cleanup deferred", error)
                 } catch (_: Throwable) {}
