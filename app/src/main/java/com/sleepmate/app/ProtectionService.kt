@@ -1966,7 +1966,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraWindowId++
                 }
             }
-            FormalCameraMirror.endWindow(windowId)
             orientationAdmission.close()
             val coverageMs = if (firstSuccessfulFrameArrivalElapsedMs > 0L) {
                 lastSuccessfulFrameArrivalElapsedMs - firstSuccessfulFrameArrivalElapsedMs
@@ -2036,6 +2035,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "camera window #$windowId failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
             throw e
         } finally {
+            FormalCameraMirror.endWindow(windowId)
             // Close frame admission and invalidate the window before unregistering.
             // Any already-posted rotation callback will then fail its window-token check.
             synchronized(cameraWindowStateLock) {
@@ -2768,40 +2768,42 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val probabilitiesValid = quality.probabilitiesValid
                             val frameState = quality.frameState
                             val unknownCause = quality.unknownCause
-                            val mirrorOverlay = targetFace?.let { face ->
-                                fun eyePoint(index: Int): Pair<Float, Float>? {
-                                    val point = face.keypoints.getOrNull(index) ?: return null
-                                    if (!point.x.isFinite() || !point.y.isFinite()) return null
-                                    return point.x to point.y
+                            if (FormalCameraMirror.hasSubscribers) {
+                                val mirrorOverlay = targetFace?.let { face ->
+                                    fun eyePoint(index: Int): Pair<Float, Float>? {
+                                        val point = face.keypoints.getOrNull(index) ?: return null
+                                        if (!point.x.isFinite() || !point.y.isFinite()) return null
+                                        return point.x to point.y
+                                    }
+                                    FormalCameraMirror.FaceOverlay(
+                                        left = face.left,
+                                        top = face.top,
+                                        right = face.right,
+                                        bottom = face.bottom,
+                                        leftEye = eyePoint(1),
+                                        rightEye = eyePoint(0)
+                                    )
                                 }
-                                FormalCameraMirror.FaceOverlay(
-                                    left = face.left,
-                                    top = face.top,
-                                    right = face.right,
-                                    bottom = face.bottom,
-                                    leftEye = eyePoint(1),
-                                    rightEye = eyePoint(0)
+                                FormalCameraMirror.publishResult(
+                                    windowId,
+                                    FormalCameraMirror.FrameResult(
+                                        timestampNs = proxy.imageInfo.timestamp,
+                                        frameWidth = orientedWidth,
+                                        frameHeight = orientedHeight,
+                                        faceCount = quality.faceCount,
+                                        acceptedFaceCount = quality.acceptedFaceCount,
+                                        targetIndex = targetIndex,
+                                        leftEyeProbability = left,
+                                        rightEyeProbability = right,
+                                        frameState = frameState,
+                                        unknownCause = unknownCause,
+                                        recoveryRotationDegrees = detection.recoveryRotationDegrees,
+                                        recoveryAttempts = detection.recoveryAttempts,
+                                        elapsedMs = detection.elapsedNanos / 1_000_000.0,
+                                        overlay = mirrorOverlay
+                                    )
                                 )
                             }
-                            FormalCameraMirror.publishResult(
-                                windowId,
-                                FormalCameraMirror.FrameResult(
-                                    timestampNs = proxy.imageInfo.timestamp,
-                                    frameWidth = orientedWidth,
-                                    frameHeight = orientedHeight,
-                                    faceCount = quality.faceCount,
-                                    acceptedFaceCount = quality.acceptedFaceCount,
-                                    targetIndex = targetIndex,
-                                    leftEyeProbability = left,
-                                    rightEyeProbability = right,
-                                    frameState = frameState,
-                                    unknownCause = unknownCause,
-                                    recoveryRotationDegrees = detection.recoveryRotationDegrees,
-                                    recoveryAttempts = detection.recoveryAttempts,
-                                    elapsedMs = detection.elapsedNanos / 1_000_000.0,
-                                    overlay = mirrorOverlay
-                                )
-                            )
                             val faceEvidence = if (targetFace != null) {
                                 listOf(Triple(targetIndex!!, targetFace, frameState))
                             } else emptyList()
