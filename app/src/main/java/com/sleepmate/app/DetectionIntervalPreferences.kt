@@ -56,7 +56,7 @@ object DetectionIntervalPreferences {
                 if (hadStoredValue) rollback.putInt(KEY_INTERVAL_MINUTES, previousValue)
                 else rollback.remove(KEY_INTERVAL_MINUTES)
                 rollback.apply()
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 // Preserve the original persistence failure.
             }
         }
