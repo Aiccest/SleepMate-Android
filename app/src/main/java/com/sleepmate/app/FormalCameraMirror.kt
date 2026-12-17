@@ -208,7 +208,7 @@ internal object FormalCameraMirror {
         val sourceHeight = proxy.height
         if (sourceWidth < 2 || sourceHeight < 2) return null
         val rotation = normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)
-        if (rotation !in setOf(0, 90, 180, 270)) return null
+        if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) return null
         val frameWidth = if (rotation == 90 || rotation == 270) sourceHeight else sourceWidth
         val frameHeight = if (rotation == 90 || rotation == 270) sourceWidth else sourceHeight
         val scale = min(1.0, PREVIEW_MAX_EDGE.toDouble() / maxOf(frameWidth, frameHeight))
