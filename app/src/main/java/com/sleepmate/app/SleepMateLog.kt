@@ -91,7 +91,6 @@ object SleepMateLog {
         "imageNull" to "无有效图像",
         "submitted" to "已提交分析",
         "success" to "分析成功",
-        "failed" to "失败次数",
         "complete" to "分析完成",
         "coverageMs" to "有效检测覆盖时长毫秒",
         "maxGapMs" to "最长检测间隔毫秒",
@@ -130,7 +129,6 @@ object SleepMateLog {
         "foreground" to "前台",
         "background" to "后台",
         "package" to "应用包名",
-        "class" to "页面类名",
         "timestamp" to "事件时间",
         "elapsedRealtime" to "系统运行时长",
         "pidChanged" to "进程是否变化",
@@ -233,6 +231,7 @@ object SleepMateLog {
         "mean" to "平均值",
         "stddev" to "标准差",
         "class" to "帧识别状态",
+        "activityClass" to "页面类名",
         "open" to "双眼睁开帧数",
         "validEye" to "眼睛状态有效帧数",
         "unknown" to "无法判断",
@@ -378,8 +377,6 @@ object SleepMateLog {
         "HOME" to "返回桌面",
         "onStartCommand" to "服务启动命令",
         "onDestroy" to "服务销毁",
-        "no message" to "无错误详情",
-        "no_message" to "无错误详情"
     )
 
     private fun translateDiagnosticMessage(message: String): String {
