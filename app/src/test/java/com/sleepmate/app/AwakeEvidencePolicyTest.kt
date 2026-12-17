@@ -22,11 +22,13 @@ class AwakeEvidencePolicyTest {
     @Test
     fun openVersusUnknownComparisonIsOnlyUsedAsFallback() {
         assertEquals(
-            "open_ratio_gte_unknown_ratio",
+            "open_frames_gte_unknown_frames",
             evaluateAwakeConfirmationReason(
                 hasMinimumEvidence = true,
                 awakeRatio = 0.25f,
                 unknownRatio = 0.20f,
+                openFrames = 2,
+                unknownFrames = 1,
                 minimumAwakeRatio = 0.30f,
                 maximumUnknownRatio = 0.50f
             )
@@ -39,8 +41,10 @@ class AwakeEvidencePolicyTest {
             null,
             evaluateAwakeConfirmationReason(
                 hasMinimumEvidence = true,
-                awakeRatio = 0.30f,
-                unknownRatio = 0.70f,
+                awakeRatio = 0.40f,
+                unknownRatio = 0.30f,
+                openFrames = 4,
+                unknownFrames = 5,
                 minimumAwakeRatio = 0.30f,
                 maximumUnknownRatio = 0.50f
             )
@@ -134,7 +138,7 @@ class AwakeEvidencePolicyTest {
         assertEquals(
             "reliable_bilateral_closed_eye_evidence",
             resolveEyeEvidenceDecisionReason(
-                awakeConfirmationReason = "open_ratio_gte_unknown_ratio",
+                awakeConfirmationReason = "open_frames_gte_unknown_frames",
                 sleepCandidateReason = "reliable_bilateral_closed_eye_evidence"
             )
         )
@@ -143,9 +147,9 @@ class AwakeEvidencePolicyTest {
     @Test
     fun awakeFallbackRemainsAvailableWhenSleepEvidenceIsInsufficient() {
         assertEquals(
-            "open_ratio_gte_unknown_ratio",
+            "open_frames_gte_unknown_frames",
             resolveEyeEvidenceDecisionReason(
-                awakeConfirmationReason = "open_ratio_gte_unknown_ratio",
+                awakeConfirmationReason = "open_frames_gte_unknown_frames",
                 sleepCandidateReason = null
             )
         )
