@@ -201,10 +201,15 @@ internal fun RecognitionExperimentScreen(
                 disposed.get() && inFlight.get() == 0 &&
                     detectorClosed.compareAndSet(false, true)
             }
+            var fatalCleanupError: Throwable? = null
             if (shouldClose) {
-                // A failure in one owned-resource shutdown must not prevent the
-                // remaining independent resources from being released.
-                runCatchingException { detector?.close() }
+                // Ordinary close exceptions remain best-effort, but a fatal Error
+                // must not skip the independent analyzer-executor shutdown below.
+                try {
+                    detector?.close()
+                } catch (error: Throwable) {
+                    if (error !is Exception) fatalCleanupError = error
+                }
             }
             // Never stop the analyzer executor while a bound ImageAnalysis may
             // still deliver frames. If both explicit detach paths fail, retain
@@ -213,8 +218,17 @@ internal fun RecognitionExperimentScreen(
                 (analyzerDetached.get() || activityDestroyed.get()) &&
                 analysisExecutorShutdown.compareAndSet(false, true)
             ) {
-                runCatchingException { analysisExecutor?.shutdown() }
+                try {
+                    analysisExecutor?.shutdown()
+                } catch (error: Throwable) {
+                    if (error !is Exception) {
+                        val previous = fatalCleanupError
+                        if (previous == null) fatalCleanupError = error
+                        else if (previous !== error) previous.addSuppressed(error)
+                    }
+                }
             }
+            fatalCleanupError?.let { throw it }
         }
         fun handleActivityDestroyedAfterDispatch() {
             if (!activityDestroyCleanupScheduled.compareAndSet(false, true)) return
