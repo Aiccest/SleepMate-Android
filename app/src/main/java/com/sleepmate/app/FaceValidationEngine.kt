@@ -41,9 +41,6 @@ internal class FaceValidationEngine(
     private var lockedBox: TrackBox? = null
     private var lockedMisses = 0
     private var targetLockLost = false
-    // Remains true throughout the three-frame reacquisition gate, so rejected
-    // but visible competing faces are checked on every candidate frame.
-    private var targetReacquisitionInProgress = false
     private var targetTrackingGeneration = 0L
     private var lastTrackingDiagnostic: String = "尚无跟踪帧"
 
@@ -63,11 +60,7 @@ internal class FaceValidationEngine(
         if (lockedBox == null) {
             pendingBox = null
             pendingHits = 0
-            lastTrackingDiagnostic = if (targetReacquisitionInProgress || targetLockLost) {
-                "目标重新获取被技术失败中断；等待重新开始连续稳定确认"
-            } else {
-                "初始目标确认被技术失败中断；等待重新开始连续稳定确认"
-            }
+            lastTrackingDiagnostic = "目标确认被技术失败中断；等待重新开始连续稳定确认"
         } else {
             // A failed frame is an observation gap, not evidence that the
             // locked target is still absent. Break the consecutive-miss run
@@ -84,7 +77,6 @@ internal class FaceValidationEngine(
         lockedBox = null
         lockedMisses = 0
         targetLockLost = false
-        targetReacquisitionInProgress = false
         lastTrackingDiagnostic = "跟踪状态已重置"
     }
 
@@ -135,17 +127,15 @@ internal class FaceValidationEngine(
             // target may be acquired only from a single accepted face, and it must
             // pass the same three-consecutive-frame stability gate as initial lock.
             // Multi-face scenes remain ambiguous and cannot trigger reacquisition.
-            if (eligible.size != 1 || reacquisitionAmbiguousIndexes.isNotEmpty()) {
-                lastTrackingDiagnostic = when {
-                    eligible.size > 1 -> "原锁定目标已丢失；当前存在多张合格人脸，拒绝重新锁定"
-                    reacquisitionAmbiguousIndexes.isNotEmpty() ->
-                        "原锁定目标已丢失；画面仍有未通过门槛但几何有效的人脸，暂缓重新锁定"
-                    else -> "原锁定目标已丢失；等待单一合格人脸重新出现"
+            if (eligible.size != 1) {
+                lastTrackingDiagnostic = if (eligible.size > 1) {
+                    "原锁定目标已丢失；当前存在多张合格人脸，拒绝重新锁定"
+                } else {
+                    "原锁定目标已丢失；等待单一合格人脸重新出现"
                 }
                 return null
             }
             targetLockLost = false
-            targetReacquisitionInProgress = true
             lockedBox = null
             lockedMisses = 0
             pendingBox = null
@@ -213,16 +203,6 @@ internal class FaceValidationEngine(
             return best.first
         }
 
-        // During reacquisition, keep checking rejected-but-visible competitors
-        // until the returning target has passed all three stable-hit frames.
-        // The ambiguity gate must not disappear after the first candidate frame.
-        if (targetReacquisitionInProgress && reacquisitionAmbiguousIndexes.isNotEmpty()) {
-            pendingBox = null
-            pendingHits = 0
-            lastTrackingDiagnostic = "目标重新获取中出现未通过门槛但仍可见的竞争人脸；重新开始稳定确认"
-            return null
-        }
-
         // Before lock, refuse multi-face scenes rather than maintaining several
         // competing tracks and trying to infer which person should win.
         if (eligible.size != 1) {
@@ -254,7 +234,6 @@ internal class FaceValidationEngine(
         // Start a fresh evidence epoch only when a subject is actually locked.
         // Pre-lock UNKNOWN frames must not affect this subject's awake ratio.
         targetTrackingGeneration++
-        targetReacquisitionInProgress = false
         lockedBox = candidateBox
         lockedMisses = 0
         pendingBox = null
