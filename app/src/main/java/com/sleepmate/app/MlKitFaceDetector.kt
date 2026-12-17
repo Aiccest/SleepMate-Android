@@ -659,6 +659,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         inputFactory: () -> InputImage
     ): MlKitFaceDetectionResult {
         val started = System.nanoTime()
+        var submittedInferenceTask: Task<List<com.google.mlkit.vision.face.Face>>? = null
         return try {
             // All inference runs on the single-threaded recovery executor. Reserve
             // the active task so close() cannot close ML Kit before its Task is terminal.
@@ -688,7 +689,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 throw error
             }
             val inferenceTask = try {
-                detector.process(inputImage)
+                detector.process(inputImage).also { submittedInferenceTask = it }
             } catch (error: Throwable) {
                 finishInferenceOnce()
                 throw error
@@ -781,6 +782,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 error.javaClass.simpleName + ": " + (error.message ?: "ML Kit detection failed")
             )
         } catch (error: OutOfMemoryError) {
+            // If allocation failed while Tasks.await was still waiting, ML Kit may
+            // still be reading the MediaImage. Do not complete the outer frame task
+            // (and let CameraX close its proxy) until the submitted task is terminal.
+            submittedInferenceTask?.let(::awaitInferenceTaskTerminal)
             MlKitFaceDetectionResult(
                     System.nanoTime() - started,
                     emptyList(),
