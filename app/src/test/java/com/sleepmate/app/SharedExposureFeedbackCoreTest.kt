@@ -123,6 +123,23 @@ class SharedExposureFeedbackCoreTest {
     }
 
     @Test
+    fun staleAeExposureMetadataIsRejectedWhileManualModeIsExpectedOrActive() {
+        val core = SharedExposureFeedbackCore()
+
+        // Auto-exposure frames may still complete after the manual request is sent.
+        core.expectManualExposureFeedback()
+        org.junit.Assert.assertFalse(core.shouldAcceptExposureMetadata(false))
+        org.junit.Assert.assertFalse(core.shouldAcceptExposureMetadata(null))
+        org.junit.Assert.assertTrue(core.shouldAcceptExposureMetadata(true))
+
+        // Once a matching result confirms manual mode, stale AE frames remain rejected.
+        core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = true)
+        org.junit.Assert.assertTrue(core.manualModeActive)
+        org.junit.Assert.assertFalse(core.shouldAcceptExposureMetadata(false))
+        org.junit.Assert.assertTrue(core.shouldAcceptExposureMetadata(true))
+    }
+
+    @Test
     fun missingCaptureMetadataDoesNotBlockIndependentFeedbackOrClearExpectation() {
         val core = SharedExposureFeedbackCore()
 
