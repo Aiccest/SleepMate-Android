@@ -13,6 +13,8 @@ class AwakeEvidencePolicyTest {
                 hasMinimumEvidence = true,
                 awakeRatio = 0.40f,
                 unknownRatio = 0.20f,
+                openFrames = 4,
+                unknownFrames = 2,
                 minimumAwakeRatio = 0.30f,
                 maximumUnknownRatio = 0.50f
             )
@@ -62,6 +64,8 @@ class AwakeEvidencePolicyTest {
                 hasMinimumEvidence = false,
                 awakeRatio = 1f,
                 unknownRatio = 0f,
+                openFrames = 0,
+                unknownFrames = 0,
                 minimumAwakeRatio = 0.30f,
                 maximumUnknownRatio = 0.50f
             )
