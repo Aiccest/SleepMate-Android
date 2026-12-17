@@ -1,5 +1,6 @@
 package com.sleepmate.app
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,4 +43,17 @@ class ExposureCompletionFallbackTest {
         assertTrue("fallback waiter did not run", completed.await(2, TimeUnit.SECONDS))
         assertTrue("fallback waiter must not keep the process alive", daemon.get())
     }
+    @Test
+    fun workerCreationFailureDoesNotRunWaiterOnCaller() {
+        val executed = AtomicBoolean(false)
+
+        val dispatched = ExposureCompletionFallback.dispatch(
+            Runnable { executed.set(true) },
+            startWorker = { throw IllegalStateException("worker unavailable") }
+        )
+
+        assertFalse(dispatched)
+        assertFalse("unbounded wait must not run on the caller", executed.get())
+    }
+
 }
