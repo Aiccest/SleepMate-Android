@@ -150,4 +150,37 @@ class AwakeEvidencePolicyTest {
             )
         )
     }
+
+    @Test
+    fun primaryAwakeRuleHasPriorityOverSleepCandidate() {
+        assertEquals(
+            "original_thresholds",
+            resolveEyeEvidenceDecisionReason(
+                awakeConfirmationReason = "original_thresholds",
+                sleepCandidateReason = "reliable_bilateral_closed_eye_evidence"
+            )
+        )
+    }
+
+    @Test
+    fun strongSleepEvidenceTakesPriorityOverAwakeFallback() {
+        assertEquals(
+            "reliable_bilateral_closed_eye_evidence",
+            resolveEyeEvidenceDecisionReason(
+                awakeConfirmationReason = "open_ratio_gte_unknown_ratio",
+                sleepCandidateReason = "reliable_bilateral_closed_eye_evidence"
+            )
+        )
+    }
+
+    @Test
+    fun awakeFallbackRemainsAvailableWhenSleepEvidenceIsInsufficient() {
+        assertEquals(
+            "open_ratio_gte_unknown_ratio",
+            resolveEyeEvidenceDecisionReason(
+                awakeConfirmationReason = "open_ratio_gte_unknown_ratio",
+                sleepCandidateReason = null
+            )
+        )
+    }
 }
