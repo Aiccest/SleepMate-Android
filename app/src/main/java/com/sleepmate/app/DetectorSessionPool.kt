@@ -51,8 +51,12 @@ internal class DetectorSessionPool<T : AutoCloseable>(
             sessions += session
             active = session
         }
+        // Allocate the release token before incrementing the lease count.
+        // If allocation fails under memory pressure, the pool must not retain
+        // a phantom lease that can prevent this session from ever closing.
+        val lease = leaseFor(session)
         session.leases++
-        leaseFor(session)
+        lease
     }
 
     /** Retires the active session. Existing leases remain valid until released. */
@@ -82,8 +86,12 @@ internal class DetectorSessionPool<T : AutoCloseable>(
     fun acquireActive(): Lease<T>? = synchronized(lock) {
         if (closed) return@synchronized null
         val session = active ?: return@synchronized null
+        // Allocate the release token before incrementing the lease count.
+        // If allocation fails under memory pressure, the pool must not retain
+        // a phantom lease that can prevent this session from ever closing.
+        val lease = leaseFor(session)
         session.leases++
-        leaseFor(session)
+        lease
     }
 
     /** Number of outstanding frame/reset leases on the current active session. */
