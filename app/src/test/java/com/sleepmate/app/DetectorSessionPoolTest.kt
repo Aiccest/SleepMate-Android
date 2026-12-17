@@ -170,6 +170,24 @@ class DetectorSessionPoolTest {
     }
 
     @Test
+    fun fatalCloseFailureIsNotSwallowedAndStillReleasesPoolCapacity() {
+        val pool = DetectorSessionPool<AutoCloseable>(maxSessions = 1) {
+            throw AssertionError("fatal close failure")
+        }
+        val lease = pool.acquireOrCreate { AutoCloseable {} }!!
+
+        try {
+            pool.retireActive()
+            lease.close()
+            throw AssertionError("Expected fatal close failure")
+        } catch (expected: AssertionError) {
+            assertEquals("fatal close failure", expected.message)
+        }
+
+        assertEquals(0, pool.trackedSessionCount())
+    }
+
+    @Test
     fun closeAllPreventsNewSessionsButDefersClosingLeasedResources() {
         val pool = DetectorSessionPool<FakeDetector>(maxSessions = 2)
         val detector = FakeDetector()
