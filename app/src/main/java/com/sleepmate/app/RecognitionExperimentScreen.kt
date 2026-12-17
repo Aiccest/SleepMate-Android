@@ -157,7 +157,9 @@ internal fun RecognitionExperimentScreen(
         val detectionCompletionExecutor = java.util.concurrent.Executor { command ->
             try {
                 analysisExecutor?.execute(command) ?: command.run()
-            } catch (_: Throwable) {
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                // Disposal may shut down the analyzer executor after ML Kit completes.
+                // Only that expected handoff failure needs the completion-thread fallback.
                 command.run()
             }
         }
