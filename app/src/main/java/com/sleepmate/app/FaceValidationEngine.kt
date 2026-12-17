@@ -17,9 +17,12 @@ internal data class FaceFrameValidation(
 )
 
 /**
- * Validates face boxes and tracks one stable face for a single camera window.
- * A target is selected only after it has appeared consistently; ambiguity or
- * a missed target frame produces UNKNOWN rather than switching to another face.
+ * Applies geometric face admission and selects the only eligible face in the
+ * current frame. Identity tracking is deliberately omitted: the sleep monitor
+ * needs one usable face, not a multi-person tracker.
+ *
+ * Evidence generations separate uninterrupted single-face observations. A
+ * missing/ambiguous frame or technical failure ends the current evidence epoch.
  */
 internal class FaceValidationEngine(
     private val minimumVisibleAreaRatio: Float = 1f
@@ -29,195 +32,67 @@ internal class FaceValidationEngine(
             "minimumVisibleAreaRatio must be between 0.45 and 1"
         }
     }
-    private data class TrackBox(val left: Int, val top: Int, val right: Int, val bottom: Int) {
-        val width: Int get() = right - left
-        val height: Int get() = bottom - top
-    }
 
-    // Sleep monitoring needs one stable subject, not a general multi-person tracker.
-    // Keep only one pending candidate before lock and one locked bounding box afterward.
-    private var pendingBox: TrackBox? = null
-    private var pendingHits = 0
-    private var lockedBox: TrackBox? = null
-    private var lockedMisses = 0
-    private var targetLockLost = false
+    private var hasCurrentTarget = false
     private var targetTrackingGeneration = 0L
     private var lastTrackingDiagnostic: String = "尚无跟踪帧"
 
     fun trackingDiagnostic(): String = lastTrackingDiagnostic
 
-    fun isTargetLockLost(): Boolean = targetLockLost
-
     fun trackingGeneration(): Long = targetTrackingGeneration
 
-    /**
-     * A technical failure is not a NO_FACE frame, but it breaks any pending
-     * consecutive-hit sequence. Keep an already locked target and its miss
-     * tolerance intact; only an unconfirmed initial/reacquisition candidate
-     * must start its stability gate again.
-     */
+    /** A technical failure breaks continuity but is not counted as a missing-face frame. */
     fun onTechnicalFailure() {
-        if (lockedBox == null) {
-            pendingBox = null
-            pendingHits = 0
-            lastTrackingDiagnostic = "目标确认被技术失败中断；等待重新开始连续稳定确认"
-        } else {
-            // A failed frame is an observation gap, not evidence that the
-            // locked target is still absent. Break the consecutive-miss run
-            // without changing the target or its evidence generation.
-            lockedMisses = 0
-            lastTrackingDiagnostic = "已锁定目标跟踪被技术失败中断；保留目标并重新观察"
-        }
+        endCurrentEvidenceEpoch()
+        lastTrackingDiagnostic = "检测技术失败；结束当前目标证据段，等待下一张唯一合格人脸"
     }
 
     fun resetTracking() {
+        endCurrentEvidenceEpoch()
         targetTrackingGeneration++
-        pendingBox = null
-        pendingHits = 0
-        lockedBox = null
-        lockedMisses = 0
-        targetLockLost = false
-        lastTrackingDiagnostic = "跟踪状态已重置"
+        lastTrackingDiagnostic = "目标证据状态已重置"
     }
 
     /**
-     * Select one validated face by bounding-box continuity. Eye contours and
-     * landmark order are deliberately excluded from identity selection; missing
-     * eye probabilities are classified as UNKNOWN by the shared core.
+     * Use a target only when exactly one accepted, finite, non-degenerate face
+     * exists in this frame. No IoU matching, candidate-order tracking, or
+     * multi-face identity arbitration is performed.
      */
     fun targetMlKitIndexForFrame(
         candidates: List<MlKitFaceBox>,
         acceptedIndexes: Set<Int>
     ): Int? {
-        val finiteAcceptedIndexes = acceptedIndexes.filter { index ->
+        val eligibleIndexes = acceptedIndexes.filter { index ->
             candidates.getOrNull(index)?.let { face ->
                 face.left.isFinite() && face.top.isFinite() &&
-                    face.right.isFinite() && face.bottom.isFinite()
+                    face.right.isFinite() && face.bottom.isFinite() &&
+                    face.right > face.left && face.bottom > face.top
             } == true
-        }.toSet()
-        val boxes = candidates.map {
-            TrackBox(
-                (if (it.left.isFinite()) it.left else 0f).roundToInt(),
-                (if (it.top.isFinite()) it.top else 0f).roundToInt(),
-                (if (it.right.isFinite()) it.right else 0f).roundToInt(),
-                (if (it.bottom.isFinite()) it.bottom else 0f).roundToInt()
-            )
         }
-        return targetIndexForBoxes(
-            boxes,
-            finiteAcceptedIndexes
-        )
+        val targetIndex = eligibleIndexes.singleOrNull()
+        if (targetIndex == null) {
+            endCurrentEvidenceEpoch()
+            lastTrackingDiagnostic = if (eligibleIndexes.size > 1) {
+                "当前帧存在多张合格人脸；不选择目标"
+            } else {
+                "当前帧没有合格人脸"
+            }
+            return null
+        }
+
+        if (!hasCurrentTarget) {
+            targetTrackingGeneration++
+            hasCurrentTarget = true
+        }
+        lastTrackingDiagnostic = "当前帧唯一合格人脸（Face ${targetIndex + 1}）"
+        return targetIndex
     }
 
-    private fun targetIndexForBoxes(
-        boxes: List<TrackBox>,
-        acceptedIndexes: Set<Int>
-    ): Int? {
-        val eligible = acceptedIndexes.mapNotNull { index ->
-            boxes.getOrNull(index)?.takeIf {
-                it.width > 0 && it.height > 0
-            }?.let { index to it }
+    private fun endCurrentEvidenceEpoch() {
+        if (hasCurrentTarget) {
+            hasCurrentTarget = false
+            targetTrackingGeneration++
         }
-
-        if (targetLockLost) {
-            // Losing the old box must not permanently disable recognition. A new
-            // target may be acquired only from a single accepted face, and it must
-            // pass the same three-consecutive-frame stability gate as initial lock.
-            // Multi-face scenes remain ambiguous and cannot trigger reacquisition.
-            if (eligible.size != 1) {
-                lastTrackingDiagnostic = if (eligible.size > 1) {
-                    "原锁定目标已丢失；当前存在多张合格人脸，拒绝重新锁定"
-                } else {
-                    "原锁定目标已丢失；等待单一合格人脸重新出现"
-                }
-                return null
-            }
-            targetLockLost = false
-            lockedBox = null
-            lockedMisses = 0
-            pendingBox = null
-            pendingHits = 0
-            lastTrackingDiagnostic = "原锁定目标已丢失；单一人脸重新获取中"
-        }
-
-        val currentLockedBox = lockedBox
-        if (currentLockedBox != null) {
-            // Continue only when exactly one accepted face has a strong
-            // overlap with the previous box. Weak secondary overlaps and
-            // rejected detections do not create a separate identity heuristic.
-            val matches = eligible
-                .map { it.first to overlap(currentLockedBox, it.second) }
-                .filter { it.second >= MIN_LOCKED_TRACK_IOU }
-            if (matches.size > 1) {
-                lockedMisses++
-                if (lockedMisses > MAX_LOCKED_MISSES) {
-                    lockedBox = null
-                    targetLockLost = true
-                    targetTrackingGeneration++
-                    lastTrackingDiagnostic = "原锁定目标连续丢失或匹配存在歧义；等待单一合格人脸稳定重新获取"
-                } else {
-                    lastTrackingDiagnostic = "多个合格人脸都与原目标重叠；本帧不选择人脸（missed=$lockedMisses）"
-                }
-                return null
-            }
-
-            val best = matches.singleOrNull()
-            if (best == null) {
-                lockedMisses++
-                if (lockedMisses > MAX_LOCKED_MISSES) {
-                    lockedBox = null
-                    targetLockLost = true
-                    targetTrackingGeneration++
-                    lastTrackingDiagnostic = "原锁定目标连续丢失；等待单一合格人脸稳定重新获取"
-                } else {
-                    lastTrackingDiagnostic = "已锁定目标本帧未能匹配（missed=$lockedMisses）"
-                }
-                return null
-            }
-
-            lockedBox = boxes[best.first]
-            lockedMisses = 0
-            lastTrackingDiagnostic = "单目标轨迹命中（Face ${best.first + 1}）"
-            return best.first
-        }
-
-        // Before lock, refuse multi-face scenes rather than maintaining several
-        // competing tracks and trying to infer which person should win.
-        if (eligible.size != 1) {
-            pendingBox = null
-            pendingHits = 0
-            lastTrackingDiagnostic = if (eligible.isEmpty()) {
-                "无合格人脸"
-            } else {
-                "初始锁定阶段检测到多张人脸；等待单一目标"
-            }
-            return null
-        }
-
-        val (index, candidateBox) = eligible.single()
-        val previousPending = pendingBox
-        if (previousPending != null && overlap(previousPending, candidateBox) >= MIN_TRACK_IOU) {
-            pendingHits++
-        } else {
-            pendingBox = candidateBox
-            pendingHits = 1
-        }
-        pendingBox = candidateBox
-
-        if (pendingHits < REQUIRED_STABLE_HITS) {
-            lastTrackingDiagnostic = "单一目标连续命中不足：$pendingHits/$REQUIRED_STABLE_HITS"
-            return null
-        }
-
-        // Start a fresh evidence epoch only when a subject is actually locked.
-        // Pre-lock UNKNOWN frames must not affect this subject's awake ratio.
-        targetTrackingGeneration++
-        lockedBox = candidateBox
-        lockedMisses = 0
-        pendingBox = null
-        pendingHits = 0
-        lastTrackingDiagnostic = "单一目标连续命中，已锁定（Face ${index + 1}）"
-        return index
     }
 
     /** Apply the configured face-width and visible-area acceptance gates to ML Kit boxes. */
@@ -268,24 +143,7 @@ internal class FaceValidationEngine(
         }.joinToString(";")
     }
 
-    private fun overlap(a: TrackBox, b: TrackBox): Float {
-        val left = max(a.left, b.left)
-        val top = max(a.top, b.top)
-        val right = min(a.right, b.right)
-        val bottom = min(a.bottom, b.bottom)
-        val intersection = max(0, right - left) * max(0, bottom - top)
-        val union = a.width * a.height + b.width * b.height - intersection
-        return if (union > 0) intersection.toFloat() / union else 0f
-    }
-
     companion object {
         private const val MIN_FACE_WIDTH_RATIO = 0.05f
-        // A locked target is identity-sensitive: reject weak overlaps that
-        // could let a differently scaled nearby face inherit the old track.
-        // Pending acquisition remains more tolerant of initial box jitter.
-        private const val MIN_LOCKED_TRACK_IOU = 0.35f
-        private const val MIN_TRACK_IOU = 0.20f
-        private const val REQUIRED_STABLE_HITS = 3
-        private const val MAX_LOCKED_MISSES = 1
     }
 }
