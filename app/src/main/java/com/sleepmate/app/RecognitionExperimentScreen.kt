@@ -156,7 +156,9 @@ internal fun RecognitionExperimentScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
 
-                        val result = mirror.displayResult ?: mirror.result
+                        // Parameters must belong to the exact bitmap currently shown.
+                        // Never fall back to a result from another frame.
+                        val result = mirror.displayResult
                         if (result != null) {
                             val left = result.leftEyeProbability
                                 ?.takeIf { it.isFinite() }
@@ -182,7 +184,11 @@ internal fun RecognitionExperimentScreen(
                         )
                         if (result == null) {
                             Text(
-                                "等待正式 ML Kit 首个结果；本页不会启动第二个检测器。",
+                                if (mirror.bitmap != null) {
+                                    "等待当前画面的同帧 ML Kit 结果；不会显示其他帧参数。"
+                                } else {
+                                    "等待正式摄像头画面及其同帧 ML Kit 结果；本页不会启动第二个检测器。"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
