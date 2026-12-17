@@ -478,7 +478,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         detectOnce { InputImage.fromMediaImage(image, rotation) }
 
     /**
-     * Shared orientation-recovery state machine for MediaImage input.
+     * Shared orientation-recovery state machine for MediaImage and NV21 inputs.
      * Each caller supplies only its format-specific ML Kit inference operation.
      */
     private fun detectUprightFrame(
