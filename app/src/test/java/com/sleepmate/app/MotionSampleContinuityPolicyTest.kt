@@ -43,6 +43,37 @@ class MotionSampleContinuityPolicyTest {
     }
 
     @Test
+    fun freshInOrderInvalidSampleBreaksStillnessContinuity() {
+        assertTrue(
+            shouldResetStillnessForInvalidSample(
+                sampleAtElapsedMs = 12_000L,
+                nowElapsedMs = 12_100L,
+                registrationAtElapsedMs = 10_000L,
+                previousSampleAtElapsedMs = 11_700L,
+                staleTimeoutMs = 5_000L
+            )
+        )
+        assertFalse(
+            shouldResetStillnessForInvalidSample(
+                sampleAtElapsedMs = 11_600L,
+                nowElapsedMs = 12_100L,
+                registrationAtElapsedMs = 10_000L,
+                previousSampleAtElapsedMs = 11_700L,
+                staleTimeoutMs = 5_000L
+            )
+        )
+        assertFalse(
+            shouldResetStillnessForInvalidSample(
+                sampleAtElapsedMs = 7_000L,
+                nowElapsedMs = 12_100L,
+                registrationAtElapsedMs = 10_000L,
+                previousSampleAtElapsedMs = 0L,
+                staleTimeoutMs = 5_000L
+            )
+        )
+    }
+
+    @Test
     fun doesNotResetWhenSamplesRemainWithinStaleTimeout() {
         assertFalse(
             shouldResetStillnessForStaleSample(
