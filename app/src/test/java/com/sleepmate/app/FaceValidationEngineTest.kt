@@ -13,7 +13,6 @@ class FaceValidationEngineTest {
         right: Float,
         bottom: Float
     ) = MlKitFaceBox(
-        score = 1f,
         left = left,
         top = top,
         right = right,
