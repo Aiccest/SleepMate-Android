@@ -159,7 +159,7 @@ class FaceValidationEngineTest {
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
         val lostGeneration = engine.trackingGeneration()
@@ -269,12 +269,12 @@ class FaceValidationEngineTest {
         val lockedGeneration = engine.trackingGeneration()
 
         // A tolerated miss does not change the subject's evidence generation.
-        assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
         assertEquals(lockedGeneration, engine.trackingGeneration())
 
         // Once the old track is actually lost, the next frame belongs to a new evidence epoch.
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
         assertTrue(engine.trackingGeneration() > lockedGeneration)
@@ -304,7 +304,7 @@ class FaceValidationEngineTest {
 
         // A sustained empty scene marks the old geometric track as lost.
         repeat(3) {
-            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
 
@@ -328,7 +328,7 @@ class FaceValidationEngineTest {
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
 
@@ -393,7 +393,7 @@ class FaceValidationEngineTest {
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
 
@@ -430,7 +430,7 @@ class FaceValidationEngineTest {
         }
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
 
