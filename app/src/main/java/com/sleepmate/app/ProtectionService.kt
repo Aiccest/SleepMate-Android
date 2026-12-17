@@ -1729,7 +1729,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "stillnessToProviderRequestMs=${if (stillSince > 0L) providerRequestAtElapsedMs - stillSince else -1L}"
             )
             exposureController = try {
-                CameraExposureController(boundCamera, cameraExecutor) { message ->
+                CameraExposureController(boundCamera) { message ->
                     if (shouldCollectVerboseCameraDiagnostics()) {
                         SleepMateLog.addCameraVerbose(this@ProtectionService, message)
                     }
