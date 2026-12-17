@@ -310,19 +310,6 @@ internal class SharedMlKitDetectionCore(
         detector.detectUprightAsync(mediaImage, rotationDegrees, sourceWidth, sourceHeight)
     }
 
-    /**
-     * Low-light inference using an owned NV21 buffer. No Bitmap is created and
-     * the detector keeps the buffer alive until ML Kit finishes consuming it.
-     */
-    fun detectAndValidateAsync(
-        nv21Buffer: java.nio.ByteBuffer,
-        width: Int,
-        height: Int,
-        rotationDegrees: Int
-    ): Task<MlKitRecognizedFrame> = detectAndValidateAsync(rotationDegrees) {
-        detector.detectUprightAsync(nv21Buffer, width, height, rotationDegrees)
-    }
-
     private fun detectAndValidateAsync(
         trackingOrientationDegrees: Int,
         detectUpright: () -> Task<MlKitOrientedFrame>
