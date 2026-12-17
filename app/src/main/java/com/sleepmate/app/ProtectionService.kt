@@ -3441,6 +3441,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     companion object {
         val running = MutableStateFlow(false)
+        // User intent is independent from the live service instance. The Activity
+        // refreshes this from persistent storage when it resumes, so a process
+        // recreation never presents an enabled-but-missing service as stopped.
+        val protectionDesired = MutableStateFlow(false)
         // Shared lifecycle request state is isolated in a pure Kotlin coordinator
         // so production transitions and JVM tests exercise the same implementation.
         private val lifecycleRequests = ProtectionLifecycleRequestCoordinator()
@@ -3491,6 +3495,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             writer.setDesired(enabled) { error ->
                 Log.w(TAG, "Stored protection state is invalid; rollback baseline defaults to disabled", error)
             }
+            protectionDesired.value = enabled
         }
 
         const val ACTION_START = "com.sleepmate.app.START"
@@ -3577,9 +3582,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Recovery never changes the saved preference; it only reconciles a missing service.
         fun restoreIfEnabled(context: Context) {
             lifecycleRequests.withLock {
+                // Refresh the UI-facing intent after process recreation. This is
+                // deliberately separate from running: desired=true never means
+                // that the foreground service is already active.
+                val desiredEnabled = isProtectionDesired(context)
+                protectionDesired.value = desiredEnabled
                 // A failed persistence write must not let Activity recreation undo
                 // an explicit stop request in the still-running process.
-                if (!lifecycleRequests.shouldRestore(isProtectionDesired(context))) return@withLock
+                if (!lifecycleRequests.shouldRestore(desiredEnabled)) return@withLock
                 requestServiceStart(context, if (running.value) ACTION_RECONCILE else ACTION_RECOVER)
             }
         }
