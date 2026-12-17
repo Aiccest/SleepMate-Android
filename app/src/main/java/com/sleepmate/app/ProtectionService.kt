@@ -828,43 +828,51 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (!wasRegistered) {
             try {
                 SleepMateLog.add(this, "运动传感器注销跳过；原因=$reason；注销前已注册=false；下一阶段=$nextStage")
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 // A missing listener requires no teardown; logging is best-effort.
             }
             return
         }
+
+        var unregisterSucceeded = false
         try {
-            flushMotionDiagnosticSummary("传感器监听结束：$reason")
-        } catch (error: Throwable) {
             try {
-                Log.w(TAG, "Motion diagnostic flush failed during unregister: ${error.javaClass.simpleName}: ${error.message}", error)
-            } catch (_: Throwable) {
-                // Diagnostics must not prevent listener teardown.
+                flushMotionDiagnosticSummary("传感器监听结束：$reason")
+            } catch (error: Exception) {
+                try {
+                    Log.w(TAG, "Motion diagnostic flush failed during unregister: ${error.javaClass.simpleName}: ${error.message}", error)
+                } catch (_: Exception) {
+                    // Diagnostics must not prevent listener teardown.
+                }
+            }
+        } finally {
+            // Even a fatal diagnostic failure must not skip platform listener
+            // detachment. Fatal Errors are not converted into ordinary failures.
+            try {
+                sensorManager.unregisterListener(this)
+                unregisterSucceeded = true
+            } catch (error: Exception) {
+                try {
+                    Log.w(TAG, "Motion sensor unregister failed: ${error.javaClass.simpleName}: ${error.message}", error)
+                } catch (_: Exception) {
+                    // Continue resetting local state even if diagnostics fail.
+                }
+            } finally {
+                // Close callback admission even when the platform call fails.
+                // Keep the registration flag only on ordinary unregister failure
+                // so a later lifecycle transition can retry.
+                sensorRegistered = !unregisterSucceeded
+                sensorRegisteredAtElapsedMs = 0L
+                lastSensorEventAtElapsedMs = 0L
+                stillSince = 0L
             }
         }
-        val unregisterSucceeded = try {
-            sensorManager.unregisterListener(this)
-            true
-        } catch (error: Throwable) {
-            try {
-                Log.w(TAG, "Motion sensor unregister failed: ${error.javaClass.simpleName}: ${error.message}", error)
-            } catch (_: Throwable) {
-                // Continue resetting local state even if diagnostics fail.
-            }
-            false
-        }
-        // Close callback admission even when the platform call fails. Keep the
-        // registration flag only on failure so a later lifecycle transition can retry.
-        sensorRegistered = !unregisterSucceeded
-        sensorRegisteredAtElapsedMs = 0L
-        lastSensorEventAtElapsedMs = 0L
-        stillSince = 0L
         try {
             SleepMateLog.add(
                 this,
                 "运动传感器已请求注销；原因=$reason；注销前已注册=true；注销调用成功=$unregisterSucceeded；本轮注册时长=${registeredDurationMs}ms；下一阶段=$nextStage"
             )
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // Teardown state must not depend on diagnostic persistence.
         }
     }
