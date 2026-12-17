@@ -12,6 +12,13 @@ class MotionSensorAccuracyPolicyTest {
     }
 
     @Test
+    fun unknownAccuracyStatesCannotSupportStillness() {
+        assertFalse(isMotionSensorAccuracyReliable(-1))
+        assertFalse(isMotionSensorAccuracyReliable(SensorManager.SENSOR_STATUS_UNRELIABLE))
+        assertFalse(isMotionSensorAccuracyReliable(SensorManager.SENSOR_STATUS_ACCURACY_HIGH + 1))
+    }
+
+    @Test
     fun lowMediumAndHighAccuracyRemainUsable() {
         assertTrue(isMotionSensorAccuracyReliable(SensorManager.SENSOR_STATUS_ACCURACY_LOW))
         assertTrue(isMotionSensorAccuracyReliable(SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM))
