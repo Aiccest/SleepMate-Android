@@ -367,7 +367,6 @@ class FaceValidationEngineTest {
             engine.targetMlKitIndexForFrame(
                 listOf(returningFace, smallDistantFace),
                 setOf(0),
-                reacquisitionAmbiguousIndexes = ambiguous
             )
         )
         assertFalse(engine.isTargetLockLost())
@@ -376,7 +375,6 @@ class FaceValidationEngineTest {
             engine.targetMlKitIndexForFrame(
                 listOf(returningFace, smallDistantFace),
                 setOf(0),
-                reacquisitionAmbiguousIndexes = ambiguous
             )
         )
         assertEquals(
@@ -384,7 +382,6 @@ class FaceValidationEngineTest {
             engine.targetMlKitIndexForFrame(
                 listOf(returningFace, smallDistantFace),
                 setOf(0),
-                reacquisitionAmbiguousIndexes = ambiguous
             )
         )
     }
@@ -411,7 +408,6 @@ class FaceValidationEngineTest {
                 engine.targetMlKitIndexForFrame(
                     listOf(returningFace, smallDistantFace),
                     setOf(0),
-                    reacquisitionAmbiguousIndexes = setOf(1)
                 )
             )
         }
@@ -420,7 +416,6 @@ class FaceValidationEngineTest {
             engine.targetMlKitIndexForFrame(
                 listOf(returningFace, smallDistantFace),
                 setOf(0),
-                reacquisitionAmbiguousIndexes = setOf(1)
             )
         )
     }
@@ -483,19 +478,11 @@ class FaceValidationEngineTest {
             frameHeight = 480
         )
         assertEquals(setOf(0), validation.acceptedIndexes)
-        val rejectedVisibleIndexes = engine.reacquisitionAmbiguousIndexes(
-            listOf(original, distantRejectedFace),
-            validation,
-            frameWidth = 640,
-            frameHeight = 480
-        )
-        assertEquals(setOf(1), rejectedVisibleIndexes)
         assertEquals(
             0,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(original, distantRejectedFace),
                 acceptedIndexes = validation.acceptedIndexes,
-                reacquisitionAmbiguousIndexes = rejectedVisibleIndexes
             )
         )
         assertFalse(engine.isTargetLockLost())
