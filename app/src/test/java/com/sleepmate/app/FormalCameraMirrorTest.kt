@@ -69,6 +69,24 @@ class FormalCameraMirrorTest {
     }
 
     @Test
+    fun finalExposureSummaryCanUpdateAfterCameraWindowHasClosed() {
+        FormalCameraMirror.stopAll()
+        val subscription = FormalCameraMirror.subscribe()
+        try {
+            FormalCameraMirror.beginWindow(88L)
+            FormalCameraMirror.endWindow(88L)
+
+            FormalCameraMirror.publishExposure(88L, "本窗口曝光总结")
+
+            assertFalse(FormalCameraMirror.snapshot.value.active)
+            assertEquals("本窗口曝光总结", FormalCameraMirror.snapshot.value.exposureDiagnostic)
+        } finally {
+            subscription.close()
+            FormalCameraMirror.stopAll()
+        }
+    }
+
+    @Test
     fun resultsAreNotRetainedWhenThereIsNoExperimentSubscriber() {
         FormalCameraMirror.stopAll()
         FormalCameraMirror.beginWindow(77L)
