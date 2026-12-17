@@ -147,7 +147,6 @@ class CameraFrameRotationGeometryTest {
                     mouthCenter = toRecovered(baseMouth)
                 )
                 val recovered = MlKitFaceDetectionResult(
-                    eligibleFaceCount = 1,
                     elapsedNanos = 123L,
                     faces = listOf(recoveredFace)
                 )
@@ -177,7 +176,6 @@ class CameraFrameRotationGeometryTest {
                     requireNotNull(eyeLineAngleDegrees(face.keypoints[1], face.keypoints[0])),
                     0f
                 ))
-                assertTrue(mapped.eligibleFaceCount == 1)
                 assertTrue(mapped.recoveryRotationDegrees == rotation)
                 assertTrue(mapped.elapsedNanos == 123L)
             }
