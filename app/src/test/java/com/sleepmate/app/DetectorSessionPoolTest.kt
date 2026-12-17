@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.google.android.gms.tasks.TaskCompletionSource
+import java.util.concurrent.Executor
 
 class DetectorSessionPoolTest {
     private class FakeDetector : AutoCloseable {
@@ -53,6 +55,70 @@ class DetectorSessionPoolTest {
         assertEquals(0, current.closeCount)
         assertSame(current, currentLease.resource)
         currentLease.close()
+    }
+
+    @Test
+    fun lateRetiredResetCompletionCannotCloseReplacementSession() {
+        val pool = DetectorSessionPool<FakeDetector>(maxSessions = 2)
+        val old = FakeDetector()
+        val oldFrameLease = pool.acquireOrCreate { old }!!
+        val oldResetLease = pool.acquireActive()!!
+        val oldResetTask = TaskCompletionSource<Void>()
+        oldResetTask.task.addOnCompleteListener(Executor { it.run() }) {
+            oldResetLease.close()
+        }
+
+        // Simulate the camera-window reset timeout: retire the old core while
+        // both its frame and reset task still own leases.
+        pool.retireActive()
+        val replacement = FakeDetector()
+        val replacementLease = pool.acquireOrCreate { replacement }!!
+
+        oldResetTask.setResult(null)
+
+        // The late reset completion releases only its own lease. The old frame
+        // still pins the retired detector, and the replacement remains active.
+        assertEquals(0, old.closeCount)
+        assertEquals(0, replacement.closeCount)
+        assertSame(replacement, replacementLease.resource)
+
+        oldFrameLease.close()
+        assertEquals(1, old.closeCount)
+        assertEquals(0, replacement.closeCount)
+
+        replacementLease.close()
+        pool.closeAll()
+        assertEquals(1, replacement.closeCount)
+    }
+
+    @Test
+    fun serviceCloseDefersEverySessionUntilItsOwnTasksBecomeTerminal() {
+        val pool = DetectorSessionPool<FakeDetector>(maxSessions = 2)
+        val old = FakeDetector()
+        val oldLease = pool.acquireOrCreate { old }!!
+        val oldTask = TaskCompletionSource<Void>()
+        oldTask.task.addOnCompleteListener(Executor { it.run() }) { oldLease.close() }
+        pool.retireActive()
+
+        val current = FakeDetector()
+        val currentLease = pool.acquireOrCreate { current }!!
+        val currentTask = TaskCompletionSource<Void>()
+        currentTask.task.addOnCompleteListener(Executor { it.run() }) { currentLease.close() }
+
+        // Service teardown forbids further acquisition but cannot close either
+        // detector while its corresponding ML Kit task is still outstanding.
+        pool.closeAll()
+        assertNull(pool.acquireOrCreate { FakeDetector() })
+        assertEquals(0, old.closeCount)
+        assertEquals(0, current.closeCount)
+
+        oldTask.setResult(null)
+        assertEquals(1, old.closeCount)
+        assertEquals(0, current.closeCount)
+
+        currentTask.setException(IllegalStateException("simulated ML Kit failure"))
+        assertEquals(1, current.closeCount)
+        assertEquals(0, pool.activeSessionCount())
     }
 
     @Test
