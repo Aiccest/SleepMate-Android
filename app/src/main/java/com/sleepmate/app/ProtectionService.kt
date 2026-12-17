@@ -378,6 +378,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         catch (_: Exception) { false }
     }
 
+    // Foreground polling is periodic, so it cannot be the only lock-screen gate.
+    // Fail closed if the keyguard service cannot be queried.
+    private fun isKeyguardLockedSafely(): Boolean = try {
+        (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked ?: true
+    } catch (_: Exception) {
+        true
+    }
+
     private fun startForegroundMonitor() {
         if (!screenInteractive) {
             SleepMateLog.add(this, "未启动前台监测循环：屏幕处于关闭状态")
@@ -438,8 +446,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             setTargetAppForeground(false)
             return true
         }
-        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        if (keyguardManager.isKeyguardLocked) {
+        if (isKeyguardLockedSafely()) {
             markForegroundStateUnknown(
                 reason = "设备仍处于锁屏状态",
                 resetRecoveryThrottle = true,
@@ -1067,6 +1074,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.record(this@ProtectionService, "camera start skipped: screen is off")
                 return@launch
             }
+            if (isKeyguardLockedSafely()) {
+                markForegroundStateUnknown(
+                    reason = "设备在相机启动前进入锁屏状态",
+                    resetRecoveryThrottle = true,
+                    notificationMessage = "等待解锁后恢复前台监测"
+                )
+                return@launch
+            }
             SleepMateLog.record(this@ProtectionService, "phone still for ${stillFor}ms; starting camera window")
             startCameraCheck()
         }
@@ -1074,6 +1089,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun startCameraCheck() {
         if (cameraJob?.isActive == true || !screenInteractive || !targetAppForeground || triggered.get()) return
+        if (isKeyguardLockedSafely()) {
+            markForegroundStateUnknown(
+                reason = "设备在相机窗口启动前进入锁屏状态",
+                resetRecoveryThrottle = true,
+                notificationMessage = "等待解锁后恢复前台监测"
+            )
+            return
+        }
         cameraJob = scope.launch {
             updateNotification("正在进行最多10秒双眼睁开确认")
             SleepMateLog.record(this@ProtectionService, "camera round started; maximumAnalysisMs=$CAMERA_WINDOW_MS")
@@ -2156,6 +2179,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Capture the epoch before submission; late Task callbacks from an older
         // epoch are ignored while their resources are still released normally.
         val frameOrientationGeneration = cameraOrientationGeneration.get()
+        // A keyguard transition can occur between foreground polling ticks while
+        // the display remains interactive. Recheck at frame admission so a stale
+        // foreground snapshot cannot feed ML Kit from the lock screen.
+        val keyguardLocked = isKeyguardLockedSafely()
         // Allocate the once-guards before reserving an in-flight detector task.
         // If allocation fails, no task reference has been registered yet.
         val proxyClosed: AtomicBoolean
@@ -2220,7 +2247,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         cameraOrientationResetPending -> "orientation_reset"
                         triggered.get() -> "protection_triggered"
                         !screenInteractive -> "screen_off"
-                        !targetAppForeground -> "target_not_foreground"
+                        keyguardLocked || !targetAppForeground -> "target_not_foreground"
                         // Match the experiment mirror's single-flight sampling:
                         // do not queue stale camera frames behind an unfinished inference.
                         detectorSessions.activeLeaseCount() > 0 -> "detector_busy"
@@ -3744,6 +3771,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
 // Small predicates used only by ProtectionService stay beside their call sites.
 // They remain internal so JVM tests can verify the exact safety conditions.
+internal fun shouldAdmitForegroundCameraFrame(
+    screenInteractive: Boolean,
+    targetAppForeground: Boolean,
+    keyguardLocked: Boolean,
+    protectionTriggered: Boolean
+): Boolean = screenInteractive && targetAppForeground && !keyguardLocked && !protectionTriggered
+
 internal fun isFreshMotionSensorSample(
     sampleAtElapsedMs: Long,
     nowElapsedMs: Long,
