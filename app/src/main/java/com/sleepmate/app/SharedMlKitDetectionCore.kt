@@ -67,7 +67,7 @@ internal fun <T> registerTerminalListenerOrDispatchWaiter(
                 start()
             }
             true
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             false
         }
     }
