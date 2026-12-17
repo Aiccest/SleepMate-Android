@@ -130,10 +130,6 @@ internal class CameraExposureController(
         runCatching { camera2Control?.clearCaptureRequestOptions() }
     }
 
-    private fun finishRequestAfterSynchronousFailure() {
-        finishControlRequest()
-    }
-
     /**
      * Register a completion callback without allowing listener-registration failure
      * to strand a reserved hardware-request count. If registration fails, wait for
@@ -308,7 +304,7 @@ internal class CameraExposureController(
                     }
                 }
             } finally {
-                finishRequestAfterSynchronousFailure()
+                finishControlRequest()
             }
             return
         }
@@ -363,7 +359,7 @@ internal class CameraExposureController(
                     }
                 }
             } finally {
-                finishRequestAfterSynchronousFailure()
+                finishControlRequest()
             }
             return
         }
@@ -410,7 +406,7 @@ internal class CameraExposureController(
                         }
                     }
                 } finally {
-                    finishRequestAfterSynchronousFailure()
+                    finishControlRequest()
                 }
                 return
             }
@@ -501,7 +497,7 @@ internal class CameraExposureController(
                     runCatching { emitDiagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError") }
                 }
             } finally {
-                finishRequestAfterSynchronousFailure()
+                finishControlRequest()
             }
             return
         }
