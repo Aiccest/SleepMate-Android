@@ -3622,7 +3622,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         PackageManager.PERMISSION_GRANTED
                     val channelEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
                         notificationManager.getNotificationChannel(PROTECTION_NOTIFICATION_CHANNEL_ID)
-                            ?.importance != NotificationManager.IMPORTANCE_NONE
+                            ?.importance?.let { it != NotificationManager.IMPORTANCE_NONE } == true
                     if (!notificationsEnabled || !runtimePermissionGranted || !channelEnabled) {
                         SleepMateLog.add(
                             context,
