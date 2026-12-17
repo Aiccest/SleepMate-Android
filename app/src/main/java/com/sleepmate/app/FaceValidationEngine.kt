@@ -21,8 +21,9 @@ internal data class FaceFrameValidation(
  * current frame. Identity tracking is deliberately omitted: the sleep monitor
  * needs one usable face, not a multi-person tracker.
  *
- * Evidence generations separate uninterrupted single-face observations. A
- * missing/ambiguous frame or technical failure ends the current evidence epoch.
+ * Evidence generations separate usable single-face observations. One
+ * missing/ambiguous frame is tolerated; a second consecutive unusable frame or
+ * any technical failure ends the current evidence epoch.
  */
 internal class FaceValidationEngine(
     private val minimumVisibleAreaRatio: Float = 1f
