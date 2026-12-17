@@ -637,7 +637,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     SleepMateLog.add(
                         this,
-                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；class=${className ?: "<null>"}；timestamp=${item.timestamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
+                        "前台Activity事件诊断：type=$eventTypeName；package=$eventPackage；activityClass=${className ?: "<null>"}；timestamp=${item.timestamp}；className为空=${className == null}；处理后所选应用恢复页面=[${activePages.ifEmpty { "无" }}]"
                     )
                 }
             }
