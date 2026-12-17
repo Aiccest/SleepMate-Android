@@ -61,3 +61,93 @@ class AwakeEvidencePolicyTest {
         )
     }
 }
+
+    @Test
+    fun sleepCandidateRequiresRepeatedBilateralClosedEvidence() {
+        assertEquals(
+            "reliable_bilateral_closed_eye_evidence",
+            evaluateSleepCandidateReason(
+                reliableEyeFrames = 5,
+                closedEyeFrames = 4,
+                observationDurationMs = 1000L,
+                unknownRatio = 0.20f,
+                minimumReliableFrames = 5,
+                minimumClosedFrames = 4,
+                minimumObservationDurationMs = 1000L,
+                minimumClosedRatio = 0.80f,
+                maximumUnknownRatio = 0.50f
+            )
+        )
+    }
+
+    @Test
+    fun sleepCandidateRejectsInsufficientClosedRatio() {
+        assertEquals(
+            null,
+            evaluateSleepCandidateReason(
+                reliableEyeFrames = 5,
+                closedEyeFrames = 3,
+                observationDurationMs = 1200L,
+                unknownRatio = 0.10f,
+                minimumReliableFrames = 5,
+                minimumClosedFrames = 4,
+                minimumObservationDurationMs = 1000L,
+                minimumClosedRatio = 0.80f,
+                maximumUnknownRatio = 0.50f
+            )
+        )
+    }
+
+    @Test
+    fun sleepCandidateNeverTreatsUnknownAsClosed() {
+        assertEquals(
+            null,
+            evaluateSleepCandidateReason(
+                reliableEyeFrames = 5,
+                closedEyeFrames = 5,
+                observationDurationMs = 1200L,
+                unknownRatio = 0.60f,
+                minimumReliableFrames = 5,
+                minimumClosedFrames = 4,
+                minimumObservationDurationMs = 1000L,
+                minimumClosedRatio = 0.80f,
+                maximumUnknownRatio = 0.50f
+            )
+        )
+    }
+
+    @Test
+    fun sleepCandidateRequiresMinimumReliableFramesAndDuration() {
+        assertEquals(
+            null,
+            evaluateSleepCandidateReason(
+                reliableEyeFrames = 4,
+                closedEyeFrames = 4,
+                observationDurationMs = 999L,
+                unknownRatio = 0f,
+                minimumReliableFrames = 5,
+                minimumClosedFrames = 4,
+                minimumObservationDurationMs = 1000L,
+                minimumClosedRatio = 0.80f,
+                maximumUnknownRatio = 0.50f
+            )
+        )
+    }
+
+    @Test
+    fun sleepCandidateRejectsInvalidClosedFrameCounts() {
+        assertEquals(
+            null,
+            evaluateSleepCandidateReason(
+                reliableEyeFrames = 5,
+                closedEyeFrames = 6,
+                observationDurationMs = 1200L,
+                unknownRatio = 0f,
+                minimumReliableFrames = 5,
+                minimumClosedFrames = 4,
+                minimumObservationDurationMs = 1000L,
+                minimumClosedRatio = 0.80f,
+                maximumUnknownRatio = 0.50f
+            )
+        )
+    }
