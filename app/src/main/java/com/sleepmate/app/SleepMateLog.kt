@@ -279,7 +279,7 @@ object SleepMateLog {
         "Camera provider initialization timed out" to "摄像头服务初始化超时",
         "Front camera is unavailable" to "前置摄像头不可用",
         "original_thresholds" to "原有睁眼阈值规则",
-        "open_ratio_gte_unknown_ratio" to "有效睁眼比例不低于无法判断比例",
+        "open_frames_gte_unknown_frames" to "有效睁眼比例不低于无法判断比例",
         "detector_unavailable_or_closing" to "人脸检测器不可用或正在关闭",
         "unknownCause" to "无法判断的具体原因",
         "noFace" to "未检测到人脸",
