@@ -219,11 +219,10 @@ internal fun RecognitionExperimentScreen(
                         runCatching { activity.application.unregisterActivityLifecycleCallbacks(callbacks) }
                         applicationLifecycleCallbacks = null
                     }
-                    if (provider != null &&
-                        runCatching { provider?.unbindAll() }.isSuccess
-                    ) {
-                        analyzerDetached.set(true)
-                    }
+                    // CameraX has now received Activity ON_DESTROY and owns
+                    // detachment of this Activity's use cases. Do not call the
+                    // process-wide unbindAll(): the protection service may own
+                    // separate use cases on the same ProcessCameraProvider.
                     finishIfDrained()
                 }
             }.getOrDefault(false)
