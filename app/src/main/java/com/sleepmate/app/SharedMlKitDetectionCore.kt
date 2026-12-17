@@ -155,7 +155,6 @@ internal data class FormalFrameSubmission(
 internal data class MlKitFrameQuality(
     val faceCount: Int,
     val acceptedFaceCount: Int,
-    val rejectedFaceCount: Int,
     val targetIndex: Int?,
     val leftEyeProbability: Float?,
     val rightEyeProbability: Float?,
@@ -215,7 +214,6 @@ internal data class MlKitRecognizedFrame(
             return MlKitFrameQuality(
                 faceCount = faces.size,
                 acceptedFaceCount = acceptedCount,
-                rejectedFaceCount = validation.candidates.size - acceptedCount,
                 targetIndex = targetIndex,
                 leftEyeProbability = left,
                 rightEyeProbability = right,
