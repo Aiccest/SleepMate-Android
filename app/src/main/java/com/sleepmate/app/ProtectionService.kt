@@ -661,13 +661,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         SleepMateLog.add(this, "所选应用前台状态变为未知：$reason；暂停检测但不判定为用户离开应用")
         detectionJob?.cancel()
         detectionJob = null
-        // Unknown is not proof that the user left the selected app. Stop admitting
-        // additional frames, but keep the current window ID and its accumulated
-        // evidence so already-submitted ML Kit tasks can finish and be settled.
-        // A later confirmed-background result still invalidates/cancels the window
-        // through setTargetAppForeground(false).
+        // Unknown is not proof that the user left the selected app, but it is
+        // insufficient authority to finish a camera decision. Cancel the window
+        // coroutine and invalidate its token; submitted ML Kit Tasks still settle
+        // through their own leases, while late callbacks cannot contribute evidence.
+        cameraJob?.cancel()
+        cameraJob = null
         synchronized(cameraWindowStateLock) {
             cameraWindowAcceptingFrames = false
+            cameraWindowId++
+            resetOpenEyeConfirmationLocked()
         }
         unregisterMotionSensor("前台状态未知", "暂停新检测")
         updateNotification("无法确认所选应用是否在前台；请检查使用情况访问权限")
@@ -1061,8 +1064,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (!triggered.get()) unregisterMotionSensor("摄像头检测结束", "根据检测结果安排下一轮")
             }
 
-            if (!isActive || !screenInteractive ||
-                (foregroundStateKnown && !targetAppForeground) || triggered.get()
+            if (!isActive || !screenInteractive || !foregroundStateKnown ||
+                !targetAppForeground || triggered.get()
             ) {
                 return@launch
             }
@@ -2451,8 +2454,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // Awake confirmation is a terminal decision for this camera window.
                             // Later in-flight frames may still complete, but must not let a
                             // target-generation change revoke the already-confirmed result.
-                            if (!screenInteractive ||
-                                (foregroundStateKnown && !targetAppForeground) ||
+                            if (!screenInteractive || !foregroundStateKnown || !targetAppForeground ||
                                 triggered.get() || awakeConfirmedInWindow || sleepCandidateInWindow
                             ) return@synchronized
                             if (lastTargetTrackingGenerationInWindow != currentTargetTrackingGeneration) {
@@ -3068,8 +3070,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun enterSleepCandidate(reason: String) {
-        if (!screenInteractive ||
-            (foregroundStateKnown && !targetAppForeground) ||
+        if (!screenInteractive || !foregroundStateKnown || !targetAppForeground ||
             !isProtectionDesired(this)
         ) {
             SleepMateLog.record(
