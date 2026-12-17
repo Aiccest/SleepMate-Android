@@ -926,27 +926,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "motion sensor sample invalid: expected 3 finite accelerometer axes")
             return
         }
-        val magnitude = kotlin.math.sqrt(
-            values[0] * values[0] +
-            values[1] * values[1] +
-            values[2] * values[2]
-        )
-        val reference = motionReference
-        val isMotion = isAccelerometerMotion(
-            magnitude = magnitude,
-            x = values[0],
-            y = values[1],
-            z = values[2],
-            reference = reference,
-            gravityMagnitude = SensorManager.GRAVITY_EARTH,
-            magnitudeThreshold = MOVEMENT_THRESHOLD,
-            orientationDeltaThreshold = ORIENTATION_MOVEMENT_THRESHOLD
-        )
-        if (reference == null) {
-            // Keep the first valid gravity vector for this sensor round.
-            // Updating it every sample would hide slow device rotation.
-            motionReference = AccelerometerReference(values[0], values[1], values[2])
-        }
         val now = SystemClock.elapsedRealtime()
         if (!isFreshMotionSensorSample(
                 sampleAtElapsedMs,
@@ -988,6 +967,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             )
         ) {
             stillSince = 0L
+        }
+        // Only a fresh, in-order sample may establish or compare the gravity baseline.
+        // Stale queued callbacks must not influence the next valid motion decision.
+        val magnitude = kotlin.math.sqrt(
+            values[0] * values[0] +
+            values[1] * values[1] +
+            values[2] * values[2]
+        )
+        val reference = motionReference
+        val isMotion = isAccelerometerMotion(
+            magnitude = magnitude,
+            x = values[0],
+            y = values[1],
+            z = values[2],
+            reference = reference,
+            gravityMagnitude = SensorManager.GRAVITY_EARTH,
+            magnitudeThreshold = MOVEMENT_THRESHOLD,
+            orientationDeltaThreshold = ORIENTATION_MOVEMENT_THRESHOLD
+        )
+        if (reference == null) {
+            // Keep the first valid gravity vector for this sensor round.
+            // Updating it every sample would hide slow device rotation.
+            motionReference = AccelerometerReference(values[0], values[1], values[2])
         }
         val wasStill = stillSince > 0L
         lastSensorEventAtElapsedMs = sampleAtElapsedMs
