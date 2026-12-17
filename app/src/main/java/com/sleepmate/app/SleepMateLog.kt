@@ -379,7 +379,7 @@ object SleepMateLog {
         "onDestroy" to "服务销毁",
     )
 
-    private fun translateDiagnosticMessage(message: String): String {
+    internal fun translateDiagnosticMessage(message: String): String {
         // Keep the original system/ML Kit exception payload byte-for-byte unchanged.
         val exceptionStart = Regex(
             """(?i)\b(?:error|exception|cause)\s*[:=]|\b[A-Za-z0-9_]*(?:Exception|Error)\b"""
