@@ -377,8 +377,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             startForegroundMonitor()
             return START_STICKY
         }
+        // startForegroundMonitor() performs the initial foreground refresh
+        // synchronously on Main.immediate before entering its polling delay.
         startForegroundMonitor()
-        refreshForegroundState()
         return START_STICKY
     }
 
