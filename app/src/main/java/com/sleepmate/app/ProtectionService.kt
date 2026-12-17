@@ -3331,14 +3331,33 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             )
             return
         }
-        updateNotification("确认符合睡眠条件；正在尝试暂停媒体")
         detectionJob?.cancel()
         unregisterMotionSensor("进入睡眠候选保护", "执行媒体暂停与返回桌面流程")
 
-        // Media pause is best-effort. A player may not expose a media-button
-        // receiver; that must never block HOME or the device-admin lock.
+        // Serialize the media side effect with explicit stop. A stop that wins
+        // this lock must prevent a late pause command from reaching the player.
         try {
-            pauseForegroundMediaBestEffort()
+            val mediaPauseAllowed = lifecycleRequests.withLock {
+                shouldExecuteProtectionAction(
+                    protectionJobActive = currentJob?.isActive == true,
+                    screenInteractive = screenInteractive,
+                    deviceInteractive = power.isInteractive,
+                    protectionDesired = isProtectionDesired(this),
+                    keyguardUnlocked = !isKeyguardLockedSafely()
+                ).also { allowed ->
+                    if (allowed) {
+                        updateNotification("确认符合睡眠条件；正在尝试暂停媒体")
+                        pauseForegroundMediaBestEffort()
+                    }
+                }
+            }
+            if (!mediaPauseAllowed) {
+                triggered.set(false)
+                SleepMateLog.add(this, "暂停媒体前的最终闸门发现保护已停止或设备状态变化；取消后续HOME/锁屏动作")
+                return
+            }
+            // Media pause is best-effort. A player may not expose a media-button
+            // receiver; that must never block HOME or the device-admin lock.
             delay(MEDIA_PAUSE_SETTLE_MS)
         } catch (e: CancellationException) {
             throw e
@@ -3377,8 +3396,25 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // an authorized device-admin lock after sleep has been confirmed.
             homeIntent.component = homeHandler
             val homeRequestAt = System.currentTimeMillis()
-            updateNotification("已确认睡眠；正在先返回桌面")
-            startActivity(homeIntent)
+            val homeRequestAllowed = lifecycleRequests.withLock {
+                shouldExecuteProtectionAction(
+                    protectionJobActive = currentJob?.isActive == true,
+                    screenInteractive = screenInteractive,
+                    deviceInteractive = power.isInteractive,
+                    protectionDesired = isProtectionDesired(this),
+                    keyguardUnlocked = !isKeyguardLockedSafely()
+                ).also { allowed ->
+                    if (allowed) {
+                        updateNotification("已确认睡眠；正在先返回桌面")
+                        startActivity(homeIntent)
+                    }
+                }
+            }
+            if (!homeRequestAllowed) {
+                triggered.set(false)
+                SleepMateLog.add(this, "HOME请求前的最终闸门发现保护已停止或设备状态变化；取消HOME/锁屏动作")
+                return
+            }
             Log.i(TAG, "返回桌面诊断：已调用默认桌面跳转且未发生异常")
             SleepMateLog.add(this, "已向默认桌面发送明确组件跳转请求；等待确认前台切换")
 
@@ -4003,6 +4039,19 @@ internal fun isCameraAnalysisDetached(
     analyzerCleared: Boolean = false
 ): Boolean = unbindSucceeded || providerReportsDetached || analyzerCleared
 
+internal fun shouldExecuteProtectionAction(
+    protectionJobActive: Boolean,
+    screenInteractive: Boolean,
+    deviceInteractive: Boolean,
+    protectionDesired: Boolean,
+    keyguardUnlocked: Boolean
+): Boolean =
+    protectionJobActive &&
+        screenInteractive &&
+        deviceInteractive &&
+        protectionDesired &&
+        keyguardUnlocked
+
 internal fun shouldExecuteDeviceAdminLock(
     protectionJobActive: Boolean,
     screenInteractive: Boolean,
@@ -4011,9 +4060,10 @@ internal fun shouldExecuteDeviceAdminLock(
     keyguardUnlocked: Boolean,
     adminActive: Boolean
 ): Boolean =
-    protectionJobActive &&
-        screenInteractive &&
-        deviceInteractive &&
-        protectionDesired &&
-        keyguardUnlocked &&
-        adminActive
+    shouldExecuteProtectionAction(
+        protectionJobActive = protectionJobActive,
+        screenInteractive = screenInteractive,
+        deviceInteractive = deviceInteractive,
+        protectionDesired = protectionDesired,
+        keyguardUnlocked = keyguardUnlocked
+    ) && adminActive
