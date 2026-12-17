@@ -24,3 +24,33 @@ internal fun evaluateAwakeConfirmationReason(
         else -> null
     }
 }
+
+/**
+ * A sleep candidate requires repeated bilateral CLOSED observations.
+ * NOT_BOTH_OPEN is deliberately insufficient: one closed eye is not proof
+ * that both eyes are closed, and UNKNOWN frames never enter the closed ratio.
+ */
+internal fun evaluateSleepCandidateReason(
+    reliableEyeFrames: Int,
+    closedEyeFrames: Int,
+    observationDurationMs: Long,
+    unknownRatio: Float,
+    minimumReliableFrames: Int,
+    minimumClosedFrames: Int,
+    minimumObservationDurationMs: Long,
+    minimumClosedRatio: Float,
+    maximumUnknownRatio: Float
+): String? {
+    if (reliableEyeFrames < minimumReliableFrames ||
+        closedEyeFrames < minimumClosedFrames ||
+        observationDurationMs < minimumObservationDurationMs
+    ) return null
+
+    val closedRatio = closedEyeFrames.toFloat() / reliableEyeFrames
+    return if (
+        closedRatio >= minimumClosedRatio &&
+        unknownRatio <= maximumUnknownRatio
+    ) {
+        "reliable_bilateral_closed_eye_evidence"
+    } else null
+}
