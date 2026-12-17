@@ -74,6 +74,28 @@ internal fun <T> onceCallback(callback: (T) -> Unit): (T) -> Unit {
 }
 
 /**
+ * Register one terminal listener. If registration throws, wait for the task
+ * itself to finish before delivering the terminal result through the same
+ * completion path. The caller owns exactly-once handling when a listener may
+ * have run before registration surfaced an exception.
+ */
+internal fun <T> registerTerminalListenerOrAwait(
+    task: Task<T>,
+    registerListener: ((Task<T>) -> Unit) -> Unit,
+    onComplete: (Task<T>) -> Unit
+): Throwable? {
+    val handleCompletionOnce = onceCallback(onComplete)
+    return try {
+        registerListener(handleCompletionOnce)
+        null
+    } catch (error: Throwable) {
+        awaitMlKitTaskTerminal(task)
+        handleCompletionOnce(task)
+        error
+    }
+}
+
+/**
  * Shared ML Kit recognition pipeline used by formal monitoring and the
  * recognition experiment.
  *
