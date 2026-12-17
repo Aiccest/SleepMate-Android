@@ -351,21 +351,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (!hasUsageAccess()) {
-            // Permission can be revoked while the service is already running.
-            // Do not retain a previously-confirmed foreground boolean or leave
-            // detection jobs active while UsageEvents can no longer be queried.
-            markForegroundStateUnknown(
-                "保护服务启动/配置变更时使用情况访问权限不可用",
-                resetRecoveryThrottle = true
-            )
-            updateNotification("请开启使用情况访问权限；授权后将自动恢复前台监测")
-            // Keep a low-frequency reconciliation loop alive so granting the
-            // permission again does not require killing or manually restarting
-            // the protection service.
-            startForegroundMonitor()
-            return START_STICKY
-        }
+        // Let refreshForegroundState() load the selected targets first. With an
+        // explicitly empty selection, Usage Access is unnecessary and must not
+        // trigger a permission warning; non-empty selections are gated there.
         // A live monitor may currently be sleeping in its polling delay. A
         // changed target list must invalidate the old foreground decision now,
         // not keep analyzing an app that the user has just deselected.
