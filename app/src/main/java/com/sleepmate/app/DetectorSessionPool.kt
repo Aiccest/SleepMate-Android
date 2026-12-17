@@ -21,7 +21,6 @@ internal class DetectorSessionPool<T : AutoCloseable>(
     private class Session<T>(
         val resource: T,
         var leases: Int = 0,
-        var retired: Boolean = false,
         var closing: Boolean = false
     )
 
@@ -61,7 +60,6 @@ internal class DetectorSessionPool<T : AutoCloseable>(
         val toClose = synchronized(lock) {
             val session = active ?: return
             active = null
-            session.retired = true
             markForClose(session)
         }
         closeSession(toClose)
@@ -72,7 +70,6 @@ internal class DetectorSessionPool<T : AutoCloseable>(
         val toClose = synchronized(lock) {
             closed = true
             active = null
-            sessions.forEach { it.retired = true }
             sessions.mapNotNull(::markForClose)
         }
         toClose.forEach(::closeSession)
@@ -107,7 +104,7 @@ internal class DetectorSessionPool<T : AutoCloseable>(
 
     /** Keep closing resources counted against capacity until closeResource returns. */
     private fun markForClose(session: Session<T>): Session<T>? {
-        if (!session.retired || session.leases != 0 || session.closing) return null
+        if (active === session || session.leases != 0 || session.closing) return null
         session.closing = true
         return session
     }
