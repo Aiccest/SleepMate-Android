@@ -597,6 +597,9 @@ internal fun RecognitionExperimentScreen(
                                     finishFrame()
                                     if (error is Error) throw error
                                 } else {
+                                    // If a synchronously delivered completion already released
+                                    // the frame before surfacing this Error, it is now safe to propagate.
+                                    if (frameFinished.get() && error is Error) throw error
                                     // Submission already transferred input ownership to ML Kit.
                                     // The regular completion callback may already be registered;
                                     // finishFrame() is idempotent, so this is also a safe fallback
