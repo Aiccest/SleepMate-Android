@@ -29,7 +29,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
         coordinator.beginExplicitStart()
-        val requestId = coordinator.tryMarkPending("START")
+        val requestId = coordinator.tryMarkPending()
         assertNotNull(requestId)
         var foregroundStarted = false
 
@@ -48,7 +48,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
     fun staleStartDeliveryIsRejectedAndDoesNotReleaseStopGate() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
-        val requestId = coordinator.tryMarkPending("START")
+        val requestId = coordinator.tryMarkPending()
         assertNotNull(requestId)
         var foregroundStarted = false
 
@@ -66,7 +66,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
     fun staleQueuedStartCannotUndoStopWhenDesiredStateWriteFailed() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
-        val oldRequestId = coordinator.tryMarkPending("START")
+        val oldRequestId = coordinator.tryMarkPending()
         assertNotNull(oldRequestId)
         coordinator.clear()
 
@@ -89,7 +89,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
     fun recoveryDeliveryCannotClearStopGateAfterPersistenceFailure() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
-        val recoveryRequest = coordinator.tryMarkPending("RECOVER")
+        val recoveryRequest = coordinator.tryMarkPending()
         assertNotNull(recoveryRequest)
 
         val accepted = coordinator.acceptStartDelivery(
@@ -109,7 +109,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
         coordinator.beginExplicitStart()
-        val requestId = coordinator.tryMarkPending("START")
+        val requestId = coordinator.tryMarkPending()
         assertNotNull(requestId)
 
         try {
@@ -157,18 +157,18 @@ class ProtectionLifecycleRequestCoordinatorTest {
     @Test
     fun staleDeliveryCannotClearNewRequestAfterStopClearsPendingGate() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
-        val oldRequest = coordinator.tryMarkPending("START")
+        val oldRequest = coordinator.tryMarkPending()
         assertNotNull(oldRequest)
 
         coordinator.clear()
-        val newRequest = coordinator.tryMarkPending("START")
+        val newRequest = coordinator.tryMarkPending()
         assertNotNull(newRequest)
         assertTrue(oldRequest != newRequest)
 
         coordinator.clearDelivered(oldRequest)
 
         assertTrue(coordinator.isPending())
-        assertNull(coordinator.tryMarkPending("RECOVER"))
+        assertNull(coordinator.tryMarkPending())
 
         coordinator.clearDelivered(newRequest)
         assertFalse(coordinator.isPending())
