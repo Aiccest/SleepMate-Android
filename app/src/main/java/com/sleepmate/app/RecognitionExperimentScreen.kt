@@ -919,6 +919,21 @@ internal fun RecognitionExperimentScreen(
         }
 
         onDispose {
+            var fatalCleanupError: Throwable? = null
+            fun runCleanupStep(block: () -> Unit): Boolean {
+                return try {
+                    block()
+                    true
+                } catch (error: Throwable) {
+                    if (error !is Exception) {
+                        val previous = fatalCleanupError
+                        if (previous == null) fatalCleanupError = error
+                        else if (previous !== error) previous.addSuppressed(error)
+                    }
+                    false
+                }
+            }
+
             // Prevent any callback from registering new work after disposal
             // has committed. Already admitted frames remain counted until their
             // completion callbacks release their resources.
@@ -927,35 +942,35 @@ internal fun RecognitionExperimentScreen(
                 orientationAdmission.close()
             }
             providerInitCallbackRef.set(null)
-            runCatchingException { orientationEventListener?.disable() }
+            runCleanupStep { orientationEventListener?.disable() }
             orientationEventListener = null
-            runCatchingException { previewView.removeOnLayoutChangeListener(previewLayoutChangeListener) }
-            runCatchingException { exposureController?.close() }
+            runCleanupStep { previewView.removeOnLayoutChangeListener(previewLayoutChangeListener) }
+            runCleanupStep { exposureController?.close() }
             exposureController = null
             // Analyzer detachment and provider unbinding are independent cleanup
             // steps. A failed clearAnalyzer must never skip unbind or executor drain.
             val analyzerClearSucceeded = if (boundAnalysis == null) {
                 true
             } else {
-                runCatchingException { boundAnalysis?.clearAnalyzer() }.isSuccess
+                runCleanupStep { boundAnalysis?.clearAnalyzer() }
             }
             if (analyzerClearSucceeded) analyzerDetached.set(true)
 
             val useCases = listOfNotNull(boundPreview, boundAnalysis)
             var unbindSucceeded = useCases.isEmpty()
             if (useCases.isNotEmpty()) {
-                unbindSucceeded = runCatchingException {
+                unbindSucceeded = runCleanupStep {
                     val activeProvider = provider
                         ?: throw IllegalStateException("Camera provider reference is unavailable during experiment disposal")
                     activeProvider.unbind(*useCases.toTypedArray())
-                }.isSuccess
+                }
             }
             if (!unbindSucceeded && provider != null) {
                 // ProcessCameraProvider is shared process-wide. Retry only the
                 // use cases owned by this experiment, regardless of the service's
                 // current running flag; never use a global unbind fallback.
                 val unbindResults = useCases.map { useCase ->
-                    runCatchingException { provider.unbind(useCase) }.isSuccess
+                    runCleanupStep { provider.unbind(useCase) }
                 }
                 unbindSucceeded = unbindResults.all { it }
                 val analysisIndex = useCases.indexOfFirst { it === boundAnalysis }
@@ -971,13 +986,13 @@ internal fun RecognitionExperimentScreen(
                 lateinit var cleanupObserver: LifecycleEventObserver
                 cleanupObserver = LifecycleEventObserver { owner, event ->
                     if (event == Lifecycle.Event.ON_DESTROY) {
-                        owner.lifecycle.removeObserver(cleanupObserver)
-                        handleActivityDestroyedAfterDispatch()
+                        runCleanupStep { owner.lifecycle.removeObserver(cleanupObserver) }
+                        runCleanupStep { handleActivityDestroyedAfterDispatch() }
                     }
                 }
-                val observerRegistered = runCatchingException {
+                val observerRegistered = runCleanupStep {
                     activity.lifecycle.addObserver(cleanupObserver)
-                }.isSuccess
+                }
                 if (!observerRegistered) {
                     // Independent fallback when Lifecycle observer registration fails.
                     val callbacks = object : Application.ActivityLifecycleCallbacks {
@@ -989,27 +1004,28 @@ internal fun RecognitionExperimentScreen(
                         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
                         override fun onActivityDestroyed(destroyedActivity: Activity) {
                             if (destroyedActivity === activity) {
-                                handleActivityDestroyedAfterDispatch()
+                                runCleanupStep { handleActivityDestroyedAfterDispatch() }
                             }
                         }
                     }
-                    val callbacksRegistered = runCatchingException {
+                    val callbacksRegistered = runCleanupStep {
                         activity.application.registerActivityLifecycleCallbacks(callbacks)
-                    }.isSuccess
+                    }
                     if (callbacksRegistered) {
                         applicationLifecycleCallbacks = callbacks
                     }
                 }
                 if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
-                    activity.lifecycle.removeObserver(cleanupObserver)
-                    handleActivityDestroyedAfterDispatch()
+                    runCleanupStep { activity.lifecycle.removeObserver(cleanupObserver) }
+                    runCleanupStep { handleActivityDestroyedAfterDispatch() }
                 }
             }
             boundPreview = null
             boundAnalysis = null
             liveOverlays = emptyList()
             cameraReady = false
-            finishIfDrained()
+            runCleanupStep { finishIfDrained() }
+            fatalCleanupError?.let { throw it }
         }
     }
     Column(
