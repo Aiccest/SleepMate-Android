@@ -1,7 +1,9 @@
 package com.sleepmate.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FaceOrientationRecoveryPolicyTest {
@@ -142,13 +144,13 @@ class FaceOrientationRecoveryPolicyTest {
                 currentGeneration = 5L
             )
         )
-        assertFalse(
+        assertTrue(
             FaceOrientationRecoveryPolicy.isCurrentPhysicalOrientationRequest(
                 requestedRotation = 1,
                 requestedGeneration = 4L,
                 currentRotation = 1,
                 currentGeneration = 4L
-            ).not()
+            )
         )
         assertTrue(
             FaceOrientationRecoveryPolicy.isCurrentPhysicalOrientationRequest(
