@@ -3905,7 +3905,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // startForeground(). Otherwise a delayed recovery notice can overwrite
             // the foreground notification after a concurrent service startup.
             lifecycleRequests.withLock {
-                if (!isProtectionDesired(context) || running.value) return@withLock
+                // A failed preference write leaves the previous enabled value in
+                // storage, but an explicit stop still wins in this process.
+                if (!lifecycleRequests.shouldRestore(isProtectionDesired(context)) || running.value) {
+                    return@withLock
+                }
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         val channel = NotificationChannel(
