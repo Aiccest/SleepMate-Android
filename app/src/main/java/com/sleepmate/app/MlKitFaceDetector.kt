@@ -801,7 +801,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     // Failure is terminal; the media buffer is no longer in use.
                 } catch (_: java.util.concurrent.CancellationException) {
                     // Cancellation is also terminal.
-                } catch (_: Throwable) {
+                } catch (_: Exception) {
                     while (!task.isComplete) {
                         try { Thread.sleep(10L) } catch (_: InterruptedException) { interrupted = true }
                     }
