@@ -123,6 +123,44 @@ class SharedExposureFeedbackCoreTest {
     }
 
     @Test
+    fun confirmedModeRejectsLateFramesFromThePreviousModeUntilNextRequest() {
+        val core = SharedExposureFeedbackCore()
+
+        core.expectAeLockFeedback(true)
+        core.onCaptureFeedback(aeLockEnabled = true, manualExposureEnabled = false)
+        assertEquals(true, core.aeLockActive)
+
+        // A delayed result from before the lock was enabled cannot undo confirmation.
+        core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = false)
+        assertEquals(true, core.aeLockActive)
+
+        // A new explicit request changes the guard, allowing the intended transition.
+        core.expectAeLockFeedback(false)
+        core.onCaptureFeedback(aeLockEnabled = true, manualExposureEnabled = false)
+        assertEquals(true, core.aeLockActive)
+        core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = false)
+        assertEquals(false, core.aeLockActive)
+        core.onCaptureFeedback(aeLockEnabled = true, manualExposureEnabled = false)
+        assertEquals(false, core.aeLockActive)
+    }
+
+    @Test
+    fun confirmedManualModeRejectsLateAeFramesAndTheirExposureBaseline() {
+        val core = SharedExposureFeedbackCore()
+
+        core.expectManualExposureFeedback()
+        core.onCaptureFeedback(aeLockEnabled = false, manualExposureEnabled = true)
+        assertEquals(true, core.manualModeActive)
+        assertEquals(false, core.shouldAcceptExposureMetadata(false))
+
+        // Even after the expectation is consumed, an old AE frame cannot revert mode.
+        core.onCaptureFeedback(aeLockEnabled = true, manualExposureEnabled = false)
+        assertEquals(true, core.manualModeActive)
+        assertEquals(false, core.aeLockActive)
+        assertEquals(false, core.shouldAcceptExposureMetadata(false))
+    }
+
+    @Test
     fun staleAeExposureMetadataIsRejectedWhileManualModeIsExpectedOrActive() {
         val core = SharedExposureFeedbackCore()
 
