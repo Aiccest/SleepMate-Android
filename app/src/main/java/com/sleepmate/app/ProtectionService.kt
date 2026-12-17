@@ -2814,6 +2814,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                             overlay = mirrorOverlay
                                         )
                                     )
+                                } catch (_: OutOfMemoryError) {
+                                    // Optional mirror allocation failure must not change formal evidence.
                                 } catch (_: Exception) {
                                     // Mirror publication failure cannot alter formal evidence.
                                 }
