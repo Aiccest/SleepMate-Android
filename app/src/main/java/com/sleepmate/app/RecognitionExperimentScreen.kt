@@ -72,13 +72,10 @@ import java.util.concurrent.atomic.AtomicReference
 
 
 private data class LiveFaceOverlay(
-    val faceNumber: Int,
-    val isTarget: Boolean,
     val left: Float,
     val top: Float,
     val right: Float,
     val bottom: Float,
-    val accepted: Boolean,
     val leftEye: Pair<Float, Float>?,
     val rightEye: Pair<Float, Float>?,
 )
@@ -448,37 +445,32 @@ internal fun RecognitionExperimentScreen(
                                         val validation = recognizedFrame.validation
                                         val targetIndex = recognizedFrame.targetIndex
 
-                                        val overlays = faces.mapIndexed { index, face ->
-                                            fun normalizedEyePoint(point: MlKitFacePoint?): Pair<Float, Float>? {
-                                                if (point == null || !point.x.isFinite() || !point.y.isFinite()) return null
-                                                if (point.x !in 0f..frameWidth.toFloat() ||
-                                                    point.y !in 0f..frameHeight.toFloat()
-                                                ) return null
-                                                return point.x to point.y
+                                        val displayOverlays = targetIndex?.let { index ->
+                                            faces.getOrNull(index)?.let { face ->
+                                                fun normalizedEyePoint(point: MlKitFacePoint?): Pair<Float, Float>? {
+                                                    if (point == null || !point.x.isFinite() || !point.y.isFinite()) return null
+                                                    if (point.x !in 0f..frameWidth.toFloat() ||
+                                                        point.y !in 0f..frameHeight.toFloat()
+                                                    ) return null
+                                                    return point.x to point.y
+                                                }
+                                                // Use the same landmark centers as formal eye-probability reporting.
+                                                val rightEye = normalizedEyePoint(face.keypoints.getOrNull(0))
+                                                val leftEye = normalizedEyePoint(face.keypoints.getOrNull(1))
+                                                listOf(
+                                                    LiveFaceOverlay(
+                                                        left = face.left,
+                                                        top = face.top,
+                                                        right = face.right,
+                                                        bottom = face.bottom,
+                                                        leftEye = leftEye,
+                                                        rightEye = rightEye
+                                                    )
+                                                )
                                             }
-                                            // MlKitFaceBox.keypoints keeps the shared convention:
-                                            // index 0 = right eye, index 1 = left eye. These are
-                                            // single Landmark centers when Contours are disabled.
-                                            val rightEye = normalizedEyePoint(face.keypoints.getOrNull(0))
-                                            val leftEye = normalizedEyePoint(face.keypoints.getOrNull(1))
-                                            LiveFaceOverlay(
-                                                faceNumber = index + 1,
-                                                isTarget = index == targetIndex,
-                                                left = face.left,
-                                                top = face.top,
-                                                right = face.right,
-                                                bottom = face.bottom,
-                                                accepted = index in validation.acceptedIndexes,
-                                                leftEye = leftEye,
-                                                rightEye = rightEye,
-                                            )
-                                        }
+                                        } ?: emptyList()
 
-                                        // This is a frame-mirroring window: never carry an
-                                        // older frame's face boxes onto a newer camera image.
-                                        // Empty current-frame detections therefore render no overlays.
-                                        val displayOverlays = overlays
-
+                                        // Mirror only the current target; no prior frame or secondary face is overlaid.
                                         val quality = recognizedFrame.quality
                                         val leftProbabilityText = quality.leftEyeProbability
                                             ?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
@@ -1088,7 +1080,7 @@ internal fun RecognitionExperimentScreen(
 private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
-        val target = faces.firstOrNull { it.isTarget } ?: return@Canvas
+        val target = faces.firstOrNull() ?: return@Canvas
         val canvas = drawContext.canvas.nativeCanvas
         val save = canvas.save()
         val facePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
