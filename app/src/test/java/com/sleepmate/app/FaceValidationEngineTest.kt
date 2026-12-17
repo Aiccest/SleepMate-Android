@@ -381,11 +381,11 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun reacquisitionKeepsCheckingRejectedCompetitorsUntilStableLock() {
+    fun distantRejectedFaceDoesNotResetReacquisitionStabilityGate() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
         val returningFace = face(350f, 120f, 470f, 240f)
-        val smallCompetitor = face(500f, 100f, 520f, 130f)
+        val smallDistantFace = face(500f, 100f, 520f, 130f)
 
         repeat(2) {
             assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
@@ -396,60 +396,68 @@ class FaceValidationEngineTest {
         }
         assertTrue(engine.isTargetLockLost())
 
-        // The first returning frame starts reacquisition but cannot lock yet.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
-        assertFalse(engine.isTargetLockLost())
-
-        // A rejected but visible competitor appears during the stability gate.
-        // It must invalidate the partial hit sequence instead of being ignored.
+        val ambiguous = setOf(1)
         assertEquals(
             null,
             engine.targetMlKitIndexForFrame(
-                listOf(returningFace, smallCompetitor),
+                listOf(returningFace, smallDistantFace),
+                setOf(0),
+                reacquisitionAmbiguousIndexes = ambiguous
+            )
+        )
+        assertFalse(engine.isTargetLockLost())
+        assertEquals(
+            null,
+            engine.targetMlKitIndexForFrame(
+                listOf(returningFace, smallDistantFace),
+                setOf(0),
+                reacquisitionAmbiguousIndexes = ambiguous
+            )
+        )
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(
+                listOf(returningFace, smallDistantFace),
+                setOf(0),
+                reacquisitionAmbiguousIndexes = ambiguous
+            )
+        )
+    }
+
+    @Test
+    fun lostTargetReacquiresWithOneAcceptedFaceDespiteDistantRejectedFace() {
+        val engine = FaceValidationEngine()
+        val original = face(100f, 100f, 220f, 220f)
+        val returningFace = face(350f, 120f, 470f, 240f)
+        val smallDistantFace = face(500f, 100f, 520f, 130f)
+
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
+        }
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
+        repeat(2) {
+            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
+        }
+        assertTrue(engine.isTargetLockLost())
+
+        repeat(2) {
+            assertEquals(
+                null,
+                engine.targetMlKitIndexForFrame(
+                    listOf(returningFace, smallDistantFace),
+                    setOf(0),
+                    reacquisitionAmbiguousIndexes = setOf(1)
+                )
+            )
+        }
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(
+                listOf(returningFace, smallDistantFace),
                 setOf(0),
                 reacquisitionAmbiguousIndexes = setOf(1)
             )
         )
-
-        // The returning face must now complete a fresh three-frame sequence.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
-    }
-
-    @Test
-    fun lostTargetDoesNotReacquireWhenARejectedButVisibleFaceRemains() {
-        val engine = FaceValidationEngine()
-        val original = face(100f, 100f, 220f, 220f)
-        val returningFace = face(350f, 120f, 470f, 240f)
-        val smallCompetitor = face(500f, 100f, 520f, 130f)
-
-        repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
-        }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
-        repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
-        }
-        assertTrue(engine.isTargetLockLost())
-
-        val ambiguousIndexes = setOf(1)
-        repeat(4) {
-            assertEquals(
-                null,
-                engine.targetMlKitIndexForFrame(
-                    listOf(returningFace, smallCompetitor),
-                    setOf(0),
-                    reacquisitionAmbiguousIndexes = ambiguousIndexes
-                )
-            )
-            assertTrue(engine.isTargetLockLost())
-        }
-
-        // Once the rejected competitor disappears, the same single-face stability gate applies.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
     }
 
     @Test
