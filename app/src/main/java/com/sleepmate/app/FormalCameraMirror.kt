@@ -46,9 +46,9 @@ internal fun downsampleYuv420ToNv21(
     maxEdge: Int = 320
 ): Nv21PreviewBuffer? {
     if (sourceWidth < 2 || sourceHeight < 2 || maxEdge < 2) return null
-    if (listOf(yPlane, uPlane, vPlane).any {
-            it.rowStride <= 0 || it.pixelStride <= 0
-        }
+    if (yPlane.rowStride <= 0 || yPlane.pixelStride <= 0 ||
+        uPlane.rowStride <= 0 || uPlane.pixelStride <= 0 ||
+        vPlane.rowStride <= 0 || vPlane.pixelStride <= 0
     ) return null
 
     val rotation = normalizeCameraRotationDegrees(rotationDegrees)
