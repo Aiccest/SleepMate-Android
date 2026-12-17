@@ -521,7 +521,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val candidate = readEvents((now - windowMs).coerceAtLeast(0L)) ?: return false
                 var candidateState = UsageActivityState()
                 for (item in candidate) {
-                    candidateState = reduceUsageActivityState(
+                    reduceUsageActivityState(
                         candidateState, item.eventType, item.packageName,
                         item.className, Build.VERSION.SDK_INT
                     )
@@ -582,7 +582,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> "PAUSED"
                 else -> null
             }
-            usageActivityState = reduceUsageActivityState(
+            reduceUsageActivityState(
                 usageActivityState, item.eventType, item.packageName,
                 className, Build.VERSION.SDK_INT
             )
