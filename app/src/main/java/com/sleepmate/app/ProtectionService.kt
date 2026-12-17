@@ -129,7 +129,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var unknownFaceRejectedFramesInWindow = 0
     @Volatile private var unknownNoUniqueTargetFramesInWindow = 0
     @Volatile private var unknownEyeProbabilityInvalidFramesInWindow = 0
-    @Volatile private var unknownValidationErrorFramesInWindow = 0
+    @Volatile private var unknownOtherFramesInWindow = 0
     @Volatile private var unknownDiagnosticSamplesInWindow = 0
     @Volatile private var bothEyesOpenFramesInWindow = 0
     @Volatile private var detectorFailureFramesInWindow = 0
@@ -1303,7 +1303,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             unknownFaceRejectedFramesInWindow = 0
             unknownNoUniqueTargetFramesInWindow = 0
             unknownEyeProbabilityInvalidFramesInWindow = 0
-            unknownValidationErrorFramesInWindow = 0
+            unknownOtherFramesInWindow = 0
             unknownDiagnosticSamplesInWindow = 0
             bothEyesOpenFramesInWindow = 0
             detectorFailureFramesInWindow = 0
@@ -1922,7 +1922,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "openFrames=$bothEyesOpenFramesInWindow closedEyeFrames=$awakeEvidenceClosedFramesInWindow validEyeFrames=$reliableEyeFramesInWindow unknownEyeFrames=$unknownEyeFramesInWindow " +
                         "recognitionQuality(faceFramePct=${if (analyzedFrameCount > 0) String.format(java.util.Locale.US, "%.1f", framesWithFaceInWindow.toFloat() / analyzedFrameCount * 100f) else "0.0"}," +
                         "validBilateralEyePct=${if (analyzedFrameCount > 0) String.format(java.util.Locale.US, "%.1f", reliableEyeFramesInWindow.toFloat() / analyzedFrameCount * 100f) else "0.0"}) " +
-                        "unknownCause(noFace=$unknownNoFaceFramesInWindow,faceRejected=$unknownFaceRejectedFramesInWindow,noUniqueTarget=$unknownNoUniqueTargetFramesInWindow,eyeProbabilityInvalid=$unknownEyeProbabilityInvalidFramesInWindow,validationError=$unknownValidationErrorFramesInWindow) " +
+                        "unknownCause(noFace=$unknownNoFaceFramesInWindow,faceRejected=$unknownFaceRejectedFramesInWindow,noUniqueTarget=$unknownNoUniqueTargetFramesInWindow,eyeProbabilityInvalid=$unknownEyeProbabilityInvalidFramesInWindow,other=$unknownOtherFramesInWindow) " +
                         "awakeRatio=${if (reliableEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", bothEyesOpenFramesInWindow.toFloat() / reliableEyeFramesInWindow * 100f) else "0.0"}% " +
                         "unknownRatio=${if (reliableEyeFramesInWindow + unknownEyeFramesInWindow > 0) String.format(java.util.Locale.US, "%.1f", unknownEyeFramesInWindow.toFloat() / (reliableEyeFramesInWindow + unknownEyeFramesInWindow) * 100f) else "100.0"}% " +
                         "lastLeft=$lastLeftEyeProbabilityInWindow lastRight=$lastRightEyeProbabilityInWindow " +
@@ -2622,12 +2622,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // Geometric admission and current-frame unique-face selection are
                             // performed once by the shared recognition core.
                             val quality = recognizedFrame.quality
-                            val validationFailed = recognizedFrame.validationErrorMessage != null
-                            if (validationFailed && shouldCollectVerboseCameraDiagnostics()) {
-                                deferredCameraLogMessages.add(
-                                    "face validation exception: ${recognizedFrame.validationErrorMessage}"
-                                )
-                            }
                             recognizedFrame.validation.candidates.forEach { candidate ->
                                 faceCandidatesInWindow++
                                 when (candidate.rejectionReason) {
@@ -2681,13 +2675,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                         "FACE_REJECTED" -> unknownFaceRejectedFramesInWindow++
                                         "NO_UNIQUE_TARGET" -> unknownNoUniqueTargetFramesInWindow++
                                         "EYE_PROBABILITY_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
-                                        else -> unknownValidationErrorFramesInWindow++
+                                        else -> unknownOtherFramesInWindow++
                                     }
                                     if (shouldCollectVerboseCameraDiagnostics() && unknownDiagnosticSamplesInWindow < 8) {
                                         unknownDiagnosticSamplesInWindow++
                                         val targetBox = targetFace?.let { "[${it.left.toInt()},${it.top.toInt()}-${it.right.toInt()},${it.bottom.toInt()}]" } ?: "none"
                                         deferredCameraLogMessages.add(
-                                            "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${quality.acceptedFaceCount} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox leftProb=$left rightProb=$right validationFailed=$validationFailed"
+                                            "UNKNOWN_CAUSE window=$windowId frame=$analyzedFrameCount cause=$unknownCause faces=${faces.size} accepted=${quality.acceptedFaceCount} targetIndex=${targetIndex ?: "none"} targetBox=$targetBox leftProb=$left rightProb=$right"
                                         )
                                     }
                                 }
