@@ -520,8 +520,7 @@ internal fun RecognitionExperimentScreen(
                                             }.ifEmpty { listOf("无") }.joinToString("\n")) +
                                             "\n人脸校验：\n${validationDetails}" +
                                             (detection.errorMessage?.let { "\n检测异常：$it" } ?: "") +
-                                            (recognizedFrame.validationErrorMessage?.let { "\n校验异常：$it" } ?: "") +
-                                            "\n本页只映像正式识别结果，不执行睡眠判定"
+                                                        "\n本页只映像正式识别结果，不执行睡眠判定"
 
                                         ContextCompat.getMainExecutor(activity).execute {
                                             if (disposed.get() || frameOrientationGeneration != previewOrientationGeneration.get()) return@execute
