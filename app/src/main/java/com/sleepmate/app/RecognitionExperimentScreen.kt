@@ -108,20 +108,20 @@ internal fun RecognitionExperimentScreen(
                                 )
                             }
 
-                            val result = mirror.result
-                            val overlay = result
+                            val displayResult = mirror.displayResult
+                            val overlay = displayResult
                                 ?.takeIf { it.timestampNs == mirror.bitmapTimestampNs }
                                 ?.overlay
-                            if (bitmap != null && result != null && overlay != null &&
-                                result.frameWidth > 0 && result.frameHeight > 0
+                            if (bitmap != null && displayResult != null && overlay != null &&
+                                displayResult.frameWidth > 0 && displayResult.frameHeight > 0
                             ) {
                                 Canvas(Modifier.fillMaxSize()) {
                                     val scale = min(
-                                        size.width / result.frameWidth.toFloat(),
-                                        size.height / result.frameHeight.toFloat()
+                                        size.width / displayResult.frameWidth.toFloat(),
+                                        size.height / displayResult.frameHeight.toFloat()
                                     )
-                                    val offsetX = (size.width - result.frameWidth * scale) / 2f
-                                    val offsetY = (size.height - result.frameHeight * scale) / 2f
+                                    val offsetX = (size.width - displayResult.frameWidth * scale) / 2f
+                                    val offsetY = (size.height - displayResult.frameHeight * scale) / 2f
                                     val left = offsetX + overlay.left * scale
                                     val top = offsetY + overlay.top * scale
                                     val right = offsetX + overlay.right * scale
