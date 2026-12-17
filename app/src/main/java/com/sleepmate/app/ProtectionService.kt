@@ -2250,8 +2250,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         !shouldAdmitForegroundCameraFrame(
                             screenInteractive = screenInteractive,
                             targetAppForeground = targetAppForeground,
-                            keyguardLocked = keyguardLocked,
-                            protectionTriggered = false
+                            keyguardLocked = keyguardLocked
                         ) -> "target_not_foreground"
                         // Match the experiment mirror's single-flight sampling:
                         // do not queue stale camera frames behind an unfinished inference.
@@ -3779,9 +3778,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 internal fun shouldAdmitForegroundCameraFrame(
     screenInteractive: Boolean,
     targetAppForeground: Boolean,
-    keyguardLocked: Boolean,
-    protectionTriggered: Boolean
-): Boolean = screenInteractive && targetAppForeground && !keyguardLocked && !protectionTriggered
+    keyguardLocked: Boolean
+): Boolean = screenInteractive && targetAppForeground && !keyguardLocked
 
 internal fun isFreshMotionSensorSample(
     sampleAtElapsedMs: Long,
