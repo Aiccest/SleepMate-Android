@@ -24,7 +24,6 @@ class MlKitFrameQualityTest {
         )
         val recognized = MlKitRecognizedFrame(
             orientedFrame = MlKitOrientedFrame(
-                bitmap = null,
                 detection = detection,
                 frameWidth = 640,
                 frameHeight = 480
