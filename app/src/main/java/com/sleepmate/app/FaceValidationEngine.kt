@@ -34,6 +34,7 @@ internal class FaceValidationEngine(
     }
 
     private var hasCurrentTarget = false
+    private var consecutiveUnusableFrames = 0
     private var targetEvidenceGeneration = 0L
     private var lastSelectionDiagnostic: String = "尚无目标选择帧"
 
@@ -71,7 +72,10 @@ internal class FaceValidationEngine(
         }
         val targetIndex = eligibleIndexes.singleOrNull()
         if (targetIndex == null) {
-            endCurrentEvidenceEpoch()
+            if (hasCurrentTarget) {
+                consecutiveUnusableFrames++
+                if (consecutiveUnusableFrames > MAX_UNUSABLE_FRAMES) endCurrentEvidenceEpoch()
+            }
             lastSelectionDiagnostic = if (eligibleIndexes.size > 1) {
                 "当前帧存在多张合格人脸；不选择目标"
             } else {
@@ -84,6 +88,7 @@ internal class FaceValidationEngine(
             targetEvidenceGeneration++
             hasCurrentTarget = true
         }
+        consecutiveUnusableFrames = 0
         lastSelectionDiagnostic = "当前帧唯一合格人脸（Face ${targetIndex + 1}）"
         return targetIndex
     }
@@ -91,6 +96,7 @@ internal class FaceValidationEngine(
     private fun endCurrentEvidenceEpoch() {
         if (hasCurrentTarget) {
             hasCurrentTarget = false
+            consecutiveUnusableFrames = 0
             targetEvidenceGeneration++
         }
     }
@@ -145,5 +151,6 @@ internal class FaceValidationEngine(
 
     companion object {
         private const val MIN_FACE_WIDTH_RATIO = 0.05f
+        private const val MAX_UNUSABLE_FRAMES = 1
     }
 }

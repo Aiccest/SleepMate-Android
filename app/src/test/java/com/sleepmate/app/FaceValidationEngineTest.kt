@@ -117,12 +117,19 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun targetDisappearanceEndsEvidenceEpochAndReappearanceStartsAnother() {
+    fun oneUnusableFrameDoesNotBreakEvidenceButTwoConsecutiveFramesDo() {
         val engine = FaceValidationEngine()
         val candidate = face(100f, 100f, 220f, 220f)
         assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
         val firstGeneration = engine.evidenceGeneration()
 
+        assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
+        assertEquals(firstGeneration, engine.evidenceGeneration())
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
+        assertEquals(firstGeneration, engine.evidenceGeneration())
+
+        assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
+        assertEquals(firstGeneration, engine.evidenceGeneration())
         assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
         assertTrue(engine.evidenceGeneration() > firstGeneration)
         val missingGeneration = engine.evidenceGeneration()
