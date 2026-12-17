@@ -1,0 +1,18 @@
+# Gradle and Android build outputs
+.gradle/
+**/build/
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local signing material and credentials
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
