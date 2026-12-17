@@ -1213,6 +1213,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("CAMERA permission not granted")
         }
+        val providerRequestAtElapsedMs = SystemClock.elapsedRealtime()
         val future = ProcessCameraProvider.getInstance(this)
         val sessionReset = submitDetectorSessionReset(createIfMissing = true)
             ?: throw IllegalStateException("No detector session capacity is available")
@@ -1330,8 +1331,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "input=CameraX MediaImage or bounded low-light NV21; rotation metadata; evidence-gated quarter-turn recovery"
                 )
             }
-            SleepMateLog.record(this, "waiting for ProcessCameraProvider; timeout=${CAMERA_PROVIDER_TIMEOUT_MS}ms")
-            val resolvedProvider = withTimeoutOrNull(CAMERA_PROVIDER_TIMEOUT_MS) {
+            val providerWaitRemainingMs = (
+                CAMERA_PROVIDER_TIMEOUT_MS -
+                    (SystemClock.elapsedRealtime() - providerRequestAtElapsedMs)
+                ).coerceAtLeast(0L)
+            SleepMateLog.record(
+                this,
+                "waiting for ProcessCameraProvider; totalTimeout=${CAMERA_PROVIDER_TIMEOUT_MS}ms " +
+                    "remainingMs=$providerWaitRemainingMs"
+            )
+            val resolvedProvider = withTimeoutOrNull(providerWaitRemainingMs) {
                 suspendCancellableCoroutine<ProcessCameraProvider> { cont ->
                     // A timed-out provider future may finish much later. Drop the
                     // continuation reference on cancellation so its listener cannot
