@@ -888,9 +888,14 @@ internal fun RecognitionExperimentScreen(
                 }.isSuccess
             }
             if (!unbindSucceeded && provider != null) {
-                // A failed targeted unbind must not leave the preview/use cases
-                // attached to the Activity while the experiment page is gone.
-                unbindSucceeded = runCatching { provider?.unbindAll() }.isSuccess
+                // ProcessCameraProvider is shared process-wide. If the formal
+                // protection service started while this effect was being disposed,
+                // unbindAll() would also detach its active ImageAnalysis use case.
+                // Preserve the service's camera ownership; Activity destruction
+                // remains the final detach boundary for this failed experiment cleanup.
+                if (!ProtectionService.running.value) {
+                    unbindSucceeded = runCatching { provider?.unbindAll() }.isSuccess
+                }
             }
             if (unbindSucceeded) analyzerDetached.set(true)
 
