@@ -33,6 +33,8 @@
 - `experiment/build645-locked-roll-recovery`
 - `experiment/build1115-singleflight-early-stop`
 - `repair/build1216-resource-lifecycle`
+- `fix/1517-protection-posture-handoff`
+- `audit/restart-from-1610`
 
 向 `main` 或其他未列出的分支 push，不会自动触发此工作流；可在工作流允许的情况下通过 **Run workflow** 手动选择分支。
 
