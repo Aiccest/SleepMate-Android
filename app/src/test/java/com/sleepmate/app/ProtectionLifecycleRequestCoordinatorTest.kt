@@ -175,6 +175,28 @@ class ProtectionLifecycleRequestCoordinatorTest {
     }
 
     @Test
+    fun concurrentStartRequestsAdmitOnlyOnePendingRequest() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        val ready = CountDownLatch(32)
+        val start = CountDownLatch(1)
+        val admitted = AtomicInteger(0)
+        val workers = List(32) {
+            Thread {
+                ready.countDown()
+                start.await()
+                if (coordinator.tryMarkPending() != null) admitted.incrementAndGet()
+            }.apply { start() }
+        }
+
+        ready.await()
+        start.countDown()
+        workers.forEach { it.join() }
+
+        assertTrue(admitted.get() == 1)
+        assertTrue(coordinator.isPending())
+    }
+
+    @Test
     fun serializedLifecycleOperationsNeverOverlap() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         val ready = CountDownLatch(24)
