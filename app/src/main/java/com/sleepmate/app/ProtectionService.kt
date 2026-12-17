@@ -2107,7 +2107,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (!activeSessionLeasesDrained) detectorSessions.retireActive()
             }
             try {
-                exposureSummary?.let { FormalCameraMirror.publishExposure(windowId, "本窗口曝光总结：$it") }
+                exposureSummary?.let { FormalCameraMirror.publishExposureSummary(windowId, "本窗口曝光总结：$it") }
             } catch (_: Throwable) {
                 // Optional mirror diagnostics must not interrupt formal camera teardown.
             }
