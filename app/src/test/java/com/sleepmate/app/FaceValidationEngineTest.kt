@@ -53,7 +53,7 @@ class FaceValidationEngineTest {
 
     @Test
     fun defaultMlKitValidationKeepsStrictFrameBoundaryWithOnePixelAllowance() {
-        val result = FaceValidationEngine().validateMlKitFrameDetailed(
+        val result = FaceValidationEngine(minimumVisibleAreaRatio = 1f).validateMlKitFrameDetailed(
             candidates = listOf(
                 face(-1f, 0f, 80f, 100f),
                 face(-2f, 0f, 80f, 100f),
@@ -69,13 +69,13 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun experimentVisibleAreaThresholdCanAcceptPartialFaceCrop() {
-        val strict = FaceValidationEngine().validateMlKitFrameDetailed(
+    fun productionVisibleAreaThresholdCanAcceptPartialFaceCrop() {
+        val strict = FaceValidationEngine(minimumVisibleAreaRatio = 1f).validateMlKitFrameDetailed(
             candidates = listOf(face(-20f, 0f, 80f, 100f)),
             frameWidth = 640,
             frameHeight = 480
         )
-        val experiment = FaceValidationEngine(minimumVisibleAreaRatio = 0.75f)
+        val production = FaceValidationEngine()
             .validateMlKitFrameDetailed(
                 candidates = listOf(face(-20f, 0f, 80f, 100f)),
                 frameWidth = 640,
@@ -83,7 +83,7 @@ class FaceValidationEngineTest {
             )
         assertFalse(strict.candidates.single().accepted)
         assertEquals("face_bounds_exceed_image", strict.candidates.single().rejectionReason)
-        assertTrue(experiment.candidates.single().accepted)
+        assertTrue(production.candidates.single().accepted)
     }
 
     @Test

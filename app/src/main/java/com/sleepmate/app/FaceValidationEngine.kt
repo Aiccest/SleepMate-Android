@@ -26,7 +26,7 @@ internal data class FaceFrameValidation(
  * any technical failure ends the current evidence epoch.
  */
 internal class FaceValidationEngine(
-    private val minimumVisibleAreaRatio: Float = 1f
+    private val minimumVisibleAreaRatio: Float = PRODUCTION_MINIMUM_VISIBLE_AREA_RATIO
 ) {
     init {
         require(minimumVisibleAreaRatio in 0.45f..1f) {
