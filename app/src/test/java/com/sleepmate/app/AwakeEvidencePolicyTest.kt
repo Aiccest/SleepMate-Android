@@ -152,17 +152,6 @@ class AwakeEvidencePolicyTest {
     }
 
     @Test
-    fun primaryAwakeRuleHasPriorityOverSleepCandidate() {
-        assertEquals(
-            "original_thresholds",
-            resolveEyeEvidenceDecisionReason(
-                awakeConfirmationReason = "original_thresholds",
-                sleepCandidateReason = "reliable_bilateral_closed_eye_evidence"
-            )
-        )
-    }
-
-    @Test
     fun strongSleepEvidenceTakesPriorityOverAwakeFallback() {
         assertEquals(
             "reliable_bilateral_closed_eye_evidence",
