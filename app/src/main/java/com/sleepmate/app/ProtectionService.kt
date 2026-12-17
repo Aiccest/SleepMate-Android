@@ -1588,6 +1588,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val orientationReset = try {
                         submitDetectorSessionReset(createIfMissing = true)
                     } catch (resetError: Throwable) {
+                        if (resetError is Error) {
+                            // The frame gate is already closed. Mark this window invalid
+                            // before propagating a fatal failure; never reinterpret it as
+                            // an ordinary unavailable-detector result.
+                            synchronized(cameraWindowStateLock) {
+                                if (cameraWindowId == windowId) {
+                                    cameraWindowAcceptingFrames = false
+                                    cameraWindowInvalidated.set(true)
+                                    orientationAdmission.close()
+                                }
+                            }
+                            throw resetError
+                        }
                         try {
                             SleepMateLog.record(
                                 this@ProtectionService,
