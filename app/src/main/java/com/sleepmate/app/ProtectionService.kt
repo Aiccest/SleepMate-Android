@@ -81,14 +81,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastForegroundEventTimestamp = 0L
     private var lastUsageEventQueryAt = 0L
     private var lastInitialUsageRecoveryAttemptElapsedMs = 0L
-    // UsageEvents activity lifecycle events are per-Activity, not per-package.
-    // Keep every resumed Activity so one Activity pausing cannot hide another
-    // still-resumed Activity belonging to the same selected app.
-    private val resumedActivities = LinkedHashMap<String, Int>()
-    // The most recently resumed Activity is the best available UsageStats proxy
-    // for the currently foreground app. Older resumed records can become stale
-    // when an OEM/force-stop path omits a matching PAUSED event.
-    private var latestResumedActivityKey: String? = null
+    // Shared lifecycle state for startup replay and incremental UsageEvents.
+    private var usageActivityState = UsageActivityState()
+    private val resumedActivities get() = usageActivityState.resumedCounts
+    // Older resumed records can become stale when an OEM/force-stop path omits PAUSED.
+    private val latestResumedActivityKey get() = usageActivityState.latestActivityKey
     private val processedUsageEvents = LinkedHashSet<String>()
     private var foregroundMonitorJob: Job? = null
     private var lastMonitorHeartbeatAt = 0L
@@ -430,8 +427,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             lastUsageEventQueryAt = 0L
             lastInitialUsageRecoveryAttemptElapsedMs = 0L
             lastForegroundEventTimestamp = 0L
-            resumedActivities.clear()
-            latestResumedActivityKey = null
+            usageActivityState = UsageActivityState()
             processedUsageEvents.clear()
             lastForegroundPackage = null
             lastLoggedForegroundPackage = null
@@ -524,42 +520,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             var resolvedSnapshots: List<UsageEventSnapshot>? = null
             for (windowMs in recoveryWindows) {
                 val candidate = readEvents((now - windowMs).coerceAtLeast(0L)) ?: return false
-                val candidateResumed = LinkedHashMap<String, Int>()
-                var candidateLatest: String? = null
-
+                var candidateState = UsageActivityState()
                 for (item in candidate) {
-                    val activityKey = "${item.packageName}\u0000${item.className ?: "<unknown-activity>"}"
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                        (item.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
-                            item.eventType == UsageEvents.Event.DEVICE_STARTUP)
-                    ) {
-                        candidateResumed.clear()
-                        candidateLatest = null
-                    }
-                    when {
-                        isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) -> {
-                            // LinkedHashMap order tracks most-recently-resumed Activity.
-                            // Remove/reinsert so repeated resumes of the same class move
-                            // it to the newest position without losing its instance count.
-                            val count = (candidateResumed.remove(activityKey) ?: 0) + 1
-                            candidateResumed[activityKey] = count
-                            candidateLatest = activityKey
-                        }
-                        isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> {
-                            val remaining = (candidateResumed[activityKey] ?: 0) - 1
-                            if (remaining > 0) {
-                                candidateResumed[activityKey] = remaining
-                            } else {
-                                candidateResumed.remove(activityKey)
-                                if (candidateLatest == activityKey) {
-                                    candidateLatest = candidateResumed.keys.lastOrNull()
-                                }
-                            }
-                        }
-                    }
+                    candidateState = reduceUsageActivityState(
+                        candidateState, item.eventType, item.packageName,
+                        item.className, Build.VERSION.SDK_INT
+                    )
                 }
+                val candidateLatest = candidateState.latestActivityKey
 
-                if (candidateLatest != null && (candidateResumed[candidateLatest] ?: 0) > 0) {
+                if (candidateLatest != null && (candidateState.resumedCounts[candidateLatest] ?: 0) > 0) {
                     resolvedSnapshots = candidate
                     SleepMateLog.add(
                         this,
@@ -578,8 +548,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
 
             // A successful initial reconstruction starts a clean event baseline.
-            resumedActivities.clear()
-            latestResumedActivityKey = null
+            usageActivityState = UsageActivityState()
             processedUsageEvents.clear()
         } else {
             snapshots = readEvents(
@@ -614,37 +583,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> "PAUSED"
                 else -> null
             }
-            val activityKey = "${item.packageName}\u0000${className ?: "<unknown-activity>"}"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                (item.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
-                    item.eventType == UsageEvents.Event.DEVICE_STARTUP)
+            usageActivityState = reduceUsageActivityState(
+                usageActivityState, item.eventType, item.packageName,
+                className, Build.VERSION.SDK_INT
+            )
+            if (isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) &&
+                item.timestamp > lastForegroundEventTimestamp
             ) {
-                resumedActivities.clear()
-                latestResumedActivityKey = null
-            }
-            when {
-                isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) -> {
-                    // Preserve per-class instance counts while ordering keys by their
-                    // latest RESUMED event, allowing a still-resumed Activity to become
-                    // the foreground fallback when the newest Activity pauses.
-                    val resumedCount = (resumedActivities.remove(activityKey) ?: 0) + 1
-                    resumedActivities[activityKey] = resumedCount
-                    latestResumedActivityKey = activityKey
-                    if (item.timestamp > lastForegroundEventTimestamp) {
-                        lastForegroundEventTimestamp = item.timestamp
-                    }
-                }
-                isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> {
-                    val remainingInstances = (resumedActivities[activityKey] ?: 0) - 1
-                    if (remainingInstances > 0) {
-                        resumedActivities[activityKey] = remainingInstances
-                    } else {
-                        resumedActivities.remove(activityKey)
-                        if (latestResumedActivityKey == activityKey) {
-                            latestResumedActivityKey = resumedActivities.keys.lastOrNull()
-                        }
-                    }
-                }
+                lastForegroundEventTimestamp = item.timestamp
             }
             if (eventTypeName != null) {
                 val eventPackage = item.packageName
@@ -706,8 +652,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // however, must retain the 15-second retry throttle instead of polling
         // the same failing UsageEvents range on every foreground-monitor tick.
         if (resetRecoveryThrottle) lastInitialUsageRecoveryAttemptElapsedMs = 0L
-        resumedActivities.clear()
-        latestResumedActivityKey = null
+        usageActivityState = UsageActivityState()
         processedUsageEvents.clear()
         if (!wasKnown) {
             // The first foreground query can fail before any known state exists.
