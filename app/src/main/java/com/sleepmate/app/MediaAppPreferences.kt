@@ -54,7 +54,7 @@ object MediaAppPreferences {
                 rollback.remove(KEY_SELECTED_PACKAGES)
             }
             rollback.apply()
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // Preserve the original persistence failure.
         }
     }
@@ -81,7 +81,7 @@ object MediaAppPreferences {
         if (!prefs.edit().putStringSet(KEY_SELECTED_PACKAGES, defaults).commit()) {
             try {
                 prefs.edit().remove(KEY_SELECTED_PACKAGES).apply()
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 // Keep the initialization failure as the primary error.
             }
             throw IllegalStateException("Unable to persist default selected media apps")
