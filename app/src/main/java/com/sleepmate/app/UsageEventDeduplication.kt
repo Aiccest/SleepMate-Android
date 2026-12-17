@@ -54,6 +54,10 @@ internal fun hasUsageEventQueryClockRollback(
     overlapMs: Long
 ): Boolean = lastQueryAt > 0L && now < lastQueryAt - overlapMs
 
+/** Keeps the incremental UsageEvents query anchor monotonic across small wall-clock rollbacks. */
+internal fun advanceUsageEventQueryAnchor(lastQueryAt: Long, now: Long): Long =
+    maxOf(lastQueryAt, now)
+
 
 /** Mutable Activity state rebuilt from ordered UsageEvents lifecycle records. */
 internal class UsageActivityState {
