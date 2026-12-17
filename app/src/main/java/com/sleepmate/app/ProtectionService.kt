@@ -2205,7 +2205,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // either reserve its in-flight detector reference while its window is
         // current, or be rejected as stale. This closes the check-then-submit
         // gap where an old analyzer callback could submit after session reset.
-        var detectorTaskReservedDuringAdmission = false
         var admittedDetectorLease: DetectorSessionPool.Lease<SharedMlKitDetectionCore>? = null
         val admission = try {
             synchronized(cameraWindowStateLock) {
@@ -2253,7 +2252,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     } else {
                         val detectorLease = beginDetectorTask()
                         admittedDetectorLease = detectorLease
-                        detectorTaskReservedDuringAdmission = detectorLease != null
                         CameraFrameAdmission(
                             dropReason = null,
                             detector = detectorLease?.resource,
@@ -2272,8 +2270,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Detector construction/admission happens before the main frame try.
             // If it fails, close the proxy and undo any reservation made before
             // an allocation failure while constructing the admission record.
-            if (detectorTaskReservedDuringAdmission) {
-                try { finishDetectorTask(admittedDetectorLease) } catch (_: Throwable) {}
+            admittedDetectorLease?.let { lease ->
+                try { finishDetectorTask(lease) } catch (_: Throwable) {}
             }
             try { proxy.close() } catch (_: Throwable) {}
             try {
