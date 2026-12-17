@@ -851,39 +851,11 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 }
             } catch (error: Throwable) {
                 // Registration failure does not mean ML Kit stopped reading the
-                // input. Wait for the underlying task itself before releasing
-                // its input ownership and returning the reserved capacity.
-                var interruptedWhileWaiting = false
+                // input. Reuse the same terminal wait used by timeout handling,
+                // and release the input/capacity only after the underlying task ends.
                 try {
-                    // Interruption is not task completion. Keep waiting until the
-                    // underlying ML Kit Task reports completion before recycling
-                    // its input bitmap; restore the worker's interrupt status only
-                    // after ownership can safely be released.
-                    while (!inferenceTask.isComplete) {
-                        try {
-                            Tasks.await(inferenceTask)
-                        } catch (_: InterruptedException) {
-                            interruptedWhileWaiting = true
-                        } catch (_: java.util.concurrent.ExecutionException) {
-                            // The task failed, but it has completed and no longer
-                            // owns the input bitmap.
-                        } catch (_: java.util.concurrent.CancellationException) {
-                            // Cancellation is also a terminal Task state.
-                        } catch (_: Throwable) {
-                            // An unexpected wait failure still cannot prove that
-                            // ML Kit released the bitmap. Fall back to a bounded-
-                            // interval completion poll instead of releasing early.
-                            while (!inferenceTask.isComplete) {
-                                try {
-                                    Thread.sleep(10L)
-                                } catch (_: InterruptedException) {
-                                    interruptedWhileWaiting = true
-                                }
-                            }
-                        }
-                    }
+                    awaitInferenceTaskTerminal(inferenceTask)
                 } finally {
-                    if (interruptedWhileWaiting) Thread.currentThread().interrupt()
                     releaseInferenceOwnership()
                 }
                 throw error
