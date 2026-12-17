@@ -651,10 +651,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (resetRecoveryThrottle) lastInitialUsageRecoveryAttemptElapsedMs = 0L
         usageActivityState = UsageActivityState()
         processedUsageEvents.clear()
-        if (!wasKnown) {
+        val hasActiveDetectionResources =
+            wasKnown ||
+                detectionJob?.isActive == true ||
+                cameraJob?.isActive == true ||
+                sensorRegistered ||
+                synchronized(cameraWindowStateLock) { cameraWindowAcceptingFrames }
+        if (!hasActiveDetectionResources) {
             // The first foreground query can fail before any known state exists.
-            // Still replace the startup/waiting notification so users are not led
-            // to believe foreground monitoring has been confirmed.
+            // Avoid repeating teardown/logging when there is nothing to stop, but
+            // do not skip cleanup if an earlier platform unregister failed.
             updateNotificationIfChanged("无法确认所选应用是否在前台；请检查使用情况访问权限")
             return
         }
@@ -672,7 +678,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
-        unregisterMotionSensor("前台状态未知", "暂停新检测")
+        if (sensorRegistered) {
+            unregisterMotionSensor("前台状态未知", "暂停新检测")
+        }
         updateNotification("无法确认所选应用是否在前台；请检查使用情况访问权限")
     }
 
