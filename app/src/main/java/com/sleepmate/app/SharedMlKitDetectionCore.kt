@@ -109,12 +109,14 @@ internal data class MlKitFrameQuality(
     val rightEyeProbability: Float?,
     val probabilitiesValid: Boolean,
     val bothEyesOpen: Boolean,
+    val bothEyesClosed: Boolean,
     val unknownCause: String?
 ) {
     val frameState: String
         get() = when {
             !probabilitiesValid -> "UNKNOWN"
             bothEyesOpen -> "OPEN"
+            bothEyesClosed -> "CLOSED"
             else -> "NOT_BOTH_OPEN"
         }
 }
@@ -154,6 +156,9 @@ internal data class MlKitRecognizedFrame(
             val bothOpen = probabilitiesValid &&
                 left!! >= SharedMlKitDetectionCore.LEFT_EYE_OPEN_THRESHOLD &&
                 right!! >= SharedMlKitDetectionCore.RIGHT_EYE_OPEN_THRESHOLD
+            val bothClosed = probabilitiesValid &&
+                left!! < SharedMlKitDetectionCore.LEFT_EYE_OPEN_THRESHOLD &&
+                right!! < SharedMlKitDetectionCore.RIGHT_EYE_OPEN_THRESHOLD
             val unknownCause = if (probabilitiesValid) null else when {
                 validationErrorMessage != null -> "VALIDATION_ERROR"
                 faces.isEmpty() -> "NO_FACE"
@@ -170,6 +175,7 @@ internal data class MlKitRecognizedFrame(
                 rightEyeProbability = right,
                 probabilitiesValid = probabilitiesValid,
                 bothEyesOpen = bothOpen,
+                bothEyesClosed = bothClosed,
                 unknownCause = unknownCause
             )
         }
