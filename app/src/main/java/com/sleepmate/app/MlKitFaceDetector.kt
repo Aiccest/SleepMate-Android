@@ -11,7 +11,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
@@ -142,62 +141,22 @@ internal fun mapRecoveredFaceBoxToCameraX(
 }
 
 /**
- * Maps the pose geometry accompanying a recovered face back to CameraX space.
- * Euler angles remain ML Kit head-pose values; only image-space points and the
- * derived eye-line angle are transformed. Facial order is recalculated in the
- * destination coordinate space rather than copied from the rotated frame.
+ * Map the nose and mouth landmarks accompanying a recovered face back to
+ * CameraX space. Eye-line geometry is derived from the mapped face keypoints.
  */
 internal fun mapRecoveredFacePoseToCameraX(
     pose: MlKitFacePose,
-    mappedFace: MlKitFaceBox,
     baseWidth: Int,
     baseHeight: Int,
     recoveryRotationDegrees: Int
 ): MlKitFacePose? {
-    fun mapPoints(points: List<MlKitFacePoint>): List<MlKitFacePoint>? =
-        points.map { mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null }
-
-    val leftContour = mapPoints(pose.leftEyeContour) ?: return null
-    val rightContour = mapPoints(pose.rightEyeContour) ?: return null
     val nose = pose.noseCenter?.let {
         mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null
     }
     val mouth = pose.mouthCenter?.let {
         mapRecoveredPointToCameraX(it, baseWidth, baseHeight, recoveryRotationDegrees) ?: return null
     }
-    val leftEye = mappedFace.keypoints.getOrNull(1)
-    val rightEye = mappedFace.keypoints.getOrNull(0)
-    val eyeCenter = if (leftEye != null && rightEye != null) {
-        MlKitFacePoint((leftEye.x + rightEye.x) / 2f, (leftEye.y + rightEye.y) / 2f)
-    } else null
-    val eyeAngle = if (leftEye != null && rightEye != null) {
-        eyeLineAngleDegrees(leftEye, rightEye)
-    } else null
-    val faceHeight = mappedFace.bottom - mappedFace.top
-    val upright = eyeCenter != null && nose != null && mouth != null &&
-        faceHeight > 0f &&
-        (nose.y - eyeCenter.y) / faceHeight >= 0.025f &&
-        (mouth.y - nose.y) / faceHeight >= 0.015f &&
-        eyeAngle != null && eyeAngle.isFinite()
-    val reason = when {
-        eyeCenter == null -> "缺少双眼中心"
-        nose == null -> "缺少鼻部关键点"
-        mouth == null -> "缺少嘴部关键点"
-        faceHeight <= 0f -> "人脸框高度无效"
-        (nose.y - eyeCenter.y) / faceHeight < 0.025f -> "鼻部未位于双眼下方"
-        (mouth.y - nose.y) / faceHeight < 0.015f -> "嘴部未位于鼻部下方"
-        eyeAngle == null || !eyeAngle.isFinite() -> "双眼连线角度无效"
-        else -> "五官顺序正常（倾角另行校正）"
-    }
-    return pose.copy(
-        leftEyeContour = leftContour,
-        rightEyeContour = rightContour,
-        noseCenter = nose,
-        mouthCenter = mouth,
-        eyeLineAngleDegrees = eyeAngle,
-        uprightOrderValid = upright,
-        uprightOrderReason = reason
-    )
+    return pose.copy(noseCenter = nose, mouthCenter = mouth)
 }
 
 internal data class MlKitFaceBox(
@@ -212,23 +171,13 @@ internal data class MlKitFaceBox(
 )
 
 /**
- * Per-face ML Kit pose and optional contour data, in upright input-frame
- * coordinates. Eye centers and roll remain available from Landmarks when
- * contour extraction is disabled.
+ * Minimal image-space landmarks needed for posture recovery. Eye-line angle is
+ * derived from the shared face keypoints; contours are disabled in this detector.
  */
 internal data class MlKitFacePose(
-    val eulerXDegrees: Float,
-    val eulerYDegrees: Float,
     val eulerZDegrees: Float,
-    val leftEyeContour: List<MlKitFacePoint>,
-    val rightEyeContour: List<MlKitFacePoint>,
-    val leftEyeCenterFromContour: Boolean,
-    val rightEyeCenterFromContour: Boolean,
     val noseCenter: MlKitFacePoint? = null,
-    val mouthCenter: MlKitFacePoint? = null,
-    val eyeLineAngleDegrees: Float? = null,
-    val uprightOrderValid: Boolean = false,
-    val uprightOrderReason: String = "缺少鼻部或嘴部关键点"
+    val mouthCenter: MlKitFacePoint? = null
 )
 
 internal data class MlKitFaceDetectionResult(
@@ -263,7 +212,7 @@ internal fun mapRecoveryDetection(
     }
     val mappedPoses = detection.poseData.mapIndexed { index, pose ->
         val mappedFace = mappedFaces.getOrNull(index) ?: return null
-        mapRecoveredFacePoseToCameraX(pose, mappedFace, baseWidth, baseHeight, recoveryRotation)
+        mapRecoveredFacePoseToCameraX(pose, baseWidth, baseHeight, recoveryRotation)
             ?: return null
     }
     val eligible = mappedFaces.indices.count { index ->
@@ -497,6 +446,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val face = result.faces[targetIndex]
         val leftEye = face.keypoints.getOrNull(1)
         val rightEye = face.keypoints.getOrNull(0)
+        val eyeLineAngle = if (leftEye != null && rightEye != null) {
+            eyeLineAngleDegrees(leftEye, rightEye)
+        } else null
         if (leftEye != null && rightEye != null) {
             val eyeCenterY = (leftEye.y + rightEye.y) / 2f
             FaceOrientationRecoveryPolicy.halfTurnForUpsideDown(
@@ -504,10 +456,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 noseY = pose.noseCenter?.y,
                 mouthY = pose.mouthCenter?.y,
                 faceHeight = face.bottom - face.top,
-                eyeLineAngleDegrees = pose.eyeLineAngleDegrees
+                eyeLineAngleDegrees = eyeLineAngle
             )?.let { return it }
         }
-        val roll = pose.eyeLineAngleDegrees?.takeIf { it.isFinite() }
+        val roll = eyeLineAngle?.takeIf { it.isFinite() }
             ?: pose.eulerZDegrees.takeIf { it.isFinite() }
             ?: return null
         return FaceOrientationRecoveryPolicy.quarterTurnForSideLying(roll)
@@ -862,39 +814,12 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val bounds = face.boundingBox
                 if (bounds.width() <= 0 || bounds.height() <= 0) return@mapNotNull null
 
-                val leftContour = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
-                    .map { MlKitFacePoint(it.x, it.y) }
-                val rightContour = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
-                    .map { MlKitFacePoint(it.x, it.y) }
-                val noseBridgeContour = face.getContour(FaceContour.NOSE_BRIDGE)?.points.orEmpty()
-                    .map { MlKitFacePoint(it.x, it.y) }
-                val noseBottomContour = face.getContour(FaceContour.NOSE_BOTTOM)?.points.orEmpty()
-                    .map { MlKitFacePoint(it.x, it.y) }
-                val mouthContours = (
-                    face.getContour(FaceContour.UPPER_LIP_TOP)?.points.orEmpty() +
-                    face.getContour(FaceContour.UPPER_LIP_BOTTOM)?.points.orEmpty() +
-                    face.getContour(FaceContour.LOWER_LIP_TOP)?.points.orEmpty() +
-                    face.getContour(FaceContour.LOWER_LIP_BOTTOM)?.points.orEmpty()
-                ).map { MlKitFacePoint(it.x, it.y) }
-
-                fun center(points: List<MlKitFacePoint>): MlKitFacePoint? {
-                    if (points.size < 4 || points.any { !it.x.isFinite() || !it.y.isFinite() }) return null
-                    return MlKitFacePoint(
-                        points.sumOf { it.x.toDouble() }.toFloat() / points.size,
-                        points.sumOf { it.y.toDouble() }.toFloat() / points.size
-                    )
-                }
-
-                val leftContourCenter = center(leftContour)
-                val rightContourCenter = center(rightContour)
                 val leftLandmark = face.getLandmark(FaceLandmark.LEFT_EYE)?.position
                 val rightLandmark = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
-                val leftCenter = leftContourCenter ?: leftLandmark?.let {
-                    MlKitFacePoint(it.x, it.y)
-                } ?: MlKitFacePoint(Float.NaN, Float.NaN)
-                val rightCenter = rightContourCenter ?: rightLandmark?.let {
-                    MlKitFacePoint(it.x, it.y)
-                } ?: MlKitFacePoint(Float.NaN, Float.NaN)
+                val leftCenter = leftLandmark?.let { MlKitFacePoint(it.x, it.y) }
+                    ?: MlKitFacePoint(Float.NaN, Float.NaN)
+                val rightCenter = rightLandmark?.let { MlKitFacePoint(it.x, it.y) }
+                    ?: MlKitFacePoint(Float.NaN, Float.NaN)
 
                 val box = MlKitFaceBox(
                     score = 1f,
@@ -907,63 +832,18 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     leftEyeOpenProbability = face.leftEyeOpenProbability,
                     rightEyeOpenProbability = face.rightEyeOpenProbability
                 )
-                fun contourCenter(points: List<MlKitFacePoint>): MlKitFacePoint? =
-                    center(points)
-
                 val noseLandmark = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
                 val mouthLeft = face.getLandmark(FaceLandmark.MOUTH_LEFT)?.position
                 val mouthRight = face.getLandmark(FaceLandmark.MOUTH_RIGHT)?.position
                 val mouthBottom = face.getLandmark(FaceLandmark.MOUTH_BOTTOM)?.position
-                val noseCenter = contourCenter(noseBottomContour)
-                    ?: contourCenter(noseBridgeContour)
-                    ?: noseLandmark?.let { MlKitFacePoint(it.x, it.y) }
-                val mouthCenter = contourCenter(mouthContours)
-                    ?: if (mouthLeft != null && mouthRight != null) {
-                        MlKitFacePoint((mouthLeft.x + mouthRight.x) / 2f, (mouthLeft.y + mouthRight.y) / 2f)
-                    } else mouthBottom?.let { MlKitFacePoint(it.x, it.y) }
-                // Prefer contour centers when present, otherwise use the lighter
-                // landmark eye centers. The formal profile disables contours, so
-                // its side-lying roll estimate is derived from the two landmarks.
-                val eyeLineAngle = eyeLineAngleDegrees(leftCenter, rightCenter)
-                val eyeCenter = if (
-                    leftCenter.x.isFinite() && leftCenter.y.isFinite() &&
-                    rightCenter.x.isFinite() && rightCenter.y.isFinite()
-                ) {
-                    MlKitFacePoint(
-                        (leftCenter.x + rightCenter.x) / 2f,
-                        (leftCenter.y + rightCenter.y) / 2f
-                    )
-                } else null
-                val faceHeight = (bounds.bottom - bounds.top).toFloat()
-                // Facial order distinguishes upright from upside-down. Large in-plane
-                // roll is handled by the recovery search, not rejected here.
-                val uprightOrderValid = eyeCenter != null && noseCenter != null && mouthCenter != null &&
-                    faceHeight > 0f &&
-                    (noseCenter.y - eyeCenter.y) / faceHeight >= 0.025f &&
-                    (mouthCenter.y - noseCenter.y) / faceHeight >= 0.015f &&
-                    eyeLineAngle != null && eyeLineAngle.isFinite()
-                val orderReason = when {
-                    eyeCenter == null -> "缺少双眼中心"
-                    noseCenter == null -> "缺少鼻部关键点"
-                    mouthCenter == null -> "缺少嘴部关键点"
-                    (noseCenter.y - eyeCenter.y) / faceHeight < 0.025f -> "鼻部未位于双眼下方"
-                    (mouthCenter.y - noseCenter.y) / faceHeight < 0.015f -> "嘴部未位于鼻部下方"
-                    eyeLineAngle == null || !eyeLineAngle.isFinite() -> "双眼连线角度无效"
-                    else -> "五官顺序正常（倾角另行校正）"
-                }
+                val noseCenter = noseLandmark?.let { MlKitFacePoint(it.x, it.y) }
+                val mouthCenter = if (mouthLeft != null && mouthRight != null) {
+                    MlKitFacePoint((mouthLeft.x + mouthRight.x) / 2f, (mouthLeft.y + mouthRight.y) / 2f)
+                } else mouthBottom?.let { MlKitFacePoint(it.x, it.y) }
                 val pose = MlKitFacePose(
-                    eulerXDegrees = face.headEulerAngleX,
-                    eulerYDegrees = face.headEulerAngleY,
                     eulerZDegrees = face.headEulerAngleZ,
-                    leftEyeContour = leftContour,
-                    rightEyeContour = rightContour,
-                    leftEyeCenterFromContour = leftContourCenter != null,
-                    rightEyeCenterFromContour = rightContourCenter != null,
                     noseCenter = noseCenter,
-                    mouthCenter = mouthCenter,
-                    eyeLineAngleDegrees = eyeLineAngle,
-                    uprightOrderValid = uprightOrderValid,
-                    uprightOrderReason = orderReason
+                    mouthCenter = mouthCenter
                 )
                 Triple(face, box, pose)
             }
