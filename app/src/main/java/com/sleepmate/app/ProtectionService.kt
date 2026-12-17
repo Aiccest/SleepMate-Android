@@ -966,7 +966,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         // A fresh callback after a long delivery gap cannot continue an older
         // stillness interval: no sensor evidence exists for the missing period.
-        if (MotionSampleContinuityPolicy.shouldResetStillness(
+        if (shouldResetStillnessForStaleSample(
                 previousSensorEventAt,
                 now,
                 SENSOR_EVENT_STALE_TIMEOUT_MS
