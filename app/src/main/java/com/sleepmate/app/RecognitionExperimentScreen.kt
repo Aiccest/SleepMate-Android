@@ -1,13 +1,5 @@
 package com.sleepmate.app
 
-/** Capture ordinary cleanup failures without hiding fatal VM/runtime Errors. */
-private inline fun <T> runCatchingException(block: () -> T): Result<T> =
-    try {
-        Result.success(block())
-    } catch (error: Exception) {
-        Result.failure(error)
-    }
-
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -77,6 +69,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+
+/** Capture ordinary cleanup failures without hiding fatal VM/runtime Errors. */
+private inline fun <T> runCatchingException(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
 
 
 private data class LiveFaceOverlay(
