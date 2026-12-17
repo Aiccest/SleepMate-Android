@@ -154,7 +154,7 @@ internal object FormalCameraMirror {
     fun publishExposure(windowId: Long, message: String) = safely {
         if (subscribers.get() <= 0) return@safely
         mutableSnapshot.update { current ->
-            if (subscribers.get() <= 0 || !current.active || current.windowId != windowId) current
+            if (subscribers.get() <= 0 || current.windowId != windowId) current
             else current.copy(exposureDiagnostic = message)
         }
     }
