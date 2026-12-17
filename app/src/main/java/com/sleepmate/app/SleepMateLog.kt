@@ -351,7 +351,6 @@ object SleepMateLog {
         "foreground" to "前台",
         "background" to "后台",
         "package" to "应用包名",
-        "class" to "页面类名",
         "timestamp" to "事件时间",
         "expected-on" to "期望保持开启",
         "null intent" to "空启动指令",
