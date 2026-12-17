@@ -985,6 +985,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } else if (stillSince == 0L) {
             stillSince = now
             SleepMateLog.addVerbose(this, "phone became still; 8-second stillness timer started")
+            // A newly valid still sample is the event that starts the 8-second
+            // window. Wake the pending first-sample timeout so camera admission
+            // is checked at the stillness deadline instead of waiting for the
+            // original 10-second sensor-startup timeout to expire.
+            scheduleDetection(PHONE_STILL_REQUIRED_MS, requireIdle = true)
         }
     }
 
