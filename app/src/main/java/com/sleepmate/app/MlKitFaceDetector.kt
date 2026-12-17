@@ -304,8 +304,8 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             dimensions.first,
             dimensions.second,
             "Unable to map recovered ML Kit coordinates to CameraX space"
-        ) { rotation, frameWidth, frameHeight ->
-            detectOnce(mediaImage, rotation, frameWidth, frameHeight)
+        ) { rotation ->
+            detectOnce(mediaImage, rotation)
         }
     }
 
@@ -469,19 +469,12 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             dimensions.first,
             dimensions.second,
             "Unable to map recovered NV21 coordinates to CameraX space"
-        ) { combinedRotation, frameWidth, frameHeight ->
-            detectOnce(
-                nv21Buffer,
-                width,
-                height,
-                frameWidth,
-                frameHeight,
-                combinedRotation
-            )
+        ) { combinedRotation ->
+            detectOnce(nv21Buffer, width, height, combinedRotation)
         }
     }
 
-    private fun detectOnce(image: Image, rotation: Int, width: Int, height: Int): MlKitFaceDetectionResult =
+    private fun detectOnce(image: Image, rotation: Int): MlKitFaceDetectionResult =
         detectOnce { InputImage.fromMediaImage(image, rotation) }
 
     /**
@@ -493,7 +486,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         baseWidth: Int,
         baseHeight: Int,
         mappingFailureMessage: String,
-        detect: (rotation: Int, width: Int, height: Int) -> MlKitFaceDetectionResult
+        detect: (rotation: Int) -> MlKitFaceDetectionResult
     ): MlKitOrientedFrame {
         val started = System.nanoTime()
         var lockedRotation = lockedUprightRotationDegrees
@@ -511,7 +504,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             val (rotatedWidth, rotatedHeight) = requireNotNull(
                 orientedFrameDimensions(baseWidth, baseHeight, lockedRotation)
             )
-            val detection = detect(combinedRotation, rotatedWidth, rotatedHeight)
+            val detection = detect(combinedRotation)
             if (detection.errorMessage != null) {
                 // A detector failure is not evidence that the subject changed
                 // posture. Keep the lock so a transient ML Kit error cannot
@@ -548,7 +541,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             )
         }
 
-        val first = detect(normalizedRotation, baseWidth, baseHeight)
+        val first = detect(normalizedRotation)
         if (first.errorMessage != null) {
             return MlKitOrientedFrame(first.copy(elapsedNanos = System.nanoTime() - started),
                 baseWidth,
@@ -587,7 +580,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             val (recoveryWidth, recoveryHeight) = requireNotNull(
                 orientedFrameDimensions(baseWidth, baseHeight, recoveryRotation)
             )
-            val candidate = detect(combinedRotation, recoveryWidth, recoveryHeight)
+            val candidate = detect(combinedRotation)
             if (candidate.errorMessage != null) {
                 // An inference failure is UNKNOWN evidence, not a failed direction.
                 // Never lock the other direction while this comparison is incomplete.
@@ -647,8 +640,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         nv21Buffer: java.nio.ByteBuffer,
         sourceWidth: Int,
         sourceHeight: Int,
-        frameWidth: Int,
-        frameHeight: Int,
         rotationDegrees: Int
     ): MlKitFaceDetectionResult =
         detectOnce {
