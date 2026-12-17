@@ -2191,12 +2191,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // closeAll retires idle sessions immediately and lets outstanding
             // leases close their own cores when their Tasks reach terminal state.
             // A fatal close error must not skip the independent executor shutdown.
+            var fatalCleanupError: Throwable? = null
             try {
                 detectorSessions.closeAll()
-            } finally {
-                // shutdown() drains callbacks already queued before detachment, but
-                // must not reject callbacks CameraX may still enqueue while an active
-                // use case is failing to detach from the destroyed lifecycle.
+            } catch (error: Throwable) {
+                fatalCleanupError = error
+            }
+            // shutdown() drains callbacks already queued before detachment, but
+            // must not reject callbacks CameraX may still enqueue while an active
+            // use case is failing to detach from the destroyed lifecycle.
+            try {
                 val executorCanStop = shouldShutdownCameraExecutor(
                     detectorClosing = detectorClosing.get(),
                     inFlightDetectorTasks = inFlightDetectorTasks.get(),
@@ -2208,7 +2212,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                     if (executorStopped) cameraExecutorShutdown.set(true)
                 }
+            } catch (error: Throwable) {
+                val previous = fatalCleanupError
+                if (previous == null) fatalCleanupError = error
+                else if (previous !== error) previous.addSuppressed(error)
             }
+            fatalCleanupError?.let { throw it }
         }
     }
 
