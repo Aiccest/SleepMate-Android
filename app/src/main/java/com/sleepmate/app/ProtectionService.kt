@@ -2190,21 +2190,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
             // closeAll retires idle sessions immediately and lets outstanding
             // leases close their own cores when their Tasks reach terminal state.
-            detectorSessions.closeAll()
-
-            // shutdown() drains callbacks already queued before detachment, but
-            // must not reject callbacks CameraX may still enqueue while an active
-            // use case is failing to detach from the destroyed lifecycle.
-            val executorCanStop = shouldShutdownCameraExecutor(
-                detectorClosing = detectorClosing.get(),
-                inFlightDetectorTasks = inFlightDetectorTasks.get(),
-                cameraAnalysisDetached = activeImageAnalysis == null
-            )
-            if (executorCanStop && !cameraExecutorShutdown.get()) {
-                val executorStopped = runCameraCleanupStep("shutdown camera executor") {
-                    cameraExecutor.shutdown()
+            // A fatal close error must not skip the independent executor shutdown.
+            try {
+                detectorSessions.closeAll()
+            } finally {
+                // shutdown() drains callbacks already queued before detachment, but
+                // must not reject callbacks CameraX may still enqueue while an active
+                // use case is failing to detach from the destroyed lifecycle.
+                val executorCanStop = shouldShutdownCameraExecutor(
+                    detectorClosing = detectorClosing.get(),
+                    inFlightDetectorTasks = inFlightDetectorTasks.get(),
+                    cameraAnalysisDetached = activeImageAnalysis == null
+                )
+                if (executorCanStop && !cameraExecutorShutdown.get()) {
+                    val executorStopped = runCameraCleanupStep("shutdown camera executor") {
+                        cameraExecutor.shutdown()
+                    }
+                    if (executorStopped) cameraExecutorShutdown.set(true)
                 }
-                if (executorStopped) cameraExecutorShutdown.set(true)
             }
         }
     }
@@ -3580,10 +3583,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (activeCameraProvider === providerAtDestroy) activeCameraProvider = null
         }
         synchronized(detectorLock) {
+            // Stop all future session acquisition immediately. closeDetectorIfIdle()
+            // retires the pool after LifecycleService reaches DESTROYED; outstanding
+            // frame/reset leases keep their own sessions alive until terminal completion.
             detectorClosing.set(true)
-            // Stop all future session acquisition immediately. Leased sessions
-            // remain alive only until their own frame/reset Tasks become terminal.
-            detectorSessions.closeAll()
         }
         // Let LifecycleService publish DESTROYED before the camera executor is
         // shut down. CameraX may still be detaching lifecycle-bound use cases
