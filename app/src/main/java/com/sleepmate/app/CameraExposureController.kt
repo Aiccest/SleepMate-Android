@@ -142,7 +142,11 @@ internal class CameraExposureController(
     }
 
     private fun clearCaptureOptionsSafely() {
-        runCatching { camera2Control?.clearCaptureRequestOptions() }
+        try {
+            camera2Control?.clearCaptureRequestOptions()
+        } catch (_: Exception) {
+            // A platform cleanup failure is best-effort; fatal Errors still propagate.
+        }
     }
 
     /**
@@ -177,7 +181,7 @@ internal class CameraExposureController(
                             // must release the reserved request count and reconcile state.
                         } catch (_: java.util.concurrent.CancellationException) {
                             // Cancellation is also a terminal request state.
-                        } catch (_: Throwable) {
+                        } catch (_: Exception) {
                             // An unexpected wait failure does not prove that CameraX has
                             // stopped applying the request. Retain ownership until isDone.
                             while (!future.isDone) {
@@ -227,8 +231,8 @@ internal class CameraExposureController(
     private fun emitDiagnostic(message: String) {
         try {
             diagnostic(message)
-        } catch (_: Throwable) {
-            // Preserve camera control and resource-drain behavior.
+        } catch (_: Exception) {
+            // Preserve camera control and resource-drain behavior without hiding fatal Errors.
         }
     }
 
