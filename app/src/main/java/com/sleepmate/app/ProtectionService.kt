@@ -313,26 +313,36 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // succeeded or the saved desired state has rejected this delivery.
         // Serialize that decision with explicit start/stop calls so a stop
         // cannot slip between the desired-state check and foreground startup.
-        val foregroundStarted = lifecycleRequests.acceptStartDelivery(
-            deliveredStartRequestId,
-            { isProtectionDesired(this) }
-        ) {
-            if (intent == null) {
-                SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
+        val foregroundStarted = try {
+            lifecycleRequests.acceptStartDelivery(
+                deliveredStartRequestId,
+                { isProtectionDesired(this) }
+            ) {
+                if (intent == null) {
+                    SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
+                }
+                SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
+                // Re-delivered reconcile/selection-change requests must not replace
+                // an active detection or sleep-confirmation status with the startup text.
+                val initialNotificationMessage = if (running.value) {
+                    lastNotificationMessage ?: "睡眠保护已启动，正在等待监测条件"
+                } else {
+                    "睡眠保护已启动，正在等待监测条件"
+                }
+                lastNotificationMessage = initialNotificationMessage
+                startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
+                // Publish running only after Android has accepted the foreground-service
+                // transition. If startForeground throws, callers must not see a live service.
+                running.value = true
             }
-            SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
-            // Re-delivered reconcile/selection-change requests must not replace
-            // an active detection or sleep-confirmation status with the startup text.
-            val initialNotificationMessage = if (running.value) {
-                lastNotificationMessage ?: "睡眠保护已启动，正在等待监测条件"
-            } else {
-                "睡眠保护已启动，正在等待监测条件"
-            }
-            lastNotificationMessage = initialNotificationMessage
-            startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
-            // Publish running only after Android has accepted the foreground-service
-            // transition. If startForeground throws, callers must not see a live service.
-            running.value = true
+        } catch (error: Exception) {
+            SleepMateLog.addCritical(
+                this,
+                "保护服务未能进入前台；保留用户开启意图并发布恢复提示；异常=${error.javaClass.simpleName}: ${error.message}"
+            )
+            notifyRecoveryRequired(this, "等待系统允许恢复")
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
         if (!foregroundStarted) {
             SleepMateLog.add(this, "收到启动/恢复请求，但用户期望状态为关闭；拒绝启动服务；action=${intent?.action ?: "系统重建（intent=null）"}")
