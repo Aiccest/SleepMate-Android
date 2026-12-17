@@ -223,11 +223,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshPermissions()
+        // Package/icon enumeration is needed on return from external settings,
+        // not during the initial permission snapshot or every protection start.
+        refreshPermissions(refreshAppList = true)
         restoreProtectionSafely("Activity恢复前台")
     }
 
-    fun refreshPermissions() {
+    fun refreshPermissions(refreshAppList: Boolean = false) {
         cameraGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val previousNotificationsGranted = notificationsGranted
         val appNotificationsEnabled = try {
@@ -253,7 +255,7 @@ class MainActivity : ComponentActivity() {
             ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
         } catch (_: Exception) { false }
         overlayPermissionGranted = Settings.canDrawOverlays(this)
-        loadLaunchableApps()
+        if (refreshAppList) loadLaunchableApps()
     }
 
     @Suppress("DEPRECATION")
@@ -982,7 +984,7 @@ private fun MonitorAppsScreen(
                 )
                 Text("已选 ${selectedPackages.size} 个", style = MaterialTheme.typography.labelLarge)
                 TextButton(
-                    onClick = { activity.refreshPermissions() },
+                    onClick = { activity.refreshPermissions(refreshAppList = true) },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) { Text("刷新") }
             }
