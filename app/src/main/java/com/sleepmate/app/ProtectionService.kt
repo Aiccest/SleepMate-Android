@@ -3392,7 +3392,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(CHANNEL_ID, "SleepMate 保护状态", NotificationManager.IMPORTANCE_LOW)
+            val channel = NotificationChannel(PROTECTION_NOTIFICATION_CHANNEL_ID, "SleepMate 保护状态", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
@@ -3405,7 +3405,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             this, 0, openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, PROTECTION_NOTIFICATION_CHANNEL_ID)
             .setContentIntent(contentPendingIntent)
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setContentTitle("SleepMate")
@@ -3527,7 +3527,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val MEDIA_PAUSE_SETTLE_MS = 250L
         private const val MOVEMENT_THRESHOLD = 1.0f
         private const val TAG = "SleepMate"
-        private const val CHANNEL_ID = "sleepguard_protection"
+        // Keep the legacy channel ID: Android persists channel identity and user-controlled settings by ID.
+        private const val PROTECTION_NOTIFICATION_PROTECTION_NOTIFICATION_CHANNEL_ID = "sleepguard_protection"
         private const val NOTIFICATION_ID = 1001
 
         private fun requestServiceStart(
