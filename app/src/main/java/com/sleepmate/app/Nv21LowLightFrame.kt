@@ -10,8 +10,6 @@ import java.nio.ByteBuffer
 internal object Nv21LowLightFrame {
     data class Result(
         val buffer: ByteBuffer,
-        val width: Int,
-        val height: Int,
         val rawMeanLuma: Float,
         val enhancedMeanLuma: Float,
         val methodsApplied: List<String>,
@@ -125,8 +123,6 @@ internal object Nv21LowLightFrame {
 
         return Result(
             buffer = packedBuffer,
-            width = width,
-            height = height,
             rawMeanLuma = rawMean,
             enhancedMeanLuma = enhancedMean,
             methodsApplied = methods,
