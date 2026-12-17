@@ -2143,8 +2143,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Every admitted frame reserves once and releases through its once-guarded
         // terminal path; the pre-submission failure path can release only once as well.
         inFlightDetectorTasks.decrementAndGet()
-        lease?.close()
-        closeDetectorIfIdle()
+        try {
+            lease?.close()
+        } finally {
+            // A fatal detector-close error must not skip the independent camera
+            // executor shutdown gate after the final in-flight task is released.
+            closeDetectorIfIdle()
+        }
     }
 
     private fun closeDetectorIfIdle() {
