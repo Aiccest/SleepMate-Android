@@ -149,7 +149,6 @@ internal data class MlKitFaceBox(
 )
 
 internal data class MlKitFaceDetectionResult(
-    val eligibleFaceCount: Int,
     val elapsedNanos: Long,
     val faces: List<MlKitFaceBox>,
     val errorMessage: String? = null,
@@ -175,14 +174,8 @@ internal fun mapRecoveryDetection(
     val mappedFaces = detection.faces.map {
         mapRecoveredFaceBoxToCameraX(it, baseWidth, baseHeight, recoveryRotation) ?: return null
     }
-    val eligible = mappedFaces.indices.count { index ->
-        val face = mappedFaces[index]
-        (face.right - face.left) / baseWidth.toFloat() >= 0.05f &&
-            faceVisibleAreaRatio(face, baseWidth, baseHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
-    }
     return detection.copy(
         faces = mappedFaces,
-        eligibleFaceCount = eligible,
         recoveryRotationDegrees = recoveryRotation
     )
 }
@@ -299,7 +292,8 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         if (dimensions == null || mediaImage.width != sourceWidth || mediaImage.height != sourceHeight) {
             val started = System.nanoTime()
             return MlKitOrientedFrame(MlKitFaceDetectionResult(
-                    0, System.nanoTime() - started, emptyList(),
+                    System.nanoTime() - started,
+                    emptyList(),
                     "Invalid CameraX MediaImage dimensions or rotation metadata"
                 ),
                 0, 0
@@ -463,7 +457,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         val dimensions = orientedFrameDimensions(width, height, rotation)
             ?: return MlKitOrientedFrame(
                 MlKitFaceDetectionResult(
-                    0,
                     System.nanoTime() - started,
                     emptyList(),
                     "Invalid NV21 frame dimensions or rotation"
@@ -776,10 +769,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
             val faces = mapped
             MlKitFaceDetectionResult(
-                                eligibleFaceCount = faces.count {
-                    (it.right - it.left) / frameWidth.toFloat() >= 0.05f &&
-                        faceVisibleAreaRatio(it, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
-                },
                 elapsedNanos = System.nanoTime() - started,
                 faces = faces,
             )
@@ -790,17 +779,20 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             // the external MediaImage frame until this Task becomes terminal.
             Thread.currentThread().interrupt()
             MlKitFaceDetectionResult(
-                0, System.nanoTime() - started, emptyList(),
+                    System.nanoTime() - started,
+                    emptyList(),
                 "Interrupted while waiting for ML Kit detection"
             )
         } catch (error: Exception) {
             MlKitFaceDetectionResult(
-                0, System.nanoTime() - started, emptyList(),
+                    System.nanoTime() - started,
+                    emptyList(),
                 error.javaClass.simpleName + ": " + (error.message ?: "ML Kit detection failed")
             )
         } catch (error: OutOfMemoryError) {
             MlKitFaceDetectionResult(
-                0, System.nanoTime() - started, emptyList(),
+                    System.nanoTime() - started,
+                    emptyList(),
                 "OutOfMemoryError: " + (error.message ?: "ML Kit detection ran out of memory")
             )
         }
