@@ -147,7 +147,6 @@ class CameraFrameRotationGeometryTest {
                     mouthCenter = toRecovered(baseMouth)
                 )
                 val recovered = MlKitFaceDetectionResult(
-                    faceCount = 1,
                     eligibleFaceCount = 1,
                     elapsedNanos = 123L,
                     faces = listOf(recoveredFace)
