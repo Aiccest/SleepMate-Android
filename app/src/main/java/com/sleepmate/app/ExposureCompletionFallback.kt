@@ -5,12 +5,17 @@ package com.sleepmate.app
  * the single-thread camera executor that must continue draining Analyzer callbacks.
  */
 internal object ExposureCompletionFallback {
-    fun dispatch(task: Runnable): Boolean {
-        return try {
-            Thread(task, "SleepMate-exposure-completion-fallback").apply {
+    fun dispatch(
+        task: Runnable,
+        startWorker: (Runnable) -> Unit = { command ->
+            Thread(command, "SleepMate-exposure-completion-fallback").apply {
                 isDaemon = true
                 start()
             }
+        }
+    ): Boolean {
+        return try {
+            startWorker(task)
             true
         } catch (_: Throwable) {
             // Never run a potentially unbounded hardware wait on the caller (often Main).
