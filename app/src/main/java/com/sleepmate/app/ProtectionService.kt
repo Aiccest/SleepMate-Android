@@ -473,6 +473,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             markForegroundStateUnknown("使用情况访问权限不可用", resetRecoveryThrottle = true)
             return false
         }
+        // Resolve the launcher once per poll. Initial recovery may replay many
+        // UsageEvents; querying PackageManager inside that loop repeats the same work.
+        val defaultLauncherPackage = getDefaultLauncherPackage()
         // UsageEvents timestamps use wall-clock time, but retry throttling must
         // use the monotonic elapsed-realtime clock so clock corrections cannot
         // postpone foreground-state recovery or trigger a rapid retry loop.
@@ -636,7 +639,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val relevant = eventPackage in selected ||
                     eventPackage == lastForegroundPackage ||
                     eventPackage == packageName ||
-                    eventPackage == getDefaultLauncherPackage()
+                    eventPackage == defaultLauncherPackage
                 if (relevant) {
                     val activePages = resumedActivities.entries
                         .filter { it.key.substringBefore('\u0000') in selected }
