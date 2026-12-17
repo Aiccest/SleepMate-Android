@@ -304,7 +304,18 @@ internal fun RecognitionExperimentScreen(
                                     request: CaptureRequest,
                                     result: TotalCaptureResult
                                 ) {
-                                    exposureController?.onCaptureResult(result)
+                                    try {
+                                        exposureController?.onCaptureResult(result)
+                                    } catch (exposureError: Exception) {
+                                        runCatchingException {
+                                            ContextCompat.getMainExecutor(activity).execute {
+                                                if (!disposed.get()) {
+                                                    exposureDiagnostic =
+                                                        "曝光采集反馈暂不可用：${exposureError.javaClass.simpleName}"
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         )
