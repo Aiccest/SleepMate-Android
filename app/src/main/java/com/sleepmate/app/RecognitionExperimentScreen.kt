@@ -169,9 +169,18 @@ internal fun RecognitionExperimentScreen(
                             )
                             Text("左眼概率：$left    右眼概率：$right    状态：${result.frameState}")
                             Text(
-                                "方向恢复：${result.recoveryRotationDegrees}°    探测：${result.recoveryAttempts}    检测耗时：${String.format(Locale.US, "%.1f", result.elapsedMs)} ms"
+                                "相机方向：${result.cameraRotationDegrees}°    方向恢复：${result.recoveryRotationDegrees}°    探测：${result.recoveryAttempts}"
                             )
+                            Text("检测耗时：${String.format(Locale.US, "%.1f", result.elapsedMs)} ms")
                             result.unknownCause?.let { Text("未知原因：$it") }
+                        }
+                        Text(
+                            "曝光：${mirror.exposureDiagnostic}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3
+                        )
+                        if (result == null) {
                         } else {
                             Text(
                                 "等待正式 ML Kit 首个结果；本页不会启动第二个检测器。",
