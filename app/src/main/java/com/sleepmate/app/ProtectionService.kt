@@ -2036,6 +2036,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "camera window #$windowId failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
             throw e
         } finally {
+            // Stop the UI mirror immediately; late frames during teardown cannot repopulate it.
+            FormalCameraMirror.endWindow(windowId, "正式摄像头窗口已结束；正在释放资源")
             // Close frame admission and invalidate the window before unregistering.
             // Any already-posted rotation callback will then fail its window-token check.
             synchronized(cameraWindowStateLock) {
@@ -2109,7 +2111,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } catch (_: Throwable) {
                 // Optional mirror diagnostics must not interrupt formal camera teardown.
             }
-            FormalCameraMirror.endWindow(windowId)
         }
     }
 
