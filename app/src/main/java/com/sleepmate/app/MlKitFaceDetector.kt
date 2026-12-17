@@ -696,7 +696,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 baseHeight
             )
         }
-        lastRecoveryNanos.set(now)
         val successfulRotations = mutableListOf<Int>()
         val recoveredByRotation = linkedMapOf<Int, MlKitFaceDetectionResult>()
         var recoveryHadTechnicalError = false
@@ -732,6 +731,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 }
             }
         }
+        // Start the cooldown after the complete recovery pass, not before it.
+        // A slow bidirectional probe must not immediately trigger another full
+        // recovery pass on the very next frame.
+        lastRecoveryNanos.set(System.nanoTime())
         val uniqueRotation = FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
             successfulRotations,
             hasTechnicalError = recoveryHadTechnicalError,
