@@ -99,6 +99,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var sensorRegisteredAtElapsedMs = 0L
     @Volatile private var lastSensorEventAtElapsedMs = 0L
     @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
+    @Volatile private var firstAcceptedFaceResultElapsedMs = 0L
     @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
     @Volatile private var maxSuccessfulFrameGapMs = 0L
     @Volatile private var awakeConfirmedInWindow = false
@@ -1309,6 +1310,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             firstAwakeEvidenceFrameAtElapsedMs = 0L
             lastAwakeEvidenceFrameAtElapsedMs = 0L
             firstSuccessfulFrameArrivalElapsedMs = 0L
+            firstAcceptedFaceResultElapsedMs = 0L
             lastSuccessfulFrameArrivalElapsedMs = 0L
             maxSuccessfulFrameGapMs = 0L
             cameraTaskDrainTimedOutInWindow = false
@@ -1907,6 +1909,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "camera window #$windowId: valid=$windowValid frames=$analyzedFrameCount " +
                         "faceFrames=$framesWithFaceInWindow validEyeFrames=$reliableEyeFramesInWindow " +
                         "unknownFrames=$unknownEyeFramesInWindow awakeConfirmed=$awakeConfirmedInWindow sleepCandidate=$sleepCandidateInWindow " +
+                        "firstMlKitResultMs=${if (firstSuccessfulFrameArrivalElapsedMs > 0L) leadingGapMs else -1L} " +
+                        "firstAcceptedFaceMs=${if (firstAcceptedFaceResultElapsedMs > 0L) firstAcceptedFaceResultElapsedMs - windowStartedAtElapsedMs else -1L} " +
                         "coverageMs=$coverageMs maxGapMs=$maximumWindowGapMs"
                 )
             }
@@ -2592,7 +2596,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 }
                             }
                             if (faces.isNotEmpty() && quality.acceptedFaceCount == 0) validationRejectedFramesInWindow++
-                            if (quality.acceptedFaceCount > 0) framesWithFaceInWindow++
+                            if (quality.acceptedFaceCount > 0) {
+                                framesWithFaceInWindow++
+                                if (firstAcceptedFaceResultElapsedMs == 0L) {
+                                    firstAcceptedFaceResultElapsedMs = frameArrivalElapsedMs
+                                }
+                            }
                             val targetIndex = quality.targetIndex
                             val targetFace = recognizedFrame.targetFace
                             val left = quality.leftEyeProbability
