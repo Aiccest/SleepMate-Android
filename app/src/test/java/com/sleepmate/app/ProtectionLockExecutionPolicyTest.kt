@@ -38,6 +38,10 @@ class ProtectionLockExecutionPolicyTest {
     fun lockedKeyguardCannotTriggerDeviceAdminLock() = assertRejected(keyguardUnlocked = false)
 
     @Test
+    fun pendingExplicitStopBlocksLockEvenWhenPreferenceRollbackLeavesEnabled() =
+        assertRejected(stopPending = true)
+
+    @Test
     fun committedProtectionActionRequiresEveryStopAndDeviceGate() {
         assertTrue(
             shouldExecuteProtectionAction(
@@ -101,7 +105,8 @@ class ProtectionLockExecutionPolicyTest {
         deviceInteractive: Boolean = true,
         protectionDesired: Boolean = true,
         keyguardUnlocked: Boolean = true,
-        adminActive: Boolean = true
+        adminActive: Boolean = true,
+        stopPending: Boolean = false
     ) {
         assertFalse(
             shouldExecuteDeviceAdminLock(
@@ -110,7 +115,8 @@ class ProtectionLockExecutionPolicyTest {
                 deviceInteractive,
                 protectionDesired,
                 keyguardUnlocked,
-                adminActive
+                adminActive,
+                stopPending
             )
         )
     }
