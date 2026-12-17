@@ -1552,7 +1552,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         val resetCompletionHandled = AtomicBoolean(false)
                         // A hung reset must not keep this window's frame gate closed forever.
                         // Retire only if this exact orientation generation is still current.
-                        scope.launch {
+                        val resetTimeoutJob = scope.launch {
                             delay(CAMERA_TASK_DRAIN_TIMEOUT_MS)
                             // Keep the generation check, timeout claim, and session retirement
                             // inside the same window-state critical section. Otherwise a newer
@@ -1577,6 +1577,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             }
                         }
                         orientationReset.addOnCompleteListener(java.util.concurrent.Executor { command -> command.run() }) { completed ->
+                            // The timeout is only a fallback for a genuinely unfinished reset.
+                            // Do not keep a delayed coroutine alive after the Task has terminated.
+                            resetTimeoutJob.cancel()
                             try {
                                 cameraExecutor.execute {
                                     if (!resetCompletionHandled.compareAndSet(false, true)) return@execute
