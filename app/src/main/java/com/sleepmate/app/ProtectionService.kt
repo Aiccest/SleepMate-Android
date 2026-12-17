@@ -3375,7 +3375,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val lingeringAnalysis = activeImageAnalysis
             if (lingeringAnalysis != null) {
                 val lingeringProvider = activeCameraProvider
-                runCameraCleanupStep("retry analyzer clear after lifecycle destroy") {
+                val analyzerClearedAfterDestroy = runCameraCleanupStep("retry analyzer clear after lifecycle destroy") {
                     lingeringAnalysis.clearAnalyzer()
                 }
                 val detachedAfterDestroy = runCameraCleanupStep("retry analysis unbind after lifecycle destroy") {
@@ -3393,7 +3393,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     }
                 } else false
-                if (isCameraAnalysisDetached(detachedAfterDestroy, providerReportsDetached)) {
+                if (isCameraAnalysisDetached(
+                        unbindSucceeded = detachedAfterDestroy,
+                        providerReportsDetached = providerReportsDetached,
+                        analyzerCleared = analyzerClearedAfterDestroy
+                    )
+                ) {
+                    // A successful clearAnalyzer() is sufficient for executor safety:
+                    // no new analyzer callbacks can be submitted. shutdown() drains
+                    // callbacks already queued, while in-flight ML Kit leases are gated
+                    // separately. Keep the provider unbind attempt independent.
                     if (activeImageAnalysis === lingeringAnalysis) activeImageAnalysis = null
                     if (activeCameraProvider === lingeringProvider) activeCameraProvider = null
                 }
@@ -3734,8 +3743,9 @@ internal fun shouldShutdownCameraExecutor(
 
 internal fun isCameraAnalysisDetached(
     unbindSucceeded: Boolean,
-    providerReportsDetached: Boolean
-): Boolean = unbindSucceeded || providerReportsDetached
+    providerReportsDetached: Boolean,
+    analyzerCleared: Boolean = false
+): Boolean = unbindSucceeded || providerReportsDetached || analyzerCleared
 
 internal fun shouldExecuteDeviceAdminLock(
     protectionJobActive: Boolean,
