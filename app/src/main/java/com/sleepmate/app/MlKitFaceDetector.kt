@@ -22,7 +22,7 @@ import kotlin.math.min
 
 private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
 /**
- * Verifies that a CameraX-normalized bitmap and MediaImage rotation describe
+ * Verifies that a CameraX-normalized frame and MediaImage rotation describe
  * the same upright coordinate space before ML Kit boxes are consumed.
  */
 internal fun normalizeCameraRotationDegrees(rotationDegrees: Int): Int =
@@ -200,10 +200,10 @@ internal data class MlKitOrientedFrame(
 
 /**
  * ML Kit face-detection adapter shared by formal monitoring and the recognition
- * experiment. It returns face boxes, eye probabilities, pose and contour data in
- * upright-frame coordinates. The formal MediaImage path avoids a full-frame rotated frame copy
- * and uses rotation metadata for side-lying recovery. Stable target tracking
- * and identity protection are applied downstream by FaceValidationEngine.
+ * experiment. It returns face boxes, eye probabilities, and posture landmarks in
+ * upright-frame coordinates. Side-lying recovery uses rotation metadata rather
+ * than materializing a rotated frame. Stable target tracking and identity
+ * protection are applied downstream by FaceValidationEngine.
  */
 internal class MlKitFaceDetector(context: Context) : Closeable {
     private val detector: FaceDetector
@@ -250,7 +250,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             // Match the downstream 5% face-width gate instead of ML Kit's
             // larger default minimum, allowing smaller distant faces to be
-            // proposed without weakening contour or eye-probability validation.
+            // proposed without weakening downstream eye-probability validation.
             .setMinFaceSize(0.05f)
             .build()
         detector = FaceDetection.getClient(options)
