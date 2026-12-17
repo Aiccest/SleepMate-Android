@@ -96,6 +96,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastStartId: Int = 0
     private var sensorRegistered = false
     private var motionSensorAccuracyReliable = true
+    private var motionReference: AccelerometerReference? = null
     private var sensorRegisteredAtElapsedMs = 0L
     @Volatile private var lastSensorEventAtElapsedMs = 0L
     @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
@@ -779,6 +780,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
         motionSensorAccuracyReliable = true
+        motionReference = null
         val sensor = try {
             sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         } catch (e: Exception) {
@@ -805,6 +807,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         sensorRegisteredAtElapsedMs = if (sensorRegistered) SystemClock.elapsedRealtime() else 0L
         lastSensorEventAtElapsedMs = 0L
         stillSince = 0L
+        motionReference = null
         SleepMateLog.record(this, "motion sensor register result=$sensorRegistered")
     }
 
@@ -856,6 +859,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 sensorRegisteredAtElapsedMs = 0L
                 lastSensorEventAtElapsedMs = 0L
                 stillSince = 0L
+                motionReference = null
             }
         }
         try {
@@ -927,6 +931,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             values[1] * values[1] +
             values[2] * values[2]
         )
+        val reference = motionReference
+        val isMotion = isAccelerometerMotion(
+            magnitude = magnitude,
+            x = values[0],
+            y = values[1],
+            z = values[2],
+            reference = reference,
+            gravityMagnitude = SensorManager.GRAVITY_EARTH,
+            magnitudeThreshold = MOVEMENT_THRESHOLD,
+            orientationDeltaThreshold = ORIENTATION_MOVEMENT_THRESHOLD
+        )
+        if (reference == null) {
+            // Keep the first valid gravity vector for this sensor round.
+            // Updating it every sample would hide slow device rotation.
+            motionReference = AccelerometerReference(values[0], values[1], values[2])
+        }
         val now = SystemClock.elapsedRealtime()
         if (!isFreshMotionSensorSample(
                 sampleAtElapsedMs,
@@ -971,7 +991,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         val wasStill = stillSince > 0L
         lastSensorEventAtElapsedMs = sampleAtElapsedMs
-        val isMotion = kotlin.math.abs(magnitude - SensorManager.GRAVITY_EARTH) > MOVEMENT_THRESHOLD
         recordMotionDiagnosticSample(now, isMotion)
         if (isMotion) {
             if (wasStill || cameraJob?.isActive == true) {
@@ -3383,6 +3402,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         motionSensorAccuracyReliable = reliable
         stillSince = 0L
         lastSensorEventAtElapsedMs = 0L
+        motionReference = null
         SleepMateLog.record(
             this,
             "motion sensor accuracy changed reliable=$reliable status=$accuracy; stillness continuity reset"
@@ -3649,6 +3669,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val CAMERA_TASK_DRAIN_TIMEOUT_MS = 5_000L
         private const val MEDIA_PAUSE_SETTLE_MS = 250L
         private const val MOVEMENT_THRESHOLD = 1.0f
+        // A 1.5 m/s² gravity-vector change is approximately a 9° device rotation.
+        private const val ORIENTATION_MOVEMENT_THRESHOLD = 1.5f
         private const val TAG = "SleepMate"
         // Keep the legacy channel ID: Android persists channel identity and user-controlled settings by ID.
         private const val PROTECTION_NOTIFICATION_CHANNEL_ID = "sleepguard_protection"
