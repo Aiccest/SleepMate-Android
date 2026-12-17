@@ -541,7 +541,7 @@ internal fun RecognitionExperimentScreen(
                                                     lastPreviewUpdate.set(now)
                                                     liveDiagnostic = diagnostic + "\n预览坐标映射：CameraX CoordinateTransform"
                                                 }
-                                            } catch (mappingError: Throwable) {
+                                            } catch (mappingError: Exception) {
                                                 liveOverlays = emptyList()
                                                 liveDiagnostic = diagnostic + "\n预览坐标映射失败：" + mappingError.javaClass.simpleName
                                             }
@@ -778,7 +778,7 @@ internal fun RecognitionExperimentScreen(
                                                         }
                                                     }
                                                 }
-                                            } catch (resetError: Throwable) {
+                                            } catch (resetError: Exception) {
                                                 mainHandler.removeCallbacks(resetTimeout)
                                                 resetCompletionHandled.compareAndSet(false, true)
                                                 orientationAdmission.completeReset(resetTicket, false)
