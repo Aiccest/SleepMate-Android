@@ -19,8 +19,6 @@ import com.google.mlkit.vision.face.FaceLandmark
 import java.io.Closeable
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
@@ -312,12 +310,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             }
         }
     }
-    private val lastRecoveryNanos = AtomicLong(0L)
-    private val lockedUprightRotationDegrees = AtomicInteger(0)
+    // These posture fields are confined to recoveryExecutor, which is single-threaded.
+    private var lastRecoveryNanos = 0L
+    private var lockedUprightRotationDegrees = 0
     // A recovery correction is relative to the CameraX-normalized frame. It
     // must not survive a change in CameraX's base rotation.
-    private val lockedCameraRotationDegrees = AtomicInteger(-1)
-    private val lockedMissingFaceFrames = AtomicInteger(0)
+    private var lockedCameraRotationDegrees = -1
+    private var lockedMissingFaceFrames = 0
     // ML Kit Tasks cannot be cancelled by Tasks.await timeout. Bitmap-backed tasks
     // own an isolated copy; MediaImage-backed tasks retain the caller's ImageProxy
     // until the underlying Google Task itself reaches a terminal state.
@@ -429,10 +428,10 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 try {
                     recoveryExecutor.execute {
                         try {
-                            lockedUprightRotationDegrees.set(0)
-                            lockedCameraRotationDegrees.set(-1)
-                            lockedMissingFaceFrames.set(0)
-                            lastRecoveryNanos.set(0L)
+                            lockedUprightRotationDegrees = 0
+                            lockedCameraRotationDegrees = -1
+                            lockedMissingFaceFrames = 0
+                            lastRecoveryNanos = 0L
                             completion.trySetResult(null)
                         } catch (error: Throwable) {
                             completion.trySetException(
@@ -460,13 +459,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     }
 
     /** Release a stale posture lock and its consecutive-miss history together. */
-    private fun releaseLockedRotation(expectedRotation: Int) {
-        lockedUprightRotationDegrees.compareAndSet(expectedRotation, 0)
-        lockedCameraRotationDegrees.set(-1)
-        lockedMissingFaceFrames.set(0)
+    private fun releaseLockedRotation() {
+        lockedUprightRotationDegrees = 0
+        lockedCameraRotationDegrees = -1
+        lockedMissingFaceFrames = 0
         // A released posture lock means the camera may now face a new direction.
         // Do not let the cooldown from the old lock's discovery delay reacquisition.
-        lastRecoveryNanos.set(0L)
+        lastRecoveryNanos = 0L
     }
 
     private fun eligibleFaceCount(
@@ -603,14 +602,14 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         detect: (rotation: Int, width: Int, height: Int) -> MlKitFaceDetectionResult
     ): MlKitOrientedFrame {
         val started = System.nanoTime()
-        var lockedRotation = lockedUprightRotationDegrees.get()
+        var lockedRotation = lockedUprightRotationDegrees
         if (lockedRotation != 0 && FaceOrientationRecoveryPolicy.shouldResetLockedRotation(
-                lockedCameraRotationDegrees.get(), normalizedRotation
+                lockedCameraRotationDegrees, normalizedRotation
             )
         ) {
             // CameraX has already changed the base image orientation. A
             // correction learned in the previous base space is no longer valid.
-            releaseLockedRotation(lockedRotation)
+            releaseLockedRotation()
             lockedRotation = 0
         }
         if (lockedRotation != 0) {
@@ -633,16 +632,16 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             val hasSingleEligibleFace =
                 eligibleFaceCount(detection, rotatedWidth, rotatedHeight) == 1
             val missingFrames = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(
-                lockedMissingFaceFrames.get(),
+                lockedMissingFaceFrames,
                 faceDetected = hasSingleEligibleFace
             )
-            lockedMissingFaceFrames.set(missingFrames)
+            lockedMissingFaceFrames = missingFrames
             if (FaceOrientationRecoveryPolicy.shouldReleaseLockedRotation(missingFrames)) {
-                releaseLockedRotation(lockedRotation)
+                releaseLockedRotation()
             }
             val mapped = mapRecoveryDetection(detection, baseWidth, baseHeight, lockedRotation)
                 ?: run {
-                    releaseLockedRotation(lockedRotation)
+                    releaseLockedRotation()
                     return MlKitOrientedFrame(
                         null,
                         detection.copy(
@@ -671,7 +670,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             )
         }
         val now = System.nanoTime()
-        if (now - lastRecoveryNanos.get() < 700_000_000L) {
+        if (now - lastRecoveryNanos < 700_000_000L) {
             return MlKitOrientedFrame(
                 null,
                 first.copy(elapsedNanos = System.nanoTime() - started),
@@ -734,16 +733,16 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         // Start the cooldown after the complete recovery pass, not before it.
         // A slow bidirectional probe must not immediately trigger another full
         // recovery pass on the very next frame.
-        lastRecoveryNanos.set(System.nanoTime())
+        lastRecoveryNanos = System.nanoTime()
         val uniqueRotation = FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(
             successfulRotations,
             hasTechnicalError = recoveryHadTechnicalError,
             hasAmbiguousResult = recoveryHadAmbiguousResult
         )
         if (uniqueRotation != null) {
-            lockedCameraRotationDegrees.set(normalizedRotation)
-            lockedUprightRotationDegrees.set(uniqueRotation)
-            lockedMissingFaceFrames.set(0)
+            lockedCameraRotationDegrees = normalizedRotation
+            lockedUprightRotationDegrees = uniqueRotation
+            lockedMissingFaceFrames = 0
             return MlKitOrientedFrame(
                 null,
                 requireNotNull(recoveredByRotation[uniqueRotation]).copy(
