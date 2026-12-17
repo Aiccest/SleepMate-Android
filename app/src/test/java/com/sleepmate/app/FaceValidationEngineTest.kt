@@ -52,7 +52,7 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun defaultMlKitValidationKeepsStrictFrameBoundaryWithOnePixelAllowance() {
+    fun strictVisibleAreaModeKeepsFrameBoundaryWithOnePixelAllowance() {
         val result = FaceValidationEngine(minimumVisibleAreaRatio = 1f).validateMlKitFrameDetailed(
             candidates = listOf(
                 face(-1f, 0f, 80f, 100f),
