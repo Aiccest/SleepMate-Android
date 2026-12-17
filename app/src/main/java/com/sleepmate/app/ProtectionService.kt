@@ -332,7 +332,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
             // Publish running only after Android has accepted the foreground-service
             // transition. If startForeground throws, callers must not see a live service.
-            protectionDesired.value = true
             running.value = true
         }
         if (!foregroundStarted) {
@@ -3442,10 +3441,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     companion object {
         val running = MutableStateFlow(false)
-        // User intent is independent from the live service instance. The Activity
-        // refreshes this from persistent storage when it resumes, so a process
-        // recreation never presents an enabled-but-missing service as stopped.
-        val protectionDesired = MutableStateFlow(false)
         // Shared lifecycle request state is isolated in a pure Kotlin coordinator
         // so production transitions and JVM tests exercise the same implementation.
         private val lifecycleRequests = ProtectionLifecycleRequestCoordinator()
@@ -3496,7 +3491,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             writer.setDesired(enabled) { error ->
                 Log.w(TAG, "Stored protection state is invalid; rollback baseline defaults to disabled", error)
             }
-            protectionDesired.value = enabled
         }
 
         const val ACTION_START = "com.sleepmate.app.START"
@@ -3580,17 +3574,57 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
 
+        /**
+         * Publishes a user-visible recovery notice only while protection is still
+         * desired but this process has no running service. It must never replace
+         * the foreground notification of a service that is actually active.
+         */
+        fun notifyRecoveryRequired(context: Context, message: String) {
+            if (!isProtectionDesired(context) || running.value) return
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val channel = NotificationChannel(
+                        PROTECTION_NOTIFICATION_CHANNEL_ID,
+                        "SleepMate 保护状态",
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                    context.getSystemService(NotificationManager::class.java)
+                        .createNotificationChannel(channel)
+                }
+                val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val contentPendingIntent = PendingIntent.getActivity(
+                    context,
+                    0,
+                    openAppIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notice = NotificationCompat.Builder(context, PROTECTION_NOTIFICATION_CHANNEL_ID)
+                    .setContentIntent(contentPendingIntent)
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                    .setContentTitle("SleepMate")
+                    .setContentText(message)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .build()
+                context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notice)
+                SleepMateLog.add(context, "保护恢复通知已发布；内容=$message")
+            } catch (error: Exception) {
+                SleepMateLog.add(
+                    context,
+                    "保护恢复通知发布失败；内容=$message；异常=${error.javaClass.simpleName}: ${error.message}"
+                )
+                Log.w(TAG, "Unable to publish protection recovery notification", error)
+            }
+        }
+
         // Recovery never changes the saved preference; it only reconciles a missing service.
         fun restoreIfEnabled(context: Context) {
             lifecycleRequests.withLock {
-                // Refresh the UI-facing intent after process recreation. This is
-                // deliberately separate from running: desired=true never means
-                // that the foreground service is already active.
-                val desiredEnabled = isProtectionDesired(context)
-                protectionDesired.value = desiredEnabled
                 // A failed persistence write must not let Activity recreation undo
                 // an explicit stop request in the still-running process.
-                if (!lifecycleRequests.shouldRestore(desiredEnabled)) return@withLock
+                if (!lifecycleRequests.shouldRestore(isProtectionDesired(context))) return@withLock
                 requestServiceStart(context, if (running.value) ACTION_RECONCILE else ACTION_RECOVER)
             }
         }
