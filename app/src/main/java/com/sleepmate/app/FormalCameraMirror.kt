@@ -9,6 +9,7 @@ import androidx.camera.core.ImageProxy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.util.concurrent.Executors
@@ -88,12 +89,14 @@ internal object FormalCameraMirror {
         return Closeable {
             if (closed.compareAndSet(false, true) && subscribers.decrementAndGet() == 0) {
                 pendingInput.set(null)
-                mutableSnapshot.value = mutableSnapshot.value.copy(
-                    bitmap = null,
-                    bitmapTimestampNs = -1L,
-                    result = null,
-                    status = if (mutableSnapshot.value.active) "正式摄像头运行中；等待实验页订阅" else "等待正式摄像头窗口"
-                )
+                mutableSnapshot.update { current ->
+                    current.copy(
+                        bitmap = null,
+                        bitmapTimestampNs = -1L,
+                        result = null,
+                        status = if (current.active) "正式摄像头运行中；等待实验页订阅" else "等待正式摄像头窗口"
+                    )
+                }
             }
         }
     }
@@ -109,26 +112,28 @@ internal object FormalCameraMirror {
     }
 
     fun clearFrame(windowId: Long, reason: String) {
-        val current = mutableSnapshot.value
-        if (!current.active || current.windowId != windowId) return
         pendingInput.set(null)
-        mutableSnapshot.value = current.copy(
-            status = reason,
-            bitmap = null,
-            bitmapTimestampNs = -1L,
-            result = null
-        )
+        mutableSnapshot.update { current ->
+            if (!current.active || current.windowId != windowId) current
+            else current.copy(
+                status = reason,
+                bitmap = null,
+                bitmapTimestampNs = -1L,
+                result = null
+            )
+        }
     }
 
     fun endWindow(windowId: Long, reason: String = "正式摄像头窗口已结束") {
-        val current = mutableSnapshot.value
-        if (current.windowId != windowId) return
         pendingInput.set(null)
-        mutableSnapshot.value = Snapshot(
-            active = false,
-            windowId = windowId,
-            status = reason
-        )
+        mutableSnapshot.update { current ->
+            if (current.windowId != windowId) current
+            else Snapshot(
+                active = false,
+                windowId = windowId,
+                status = reason
+            )
+        }
     }
 
     fun stopAll(reason: String = "正式摄像头服务已停止") {
@@ -148,14 +153,20 @@ internal object FormalCameraMirror {
         if (now - previous < PREVIEW_INTERVAL_MS || !lastCopyAtMs.compareAndSet(previous, now)) return
         try {
             val input = copyPreviewInput(windowId, proxy) ?: return
-            val current = mutableSnapshot.value
-            if (!current.active || current.windowId != windowId || subscribers.get() <= 0) return
-            mutableSnapshot.value = current.copy(
-                status = "正式识别帧已接收",
-                bitmap = null,
-                bitmapTimestampNs = input.timestampNs,
-                result = current.result?.takeIf { it.timestampNs == input.timestampNs }
-            )
+            var accepted = false
+            mutableSnapshot.update { current ->
+                if (!current.active || current.windowId != windowId || subscribers.get() <= 0) current
+                else {
+                    accepted = true
+                    current.copy(
+                        status = "正式识别帧已接收",
+                        bitmap = null,
+                        bitmapTimestampNs = input.timestampNs,
+                        result = current.result?.takeIf { it.timestampNs == input.timestampNs }
+                    )
+                }
+            }
+            if (!accepted) return
             pendingInput.set(input)
             scheduleConversion()
         } catch (_: Throwable) {
@@ -165,15 +176,18 @@ internal object FormalCameraMirror {
 
     fun publishResult(windowId: Long, result: FrameResult) {
         if (subscribers.get() <= 0) return
-        val current = mutableSnapshot.value
-        if (!current.active || current.windowId != windowId) return
-        val sameFrame = current.bitmapTimestampNs == result.timestampNs
-        mutableSnapshot.value = current.copy(
-            status = "正式 ML Kit 结果已更新",
-            bitmap = current.bitmap.takeIf { sameFrame },
-            bitmapTimestampNs = current.bitmapTimestampNs.takeIf { sameFrame } ?: -1L,
-            result = result
-        )
+        mutableSnapshot.update { current ->
+            if (!current.active || current.windowId != windowId) current
+            else {
+                val sameFrame = current.bitmapTimestampNs == result.timestampNs
+                current.copy(
+                    status = "正式 ML Kit 结果已更新",
+                    bitmap = current.bitmap.takeIf { sameFrame },
+                    bitmapTimestampNs = current.bitmapTimestampNs.takeIf { sameFrame } ?: -1L,
+                    result = result
+                )
+            }
+        }
     }
 
     private fun scheduleConversion() {
@@ -185,13 +199,12 @@ internal object FormalCameraMirror {
                         val input = pendingInput.getAndSet(null) ?: break
                         if (subscribers.get() <= 0) continue
                         val bitmap = decodePreview(input) ?: continue
-                        val current = mutableSnapshot.value
-                        if (subscribers.get() > 0 &&
-                            current.active &&
-                            current.windowId == input.windowId &&
-                            current.bitmapTimestampNs == input.timestampNs
-                        ) {
-                            mutableSnapshot.value = current.copy(bitmap = bitmap)
+                        mutableSnapshot.update { current ->
+                            if (subscribers.get() > 0 &&
+                                current.active &&
+                                current.windowId == input.windowId &&
+                                current.bitmapTimestampNs == input.timestampNs
+                            ) current.copy(bitmap = bitmap) else current
                         }
                     }
                 } finally {
