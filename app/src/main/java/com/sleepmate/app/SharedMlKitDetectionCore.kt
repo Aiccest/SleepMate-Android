@@ -444,8 +444,8 @@ internal class SharedMlKitDetectionCore(
                             lastEvidenceRotationDegrees != currentRotationDegrees
                         ) {
                             validationEngine.resetEvidenceState()
-                            lastEvidenceRotationDegrees = currentRotationDegrees
                         }
+                        lastEvidenceRotationDegrees = currentRotationDegrees
                         val validation = validationEngine.validateMlKitFrameDetailed(
                             detection.faces,
                             orientedFrame.frameWidth,
