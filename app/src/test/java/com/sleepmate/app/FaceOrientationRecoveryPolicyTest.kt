@@ -125,6 +125,42 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun supersededPhysicalOrientationRequestCannotOverwriteLatestDirection() {
+        assertFalse(
+            FaceOrientationRecoveryPolicy.isCurrentPhysicalOrientationRequest(
+                requestedRotation = 1,
+                requestedGeneration = 4L,
+                currentRotation = 3,
+                currentGeneration = 5L
+            )
+        )
+        assertFalse(
+            FaceOrientationRecoveryPolicy.isCurrentPhysicalOrientationRequest(
+                requestedRotation = 1,
+                requestedGeneration = 4L,
+                currentRotation = 1,
+                currentGeneration = 5L
+            )
+        )
+        assertFalse(
+            FaceOrientationRecoveryPolicy.isCurrentPhysicalOrientationRequest(
+                requestedRotation = 1,
+                requestedGeneration = 4L,
+                currentRotation = 1,
+                currentGeneration = 4L
+            ).not()
+        )
+        assertTrue(
+            FaceOrientationRecoveryPolicy.isCurrentPhysicalOrientationRequest(
+                requestedRotation = 3,
+                requestedGeneration = 8L,
+                currentRotation = 3,
+                currentGeneration = 8L
+            )
+        )
+    }
+
+    @Test
     fun onlyOneSuccessfulDirectionCanBeLocked() {
         assertEquals(270, FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(270)))
         assertEquals(180, FaceOrientationRecoveryPolicy.uniqueSuccessfulRotation(listOf(180)))
