@@ -986,6 +986,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             )
         ) {
             stillSince = 0L
+            // A long delivery gap also invalidates the old gravity baseline:
+            // the device may have rotated while no sensor evidence was available.
+            motionReference = null
         }
         // Only a fresh, in-order sample may establish or compare the gravity baseline.
         // Stale queued callbacks must not influence the next valid motion decision.
