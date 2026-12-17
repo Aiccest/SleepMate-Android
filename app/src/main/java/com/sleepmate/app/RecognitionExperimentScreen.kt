@@ -896,9 +896,14 @@ internal fun RecognitionExperimentScreen(
                 if (ProtectionService.running.value) {
                     // Retry only this experiment's use cases; never detach the
                     // service's unrelated camera bindings as a global fallback.
-                    unbindSucceeded = useCases
-                        .map { useCase -> runCatching { provider?.unbind(useCase) }.isSuccess }
-                        .all { it }
+                    val unbindResults = useCases.map { useCase ->
+                        runCatching { provider?.unbind(useCase) }.isSuccess
+                    }
+                    unbindSucceeded = unbindResults.all { it }
+                    val analysisIndex = useCases.indexOfFirst { it === boundAnalysis }
+                    if (analysisIndex < 0 || unbindResults[analysisIndex]) {
+                        analyzerDetached.set(true)
+                    }
                 } else {
                     unbindSucceeded = runCatching { provider?.unbindAll() }.isSuccess
                 }
