@@ -53,3 +53,46 @@ internal fun hasUsageEventQueryClockRollback(
     now: Long,
     overlapMs: Long
 ): Boolean = lastQueryAt > 0L && now < lastQueryAt - overlapMs
+
+
+/** Activity state rebuilt from ordered UsageEvents lifecycle records. */
+internal data class UsageActivityState(
+    val resumedCounts: LinkedHashMap<String, Int> = LinkedHashMap(),
+    val latestActivityKey: String? = null
+)
+
+/** Shared lifecycle transition used by startup replay and incremental polling. */
+internal fun reduceUsageActivityState(
+    current: UsageActivityState,
+    eventType: Int,
+    packageName: String,
+    className: String?,
+    sdkInt: Int
+): UsageActivityState {
+    val resumed = LinkedHashMap(current.resumedCounts)
+    var latest = current.latestActivityKey
+    val activityKey = packageName + "\u0000" + (className ?: "<unknown-activity>")
+    if (sdkInt >= Build.VERSION_CODES.Q &&
+        (eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
+            eventType == UsageEvents.Event.DEVICE_STARTUP)
+    ) {
+        resumed.clear()
+        latest = null
+    }
+    when {
+        isUsageActivityResumedEvent(eventType, sdkInt) -> {
+            val count = (resumed.remove(activityKey) ?: 0) + 1
+            resumed[activityKey] = count
+            latest = activityKey
+        }
+        isUsageActivityPausedEvent(eventType, sdkInt) -> {
+            val remaining = (resumed[activityKey] ?: 0) - 1
+            if (remaining > 0) resumed[activityKey] = remaining
+            else {
+                resumed.remove(activityKey)
+                if (latest == activityKey) latest = resumed.keys.lastOrNull()
+            }
+        }
+    }
+    return UsageActivityState(resumed, latest)
+}
