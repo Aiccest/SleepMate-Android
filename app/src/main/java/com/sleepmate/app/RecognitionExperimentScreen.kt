@@ -986,8 +986,11 @@ internal fun RecognitionExperimentScreen(
                 lateinit var cleanupObserver: LifecycleEventObserver
                 cleanupObserver = LifecycleEventObserver { owner, event ->
                     if (event == Lifecycle.Event.ON_DESTROY) {
-                        runCleanupStep { owner.lifecycle.removeObserver(cleanupObserver) }
-                        runCleanupStep { handleActivityDestroyedAfterDispatch() }
+                        try {
+                            runCatchingException { owner.lifecycle.removeObserver(cleanupObserver) }
+                        } finally {
+                            handleActivityDestroyedAfterDispatch()
+                        }
                     }
                 }
                 val observerRegistered = runCleanupStep {
@@ -1004,7 +1007,7 @@ internal fun RecognitionExperimentScreen(
                         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
                         override fun onActivityDestroyed(destroyedActivity: Activity) {
                             if (destroyedActivity === activity) {
-                                runCleanupStep { handleActivityDestroyedAfterDispatch() }
+                                handleActivityDestroyedAfterDispatch()
                             }
                         }
                     }
