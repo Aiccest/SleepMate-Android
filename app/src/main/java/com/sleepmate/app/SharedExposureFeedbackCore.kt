@@ -159,8 +159,6 @@ internal class SharedExposureFeedbackCore {
         compensationUpper: Int,
         compensationStepEv: Double,
         aeLockAvailable: Boolean,
-        aeLockActive: Boolean,
-        manualModeActive: Boolean,
         manualSensorSupported: Boolean
     ): Decision {
         if (nowElapsedMs - lastAdjustmentAtElapsedMs < ADJUSTMENT_INTERVAL_MS) return Decision.None
@@ -170,12 +168,12 @@ internal class SharedExposureFeedbackCore {
             highBrightnessSamples = 0
             stableBrightnessSamples++
             return if (stableBrightnessSamples >= REQUIRED_STABLE_SAMPLES &&
-                aeLockAvailable && !aeLockActive && !manualModeActive
+                aeLockAvailable && !aeLockActiveState && !manualModeActiveState
             ) Decision.SetAeLock(true) else Decision.None
         }
 
         stableBrightnessSamples = 0
-        if (aeLockActive) return Decision.SetAeLock(false)
+        if (aeLockActiveState) return Decision.SetAeLock(false)
 
         if (mean < DARK_LUMA_THRESHOLD) {
             lowBrightnessSamples++
@@ -189,7 +187,7 @@ internal class SharedExposureFeedbackCore {
             return Decision.None
         }
 
-        if (manualModeActive) {
+        if (manualModeActiveState) {
             return if (lowBrightnessSamples >= REQUIRED_DARK_SAMPLES ||
                 highBrightnessSamples >= REQUIRED_BRIGHT_SAMPLES
             ) Decision.AdjustManualExposure else Decision.None
