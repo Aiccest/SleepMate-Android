@@ -65,16 +65,14 @@ class FaceValidationEngineTest {
                 null,
                 engine.targetMlKitIndexForFrame(
                     candidates = listOf(invalid),
-                    acceptedIndexes = setOf(0),
-                    poseData = emptyList()
-                )
+                    acceptedIndexes = setOf(0))
             )
         }
 
         // Invalid geometry must not contribute to the three-frame stable lock.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(valid), setOf(0), emptyList()))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(valid), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(valid), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(valid), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(valid), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(valid), setOf(0)))
     }
 
     @Test
@@ -120,16 +118,16 @@ class FaceValidationEngineTest {
         val engine = FaceValidationEngine()
         val candidate = face(100f, 100f, 220f, 220f)
 
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
 
         // A technical failure is not a face-missing frame, but it invalidates
         // the unconfirmed consecutive-hit sequence.
         engine.onTechnicalFailure()
 
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
     }
 
     @Test
@@ -138,15 +136,15 @@ class FaceValidationEngineTest {
         val candidate = face(100f, 100f, 220f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
         val lockedGeneration = engine.trackingGeneration()
 
         engine.onTechnicalFailure()
 
         assertEquals(lockedGeneration, engine.trackingGeneration())
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(candidate), setOf(0)))
         assertEquals(lockedGeneration, engine.trackingGeneration())
     }
 
@@ -157,22 +155,22 @@ class FaceValidationEngineTest {
         val returningFace = face(350f, 120f, 470f, 240f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
         val lostGeneration = engine.trackingGeneration()
 
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
         engine.onTechnicalFailure()
         assertEquals(lostGeneration, engine.trackingGeneration())
 
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
     }
 
     @Test
@@ -182,24 +180,24 @@ class FaceValidationEngineTest {
         val otherPerson = face(380f, 100f, 500f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         val lockedGeneration = engine.trackingGeneration()
 
         // One genuine no-match frame consumes the single tolerated miss.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0)))
         assertFalse(engine.isTargetLockLost())
         engine.onTechnicalFailure()
 
         // The failed frame interrupts the consecutive-miss run. A later
         // no-match is a fresh first miss, not evidence of sustained loss.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0)))
         assertFalse(engine.isTargetLockLost())
         assertEquals(lockedGeneration, engine.trackingGeneration())
 
         // A real matching frame recovers the existing lock without a new epoch.
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         assertEquals(lockedGeneration, engine.trackingGeneration())
     }
 
@@ -210,13 +208,13 @@ class FaceValidationEngineTest {
         val otherPerson = face(380f, 100f, 500f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         val lockedGeneration = engine.trackingGeneration()
 
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         assertFalse(engine.isTargetLockLost())
         assertEquals(lockedGeneration, engine.trackingGeneration())
     }
@@ -230,12 +228,12 @@ class FaceValidationEngineTest {
         val competingFace = face(70f, 70f, 310f, 310f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
 
         // Weak geometric overlap is not enough to transfer the locked identity.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(competingFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(competingFace), setOf(0)))
         assertFalse(engine.isTargetLockLost())
     }
 
@@ -246,13 +244,13 @@ class FaceValidationEngineTest {
         val otherPerson = face(380f, 100f, 500f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
 
         // The other person's face is accepted, but does not geometrically match
         // the locked target; it must not be returned as the current target.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0)))
         assertFalse(engine.isTargetLockLost())
     }
 
@@ -263,29 +261,29 @@ class FaceValidationEngineTest {
         val initialGeneration = engine.trackingGeneration()
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         // The initial lock starts a clean evidence epoch after pre-lock UNKNOWN frames.
         assertTrue(engine.trackingGeneration() > initialGeneration)
         val lockedGeneration = engine.trackingGeneration()
 
         // A tolerated miss does not change the subject's evidence generation.
-        assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
         assertEquals(lockedGeneration, engine.trackingGeneration())
 
         // Once the old track is actually lost, the next frame belongs to a new evidence epoch.
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
         assertTrue(engine.trackingGeneration() > lockedGeneration)
 
         val lostGeneration = engine.trackingGeneration()
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         assertEquals(lostGeneration, engine.trackingGeneration())
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         assertTrue(engine.trackingGeneration() > lostGeneration)
         val reacquiredGeneration = engine.trackingGeneration()
 
@@ -300,22 +298,22 @@ class FaceValidationEngineTest {
         val returningFace = face(350f, 120f, 470f, 240f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
 
         // A sustained empty scene marks the old geometric track as lost.
         repeat(3) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
 
         // A returning or repositioned single face is not trusted immediately:
         // the shared initial-acquisition stability gate must pass again.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
         assertFalse(engine.isTargetLockLost())
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
     }
 
     @Test
@@ -326,11 +324,11 @@ class FaceValidationEngineTest {
         val second = face(360f, 100f, 480f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
 
@@ -339,17 +337,15 @@ class FaceValidationEngineTest {
                 null,
                 engine.targetMlKitIndexForFrame(
                     listOf(first, second),
-                    setOf(0, 1),
-                    emptyList()
-                )
+                    setOf(0, 1))
             )
             assertTrue(engine.isTargetLockLost())
         }
 
         // Once the scene is unambiguous, a fresh three-frame acquisition is allowed.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(first), setOf(0)))
     }
 
     @Test
@@ -393,16 +389,16 @@ class FaceValidationEngineTest {
         val smallCompetitor = face(500f, 100f, 520f, 130f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
 
         // The first returning frame starts reacquisition but cannot lock yet.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
         assertFalse(engine.isTargetLockLost())
 
         // A rejected but visible competitor appears during the stability gate.
@@ -412,15 +408,14 @@ class FaceValidationEngineTest {
             engine.targetMlKitIndexForFrame(
                 listOf(returningFace, smallCompetitor),
                 setOf(0),
-                emptyList(),
                 reacquisitionAmbiguousIndexes = setOf(1)
             )
         )
 
         // The returning face must now complete a fresh three-frame sequence.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
     }
 
     @Test
@@ -431,11 +426,11 @@ class FaceValidationEngineTest {
         val smallCompetitor = face(500f, 100f, 520f, 130f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet(), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame( emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
 
@@ -446,7 +441,6 @@ class FaceValidationEngineTest {
                 engine.targetMlKitIndexForFrame(
                     listOf(returningFace, smallCompetitor),
                     setOf(0),
-                    emptyList(),
                     reacquisitionAmbiguousIndexes = ambiguousIndexes
                 )
             )
@@ -454,9 +448,9 @@ class FaceValidationEngineTest {
         }
 
         // Once the rejected competitor disappears, the same single-face stability gate applies.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(returningFace), setOf(0)))
     }
 
     @Test
@@ -470,18 +464,14 @@ class FaceValidationEngineTest {
                 null,
                 engine.targetMlKitIndexForFrame(
                     candidates = listOf(original),
-                    acceptedIndexes = setOf(0),
-                    poseData = emptyList()
-                )
+                    acceptedIndexes = setOf(0))
             )
         }
         assertEquals(
             0,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(original),
-                acceptedIndexes = setOf(0),
-                poseData = emptyList()
-            )
+                acceptedIndexes = setOf(0))
         )
 
         // A second face appears and ML Kit returns it before the locked face.
@@ -489,9 +479,7 @@ class FaceValidationEngineTest {
             1,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(additional, original),
-                acceptedIndexes = setOf(0, 1),
-                poseData = emptyList()
-            )
+                acceptedIndexes = setOf(0, 1))
         )
 
         // Candidate ordering changes again; the original target remains index 0.
@@ -499,9 +487,7 @@ class FaceValidationEngineTest {
             0,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(original, additional),
-                acceptedIndexes = setOf(0, 1),
-                poseData = emptyList()
-            )
+                acceptedIndexes = setOf(0, 1))
         )
     }
 
@@ -515,9 +501,9 @@ class FaceValidationEngineTest {
         val boundaryRejectedCompetitor = face(-160f, 100f, 120f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
 
         // Index 0 is accepted and matches the old box, but index 1 represents
         // a geometrically visible face rejected by the size/boundary gate.
@@ -540,14 +526,13 @@ class FaceValidationEngineTest {
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(original, boundaryRejectedCompetitor),
                 acceptedIndexes = validation.acceptedIndexes,
-                poseData = emptyList(),
                 reacquisitionAmbiguousIndexes = rejectedVisibleIndexes
             )
         )
         assertFalse(engine.isTargetLockLost())
 
         // The ambiguity consumes only the existing one-frame miss tolerance.
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         assertFalse(engine.isTargetLockLost())
     }
 
@@ -559,9 +544,9 @@ class FaceValidationEngineTest {
         val distantRejectedFace = face(500f, 100f, 820f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         val lockedGeneration = engine.trackingGeneration()
 
         val validation = engine.validateMlKitFrameDetailed(
@@ -582,7 +567,6 @@ class FaceValidationEngineTest {
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(original, distantRejectedFace),
                 acceptedIndexes = validation.acceptedIndexes,
-                poseData = emptyList(),
                 reacquisitionAmbiguousIndexes = rejectedVisibleIndexes
             )
         )
@@ -601,25 +585,23 @@ class FaceValidationEngineTest {
         val nearThresholdCompetitor = face(165f, 100f, 285f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         val lockedGeneration = engine.trackingGeneration()
 
         assertEquals(
             null,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(barelyStrongMatch, nearThresholdCompetitor),
-                acceptedIndexes = setOf(0, 1),
-                poseData = emptyList()
-            )
+                acceptedIndexes = setOf(0, 1))
         )
         assertFalse(engine.isTargetLockLost())
         assertEquals(lockedGeneration, engine.trackingGeneration())
 
         // A clear frame resets the one-frame miss tolerance before checking
         // the same ambiguous pair in reversed ML Kit candidate order.
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         assertFalse(engine.isTargetLockLost())
         assertEquals(lockedGeneration, engine.trackingGeneration())
 
@@ -628,9 +610,7 @@ class FaceValidationEngineTest {
             null,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(nearThresholdCompetitor, barelyStrongMatch),
-                acceptedIndexes = setOf(0, 1),
-                poseData = emptyList()
-            )
+                acceptedIndexes = setOf(0, 1))
         )
         assertFalse(engine.isTargetLockLost())
     }
@@ -645,9 +625,9 @@ class FaceValidationEngineTest {
         val rejectedCompetitor = face(-300f, 100f, 220f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         val lockedGeneration = engine.trackingGeneration()
 
         val validation = engine.validateMlKitFrameDetailed(
@@ -669,7 +649,6 @@ class FaceValidationEngineTest {
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(barelyStrongMatch, rejectedCompetitor),
                 acceptedIndexes = validation.acceptedIndexes,
-                poseData = emptyList(),
                 reacquisitionAmbiguousIndexes = rejectedIndexes
             )
         )
@@ -684,9 +663,9 @@ class FaceValidationEngineTest {
         val overlapping = face(110f, 100f, 230f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
 
         // Both accepted candidates overlap the old target above the IoU threshold.
         // The engine must not guess which one is the monitored person.
@@ -694,81 +673,14 @@ class FaceValidationEngineTest {
             null,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(original, overlapping),
-                acceptedIndexes = setOf(0, 1),
-                poseData = emptyList()
-            )
+                acceptedIndexes = setOf(0, 1))
         )
         assertFalse(engine.isTargetLockLost())
 
         // One ambiguous frame consumes the existing single-miss tolerance.
         // A clear continuation of the original target can still recover the lock.
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         assertFalse(engine.isTargetLockLost())
-    }
-
-    @Test
-    fun lockedFaceRemainsTargetWhenContoursTemporarilyDisappear() {
-        val engine = FaceValidationEngine()
-        val original = face(100f, 100f, 220f, 220f)
-        val competitor = face(360f, 100f, 480f, 220f)
-        val completePose = MlKitFacePose(
-            eulerXDegrees = 0f,
-            eulerYDegrees = 0f,
-            eulerZDegrees = 0f,
-            leftEyeContour = List(6) { MlKitFacePoint(120f + it, 140f) },
-            rightEyeContour = List(6) { MlKitFacePoint(180f + it, 140f) },
-            leftEyeCenterFromContour = true,
-            rightEyeCenterFromContour = true,
-            uprightOrderValid = true
-        )
-        val incompletePose = completePose.copy(
-            leftEyeContour = emptyList(),
-            rightEyeContour = emptyList()
-        )
-
-        repeat(2) {
-            assertEquals(
-                null,
-                engine.targetMlKitIndexForFrame(
-                    candidates = listOf(original),
-                    acceptedIndexes = setOf(0),
-                    poseData = listOf(completePose),
-                    requireCompleteContours = true
-                )
-            )
-        }
-        assertEquals(
-            0,
-            engine.targetMlKitIndexForFrame(
-                candidates = listOf(original),
-                acceptedIndexes = setOf(0),
-                poseData = listOf(completePose),
-                requireCompleteContours = true
-            )
-        )
-
-        // The locked person remains detected but temporarily loses both contours.
-        // The box tracker keeps the same identity; contour completeness is diagnostic only.
-        assertEquals(
-            0,
-            engine.targetMlKitIndexForFrame(
-                candidates = listOf(original, competitor),
-                acceptedIndexes = setOf(0, 1),
-                poseData = listOf(incompletePose, completePose),
-                requireCompleteContours = true
-            )
-        )
-
-        // Once the original face's contours recover, the same identity is returned.
-        assertEquals(
-            0,
-            engine.targetMlKitIndexForFrame(
-                candidates = listOf(original, competitor),
-                acceptedIndexes = setOf(0, 1),
-                poseData = listOf(completePose, completePose),
-                requireCompleteContours = true
-            )
-        )
     }
 
     @Test
@@ -782,17 +694,15 @@ class FaceValidationEngineTest {
                 null,
                 engine.targetMlKitIndexForFrame(
                     candidates = listOf(first, second),
-                    acceptedIndexes = setOf(0, 1),
-                    poseData = emptyList()
-                )
+                    acceptedIndexes = setOf(0, 1))
             )
         }
 
         // Once the scene contains exactly one accepted face, acquisition starts
         // from a clean sequence and still requires three consecutive frames.
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(first), setOf(0), emptyList()))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(first), setOf(0)))
     }
 
     @Test
@@ -815,9 +725,9 @@ class FaceValidationEngineTest {
         val crossingFromRight = face(140f, 100f, 260f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         val lockedGeneration = engine.trackingGeneration()
 
         // Both crossing faces overlap the old target box with IoU above 0.20.
@@ -827,9 +737,7 @@ class FaceValidationEngineTest {
             null,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(crossingFromLeft, crossingFromRight),
-                acceptedIndexes = setOf(0, 1),
-                poseData = emptyList()
-            )
+                acceptedIndexes = setOf(0, 1))
         )
         assertFalse(engine.isTargetLockLost())
         assertEquals(lockedGeneration, engine.trackingGeneration())
@@ -841,9 +749,7 @@ class FaceValidationEngineTest {
             null,
             engine.targetMlKitIndexForFrame(
                 candidates = listOf(crossingFromRight, crossingFromLeft),
-                acceptedIndexes = setOf(0, 1),
-                poseData = emptyList()
-            )
+                acceptedIndexes = setOf(0, 1))
         )
         assertTrue(engine.isTargetLockLost())
         assertTrue(engine.trackingGeneration() > lockedGeneration)
@@ -855,16 +761,16 @@ class FaceValidationEngineTest {
         val original = face(100f, 100f, 220f, 220f)
 
         repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
         }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0), emptyList()))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
 
         // The same face shifts modestly and its detected box grows. The overlap
         // remains above the locked-track threshold, so tracking must continue.
         val shiftedAndScaled = face(125f, 115f, 265f, 255f)
         assertEquals(
             0,
-            engine.targetMlKitIndexForFrame(listOf(shiftedAndScaled), setOf(0), emptyList())
+            engine.targetMlKitIndexForFrame(listOf(shiftedAndScaled), setOf(0))
         )
 
         // A rolled-face bounding box can become broader/taller without a camera
@@ -872,7 +778,7 @@ class FaceValidationEngineTest {
         val rolledFaceBox = face(110f, 100f, 280f, 270f)
         assertEquals(
             0,
-            engine.targetMlKitIndexForFrame(listOf(rolledFaceBox), setOf(0), emptyList())
+            engine.targetMlKitIndexForFrame(listOf(rolledFaceBox), setOf(0))
         )
         assertFalse(engine.isTargetLockLost())
     }
