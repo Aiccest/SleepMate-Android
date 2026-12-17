@@ -238,15 +238,32 @@ internal fun RecognitionExperimentScreen(
             val posted = runCatchingException {
                 Handler(Looper.getMainLooper()).post {
                     activityDestroyed.set(true)
+                    var fatalCleanupError: Throwable? = null
                     applicationLifecycleCallbacks?.let { callbacks ->
-                        runCatchingException { activity.application.unregisterActivityLifecycleCallbacks(callbacks) }
-                        applicationLifecycleCallbacks = null
+                        try {
+                            activity.application.unregisterActivityLifecycleCallbacks(callbacks)
+                        } catch (error: Throwable) {
+                            if (error !is Exception) fatalCleanupError = error
+                        } finally {
+                            applicationLifecycleCallbacks = null
+                        }
                     }
                     // CameraX has now received Activity ON_DESTROY and owns
                     // detachment of this Activity's use cases. Do not call the
                     // process-wide unbindAll(): the protection service may own
                     // separate use cases on the same ProcessCameraProvider.
-                    finishIfDrained()
+                    try {
+                        finishIfDrained()
+                    } catch (error: Throwable) {
+                        if (error !is Exception) {
+                            val previous = fatalCleanupError
+                            if (previous == null) fatalCleanupError = error
+                            else if (previous !== error) previous.addSuppressed(error)
+                        } else {
+                            throw error
+                        }
+                    }
+                    fatalCleanupError?.let { throw it }
                 }
             }.getOrDefault(false)
             if (!posted) activityDestroyCleanupScheduled.set(false)
