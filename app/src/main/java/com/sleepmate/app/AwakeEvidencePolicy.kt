@@ -63,4 +63,11 @@ internal fun evaluateSleepCandidateReason(
 internal fun resolveEyeEvidenceDecisionReason(
     awakeConfirmationReason: String?,
     sleepCandidateReason: String?
-): String? = sleepCandidateReason ?: awakeConfirmationReason
+): String? {
+    // The primary awake rule always wins. Sleep evidence may replace only the
+    // OPEN-vs-UNKNOWN fallback, never a primary-threshold confirmation.
+    if (awakeConfirmationReason == "original_thresholds") {
+        return awakeConfirmationReason
+    }
+    return sleepCandidateReason ?: awakeConfirmationReason
+}
