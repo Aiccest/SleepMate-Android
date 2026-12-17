@@ -299,7 +299,13 @@ internal class CameraExposureController(
     private fun applyAutomaticAntibandingHint() {
         if (!autoAntibandingSupported) return
         val control = camera2Control ?: return
-        if (!beginControlRequest()) return
+        // Antibanding is a Camera2 request too. Serialize it with EV/AE-lock/manual
+        // changes so the constructor's initial hint cannot race the first frame.
+        if (!exposureDecisionCore.tryBeginHardwareRequest()) return
+        if (!beginControlRequest()) {
+            exposureDecisionCore.finishHardwareRequest()
+            return
+        }
         // Include option construction in the guarded submission. Once the request
         // is reserved, even a synchronous builder failure must release its count so
         // close() cannot wait forever before clearing the Camera2 options.
@@ -320,6 +326,7 @@ internal class CameraExposureController(
                     }
                 }
             } finally {
+                exposureDecisionCore.finishHardwareRequest()
                 finishControlRequest()
             }
             return
@@ -338,6 +345,7 @@ internal class CameraExposureController(
                         }
                 }
             } finally {
+                exposureDecisionCore.finishHardwareRequest()
                 finishControlRequest()
             }
         }
