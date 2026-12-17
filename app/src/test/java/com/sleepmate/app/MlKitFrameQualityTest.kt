@@ -17,7 +17,6 @@ class MlKitFrameQualityTest {
             rightEyeOpenProbability = right
         )
         val detection = MlKitFaceDetectionResult(
-            faceCount = 1,
             eligibleFaceCount = 1,
             elapsedNanos = 0L,
             faces = listOf(face)
