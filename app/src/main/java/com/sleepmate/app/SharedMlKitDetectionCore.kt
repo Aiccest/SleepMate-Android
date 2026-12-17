@@ -62,7 +62,7 @@ internal fun <T> registerTerminalListenerOrDispatchWaiter(
     onComplete: (Task<T>) -> Unit,
     dispatchWaiter: (() -> Unit) -> Boolean = { wait ->
         try {
-            Thread(wait, "SleepMate-MlKit-Terminal-Wait").apply {
+            Thread({ wait() }, "SleepMate-MlKit-Terminal-Wait").apply {
                 isDaemon = true
                 start()
             }
