@@ -34,12 +34,12 @@ internal class FaceValidationEngine(
     }
 
     private var hasCurrentTarget = false
-    private var targetTrackingGeneration = 0L
+    private var targetEvidenceGeneration = 0L
     private var lastTrackingDiagnostic: String = "尚无跟踪帧"
 
     fun selectionDiagnostic(): String = lastTrackingDiagnostic
 
-    fun evidenceGeneration(): Long = targetTrackingGeneration
+    fun evidenceGeneration(): Long = targetEvidenceGeneration
 
     /** A technical failure breaks continuity but is not counted as a missing-face frame. */
     fun onTechnicalFailure() {
@@ -49,7 +49,7 @@ internal class FaceValidationEngine(
 
     fun resetTracking() {
         endCurrentEvidenceEpoch()
-        targetTrackingGeneration++
+        targetEvidenceGeneration++
         lastTrackingDiagnostic = "目标证据状态已重置"
     }
 
@@ -81,7 +81,7 @@ internal class FaceValidationEngine(
         }
 
         if (!hasCurrentTarget) {
-            targetTrackingGeneration++
+            targetEvidenceGeneration++
             hasCurrentTarget = true
         }
         lastTrackingDiagnostic = "当前帧唯一合格人脸（Face ${targetIndex + 1}）"
@@ -91,7 +91,7 @@ internal class FaceValidationEngine(
     private fun endCurrentEvidenceEpoch() {
         if (hasCurrentTarget) {
             hasCurrentTarget = false
-            targetTrackingGeneration++
+            targetEvidenceGeneration++
         }
     }
 
