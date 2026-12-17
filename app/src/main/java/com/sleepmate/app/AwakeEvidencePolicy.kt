@@ -21,7 +21,7 @@ internal fun evaluateAwakeConfirmationReason(
     return when {
         awakeRatio >= minimumAwakeRatio && unknownRatio <= maximumUnknownRatio ->
             "original_thresholds"
-        openFrames >= unknownFrames ->
+        openFrames > 0 && openFrames >= unknownFrames ->
             "open_frames_gte_unknown_frames"
         else -> null
     }
