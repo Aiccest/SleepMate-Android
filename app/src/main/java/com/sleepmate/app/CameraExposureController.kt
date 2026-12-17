@@ -33,6 +33,9 @@ internal class CameraExposureController(
     @Volatile private var closed = false
     private val requestLifecycleLock = Any()
     private var pendingControlRequests = 0
+    // If listener registration and fallback worker creation both fail, no waiter
+    // can release the request count. close() must still clear submitted interop options.
+    @Volatile private var completionDrainUnavailable = false
     private val completionExecutor = Executor { command -> command.run() }
     private val exposureState = camera.cameraInfo.exposureState
     private val camera2Info = runCatching { Camera2CameraInfo.from(camera.cameraInfo) }.getOrNull()
@@ -187,6 +190,13 @@ internal class CameraExposureController(
             // A hardware future may remain pending indefinitely, so wait on a dedicated
             // daemon thread rather than blocking that single-thread executor.
             if (!ExposureCompletionFallback.dispatch(waitForCompletion)) {
+                val shouldClearAfterClose = synchronized(requestLifecycleLock) {
+                    completionDrainUnavailable = true
+                    closed && interopOptionsApplied
+                }
+                // The request is already submitted. If teardown has committed, clear
+                // the Camera2 option builder even though its completion count cannot drain.
+                if (shouldClearAfterClose) clearCaptureOptionsSafely()
                 emitDiagnostic(
                     "EXPOSURE_COMPLETION_FALLBACK_UNAVAILABLE; pending request retained without blocking caller"
                 )
@@ -549,9 +559,10 @@ internal class CameraExposureController(
         val shouldClear = synchronized(requestLifecycleLock) {
             if (closed) return
             closed = true
-            pendingControlRequests == 0 &&
+            (pendingControlRequests == 0 &&
                 (interopOptionsApplied || exposureDecisionCore.manualModeActive ||
-                    exposureDecisionCore.aeLockActive)
+                    exposureDecisionCore.aeLockActive)) ||
+                (completionDrainUnavailable && interopOptionsApplied)
         }
         if (shouldClear) clearCaptureOptionsSafely()
     }
