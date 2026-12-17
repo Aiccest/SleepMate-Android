@@ -3427,9 +3427,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun pauseForegroundMediaBestEffort() {
         val selectedPackages = MediaAppPreferences.getSelectedPackages(this)
-        val targetPackage = lastForegroundPackage?.takeIf { it in selectedPackages }
+        // The last package is only a usable media target while the foreground
+        // monitor still confirms that a selected app is actually in front.
+        // Unknown state must never send a stale pause broadcast to an old app.
+        val targetPackage = lastForegroundPackage?.takeIf {
+            foregroundStateKnown && targetAppForeground && it in selectedPackages
+        }
         if (targetPackage == null) {
-            SleepMateLog.add(this, "当前前台应用不在所选媒体应用列表中；跳过定向暂停广播，继续保护流程")
+            val reason = if (!foregroundStateKnown) "前台状态未知" else "当前前台应用不在所选媒体应用列表中"
+            SleepMateLog.add(this, "$reason；跳过定向暂停广播，继续保护流程")
             return
         }
 
