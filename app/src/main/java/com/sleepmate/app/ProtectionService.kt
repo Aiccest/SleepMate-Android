@@ -366,8 +366,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             startForegroundMonitor()
             return START_STICKY
         }
-        // startForegroundMonitor() performs the initial foreground refresh
-        // synchronously on Main.immediate before entering its polling delay.
+        // A live monitor may currently be sleeping in its polling delay. A
+        // changed target list must invalidate the old foreground decision now,
+        // not keep analyzing an app that the user has just deselected.
+        if (intent?.action == ACTION_SELECTION_CHANGED && foregroundMonitorJob?.isActive == true) {
+            try {
+                refreshForegroundState()
+            } catch (error: Exception) {
+                SleepMateLog.add(
+                    this,
+                    "监测应用列表变更后立即刷新前台状态失败；转为未知并暂停检测：" +
+                        "${error.javaClass.simpleName}: ${error.message}"
+                )
+                markForegroundStateUnknown(
+                    reason = "监测应用列表变更后的前台刷新异常：${error.javaClass.simpleName}",
+                    notificationMessage = "无法确认所选应用是否在前台；睡眠检测已暂停，正在重试"
+                )
+            }
+        }
+        // When no monitor is active, startForegroundMonitor() performs the
+        // initial foreground refresh synchronously on Main.immediate.
         startForegroundMonitor()
         return START_STICKY
     }
