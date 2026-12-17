@@ -15,5 +15,9 @@ class SleepMateLogTranslationTest {
         assertTrue(activity.contains("页面类名=com.example.ReaderActivity"))
         assertTrue(SleepMateLog.translateDiagnosticMessage("awakeAtWindowEnd").contains("检测窗口结束时已确认清醒"))
         assertTrue(SleepMateLog.translateDiagnosticMessage("imageNull").contains("图像为空"))
+        assertTrue(
+            SleepMateLog.translateDiagnosticMessage("open_frames_gte_unknown_frames")
+                .contains("有效睁眼帧数不少于无法判断帧数")
+        )
     }
 }
