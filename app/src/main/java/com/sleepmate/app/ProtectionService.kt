@@ -2731,7 +2731,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                         observationDurationMs = eyeStateDuration,
                                         unknownRatio = unknownRatio,
                                         minimumReliableFrames = MIN_VALID_EYE_FRAMES,
-                                        minimumClosedFrames = MIN_SLEEP_CLOSED_EYE_FRAMES,
                                         minimumObservationDurationMs = MIN_AWAKE_OBSERVATION_DURATION_MS,
                                         minimumClosedRatio = MIN_SLEEP_CLOSED_EYE_RATIO,
                                         maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
@@ -3596,7 +3595,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         private const val MIN_VALID_EYE_FRAMES = 5
         private const val MIN_AWAKE_OBSERVATION_DURATION_MS = 1000L
-        private const val MIN_SLEEP_CLOSED_EYE_FRAMES = 4
         private const val MIN_SLEEP_CLOSED_EYE_RATIO = 0.80f
         private const val MIN_AWAKE_RATIO = 0.30f
         private const val MAX_UNKNOWN_FRAME_RATIO = 0.50f
