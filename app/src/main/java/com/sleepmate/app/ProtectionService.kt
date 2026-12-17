@@ -2739,6 +2739,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 hasMinimumEvidence = hasMinimumAwakeEvidence,
                                 awakeRatio = awakeRatio,
                                 unknownRatio = unknownRatio,
+                                openFrames = awakeEvidenceOpenFramesInWindow,
+                                unknownFrames = awakeEvidenceUnknownFramesInWindow,
                                 minimumAwakeRatio = MIN_AWAKE_RATIO,
                                 maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
                             )
@@ -2761,7 +2763,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             )
                             val awakeConfirmedNow =
                                 eyeDecisionReason == "original_thresholds" ||
-                                    eyeDecisionReason == "open_ratio_gte_unknown_ratio"
+                                    eyeDecisionReason == "open_frames_gte_unknown_frames"
                             if (awakeConfirmedNow && !awakeConfirmedInWindow) {
                                 awakeConfirmedInWindow = true
                                 // Close frame admission immediately. Already-submitted
