@@ -3418,6 +3418,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     screenInteractive = screenInteractive,
                     deviceInteractive = power.isInteractive,
                     protectionDesired = isProtectionDesired(this),
+                    stopPending = lifecycleRequests.isStopPending(),
                     keyguardUnlocked = !isKeyguardLockedSafely()
                 ).also { allowed ->
                     if (allowed) {
