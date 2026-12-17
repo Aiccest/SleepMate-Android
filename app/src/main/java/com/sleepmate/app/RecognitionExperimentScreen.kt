@@ -1,5 +1,13 @@
 package com.sleepmate.app
 
+/** Capture ordinary cleanup failures without hiding fatal VM/runtime Errors. */
+private inline fun <T> runCatchingException(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -195,7 +203,7 @@ internal fun RecognitionExperimentScreen(
             if (shouldClose) {
                 // A failure in one owned-resource shutdown must not prevent the
                 // remaining independent resources from being released.
-                runCatching { detector?.close() }
+                runCatchingException { detector?.close() }
             }
             // Never stop the analyzer executor while a bound ImageAnalysis may
             // still deliver frames. If both explicit detach paths fail, retain
@@ -204,7 +212,7 @@ internal fun RecognitionExperimentScreen(
                 (analyzerDetached.get() || activityDestroyed.get()) &&
                 analysisExecutorShutdown.compareAndSet(false, true)
             ) {
-                runCatching { analysisExecutor?.shutdown() }
+                runCatchingException { analysisExecutor?.shutdown() }
             }
         }
         fun handleActivityDestroyedAfterDispatch() {
@@ -212,11 +220,11 @@ internal fun RecognitionExperimentScreen(
             // Wait until LifecycleRegistry has delivered ON_DESTROY to CameraX's
             // own observers before treating Activity destruction as an analyzer
             // detach boundary. A queued analyzer callback still needs its executor.
-            val posted = runCatching {
+            val posted = runCatchingException {
                 Handler(Looper.getMainLooper()).post {
                     activityDestroyed.set(true)
                     applicationLifecycleCallbacks?.let { callbacks ->
-                        runCatching { activity.application.unregisterActivityLifecycleCallbacks(callbacks) }
+                        runCatchingException { activity.application.unregisterActivityLifecycleCallbacks(callbacks) }
                         applicationLifecycleCallbacks = null
                     }
                     // CameraX has now received Activity ON_DESTROY and owns
@@ -311,10 +319,10 @@ internal fun RecognitionExperimentScreen(
                                 } catch (error: Throwable) {
                                     if (error is Error) {
                                         // Sampling precedes ImageProxy ownership transfer.
-                                        runCatching { proxy.close() }
+                                        runCatchingException { proxy.close() }
                                         throw error
                                     }
-                                    runCatching {
+                                    runCatchingException {
                                         ContextCompat.getMainExecutor(activity).execute {
                                             if (!disposed.get()) {
                                                 exposureDiagnostic = "曝光反馈暂不可用：${error.javaClass.simpleName}"
@@ -328,7 +336,7 @@ internal fun RecognitionExperimentScreen(
                             // targetRotation.
                             val frameOrientationGeneration = tryBeginFrame(analysis)
                             if (frameOrientationGeneration == null) {
-                                runCatching { proxy.close() }
+                                runCatchingException { proxy.close() }
                                 return@setAnalyzer
                             }
                             val frameFinished = AtomicBoolean(false)
@@ -337,7 +345,7 @@ internal fun RecognitionExperimentScreen(
                                 try {
                                     // PreviewView owns display rendering; no frame bitmap is retained.
                                 } finally {
-                                    runCatching { proxy.close() }
+                                    runCatchingException { proxy.close() }
                                     detectInFlight.set(false)
                                     inFlight.decrementAndGet()
                                     finishIfDrained()
@@ -863,24 +871,24 @@ internal fun RecognitionExperimentScreen(
                 orientationAdmission.close()
             }
             providerInitCallbackRef.set(null)
-            runCatching { orientationEventListener?.disable() }
+            runCatchingException { orientationEventListener?.disable() }
             orientationEventListener = null
-            runCatching { previewView.removeOnLayoutChangeListener(previewLayoutChangeListener) }
-            runCatching { exposureController?.close() }
+            runCatchingException { previewView.removeOnLayoutChangeListener(previewLayoutChangeListener) }
+            runCatchingException { exposureController?.close() }
             exposureController = null
             // Analyzer detachment and provider unbinding are independent cleanup
             // steps. A failed clearAnalyzer must never skip unbind or executor drain.
             val analyzerClearSucceeded = if (boundAnalysis == null) {
                 true
             } else {
-                runCatching { boundAnalysis?.clearAnalyzer() }.isSuccess
+                runCatchingException { boundAnalysis?.clearAnalyzer() }.isSuccess
             }
             if (analyzerClearSucceeded) analyzerDetached.set(true)
 
             val useCases = listOfNotNull(boundPreview, boundAnalysis)
             var unbindSucceeded = useCases.isEmpty()
             if (useCases.isNotEmpty()) {
-                unbindSucceeded = runCatching {
+                unbindSucceeded = runCatchingException {
                     val activeProvider = provider
                         ?: throw IllegalStateException("Camera provider reference is unavailable during experiment disposal")
                     activeProvider.unbind(*useCases.toTypedArray())
@@ -896,7 +904,7 @@ internal fun RecognitionExperimentScreen(
                     // Retry only this experiment's use cases; never detach the
                     // service's unrelated camera bindings as a global fallback.
                     val unbindResults = useCases.map { useCase ->
-                        runCatching { provider?.unbind(useCase) }.isSuccess
+                        runCatchingException { provider?.unbind(useCase) }.isSuccess
                     }
                     unbindSucceeded = unbindResults.all { it }
                     val analysisIndex = useCases.indexOfFirst { it === boundAnalysis }
@@ -904,7 +912,7 @@ internal fun RecognitionExperimentScreen(
                         analyzerDetached.set(true)
                     }
                 } else {
-                    unbindSucceeded = runCatching { provider?.unbindAll() }.isSuccess
+                    unbindSucceeded = runCatchingException { provider?.unbindAll() }.isSuccess
                 }
             }
             if (unbindSucceeded) analyzerDetached.set(true)
@@ -919,7 +927,7 @@ internal fun RecognitionExperimentScreen(
                         handleActivityDestroyedAfterDispatch()
                     }
                 }
-                val observerRegistered = runCatching {
+                val observerRegistered = runCatchingException {
                     activity.lifecycle.addObserver(cleanupObserver)
                 }.isSuccess
                 if (!observerRegistered) {
@@ -937,7 +945,7 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                     }
-                    val callbacksRegistered = runCatching {
+                    val callbacksRegistered = runCatchingException {
                         activity.application.registerActivityLifecycleCallbacks(callbacks)
                     }.isSuccess
                     if (callbacksRegistered) {
