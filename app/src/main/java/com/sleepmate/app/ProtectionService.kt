@@ -1340,28 +1340,35 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 "waiting for ProcessCameraProvider; totalTimeout=${CAMERA_PROVIDER_TIMEOUT_MS}ms " +
                     "remainingMs=$providerWaitRemainingMs"
             )
-            val resolvedProvider = withTimeoutOrNull(providerWaitRemainingMs) {
-                suspendCancellableCoroutine<ProcessCameraProvider> { cont ->
-                    // A timed-out provider future may finish much later. Drop the
-                    // continuation reference on cancellation so its listener cannot
-                    // retain this service/camera window until global CameraX init ends.
-                    val continuationRef =
-                        AtomicReference<kotlinx.coroutines.CancellableContinuation<ProcessCameraProvider>?>(cont)
-                    cont.invokeOnCancellation { continuationRef.set(null) }
-                    future.addListener({
-                        val continuation = continuationRef.getAndSet(null)
-                            ?: return@addListener
-                        try {
-                            continuation.resume(future.get())
-                        } catch (e: Exception) {
-                            continuation.resumeWithException(e)
-                        }
-                    // Provider initialization can outlive a timed-out/cancelled camera window.
-                    // Do not schedule this tiny completion handoff on cameraExecutor: service
-                    // teardown may shut that executor down while the provider future is pending.
-                    }, java.util.concurrent.Executor { command -> command.run() })
-                }
-            } ?: throw IllegalStateException("Camera provider initialization timed out")
+            val resolvedProvider = if (future.isDone) {
+                // The provider may have finished while the independent ML Kit reset
+                // was running. Accept that completed result even if the reset itself
+                // consumed the provider's original wait budget.
+                future.get()
+            } else {
+                withTimeoutOrNull(providerWaitRemainingMs) {
+                    suspendCancellableCoroutine<ProcessCameraProvider> { cont ->
+                        // A timed-out provider future may finish much later. Drop the
+                        // continuation reference on cancellation so its listener cannot
+                        // retain this service/camera window until global CameraX init ends.
+                        val continuationRef =
+                            AtomicReference<kotlinx.coroutines.CancellableContinuation<ProcessCameraProvider>?>(cont)
+                        cont.invokeOnCancellation { continuationRef.set(null) }
+                        future.addListener({
+                            val continuation = continuationRef.getAndSet(null)
+                                ?: return@addListener
+                            try {
+                                continuation.resume(future.get())
+                            } catch (e: Exception) {
+                                continuation.resumeWithException(e)
+                            }
+                        // Provider initialization can outlive a timed-out/cancelled camera window.
+                        // Do not schedule this tiny completion handoff on cameraExecutor: service
+                        // teardown may shut that executor down while the provider future is pending.
+                        }, java.util.concurrent.Executor { command -> command.run() })
+                    }
+                } ?: throw IllegalStateException("Camera provider initialization timed out")
+            }
             provider = resolvedProvider
             val frontCameraAvailable = resolvedProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
             SleepMateLog.record(this, "camera provider ready; frontCameraAvailable=$frontCameraAvailable")
