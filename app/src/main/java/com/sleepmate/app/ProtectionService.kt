@@ -1769,7 +1769,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "providerRequestToReadyMs=${providerReadyAtElapsedMs - providerRequestAtElapsedMs} " +
                     "providerReadyToBindStartMs=${bindStartedAtElapsedMs - providerReadyAtElapsedMs} " +
                     "bindMs=${bindCompletedAtElapsedMs - bindStartedAtElapsedMs} " +
-                    "requestToBindMs=${bindCompletedAtElapsedMs - providerRequestAtElapsedMs}"
+                    "requestToBindMs=${bindCompletedAtElapsedMs - providerRequestAtElapsedMs} " +
+                    "stillnessToProviderRequestMs=${if (stillSince > 0L) providerRequestAtElapsedMs - stillSince else -1L}"
             )
             exposureController = try {
                 CameraExposureController(boundCamera, cameraExecutor) { message ->
