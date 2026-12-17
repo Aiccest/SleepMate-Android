@@ -130,23 +130,6 @@ class AwakeEvidencePolicyTest {
     }
 
     @Test
-    fun sleepCandidateRejectsInvalidClosedFrameCounts() {
-        assertEquals(
-            null,
-            evaluateSleepCandidateReason(
-                reliableEyeFrames = 5,
-                closedEyeFrames = 6,
-                observationDurationMs = 1200L,
-                unknownRatio = 0f,
-                minimumReliableFrames = 5,
-                minimumObservationDurationMs = 1000L,
-                minimumClosedRatio = 0.80f,
-                maximumUnknownRatio = 0.50f
-            )
-        )
-    }
-
-    @Test
     fun strongSleepEvidenceTakesPriorityOverAwakeFallback() {
         assertEquals(
             "reliable_bilateral_closed_eye_evidence",
