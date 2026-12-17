@@ -1780,10 +1780,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // detector session. Retired sessions may still finish independently;
             // their Tasks cannot contribute results to this window.
             withContext(NonCancellable + Dispatchers.Main) {
+                val closingExposureController = exposureController
                 runCameraCleanupStep("close window exposure controller") {
-                    exposureController?.close()
+                    closingExposureController?.close()
                 }
-                if (activeExposureController === exposureController) activeExposureController = null
+                if (activeExposureController === closingExposureController) activeExposureController = null
+                // Capture callbacks close over this local variable. Release the closed
+                // controller even if CameraX later rejects use-case unbinding.
+                exposureController = null
                 analysisDetached = analysis?.let { useCase ->
                     runCameraCleanupStep("clear window analyzer") {
                         useCase.clearAnalyzer()
@@ -1920,10 +1924,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             displayManager = null
 
             withContext(NonCancellable + Dispatchers.Main) {
+                val closingExposureController = exposureController
                 runCameraCleanupStep("close window exposure controller in finally") {
-                    exposureController?.close()
+                    closingExposureController?.close()
                 }
-                if (activeExposureController === exposureController) activeExposureController = null
+                if (activeExposureController === closingExposureController) activeExposureController = null
+                // A failed unbind may retain the use case and its capture callback.
+                // Do not let that callback retain the already-closed controller.
+                exposureController = null
                 if (!analysisDetached) {
                     analysis?.let { useCase ->
                         runCameraCleanupStep("clear window analyzer in finally") { useCase.clearAnalyzer() }
