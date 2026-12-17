@@ -2638,7 +2638,27 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 minimumAwakeRatio = MIN_AWAKE_RATIO,
                                 maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
                             )
-                            val awakeConfirmedNow = awakeConfirmationReason != null
+                            val sleepCandidateEvidenceReason =
+                                if (awakeConfirmationReason == "original_thresholds") null else {
+                                    evaluateSleepCandidateReason(
+                                        reliableEyeFrames = awakeEvidenceReliableFramesInWindow,
+                                        closedEyeFrames = awakeEvidenceClosedFramesInWindow,
+                                        observationDurationMs = eyeStateDuration,
+                                        unknownRatio = unknownRatio,
+                                        minimumReliableFrames = MIN_VALID_EYE_FRAMES,
+                                        minimumClosedFrames = MIN_SLEEP_CLOSED_EYE_FRAMES,
+                                        minimumObservationDurationMs = MIN_AWAKE_OBSERVATION_DURATION_MS,
+                                        minimumClosedRatio = MIN_SLEEP_CLOSED_EYE_RATIO,
+                                        maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
+                                    )
+                                }
+                            val eyeDecisionReason = resolveEyeEvidenceDecisionReason(
+                                awakeConfirmationReason,
+                                sleepCandidateEvidenceReason
+                            )
+                            val awakeConfirmedNow =
+                                eyeDecisionReason == "original_thresholds" ||
+                                    eyeDecisionReason == "open_ratio_gte_unknown_ratio"
                             if (awakeConfirmedNow && !awakeConfirmedInWindow) {
                                 awakeConfirmedInWindow = true
                                 // Close frame admission immediately. Already-submitted
@@ -2646,21 +2666,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 // additional camera frames are admitted after confirmation.
                                 cameraWindowAcceptingFrames = false
                                 deferredAwakeConfirmationLog =
-                                    "awake confirmed in window #$windowId: rule=$awakeConfirmationReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
+                                    "awake confirmed in window #$windowId: rule=$eyeDecisionReason open=$bothEyesOpenFramesInWindow valid=$reliableEyeFramesInWindow unknown=$unknownEyeFramesInWindow awakePct=${String.format(java.util.Locale.US, "%.1f", awakeRatio * 100f)} unknownPct=${String.format(java.util.Locale.US, "%.1f", unknownRatio * 100f)} observationMs=$eyeStateDuration"
                             }
-                            val sleepCandidateReason = if (awakeConfirmedNow) null else {
-                                evaluateSleepCandidateReason(
-                                    reliableEyeFrames = awakeEvidenceReliableFramesInWindow,
-                                    closedEyeFrames = awakeEvidenceClosedFramesInWindow,
-                                    observationDurationMs = eyeStateDuration,
-                                    unknownRatio = unknownRatio,
-                                    minimumReliableFrames = MIN_VALID_EYE_FRAMES,
-                                    minimumClosedFrames = MIN_SLEEP_CLOSED_EYE_FRAMES,
-                                    minimumObservationDurationMs = MIN_AWAKE_OBSERVATION_DURATION_MS,
-                                    minimumClosedRatio = MIN_SLEEP_CLOSED_EYE_RATIO,
-                                    maximumUnknownRatio = MAX_UNKNOWN_FRAME_RATIO
-                                )
-                            }
+                            val sleepCandidateReason =
+                                eyeDecisionReason?.takeIf { it == "reliable_bilateral_closed_eye_evidence" }
                             if (sleepCandidateReason != null && !sleepCandidateInWindow) {
                                 sleepCandidateInWindow = true
                                 // Repeated bilateral CLOSED observations are sufficient
