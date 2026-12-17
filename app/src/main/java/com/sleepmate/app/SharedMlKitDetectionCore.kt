@@ -165,7 +165,7 @@ internal data class MlKitRecognizedFrame(
             return MlKitFrameQuality(
                 faceCount = faces.size,
                 acceptedFaceCount = acceptedCount,
-                rejectedFaceCount = (validation.candidates.size - acceptedCount).coerceAtLeast(0),
+                rejectedFaceCount = validation.candidates.size - acceptedCount,
                 targetIndex = targetIndex,
                 leftEyeProbability = left,
                 rightEyeProbability = right,
