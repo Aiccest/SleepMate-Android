@@ -5,7 +5,7 @@
 本实验文档描述图像亮度与色调处理算法，不包含独立的人脸/眼睛标注页面或四路样本采集 UI。需要区分算法模块与正式调用条件：
 
 - `LowLightEnhancementLab` 提供自适应 Gamma + CLAHE；只有 `Nv21LowLightFrame.build(enableEnhancement = true)` 才会调用它处理拥有独立内存的 Y 平面。
-- 正式检测的默认输入仍是 CameraX `MediaImage`，`SharedMlKitDetectionCore.detectFormalFrame()` 默认关闭增强。正式监测和识别实验页只有在当前窗口连续 3 帧没有合格人脸、最近一次原始 Y 平面亮度样本低于 88 且不超过 1500 ms、并且本窗口尚未使用过回退时，才会请求一次低光增强检测。
+- 正式检测的默认输入仍是 CameraX `MediaImage`，`SharedMlKitDetectionCore.detectFormalFrame()` 默认关闭增强。正式监测只有在当前摄像头窗口连续 3 帧没有合格人脸、最近一次原始 Y 平面亮度样本低于 88 且不超过 1500 ms、并且本窗口尚未使用过回退时，才会请求一次低光增强检测。识别实验页使用相同的连续无脸帧门槛、亮度门槛和增强算法，但它是持续预览会话，每次打开会话只允许一次增强回退，不模拟正式监测的 10 秒窗口调度。
 - 触发回退时，`Nv21LowLightFrame` 将当前 YUV_420_888 帧复制为独立 NV21 缓冲区，只对 Y 平面执行自适应 Gamma + CLAHE，再通过 `InputImage.fromByteBuffer` 送入同一 ML Kit 检测核心；双边滤波与时域降噪关闭，不创建 Bitmap，也不修改 CameraX 的 `ImageProxy`。
 - `BilateralToneMappingLab` 与 `StrongLightEnhancementLab` 仍是隔离的离线图像处理实验，不接入正式睡眠判断链路。
 
