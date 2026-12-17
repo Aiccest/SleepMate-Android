@@ -12,6 +12,7 @@ on:
       - experiment/build1115-singleflight-early-stop
       - repair/build1216-resource-lifecycle
       - fix/1517-protection-posture-handoff
+      - fix/formal-camera-experiment-mirror
       - audit/restart-from-1610
 
 # Builds and artifact uploads need no repository write access.
