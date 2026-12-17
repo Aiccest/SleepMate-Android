@@ -1,5 +1,5 @@
 name: Build and publish SleepMate ARM64 APK
-# Temporary branch validation trigger; remove after this run.
+# Temporary branch validation trigger; remove after final mirror validation.
 # Push builds are intentionally limited to the listed validation branches; other branches can be selected with workflow_dispatch.
 
 on:
