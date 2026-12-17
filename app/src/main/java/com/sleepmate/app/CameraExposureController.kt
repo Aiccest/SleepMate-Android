@@ -28,7 +28,6 @@ import kotlin.math.min
 @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
 internal class CameraExposureController(
     private val camera: Camera,
-    private val callbackExecutor: Executor,
     private val diagnostic: (String) -> Unit
 ) {
     @Volatile private var closed = false
@@ -148,7 +147,7 @@ internal class CameraExposureController(
         } catch (registrationError: Throwable) {
             // Do not block the caller (often the main thread during controller
             // construction) while draining a request whose listener could not be
-            // registered. The camera executor owns this fallback wait instead.
+            // registered. Never occupy the single-thread camera analyzer executor.
             val waitForCompletion = Runnable {
                 var interrupted = false
                 try {
@@ -184,11 +183,10 @@ internal class CameraExposureController(
                     }
                 }
             }
-            // The camera executor can already be shut down during service teardown.
-            // Never fall back to waiting on the caller (often Main): use a small
-            // daemon waiter so the hardware request remains accounted for without
-            // blocking lifecycle teardown.
-            ExposureCompletionFallback.dispatch(callbackExecutor, waitForCompletion)
+            // The camera executor also owns Analyzer callbacks and ImageProxy cleanup.
+            // A hardware future may remain pending indefinitely, so wait on a dedicated
+            // daemon thread rather than blocking that single-thread executor.
+            ExposureCompletionFallback.dispatch(waitForCompletion)
             if (registrationError is Error) throw registrationError
             emitDiagnostic(
                 "EXPOSURE_COMPLETION_LISTENER_REGISTRATION_FAILED error=" +
