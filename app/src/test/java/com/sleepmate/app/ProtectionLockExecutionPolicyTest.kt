@@ -13,6 +13,7 @@ class ProtectionLockExecutionPolicyTest {
                 screenInteractive = true,
                 deviceInteractive = true,
                 protectionDesired = true,
+                keyguardUnlocked = true,
                 adminActive = true
             )
         )
@@ -33,11 +34,15 @@ class ProtectionLockExecutionPolicyTest {
     @Test
     fun revokedDeviceAdminCannotLock() = assertRejected(adminActive = false)
 
+    @Test
+    fun lockedKeyguardCannotTriggerDeviceAdminLock() = assertRejected(keyguardUnlocked = false)
+
     private fun assertRejected(
         protectionJobActive: Boolean = true,
         screenInteractive: Boolean = true,
         deviceInteractive: Boolean = true,
         protectionDesired: Boolean = true,
+        keyguardUnlocked: Boolean = true,
         adminActive: Boolean = true
     ) {
         assertFalse(
@@ -46,6 +51,7 @@ class ProtectionLockExecutionPolicyTest {
                 screenInteractive,
                 deviceInteractive,
                 protectionDesired,
+                keyguardUnlocked,
                 adminActive
             )
         )
