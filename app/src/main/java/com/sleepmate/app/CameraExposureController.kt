@@ -319,6 +319,7 @@ internal class CameraExposureController(
             control.setCaptureRequestOptions(options)
         }.getOrElse {
             try {
+                if (it is Error) throw it
                 if (!closed) {
                     lastControlError = "antibanding request: ${it.javaClass.simpleName}: ${it.message}"
                     runCatching {
@@ -335,14 +336,15 @@ internal class CameraExposureController(
         observeControlRequestCompletion(future) {
             try {
                 if (!closed) {
-                    runCatching { future.get() }
-                        .onSuccess { if (!closed) emitDiagnostic("EXPOSURE_ANTIBANDING_APPLIED mode=AUTO") }
-                        .onFailure {
-                            if (!closed) {
-                                lastControlError = "antibanding result: ${it.javaClass.simpleName}: ${it.message}"
-                                emitDiagnostic("EXPOSURE_ANTIBANDING_APPLY_FAILED error=$lastControlError")
-                            }
+                    try {
+                        future.get()
+                        if (!closed) emitDiagnostic("EXPOSURE_ANTIBANDING_APPLIED mode=AUTO")
+                    } catch (error: Exception) {
+                        if (!closed) {
+                            lastControlError = "antibanding result: ${error.javaClass.simpleName}: ${error.message}"
+                            emitDiagnostic("EXPOSURE_ANTIBANDING_APPLY_FAILED error=$lastControlError")
                         }
+                    }
                 }
             } finally {
                 exposureDecisionCore.finishHardwareRequest()
@@ -376,6 +378,7 @@ internal class CameraExposureController(
             try {
                 exposureDecisionCore.cancelExpectedCaptureFeedback()
                 exposureDecisionCore.finishHardwareRequest()
+                if (it is Error) throw it
                 if (!closed) {
                     lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
                     runCatching {
@@ -423,6 +426,7 @@ internal class CameraExposureController(
             .getOrElse {
                 try {
                     exposureDecisionCore.finishHardwareRequest()
+                    if (it is Error) throw it
                     if (!closed) {
                         lastControlError = "EV request: ${it.javaClass.simpleName}: ${it.message}"
                         runCatching {
@@ -516,6 +520,7 @@ internal class CameraExposureController(
             try {
                 exposureDecisionCore.cancelExpectedCaptureFeedback()
                 exposureDecisionCore.finishHardwareRequest()
+                if (it is Error) throw it
                 if (!closed) {
                     lastControlError = "manual request: ${it.javaClass.simpleName}: ${it.message}"
                     runCatching { emitDiagnostic("EXPOSURE_MANUAL_REQUEST_FAILED error=$lastControlError") }
