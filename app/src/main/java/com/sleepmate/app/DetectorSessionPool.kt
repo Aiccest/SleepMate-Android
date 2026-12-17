@@ -97,7 +97,9 @@ internal class DetectorSessionPool<T : AutoCloseable>(
 
     private fun release(session: Session<T>) {
         val toClose = synchronized(lock) {
-            if (session.leases > 0) session.leases--
+            // Lease.close() is idempotent, and every lease increments this count
+            // exactly once when it is created; underflow is not a valid release path.
+            session.leases--
             markForClose(session)
         }
         closeSession(toClose)
