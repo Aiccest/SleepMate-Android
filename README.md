@@ -68,7 +68,7 @@ SleepMate 不应承诺 Android 系统无法保证的行为：
 
 - 普通 Android 应用无法可靠读取其他应用内的全部触摸事件；设备运动只能作为活动代理信号，不能等同于真实触摸。
 - 前台应用识别依赖 Android 使用情况访问权限；系统多窗口和厂商后台策略可能影响识别，部分系统也可能延迟更新应用切换状态。
-- Android 对后台摄像头访问有严格限制。屏幕关闭或应用处于后台时，系统可能不允许启动摄像头；检测必须遵循系统权限和前台服务规则。当前 `targetSdk=33`。升级到 API 34+ 时，Android 14 会在创建需要 while-in-use 摄像头权限的前台服务时检查应用是否处于允许访问摄像头的状态；普通后台启动可能直接抛出 `SecurityException`，除非符合官方列出的例外。升级到 API 35+ 时，Android 15 更明确禁止 `BOOT_COMPLETED` 接收器启动 `camera` 类型前台服务。本项目的 `BOOT_COMPLETED` 接收器会恢复声明为 `camera` 类型的服务，因此不能只提高 `targetSdk` 而保留现有启动路径；需要设计用户打开应用后重新启动，或采用确实符合平台条件的其他恢复方式。详见 [while-in-use 前台服务限制](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#wiu-restrictions) 和 [Android 15 的 BOOT_COMPLETED 前台服务限制](https://developer.android.com/about/versions/15/behavior-changes-15#boot-completed-fgs)。Android 版本及厂商系统会影响实际行为。
+- Android 对后台摄像头访问有严格限制。屏幕关闭或应用处于后台时，系统可能不允许启动摄像头；检测必须遵循系统权限和前台服务规则。当前 `targetSdk=33`。升级到 API 34+ 时，Android 14 会在创建需要 while-in-use 摄像头权限的前台服务时检查应用是否处于允许访问摄像头的状态；普通后台启动可能直接抛出 `SecurityException`，除非符合官方列出的例外。升级到 API 35+ 时，Android 15 更明确禁止 `BOOT_COMPLETED` 接收器启动 `camera` 类型前台服务。本项目的 `BOOT_COMPLETED` 接收器会恢复声明为 `camera` 类型的服务，因此不能只提高 `targetSdk` 而保留现有启动路径；需要设计用户打开应用后重新启动，或采用确实符合平台条件的其他恢复方式。详见 [while-in-use 前台服务限制](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start) 和 [Android 15 的 BOOT_COMPLETED 前台服务限制](https://developer.android.com/about/versions/15/behavior-changes-15)。Android 版本及厂商系统会影响实际行为。
 - 小米等厂商系统可能额外限制后台运行、自启动和电池使用。
 - 因此，睡眠识别、后台检测和省电效果都必须在目标设备上逐项验证。
 
