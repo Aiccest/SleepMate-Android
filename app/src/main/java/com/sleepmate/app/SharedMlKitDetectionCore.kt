@@ -190,7 +190,7 @@ internal class SharedMlKitDetectionCore(
         minimumVisibleAreaRatio = minimumVisibleAreaRatio
     )
     private val validationExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private val closed = AtomicBoolean(false)
+    private var closed = false
     private val lifecycleLock = Any()
     private var inFlightTasks = 0
     private var detectorCloseStarted = false
@@ -210,7 +210,7 @@ internal class SharedMlKitDetectionCore(
             // Every accepted frame/reset increments once and releases through
             // an AtomicBoolean-guarded terminal callback; underflow is impossible.
             inFlightTasks--
-            if (closed.get() && inFlightTasks == 0 && !detectorCloseStarted) {
+            if (closed && inFlightTasks == 0 && !detectorCloseStarted) {
                 detectorCloseStarted = true
                 true
             } else false
@@ -338,7 +338,7 @@ internal class SharedMlKitDetectionCore(
     ): Task<MlKitRecognizedFrame> {
         val completion = TaskCompletionSource<MlKitRecognizedFrame>()
         val accepted = synchronized(lifecycleLock) {
-            if (closed.get()) false else {
+            if (closed) false else {
                 inFlightTasks++
                 true
             }
@@ -497,7 +497,7 @@ internal class SharedMlKitDetectionCore(
     fun resetSessionAsync(): Task<Void> {
         val completion = TaskCompletionSource<Void>()
         val accepted = synchronized(lifecycleLock) {
-            if (closed.get()) false else {
+            if (closed) false else {
                 // A reset uses both executors and the detector just like a frame
                 // task. Keep the core alive until the serialized reset completes.
                 inFlightTasks++
@@ -604,7 +604,8 @@ internal class SharedMlKitDetectionCore(
 
     override fun close() {
         val shouldCloseDetector = synchronized(lifecycleLock) {
-            if (!closed.compareAndSet(false, true)) return
+            if (closed) return
+            closed = true
             if (inFlightTasks == 0 && !detectorCloseStarted) {
                 detectorCloseStarted = true
                 true
