@@ -17,7 +17,7 @@ internal object ExposureCompletionFallback {
         return try {
             startWorker(task)
             true
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // Never run a potentially unbounded hardware wait on the caller (often Main).
             // The request remains reserved. The controller's close path separately
             // clears submitted Camera2 interop options if no waiter can drain it.
