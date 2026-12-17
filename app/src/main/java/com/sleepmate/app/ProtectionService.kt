@@ -166,7 +166,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var lastMotionDiagnosticClassification: Boolean? = null
     @Volatile private var validFrameAnalyzedInWindow = false
     @Volatile private var analyzedFrameCount = 0
-    @Volatile private var analyzerCallbackCountInWindow = 0
     @Volatile private var analyzeFrameEntryCountInWindow = 0
     // Stale callbacks belong to no active window; keep only a process-wide diagnostic count.
     private val staleAnalyzerCallbackCount = AtomicLong(0L)
@@ -1258,7 +1257,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             resetOpenEyeConfirmationLocked()
             validFrameAnalyzedInWindow = false
             analyzedFrameCount = 0
-            analyzerCallbackCountInWindow = 0
             analyzeFrameEntryCountInWindow = 0
             triggeredDropCountInWindow = 0
             screenOffDropCountInWindow = 0
@@ -1887,7 +1885,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.record(
                     this,
                     "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()} frames=$analyzedFrameCount " +
-                        "analyzerCallbacks=$analyzerCallbackCountInWindow analyzeEntries=$analyzeFrameEntryCountInWindow " +
+                        "analyzeEntries=$analyzeFrameEntryCountInWindow " +
                         "drops(staleCallbacksTotal=${staleAnalyzerCallbackCount.get()},triggered=$triggeredDropCountInWindow,screenOff=$screenOffDropCountInWindow,targetBackground=$targetForegroundDropCountInWindow) " +
                         "detectorUnavailable=$detectorUnavailableCountInWindow imageNull=$imageNullCountInWindow " +
                         "admissionDrops(orientationReset=$orientationResetDropCountInWindow,detectorBusy=$detectorBusyDropCountInWindow) " +
@@ -2228,7 +2226,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         frameEntryCount = 0
                     )
                 } else {
-                    analyzerCallbackCountInWindow++
                     analyzeFrameEntryCountInWindow++
                     val frameEntryCount = analyzeFrameEntryCountInWindow
                     val orientationAdmissionGeneration =
