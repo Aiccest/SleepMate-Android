@@ -19,8 +19,6 @@ class SharedExposureFeedbackCoreTest {
         compensationUpper = 2,
         compensationStepEv = 1.0,
         aeLockAvailable = false,
-        aeLockActive = false,
-        manualModeActive = false,
         manualSensorSupported = true
     )
 
