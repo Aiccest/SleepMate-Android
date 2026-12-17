@@ -104,6 +104,22 @@ internal object FaceOrientationRecoveryPolicy {
             .takeIf { it == 90 || it == 180 || it == 270 }
     }
 
+
+    /**
+     * A physical-orientation callback may be superseded after its value is read
+     * but before the camera executor applies it. Reject that stale queued update;
+     * the newer callback has already queued the latest rotation.
+     */
+    fun isCurrentPhysicalOrientationRequest(
+        requestedRotation: Int,
+        requestedGeneration: Long,
+        currentRotation: Int,
+        currentGeneration: Long
+    ): Boolean =
+        requestedRotation == currentRotation &&
+            requestedGeneration == currentGeneration &&
+            requestedRotation in 0..3
+
     /** A posture correction is valid only for the CameraX base rotation it was learned in. */
     fun shouldResetLockedRotation(lockedBaseRotation: Int, currentBaseRotation: Int): Boolean =
         lockedBaseRotation != normalizeCameraRotationDegrees(currentBaseRotation)
