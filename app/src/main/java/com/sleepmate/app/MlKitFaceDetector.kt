@@ -482,7 +482,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
     }
 
     private fun detectOnce(image: Image, rotation: Int, width: Int, height: Int): MlKitFaceDetectionResult =
-        detectOnce(width, height) { InputImage.fromMediaImage(image, rotation) }
+        detectOnce { InputImage.fromMediaImage(image, rotation) }
 
     /**
      * Shared orientation-recovery state machine for MediaImage input.
@@ -651,7 +651,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         frameHeight: Int,
         rotationDegrees: Int
     ): MlKitFaceDetectionResult =
-        detectOnce(frameWidth, frameHeight) {
+        detectOnce {
             val buffer = nv21Buffer.duplicate().apply { position(0) }
             InputImage.fromByteBuffer(
                 buffer,
@@ -663,8 +663,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         }
 
     private fun detectOnce(
-        frameWidth: Int,
-        frameHeight: Int,
         inputFactory: () -> InputImage
     ): MlKitFaceDetectionResult {
         val started = System.nanoTime()
