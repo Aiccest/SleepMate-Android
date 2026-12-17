@@ -14,23 +14,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal fun <T> registerTerminalListenerOrAwait(
-    task: Task<T>,
-    registerListener: ((Task<T>) -> Unit) -> Unit,
-    onComplete: (Task<T>) -> Unit
-): Throwable? {
-    val handleCompletionOnce = onceCallback(onComplete)
-    return try {
-        registerListener(handleCompletionOnce)
-        null
-    } catch (error: Throwable) {
-        awaitMlKitTaskTerminal(task)
-        handleCompletionOnce(task)
-        error
-    }
-}
-
-
 internal const val LOW_LIGHT_ENHANCEMENT_AFTER_NO_FACE_FRAMES = 3
 
 /**
@@ -53,12 +36,7 @@ internal fun awaitMlKitTaskTerminal(task: Task<*>) {
     }
 }
 
-/**
- * Register one terminal listener. If registration throws, wait for the task
- * itself to finish before delivering the terminal result through the same
- * completion path. The caller owns exactly-once handling when a listener may
- * have run before registration surfaced an exception.
- */
+/** Ensure a completion callback is delivered at most once. */
 internal fun onceCallback(callback: () -> Unit): () -> Unit {
     val handled = AtomicBoolean(false)
     return {
