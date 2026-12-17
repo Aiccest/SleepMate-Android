@@ -57,6 +57,22 @@ class AwakeEvidencePolicyTest {
     }
 
     @Test
+    fun fallbackCannotConfirmAwakeWhenThereAreNoOpenOrUnknownFrames() {
+        assertEquals(
+            null,
+            evaluateAwakeConfirmationReason(
+                hasMinimumEvidence = true,
+                awakeRatio = 0f,
+                unknownRatio = 0f,
+                openFrames = 0,
+                unknownFrames = 0,
+                minimumAwakeRatio = 0.30f,
+                maximumUnknownRatio = 0.50f
+            )
+        )
+    }
+
+    @Test
     fun neitherRuleCanConfirmBeforeMinimumEvidenceIsAvailable() {
         assertEquals(
             null,
