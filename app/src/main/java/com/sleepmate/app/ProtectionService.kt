@@ -655,7 +655,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
 
-        lastUsageEventQueryAt = now
+        lastUsageEventQueryAt = advanceUsageEventQueryAnchor(lastUsageEventQueryAt, now)
         val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
         val selectedAppResumed = foreground in selected
