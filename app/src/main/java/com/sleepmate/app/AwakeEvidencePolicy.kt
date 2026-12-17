@@ -55,3 +55,17 @@ internal fun evaluateSleepCandidateReason(
         "reliable_bilateral_closed_eye_evidence"
     } else null
 }
+
+/**
+ * The original awake rule has first priority. Strong bilateral CLOSED evidence
+ * then takes priority over the OPEN-vs-UNKNOWN fallback, which must remain a
+ * fallback rather than overriding a clearer sleep signal.
+ */
+internal fun resolveEyeEvidenceDecisionReason(
+    awakeConfirmationReason: String?,
+    sleepCandidateReason: String?
+): String? = when {
+    awakeConfirmationReason == "original_thresholds" -> awakeConfirmationReason
+    sleepCandidateReason != null -> sleepCandidateReason
+    else -> awakeConfirmationReason
+}
