@@ -895,24 +895,16 @@ internal fun RecognitionExperimentScreen(
                 }.isSuccess
             }
             if (!unbindSucceeded && provider != null) {
-                // ProcessCameraProvider is shared process-wide. If the formal
-                // protection service started while this effect was being disposed,
-                // unbindAll() would also detach its active ImageAnalysis use case.
-                // Preserve the service's camera ownership; Activity destruction
-                // remains the final detach boundary for this failed experiment cleanup.
-                if (ProtectionService.running.value) {
-                    // Retry only this experiment's use cases; never detach the
-                    // service's unrelated camera bindings as a global fallback.
-                    val unbindResults = useCases.map { useCase ->
-                        runCatchingException { provider?.unbind(useCase) }.isSuccess
-                    }
-                    unbindSucceeded = unbindResults.all { it }
-                    val analysisIndex = useCases.indexOfFirst { it === boundAnalysis }
-                    if (analysisIndex < 0 || unbindResults[analysisIndex]) {
-                        analyzerDetached.set(true)
-                    }
-                } else {
-                    unbindSucceeded = runCatchingException { provider?.unbindAll() }.isSuccess
+                // ProcessCameraProvider is shared process-wide. Retry only the
+                // use cases owned by this experiment, regardless of the service's
+                // current running flag; never use a global unbind fallback.
+                val unbindResults = useCases.map { useCase ->
+                    runCatchingException { provider.unbind(useCase) }.isSuccess
+                }
+                unbindSucceeded = unbindResults.all { it }
+                val analysisIndex = useCases.indexOfFirst { it === boundAnalysis }
+                if (analysisIndex < 0 || unbindResults[analysisIndex]) {
+                    analyzerDetached.set(true)
                 }
             }
             if (unbindSucceeded) analyzerDetached.set(true)
