@@ -1,5 +1,4 @@
 name: Build and publish SleepMate ARM64 APK
-# Temporary branch validation trigger; remove after final YUV conversion validation.
 # Push builds are intentionally limited to the listed validation branches; other branches can be selected with workflow_dispatch.
 
 on:
@@ -14,7 +13,6 @@ on:
       - repair/build1216-resource-lifecycle
       - fix/1517-protection-posture-handoff
       - audit/restart-from-1610
-      - fix/formal-camera-experiment-mirror
 
 # Builds and artifact uploads need no repository write access.
 permissions:
