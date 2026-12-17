@@ -3147,8 +3147,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             try {
                                 releaseFrameResources?.invoke()
                             } finally {
-                                finishDetectorTaskOnce?.invoke() ?: run {
-                                    if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                                try {
+                                    finishDetectorTaskOnce?.invoke() ?: run {
+                                        if (detectorTaskFinished.compareAndSet(false, true)) finishDetectorTask(detectorLease)
+                                    }
+                                } finally {
+                                    // ML Kit no longer owns the proxy. Propagate the fatal
+                                    // analyzer error only after both resources are released.
+                                    throw error
                                 }
                             }
                             Unit
