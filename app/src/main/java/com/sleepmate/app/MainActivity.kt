@@ -79,8 +79,11 @@ private object ThemePreferences {
         return try {
             val value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
-            runCatching { ThemeMode.valueOf(value ?: ThemeMode.SYSTEM.name) }
-                .getOrDefault(ThemeMode.SYSTEM)
+            try {
+                ThemeMode.valueOf(value ?: ThemeMode.SYSTEM.name)
+            } catch (_: IllegalArgumentException) {
+                ThemeMode.SYSTEM
+            }
         } catch (error: Exception) {
             android.util.Log.e("SleepMate", "Unable to read theme preference; using system theme", error)
             ThemeMode.SYSTEM
