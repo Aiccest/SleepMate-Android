@@ -186,7 +186,11 @@ internal class CameraExposureController(
             // The camera executor also owns Analyzer callbacks and ImageProxy cleanup.
             // A hardware future may remain pending indefinitely, so wait on a dedicated
             // daemon thread rather than blocking that single-thread executor.
-            ExposureCompletionFallback.dispatch(waitForCompletion)
+            if (!ExposureCompletionFallback.dispatch(waitForCompletion)) {
+                emitDiagnostic(
+                    "EXPOSURE_COMPLETION_FALLBACK_UNAVAILABLE; pending request retained without blocking caller"
+                )
+            }
             if (registrationError is Error) throw registrationError
             emitDiagnostic(
                 "EXPOSURE_COMPLETION_LISTENER_REGISTRATION_FAILED error=" +
