@@ -939,7 +939,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // queued before this registration so an old callback cannot seed a new
         // stillness interval or make a stale sensor stream look fresh.
         val sampleAtElapsedMs = event.timestamp / 1_000_000L
-        if (sensorRegisteredAtElapsedMs <= 0L || sampleAtElapsedMs < sensorRegisteredAtElapsedMs) {
+        val registrationAtElapsedMs = sensorRegisteredAtElapsedMs
+        if (registrationAtElapsedMs <= 0L || sampleAtElapsedMs < registrationAtElapsedMs) {
             return
         }
         // Never interpret malformed/non-finite sensor payloads as a still sample:
@@ -955,7 +956,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             values[2] * values[2]
         )
         val now = SystemClock.elapsedRealtime()
+        if (!isFreshMotionSensorSample(
+                sampleAtElapsedMs,
+                now,
+                registrationAtElapsedMs,
+                SENSOR_EVENT_STALE_TIMEOUT_MS
+            )
+        ) {
+            val previousSensorEventAt = lastSensorEventAtElapsedMs
+            if (shouldResetStillnessForStaleSample(
+                    previousSensorEventAt,
+                    now,
+                    SENSOR_EVENT_STALE_TIMEOUT_MS
+                )
+            ) {
+                stillSince = 0L
+            }
+            return
+        }
         val previousSensorEventAt = lastSensorEventAtElapsedMs
+        // Ignore duplicate or out-of-order callbacks; they cannot extend a
+        // continuous stillness interval or refresh the sensor-stream timestamp.
+        if (previousSensorEventAt > 0L && sampleAtElapsedMs <= previousSensorEventAt) {
+            return
+        }
         if (previousSensorEventAt == 0L) {
             SleepMateLog.record(
                 this,
@@ -967,14 +991,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // stillness interval: no sensor evidence exists for the missing period.
         if (shouldResetStillnessForStaleSample(
                 previousSensorEventAt,
-                now,
+                sampleAtElapsedMs,
                 SENSOR_EVENT_STALE_TIMEOUT_MS
             )
         ) {
             stillSince = 0L
         }
         val wasStill = stillSince > 0L
-        lastSensorEventAtElapsedMs = now
+        lastSensorEventAtElapsedMs = sampleAtElapsedMs
         val isMotion = kotlin.math.abs(magnitude - SensorManager.GRAVITY_EARTH) > MOVEMENT_THRESHOLD
         recordMotionDiagnosticSample(now, isMotion)
         if (isMotion) {
@@ -991,7 +1015,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             updateNotificationIfChanged("检测到手机活动；传感器已停止，${minutes}分钟后重新检测")
             scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
         } else if (stillSince == 0L) {
-            stillSince = now
+            stillSince = sampleAtElapsedMs
             SleepMateLog.addVerbose(this, "phone became still; 8-second stillness timer started")
             // A newly valid still sample is the event that starts the 8-second
             // window. Wake the pending first-sample timeout so camera admission
@@ -3670,6 +3694,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
 // Small predicates used only by ProtectionService stay beside their call sites.
 // They remain internal so JVM tests can verify the exact safety conditions.
+internal fun isFreshMotionSensorSample(
+    sampleAtElapsedMs: Long,
+    nowElapsedMs: Long,
+    registrationAtElapsedMs: Long,
+    staleTimeoutMs: Long
+): Boolean = sampleAtElapsedMs >= registrationAtElapsedMs &&
+    sampleAtElapsedMs > 0L &&
+    nowElapsedMs >= sampleAtElapsedMs &&
+    nowElapsedMs - sampleAtElapsedMs <= staleTimeoutMs
+
 internal fun shouldResetStillnessForStaleSample(
     previousSampleAtElapsedMs: Long,
     currentSampleAtElapsedMs: Long,
