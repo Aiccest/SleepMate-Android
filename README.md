@@ -125,7 +125,7 @@ SleepMate 采用 **GNU General Public License v3.0 only（GPL-3.0-only）**。
 - Kotlin Compose 插件 2.2.10
 - Gradle 9.3.1
 
-应用配置为 `compileSdk = 37`、`targetSdk = 33`，发布 ABI 默认是 `arm64-v8a`。本地构建命令：
+应用配置为 `compileSdk = 37`、`targetSdk = 33`，发布 APK 仅包含 `arm64-v8a`。因此，即使设备 CPU 支持 64 位，如果安装的 Android 系统本身是 32 位，也无法安装该发布包；`minSdk = 23` 只表示最低 Android API 版本，不代表支持所有 32 位设备。本地构建命令：
 
 ```bash
 gradle --no-daemon assembleDebug
