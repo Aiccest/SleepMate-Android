@@ -218,9 +218,7 @@ class FaceOrientationRecoveryPolicyTest {
             keypoints = listOf(
                 MlKitFacePoint(230f, 150f), // right eye, shared index 0
                 MlKitFacePoint(170f, 150f)  // left eye, shared index 1
-            )
-        )
-        val canonicalPose = MlKitFacePose(
+            ),
             eulerZDegrees = 0f,
             noseCenter = MlKitFacePoint(200f, 220f),
             mouthCenter = MlKitFacePoint(200f, 280f)
@@ -245,11 +243,9 @@ class FaceOrientationRecoveryPolicyTest {
                 top = rotatedCorners.minOf { it.y },
                 right = rotatedCorners.maxOf { it.x },
                 bottom = rotatedCorners.maxOf { it.y },
-                keypoints = canonicalFace.keypoints.map { rotate(it, rotation) }
-            )
-            val rotatedPose = canonicalPose.copy(
-                noseCenter = rotate(requireNotNull(canonicalPose.noseCenter), rotation),
-                mouthCenter = rotate(requireNotNull(canonicalPose.mouthCenter), rotation)
+                keypoints = canonicalFace.keypoints.map { rotate(it, rotation) },
+                noseCenter = rotate(requireNotNull(canonicalFace.noseCenter), rotation),
+                mouthCenter = rotate(requireNotNull(canonicalFace.mouthCenter), rotation)
             )
             val mapped = requireNotNull(
                 mapRecoveryDetection(
@@ -257,8 +253,7 @@ class FaceOrientationRecoveryPolicyTest {
                         faceCount = 1,
                         eligibleFaceCount = 1,
                         elapsedNanos = 0L,
-                        faces = listOf(rotatedFace),
-                        poseData = listOf(rotatedPose)
+                        faces = listOf(rotatedFace)
                     ),
                     width,
                     height,
@@ -271,9 +266,9 @@ class FaceOrientationRecoveryPolicyTest {
             assertEquals("face box rotation=$rotation", canonicalFace.right, mapped.faces.single().right)
             assertEquals("face box rotation=$rotation", canonicalFace.bottom, mapped.faces.single().bottom)
             assertEquals("keypoints rotation=$rotation", canonicalFace.keypoints, mapped.faces.single().keypoints)
-            assertEquals("nose rotation=$rotation", canonicalPose.noseCenter, mapped.poseData.single().noseCenter)
-            assertEquals("mouth rotation=$rotation", canonicalPose.mouthCenter, mapped.poseData.single().mouthCenter)
-            assertEquals("Euler roll rotation=$rotation", canonicalPose.eulerZDegrees, mapped.poseData.single().eulerZDegrees)
+            assertEquals("nose rotation=$rotation", canonicalFace.noseCenter, mapped.faces.single().noseCenter)
+            assertEquals("mouth rotation=$rotation", canonicalFace.mouthCenter, mapped.faces.single().mouthCenter)
+            assertEquals("Euler roll rotation=$rotation", canonicalFace.eulerZDegrees, mapped.faces.single().eulerZDegrees)
             assertEquals(
                 "eye angle rotation=$rotation",
                 0f,
@@ -296,7 +291,6 @@ class FaceOrientationRecoveryPolicyTest {
             bottom = 380f,
             keypoints = listOf(MlKitFacePoint(230f, 150f), missingEye)
         )
-        val pose = MlKitFacePose(eulerZDegrees = 0f)
 
         val mapped = requireNotNull(
             mapRecoveryDetection(
@@ -304,8 +298,7 @@ class FaceOrientationRecoveryPolicyTest {
                     faceCount = 1,
                     eligibleFaceCount = 1,
                     elapsedNanos = 0L,
-                    faces = listOf(face),
-                    poseData = listOf(pose)
+                    faces = listOf(face)
                 ),
                 640,
                 480,
