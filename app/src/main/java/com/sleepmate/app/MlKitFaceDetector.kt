@@ -514,11 +514,15 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                     baseHeight
                 )
             }
-            val hasSingleEligibleFace =
-                eligibleFaceCount(detection, rotatedWidth, rotatedHeight) == 1
+            // The lock describes the frame coordinate space, not one tracked
+            // person. Any eligible face means this is not a missing-face frame;
+            // multiple faces are ambiguous for subject selection but must not
+            // age out a still-valid orientation correction.
+            val hasAnyEligibleFace =
+                eligibleFaceCount(detection, rotatedWidth, rotatedHeight) > 0
             val missingFrames = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(
                 lockedMissingFaceFrames,
-                faceDetected = hasSingleEligibleFace
+                faceDetected = hasAnyEligibleFace
             )
             lockedMissingFaceFrames = missingFrames
             if (FaceOrientationRecoveryPolicy.shouldReleaseLockedRotation(missingFrames)) {
