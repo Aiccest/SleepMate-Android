@@ -90,6 +90,8 @@ internal object FormalCameraMirror {
     private inline fun safely(block: () -> Unit) {
         try {
             block()
+        } catch (_: OutOfMemoryError) {
+            // A failed optional mirror allocation must not strand formal frame cleanup.
         } catch (_: Exception) {
             // The mirror is optional; its failures must never escape into formal monitoring.
         }
@@ -227,6 +229,8 @@ internal object FormalCameraMirror {
                 return
             }
             scheduleConversion()
+        } catch (_: OutOfMemoryError) {
+            // Keep an optional preview allocation failure from escaping after ML Kit submission.
         } catch (_: Exception) {
             // Preview is an optional side channel. Never fail or close the formal frame here.
         }
@@ -264,11 +268,16 @@ internal object FormalCameraMirror {
                             ) current.copy(bitmap = bitmap) else current
                         }
                     }
+                } catch (_: OutOfMemoryError) {
+                    pendingInput.set(null)
                 } finally {
                     conversionScheduled.set(false)
                     if (pendingInput.get() != null && subscribers.get() > 0) scheduleConversion()
                 }
             }
+        } catch (_: OutOfMemoryError) {
+            conversionScheduled.set(false)
+            pendingInput.set(null)
         } catch (_: Exception) {
             conversionScheduled.set(false)
             pendingInput.set(null)
@@ -372,6 +381,8 @@ internal object FormalCameraMirror {
             if (!image.compressToJpeg(Rect(0, 0, input.width, input.height), 68, stream)) return null
             val bytes = stream.toByteArray()
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (_: OutOfMemoryError) {
+            null
         } catch (_: Exception) {
             null
         }
