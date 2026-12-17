@@ -11,7 +11,7 @@ class SleepMateLogTranslationTest {
             "前台Activity事件诊断 activityClass=com.example.ReaderActivity"
         )
 
-        assertTrue(camera.contains("帧识别状态=OPEN"))
+        assertTrue(camera.contains("帧识别状态=双眼同时睁开"))
         assertTrue(activity.contains("页面类名=com.example.ReaderActivity"))
     }
 }
