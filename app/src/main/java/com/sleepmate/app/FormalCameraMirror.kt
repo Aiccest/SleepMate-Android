@@ -167,8 +167,11 @@ internal object FormalCameraMirror {
         if (subscribers.get() <= 0) return
         val current = mutableSnapshot.value
         if (!current.active || current.windowId != windowId) return
+        val sameFrame = current.bitmapTimestampNs == result.timestampNs
         mutableSnapshot.value = current.copy(
             status = "正式 ML Kit 结果已更新",
+            bitmap = current.bitmap.takeIf { sameFrame },
+            bitmapTimestampNs = current.bitmapTimestampNs.takeIf { sameFrame } ?: -1L,
             result = result
         )
     }
