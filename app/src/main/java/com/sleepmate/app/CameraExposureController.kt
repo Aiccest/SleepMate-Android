@@ -38,13 +38,23 @@ internal class CameraExposureController(
     private var completionDrainUnavailable = false
     private val completionExecutor = Executor { command -> command.run() }
     private val exposureState = camera.cameraInfo.exposureState
-    private val camera2Info = runCatching { Camera2CameraInfo.from(camera.cameraInfo) }.getOrNull()
-    private val camera2Control = runCatching { Camera2CameraControl.from(camera.cameraControl) }.getOrNull()
+    private val camera2Info = try {
+        Camera2CameraInfo.from(camera.cameraInfo)
+    } catch (_: Exception) {
+        null
+    }
+    private val camera2Control = try {
+        Camera2CameraControl.from(camera.cameraControl)
+    } catch (_: Exception) {
+        null
+    }
 
     private val compensationRange = exposureState.exposureCompensationRange
-    private val compensationStepEv = runCatching {
+    private val compensationStepEv = try {
         exposureState.exposureCompensationStep.toDouble()
-    }.getOrDefault(0.0)
+    } catch (_: Exception) {
+        0.0
+    }
     private val compensationSupported = exposureState.isExposureCompensationSupported &&
         compensationStepEv > 0.0 && compensationRange.lower != compensationRange.upper
 
@@ -104,8 +114,11 @@ internal class CameraExposureController(
         applyAutomaticAntibandingHint()
     }
 
-    private fun <T> characteristic(key: CameraCharacteristics.Key<T>): T? =
-        runCatching { camera2Info?.getCameraCharacteristic(key) }.getOrNull()
+    private fun <T> characteristic(key: CameraCharacteristics.Key<T>): T? = try {
+        camera2Info?.getCameraCharacteristic(key)
+    } catch (_: Exception) {
+        null
+    }
 
     /** Reserve the request before dispatch so close cannot overtake submission. */
     private fun beginControlRequest(): Boolean = synchronized(requestLifecycleLock) {
@@ -322,9 +335,7 @@ internal class CameraExposureController(
                 if (it is Error) throw it
                 if (!closed) {
                     lastControlError = "antibanding request: ${it.javaClass.simpleName}: ${it.message}"
-                    runCatching {
-                        emitDiagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
-                    }
+                    emitDiagnostic("EXPOSURE_ANTIBANDING_REQUEST_FAILED error=$lastControlError")
                 }
             } finally {
                 exposureDecisionCore.finishHardwareRequest()
@@ -381,9 +392,7 @@ internal class CameraExposureController(
                 if (it is Error) throw it
                 if (!closed) {
                     lastControlError = "AE lock request: ${it.javaClass.simpleName}: ${it.message}"
-                    runCatching {
-                        emitDiagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
-                    }
+                    emitDiagnostic("EXPOSURE_AE_LOCK_REQUEST_FAILED enabled=$enabled error=$lastControlError")
                 }
             } finally {
                 finishControlRequest()
@@ -429,9 +438,7 @@ internal class CameraExposureController(
                     if (it is Error) throw it
                     if (!closed) {
                         lastControlError = "EV request: ${it.javaClass.simpleName}: ${it.message}"
-                        runCatching {
-                            emitDiagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
-                        }
+                        emitDiagnostic("EXPOSURE_EV_REQUEST_FAILED targetIndex=$targetIndex error=$lastControlError")
                     }
                 } finally {
                     finishControlRequest()
