@@ -37,6 +37,64 @@ class ProtectionLockExecutionPolicyTest {
     @Test
     fun lockedKeyguardCannotTriggerDeviceAdminLock() = assertRejected(keyguardUnlocked = false)
 
+    @Test
+    fun committedProtectionActionRequiresEveryStopAndDeviceGate() {
+        assertTrue(
+            shouldExecuteProtectionAction(
+                protectionJobActive = true,
+                screenInteractive = true,
+                deviceInteractive = true,
+                protectionDesired = true,
+                keyguardUnlocked = true
+            )
+        )
+        assertFalse(
+            shouldExecuteProtectionAction(
+                protectionJobActive = true,
+                screenInteractive = true,
+                deviceInteractive = true,
+                protectionDesired = false,
+                keyguardUnlocked = true
+            )
+        )
+        assertFalse(
+            shouldExecuteProtectionAction(
+                protectionJobActive = false,
+                screenInteractive = true,
+                deviceInteractive = true,
+                protectionDesired = true,
+                keyguardUnlocked = true
+            )
+        )
+        assertFalse(
+            shouldExecuteProtectionAction(
+                protectionJobActive = true,
+                screenInteractive = false,
+                deviceInteractive = true,
+                protectionDesired = true,
+                keyguardUnlocked = true
+            )
+        )
+        assertFalse(
+            shouldExecuteProtectionAction(
+                protectionJobActive = true,
+                screenInteractive = true,
+                deviceInteractive = false,
+                protectionDesired = true,
+                keyguardUnlocked = true
+            )
+        )
+        assertFalse(
+            shouldExecuteProtectionAction(
+                protectionJobActive = true,
+                screenInteractive = true,
+                deviceInteractive = true,
+                protectionDesired = true,
+                keyguardUnlocked = false
+            )
+        )
+    }
+
     private fun assertRejected(
         protectionJobActive: Boolean = true,
         screenInteractive: Boolean = true,
