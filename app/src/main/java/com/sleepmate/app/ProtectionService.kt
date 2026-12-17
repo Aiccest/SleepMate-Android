@@ -1,6 +1,7 @@
 package com.sleepmate.app
 
 import android.app.Notification
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -413,6 +414,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun refreshForegroundState(): Boolean {
         if (!screenInteractive) return false
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (keyguardManager.isKeyguardLocked) {
+            markForegroundStateUnknown(
+                reason = "设备仍处于锁屏状态",
+                resetRecoveryThrottle = true,
+                notificationMessage = "等待解锁后恢复前台监测"
+            )
+            return false
+        }
         if (!hasUsageAccess()) {
             markForegroundStateUnknown("使用情况访问权限不可用", resetRecoveryThrottle = true)
             return false
@@ -647,7 +657,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun markForegroundStateUnknown(
         reason: String,
-        resetRecoveryThrottle: Boolean = false
+        resetRecoveryThrottle: Boolean = false,
+        notificationMessage: String = "无法确认所选应用是否在前台；请检查使用情况访问权限"
     ) {
         val wasKnown = foregroundStateKnown
         foregroundStateKnown = false
@@ -672,7 +683,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // The first foreground query can fail before any known state exists.
             // Avoid repeating teardown/logging when there is nothing to stop, but
             // do not skip cleanup if an earlier platform unregister failed.
-            updateNotificationIfChanged("无法确认所选应用是否在前台；请检查使用情况访问权限")
+            updateNotificationIfChanged(notificationMessage)
             return
         }
         SleepMateLog.add(this, "所选应用前台状态变为未知：$reason；暂停检测但不判定为用户离开应用")
@@ -692,7 +703,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (sensorRegistered) {
             unregisterMotionSensor("前台状态未知", "暂停新检测")
         }
-        updateNotification("无法确认所选应用是否在前台；请检查使用情况访问权限")
+        updateNotification(notificationMessage)
     }
 
     private fun setTargetAppForeground(active: Boolean) {
