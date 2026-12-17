@@ -2,17 +2,18 @@
 
 ## 实验范围与安全边界
 
-本实验文档描述图像亮度与色调处理算法，不包含独立的人脸/眼睛标注页面或四路样本采集 UI。需要区分算法模块与调用适配器：
+本实验文档描述图像亮度与色调处理算法，不包含独立的人脸/眼睛标注页面或四路样本采集 UI。需要区分算法模块与正式调用条件：
 
-- `LowLightEnhancementLab` 的自适应 Gamma + CLAHE 算法由 `AdaptiveFrameEnhancer` 复用；该适配器已接入 `SharedMlKitDetectionCore.prepareCameraFrame()`，因此也是正式监测和识别实验页共用的输入预处理路径。
-- 正式适配器当前启用自适应 Gamma + CLAHE，双边滤波与时域降噪关闭；它只读取 Y 平面并创建独立 Bitmap，不修改 CameraX 的 `ImageProxy`。
-- `BilateralToneMappingLab` 与 `StrongLightEnhancementLab` 仍是隔离的离线图像处理实验，不接入 `ProtectionService`、`CameraExposureController` 或正式睡眠判断链路。
+- `LowLightEnhancementLab` 提供自适应 Gamma + CLAHE；只有 `Nv21LowLightFrame.build(enableEnhancement = true)` 才会调用它处理拥有独立内存的 Y 平面。
+- 正式检测的默认输入仍是 CameraX `MediaImage`，`SharedMlKitDetectionCore.detectFormalFrame()` 默认关闭增强。正式监测和识别实验页只有在当前窗口连续 3 帧没有合格人脸、最近一次原始 Y 平面亮度样本低于 88 且不超过 1500 ms、并且本窗口尚未使用过回退时，才会请求一次低光增强检测。
+- 触发回退时，`Nv21LowLightFrame` 将当前 YUV_420_888 帧复制为独立 NV21 缓冲区，只对 Y 平面执行自适应 Gamma + CLAHE，再通过 `InputImage.fromByteBuffer` 送入同一 ML Kit 检测核心；双边滤波与时域降噪关闭，不创建 Bitmap，也不修改 CameraX 的 `ImageProxy`。
+- `BilateralToneMappingLab` 与 `StrongLightEnhancementLab` 仍是隔离的离线图像处理实验，不接入正式睡眠判断链路。
 
-图像增强结果只是共同识别核心的输入预处理，不单独作为清醒或睡眠证据；本说明不表示识别准确率或实际设备效果已经得到真机验证。
+增强结果仍只是共同识别核心的一次可选输入，不单独作为清醒或睡眠证据；本说明不表示识别准确率或实际设备效果已经得到真机验证。
 
 ## 低光照增强方案
 
-当前低光照模块保留自适应 Gamma + CLAHE：
+低光回退触发时使用自适应 Gamma + CLAHE：
 
 - 自适应 Gamma 根据图像整体亮度进行有界中间调提升。
 - CLAHE 通过限制对比度的自适应直方图均衡改善局部亮度层次。
@@ -30,4 +31,4 @@
 
 ## 使用边界
 
-上述算法均为隔离的图像处理模块，不由正式保护服务调用。后续若要研究识别能力，应另行明确实验范围、评价标准和真实样本验证要求，不应将图像增强效果等同于识别准确率。
+只有自适应 Gamma + CLAHE 通过上述一次性低光回退接入正式检测；强光压缩和双边局部色调映射仍是隔离实验，不由正式保护服务调用。后续若要研究识别能力，应另行明确实验范围、评价标准和真实样本验证要求，不应将图像增强效果等同于识别准确率。
