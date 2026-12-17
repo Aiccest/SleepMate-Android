@@ -65,8 +65,6 @@ internal object FormalCameraMirror {
     private data class PreviewInput(
         val windowId: Long,
         val timestampNs: Long,
-        val frameWidth: Int,
-        val frameHeight: Int,
         val width: Int,
         val height: Int,
         val nv21: ByteArray
@@ -175,31 +173,6 @@ internal object FormalCameraMirror {
         )
     }
 
-    fun publishFailure(windowId: Long, timestampNs: Long, reason: String) {
-        if (subscribers.get() <= 0) return
-        val current = mutableSnapshot.value
-        if (!current.active || current.windowId != windowId) return
-        mutableSnapshot.value = current.copy(
-            status = reason,
-            result = FrameResult(
-                timestampNs = timestampNs,
-                frameWidth = 0,
-                frameHeight = 0,
-                faceCount = 0,
-                acceptedFaceCount = 0,
-                targetIndex = null,
-                leftEyeProbability = null,
-                rightEyeProbability = null,
-                frameState = "UNKNOWN",
-                unknownCause = "DETECTION_FAILURE",
-                recoveryRotationDegrees = 0,
-                recoveryAttempts = 0,
-                elapsedMs = 0.0,
-                overlay = null
-            )
-        )
-    }
-
     private fun scheduleConversion() {
         if (!conversionScheduled.compareAndSet(false, true)) return
         try {
@@ -235,6 +208,7 @@ internal object FormalCameraMirror {
         val sourceHeight = proxy.height
         if (sourceWidth < 2 || sourceHeight < 2) return null
         val rotation = normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)
+        if (rotation !in setOf(0, 90, 180, 270)) return null
         val frameWidth = if (rotation == 90 || rotation == 270) sourceHeight else sourceWidth
         val frameHeight = if (rotation == 90 || rotation == 270) sourceWidth else sourceHeight
         val scale = min(1.0, PREVIEW_MAX_EDGE.toDouble() / maxOf(frameWidth, frameHeight))
@@ -312,8 +286,6 @@ internal object FormalCameraMirror {
         return PreviewInput(
             windowId = windowId,
             timestampNs = proxy.imageInfo.timestamp,
-            frameWidth = frameWidth,
-            frameHeight = frameHeight,
             width = outWidth,
             height = outHeight,
             nv21 = output
