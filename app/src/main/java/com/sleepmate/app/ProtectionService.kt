@@ -401,8 +401,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    SleepMateLog.add(this@ProtectionService, "前台监测循环异常，稍后继续：${e.javaClass.simpleName}: ${e.message}")
+                    SleepMateLog.add(this@ProtectionService, "前台监测循环异常；前台状态转为未知并暂停检测，稍后重试：${e.javaClass.simpleName}: ${e.message}")
                     Log.e(TAG, "前台应用监测循环执行失败", e)
+                    // An unexpected query/reducer failure means the cached foreground
+                    // package is no longer authoritative. Never keep camera/sensor work
+                    // running on the basis of that stale snapshot.
+                    markForegroundStateUnknown(
+                        reason = "前台监测循环异常：${e.javaClass.simpleName}",
+                        notificationMessage = "无法确认所选应用是否在前台；睡眠检测已暂停，正在重试"
+                    )
                 }
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastMonitorHeartbeatAt >= MONITOR_HEARTBEAT_LOG_INTERVAL_MS) {
