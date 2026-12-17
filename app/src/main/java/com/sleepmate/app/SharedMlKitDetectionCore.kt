@@ -193,7 +193,6 @@ internal class SharedMlKitDetectionCore(
     private var closed = false
     private val lifecycleLock = Any()
     private var inFlightTasks = 0
-    private var detectorCloseStarted = false
     // Tracking boxes are expressed in the oriented-frame coordinate space.
     private var lastTrackingRotationDegrees: Int? = null
 
@@ -210,10 +209,7 @@ internal class SharedMlKitDetectionCore(
             // Every accepted frame/reset increments once and releases through
             // an AtomicBoolean-guarded terminal callback; underflow is impossible.
             inFlightTasks--
-            if (closed && inFlightTasks == 0 && !detectorCloseStarted) {
-                detectorCloseStarted = true
-                true
-            } else false
+            closed && inFlightTasks == 0
         }
         if (shouldCloseDetector) {
             // These are independent owned resources. A detector close failure
@@ -606,10 +602,7 @@ internal class SharedMlKitDetectionCore(
         val shouldCloseDetector = synchronized(lifecycleLock) {
             if (closed) return
             closed = true
-            if (inFlightTasks == 0 && !detectorCloseStarted) {
-                detectorCloseStarted = true
-                true
-            } else false
+            inFlightTasks == 0
         }
         if (shouldCloseDetector) {
             // These are independent owned resources. A detector close failure
