@@ -411,7 +411,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
         }
         // The formal monitor tracks one subject. Any second eligible face makes
-        // the frame ambiguous, even if that face has incomplete eye contours.
+        // the frame ambiguous, even if that face has incomplete eye landmarks.
         if (eligibleIndexes.size != 1) return null
         val targetIndex = eligibleIndexes.single()
         // A half-turn requires explicit reversed eye/nose/mouth order. If that
@@ -794,17 +794,6 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val rightCenter = rightLandmark?.let { MlKitFacePoint(it.x, it.y) }
                     ?: MlKitFacePoint(Float.NaN, Float.NaN)
 
-                val box = MlKitFaceBox(
-                    score = 1f,
-                    left = bounds.left.toFloat(),
-                    top = bounds.top.toFloat(),
-                    right = bounds.right.toFloat(),
-                    bottom = bounds.bottom.toFloat(),
-                    // Preserve the shared keypoint convention: right eye at index 0, left eye at index 1.
-                    keypoints = listOf(rightCenter, leftCenter),
-                    leftEyeOpenProbability = face.leftEyeOpenProbability,
-                    rightEyeOpenProbability = face.rightEyeOpenProbability
-                )
                 val noseLandmark = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
                 val mouthLeft = face.getLandmark(FaceLandmark.MOUTH_LEFT)?.position
                 val mouthRight = face.getLandmark(FaceLandmark.MOUTH_RIGHT)?.position
@@ -813,7 +802,16 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
                 val mouthCenter = if (mouthLeft != null && mouthRight != null) {
                     MlKitFacePoint((mouthLeft.x + mouthRight.x) / 2f, (mouthLeft.y + mouthRight.y) / 2f)
                 } else mouthBottom?.let { MlKitFacePoint(it.x, it.y) }
-                box.copy(
+                MlKitFaceBox(
+                    score = 1f,
+                    left = bounds.left.toFloat(),
+                    top = bounds.top.toFloat(),
+                    right = bounds.right.toFloat(),
+                    bottom = bounds.bottom.toFloat(),
+                    // Preserve the shared keypoint convention: right eye at index 0, left eye at index 1.
+                    keypoints = listOf(rightCenter, leftCenter),
+                    leftEyeOpenProbability = face.leftEyeOpenProbability,
+                    rightEyeOpenProbability = face.rightEyeOpenProbability,
                     eulerZDegrees = face.headEulerAngleZ,
                     noseCenter = noseCenter,
                     mouthCenter = mouthCenter
