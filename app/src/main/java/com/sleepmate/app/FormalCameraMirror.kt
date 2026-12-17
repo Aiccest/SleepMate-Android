@@ -144,13 +144,16 @@ internal object FormalCameraMirror {
         clearPendingInput(windowId)
         mutableSnapshot.update { current ->
             if (!current.active || current.windowId != windowId) current
-            else current.copy(
-                status = reason,
-                bitmap = null,
-                bitmapTimestampNs = -1L,
-                result = null,
-                displayResult = null
-            )
+            else {
+                lastCopyAtMs.set(0L)
+                current.copy(
+                    status = reason,
+                    bitmap = null,
+                    bitmapTimestampNs = -1L,
+                    result = null,
+                    displayResult = null
+                )
+            }
         }
     }
 
