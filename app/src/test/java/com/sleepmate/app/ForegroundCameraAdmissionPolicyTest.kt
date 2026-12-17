@@ -10,6 +10,7 @@ class ForegroundCameraAdmissionPolicyTest {
         assertTrue(
             shouldAdmitForegroundCameraFrame(
                 screenInteractive = true,
+                deviceInteractive = true,
                 targetAppForeground = true,
                 keyguardLocked = false
             )
@@ -21,6 +22,7 @@ class ForegroundCameraAdmissionPolicyTest {
         assertFalse(
             shouldAdmitForegroundCameraFrame(
                 screenInteractive = true,
+                deviceInteractive = true,
                 targetAppForeground = true,
                 keyguardLocked = true
             )
@@ -29,8 +31,9 @@ class ForegroundCameraAdmissionPolicyTest {
 
     @Test
     fun rejectsFramesWhenSelectedAppIsNotForegroundOrScreenIsOff() {
-        assertFalse(shouldAdmitForegroundCameraFrame(true, false, false))
-        assertFalse(shouldAdmitForegroundCameraFrame(false, true, false))
+        assertFalse(shouldAdmitForegroundCameraFrame(true, true, false, false))
+        assertFalse(shouldAdmitForegroundCameraFrame(false, true, true, false))
+        assertFalse(shouldAdmitForegroundCameraFrame(true, false, true, false))
     }
 
 }
