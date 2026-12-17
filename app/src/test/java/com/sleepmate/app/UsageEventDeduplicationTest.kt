@@ -112,9 +112,9 @@ class UsageEventDeduplicationTest {
         reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg.a", "A", Build.VERSION_CODES.Q)
         reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg.b", "B", Build.VERSION_CODES.Q)
         reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_PAUSED, "pkg.b", "B", Build.VERSION_CODES.Q)
-        assertEquals("pkg.a\\u0000A", state.latestActivityKey)
-        assertEquals(1, state.resumedCounts["pkg.a\\u0000A"])
-        assertFalse(state.resumedCounts.containsKey("pkg.b\\u0000B"))
+        assertEquals("pkg.a\u0000A", state.latestActivityKey)
+        assertEquals(1, state.resumedCounts["pkg.a\u0000A"])
+        assertFalse(state.resumedCounts.containsKey("pkg.b\u0000B"))
     }
 
     @Test
@@ -122,7 +122,7 @@ class UsageEventDeduplicationTest {
         val state = UsageActivityState()
         repeat(2) { reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_RESUMED, "pkg", "Main", Build.VERSION_CODES.Q) }
         reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_PAUSED, "pkg", "Main", Build.VERSION_CODES.Q)
-        assertEquals(1, state.resumedCounts["pkg\\u0000Main"])
+        assertEquals(1, state.resumedCounts["pkg\u0000Main"])
         reduceUsageActivityState(state, UsageEvents.Event.ACTIVITY_PAUSED, "pkg", "Main", Build.VERSION_CODES.Q)
         assertTrue(state.resumedCounts.isEmpty())
         assertEquals(null, state.latestActivityKey)
@@ -160,7 +160,7 @@ class UsageEventDeduplicationTest {
         }
         assertEquals(whole.latestActivityKey, split.latestActivityKey)
         assertEquals(whole.resumedCounts, split.resumedCounts)
-        assertEquals(listOf("pkg.a\\u0000A"), whole.resumedCounts.keys.toList())
+        assertEquals(listOf("pkg.a\u0000A"), whole.resumedCounts.keys.toList())
     }
 
     @Test
