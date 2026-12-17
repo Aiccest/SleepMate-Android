@@ -440,7 +440,9 @@ internal class SharedMlKitDetectionCore(
                         // Recovery detections are mapped back into the CameraX-normalized
                         // base frame. Reset the current evidence epoch only when CameraX's base orientation changes.
                         val currentRotationDegrees = detection.evidenceOrientationDegrees
-                        if (lastEvidenceRotationDegrees != currentRotationDegrees) {
+                        if (lastEvidenceRotationDegrees != null &&
+                            lastEvidenceRotationDegrees != currentRotationDegrees
+                        ) {
                             validationEngine.resetEvidenceState()
                             lastEvidenceRotationDegrees = currentRotationDegrees
                         }
