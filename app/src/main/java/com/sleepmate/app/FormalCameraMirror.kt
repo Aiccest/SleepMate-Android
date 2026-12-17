@@ -153,20 +153,19 @@ internal object FormalCameraMirror {
         if (now - previous < PREVIEW_INTERVAL_MS || !lastCopyAtMs.compareAndSet(previous, now)) return
         try {
             val input = copyPreviewInput(windowId, proxy) ?: return
-            var accepted = false
             mutableSnapshot.update { current ->
                 if (!current.active || current.windowId != windowId || subscribers.get() <= 0) current
-                else {
-                    accepted = true
-                    current.copy(
-                        status = "正式识别帧已接收",
-                        bitmap = null,
-                        bitmapTimestampNs = input.timestampNs,
-                        result = current.result?.takeIf { it.timestampNs == input.timestampNs }
-                    )
-                }
+                else current.copy(
+                    status = "正式识别帧已接收",
+                    bitmap = null,
+                    bitmapTimestampNs = input.timestampNs,
+                    result = current.result?.takeIf { it.timestampNs == input.timestampNs }
+                )
             }
-            if (!accepted) return
+            val updated = mutableSnapshot.value
+            if (!updated.active || updated.windowId != windowId ||
+                updated.bitmapTimestampNs != input.timestampNs || subscribers.get() <= 0
+            ) return
             pendingInput.set(input)
             scheduleConversion()
         } catch (_: Throwable) {
