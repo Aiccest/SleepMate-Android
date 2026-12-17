@@ -36,14 +36,12 @@ internal fun evaluateSleepCandidateReason(
     observationDurationMs: Long,
     unknownRatio: Float,
     minimumReliableFrames: Int,
-    minimumClosedFrames: Int,
     minimumObservationDurationMs: Long,
     minimumClosedRatio: Float,
     maximumUnknownRatio: Float
 ): String? {
     if (reliableEyeFrames < minimumReliableFrames ||
         closedEyeFrames !in 0..reliableEyeFrames ||
-        closedEyeFrames < minimumClosedFrames ||
         observationDurationMs < minimumObservationDurationMs
     ) return null
 
