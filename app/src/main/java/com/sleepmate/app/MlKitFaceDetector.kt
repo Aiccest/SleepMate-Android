@@ -420,6 +420,77 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         return FaceOrientationRecoveryPolicy.quarterTurnForSideLying(roll)
     }
 
+    /**
+     * Low-light path: ML Kit consumes an owned, tightly packed NV21 buffer.
+     * The caller retains the prepared frame until this Task becomes terminal.
+     */
+    fun detectUprightAsync(
+        nv21Buffer: java.nio.ByteBuffer,
+        width: Int,
+        height: Int,
+        rotationDegrees: Int
+    ): Task<MlKitOrientedFrame> {
+        val completion = TaskCompletionSource<MlKitOrientedFrame>()
+        try {
+            recoveryExecutor.execute {
+                try {
+                    completion.setResult(detectUprightNv21(nv21Buffer, width, height, rotationDegrees))
+                } catch (error: Exception) {
+                    completion.trySetException(error)
+                } catch (error: OutOfMemoryError) {
+                    completion.trySetException(RuntimeException("NV21 ML Kit detection ran out of memory", error))
+                } catch (error: Throwable) {
+                    completion.trySetException(
+                        error as? Exception ?: RuntimeException("Unexpected NV21 detection failure", error)
+                    )
+                    if (error is Error) throw error
+                }
+            }
+        } catch (error: Throwable) {
+            completion.trySetException(
+                error as? Exception ?: RuntimeException("Unable to submit NV21 detection", error)
+            )
+            if (error is Error) throw error
+        }
+        return completion.task
+    }
+
+    private fun detectUprightNv21(
+        nv21Buffer: java.nio.ByteBuffer,
+        width: Int,
+        height: Int,
+        rotationDegrees: Int
+    ): MlKitOrientedFrame {
+        val started = System.nanoTime()
+        val rotation = normalizeCameraRotationDegrees(rotationDegrees)
+        val dimensions = orientedFrameDimensions(width, height, rotation)
+            ?: return MlKitOrientedFrame(
+                MlKitFaceDetectionResult(
+                    0,
+                    System.nanoTime() - started,
+                    emptyList(),
+                    "Invalid NV21 frame dimensions or rotation"
+                ),
+                0,
+                0
+            )
+        return detectUprightFrame(
+            rotation,
+            dimensions.first,
+            dimensions.second,
+            "Unable to map recovered NV21 coordinates to CameraX space"
+        ) { combinedRotation, frameWidth, frameHeight ->
+            detectOnce(
+                nv21Buffer,
+                width,
+                height,
+                frameWidth,
+                frameHeight,
+                combinedRotation
+            )
+        }
+    }
+
     private fun detectOnce(image: Image, rotation: Int, width: Int, height: Int): MlKitFaceDetectionResult =
         detectOnce(width, height) { InputImage.fromMediaImage(image, rotation) }
 
@@ -581,6 +652,25 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             baseHeight
         )
     }
+
+    private fun detectOnce(
+        nv21Buffer: java.nio.ByteBuffer,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        frameWidth: Int,
+        frameHeight: Int,
+        rotationDegrees: Int
+    ): MlKitFaceDetectionResult =
+        detectOnce(frameWidth, frameHeight) {
+            val buffer = nv21Buffer.duplicate().apply { position(0) }
+            InputImage.fromByteBuffer(
+                buffer,
+                sourceWidth,
+                sourceHeight,
+                rotationDegrees,
+                InputImage.IMAGE_FORMAT_NV21
+            )
+        }
 
     private fun detectOnce(
         frameWidth: Int,
