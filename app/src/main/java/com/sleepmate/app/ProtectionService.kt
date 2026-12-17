@@ -345,8 +345,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 this,
                 "保护服务未能进入前台；保留用户开启意图并发布恢复提示；异常=${error.javaClass.simpleName}: ${error.message}"
             )
-            notifyRecoveryRequired(this, "等待系统允许恢复")
-            stopSelf(startId)
+            lifecycleRequests.withLock {
+                // A repeated foreground transition can fail on an already-running
+                // instance (for example after a permission/policy change). Mark it
+                // unavailable before publishing recovery; otherwise the shared
+                // notification guard mistakes this failed instance for a live one.
+                val wasRunning = running.value
+                running.value = false
+                if (wasRunning) {
+                    try {
+                        stopForeground(true)
+                    } catch (cleanupError: Exception) {
+                        Log.w(TAG, "Unable to remove the failed foreground notification", cleanupError)
+                    }
+                }
+                notifyRecoveryRequired(this@ProtectionService, "等待系统允许恢复")
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
         if (!foregroundStarted) {
