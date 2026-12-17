@@ -221,16 +221,9 @@ class FaceOrientationRecoveryPolicyTest {
             )
         )
         val canonicalPose = MlKitFacePose(
-            eulerXDegrees = 0f,
-            eulerYDegrees = 0f,
             eulerZDegrees = 0f,
-            leftEyeContour = listOf(MlKitFacePoint(160f, 145f), MlKitFacePoint(180f, 155f)),
-            rightEyeContour = listOf(MlKitFacePoint(220f, 145f), MlKitFacePoint(240f, 155f)),
-            leftEyeCenterFromContour = false,
-            rightEyeCenterFromContour = false,
             noseCenter = MlKitFacePoint(200f, 220f),
-            mouthCenter = MlKitFacePoint(200f, 280f),
-            eyeLineAngleDegrees = 0f
+            mouthCenter = MlKitFacePoint(200f, 280f)
         )
 
         fun rotate(point: MlKitFacePoint, degrees: Int): MlKitFacePoint = when (degrees) {
@@ -255,8 +248,6 @@ class FaceOrientationRecoveryPolicyTest {
                 keypoints = canonicalFace.keypoints.map { rotate(it, rotation) }
             )
             val rotatedPose = canonicalPose.copy(
-                leftEyeContour = canonicalPose.leftEyeContour.map { rotate(it, rotation) },
-                rightEyeContour = canonicalPose.rightEyeContour.map { rotate(it, rotation) },
                 noseCenter = rotate(requireNotNull(canonicalPose.noseCenter), rotation),
                 mouthCenter = rotate(requireNotNull(canonicalPose.mouthCenter), rotation)
             )
@@ -280,15 +271,15 @@ class FaceOrientationRecoveryPolicyTest {
             assertEquals("face box rotation=$rotation", canonicalFace.right, mapped.faces.single().right)
             assertEquals("face box rotation=$rotation", canonicalFace.bottom, mapped.faces.single().bottom)
             assertEquals("keypoints rotation=$rotation", canonicalFace.keypoints, mapped.faces.single().keypoints)
-            assertEquals("left contour rotation=$rotation", canonicalPose.leftEyeContour, mapped.poseData.single().leftEyeContour)
-            assertEquals("right contour rotation=$rotation", canonicalPose.rightEyeContour, mapped.poseData.single().rightEyeContour)
             assertEquals("nose rotation=$rotation", canonicalPose.noseCenter, mapped.poseData.single().noseCenter)
             assertEquals("mouth rotation=$rotation", canonicalPose.mouthCenter, mapped.poseData.single().mouthCenter)
-            assertEquals("upright order rotation=$rotation", true, mapped.poseData.single().uprightOrderValid)
+            assertEquals("Euler roll rotation=$rotation", canonicalPose.eulerZDegrees, mapped.poseData.single().eulerZDegrees)
             assertEquals(
                 "eye angle rotation=$rotation",
                 0f,
-                requireNotNull(mapped.poseData.single().eyeLineAngleDegrees),
+                requireNotNull(
+                    eyeLineAngleDegrees(mapped.faces.single().keypoints[1], mapped.faces.single().keypoints[0])
+                ),
                 0.001f
             )
         }
@@ -305,15 +296,7 @@ class FaceOrientationRecoveryPolicyTest {
             bottom = 380f,
             keypoints = listOf(MlKitFacePoint(230f, 150f), missingEye)
         )
-        val pose = MlKitFacePose(
-            eulerXDegrees = 0f,
-            eulerYDegrees = 0f,
-            eulerZDegrees = 0f,
-            leftEyeContour = emptyList(),
-            rightEyeContour = emptyList(),
-            leftEyeCenterFromContour = false,
-            rightEyeCenterFromContour = false
-        )
+        val pose = MlKitFacePose(eulerZDegrees = 0f)
 
         val mapped = requireNotNull(
             mapRecoveryDetection(
@@ -332,8 +315,6 @@ class FaceOrientationRecoveryPolicyTest {
 
         assertEquals(1, mapped.faces.size)
         assertEquals(missingEye, mapped.faces.single().keypoints[1])
-        assertNull(mapped.poseData.single().eyeLineAngleDegrees)
-        assertEquals(false, mapped.poseData.single().uprightOrderValid)
     }
 
     @Test
