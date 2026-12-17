@@ -573,7 +573,7 @@ object SleepMateLog {
                                     next.entries.addAll(0, retainedEntries)
                                 }
                                 continueWithQueuedWrite = true
-                            } else if (operation.entries.isEmpty() || retainedEntries.isNotEmpty()) {
+                            } else if (retainedEntries.isNotEmpty()) {
                                 writeOperations.addFirst(
                                     operation.copy(entries = retainedEntries.toMutableList())
                                 )
