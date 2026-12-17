@@ -2422,6 +2422,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             return
         }
+        // Snapshot the user's diagnostic switches once per admitted frame.
+        // Repeated SharedPreferences reads inside cameraWindowStateLock add avoidable
+        // work to frame admission and result accounting.
+        val collectVerboseDiagnostics = shouldCollectVerboseCameraDiagnostics()
         var releaseFrameResources: (() -> Unit)? = null
         var finishDetectorTaskOnce: (() -> Unit)? = null
         var closeProxyOnce: (() -> Unit)? = null
@@ -2444,7 +2448,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Continue releasing every other owned resource.
                 }
             }
-            if (shouldCollectVerboseCameraDiagnostics() &&
+            if (collectVerboseDiagnostics &&
                 cameraInputDiagnosticFramesLoggedInWindow.getAndIncrement() == 0
             ) {
                 try {
@@ -2497,7 +2501,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         true
                     } else false
                 }
-                if (belongsToCurrentWindow && shouldCollectVerboseCameraDiagnostics() &&
+                if (belongsToCurrentWindow && collectVerboseDiagnostics &&
                     cameraInputNullFrameLoggedInWindow.compareAndSet(false, true)
                 ) {
                     SleepMateLog.addCameraVerbose(
@@ -2530,7 +2534,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
             val preparedFrame = formalSubmission.preparedFrame
-            if (shouldCollectVerboseCameraDiagnostics() &&
+            if (collectVerboseDiagnostics &&
                 preparedFrame?.enhancementDiagnostic != null &&
                 (mlKitSubmittedCountInWindow < 3 || mlKitSubmittedCountInWindow % 30 == 0)
             ) {
@@ -2616,7 +2620,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             lastSuccessfulFrameArrivalElapsedMs = frameArrivalElapsedMs
                             validFrameAnalyzedInWindow = true
                             analyzedFrameCount++
-                            if (shouldCollectVerboseCameraDiagnostics() &&
+                            if (collectVerboseDiagnostics &&
                                 (mlKitResultDiagnosticSamplesInWindow.getAndIncrement() < 3 || analyzedFrameCount % 30 == 0)
                             ) {
                                 deferredCameraLogMessages.add(
@@ -2633,7 +2637,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
                             val rotation = proxy.imageInfo.rotationDegrees
 
-                            if (shouldCollectVerboseCameraDiagnostics() && faces.isNotEmpty() &&
+                            if (collectVerboseDiagnostics && faces.isNotEmpty() &&
                                 eyeDiagnosticSamplesInWindow < 3
                             ) {
                                 eyeDiagnosticSamplesInWindow++
@@ -2701,7 +2705,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                         "EYE_PROBABILITY_INVALID" -> unknownEyeProbabilityInvalidFramesInWindow++
                                         else -> unknownOtherFramesInWindow++
                                     }
-                                    if (shouldCollectVerboseCameraDiagnostics() && unknownDiagnosticSamplesInWindow < 8) {
+                                    if (collectVerboseDiagnostics && unknownDiagnosticSamplesInWindow < 8) {
                                         unknownDiagnosticSamplesInWindow++
                                         val targetBox = targetFace?.let { "[${it.left.toInt()},${it.top.toInt()}-${it.right.toInt()},${it.bottom.toInt()}]" } ?: "none"
                                         deferredCameraLogMessages.add(
@@ -2733,7 +2737,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             ) {
                                 lastAwakeEvidenceFrameAtElapsedMs - firstAwakeEvidenceFrameAtElapsedMs
                             } else 0L
-                            if (shouldCollectVerboseCameraDiagnostics()) {
+                            if (collectVerboseDiagnostics) {
                                 val faceDetails = faceEvidence.joinToString("|") { (index, face, state) ->
                                     "i$index:$state,pL=${face.leftEyeOpenProbability},pR=${face.rightEyeOpenProbability},box=[${face.left.toInt()},${face.top.toInt()}-${face.right.toInt()},${face.bottom.toInt()}]"
                                 }.take(1000)
