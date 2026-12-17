@@ -21,8 +21,7 @@ class MlKitFrameQualityTest {
             faceCount = 1,
             eligibleFaceCount = 1,
             elapsedNanos = 0L,
-            faces = listOf(face),
-            poseData = emptyList()
+            faces = listOf(face)
         )
         val recognized = MlKitRecognizedFrame(
             orientedFrame = MlKitOrientedFrame(
