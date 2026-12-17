@@ -219,8 +219,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     lastUsageEventQueryAt = 0L
                     lastInitialUsageRecoveryAttemptElapsedMs = 0L
                     lastForegroundEventTimestamp = 0L
-                    resumedActivities.clear()
-                    latestResumedActivityKey = null
+                    usageActivityState = UsageActivityState()
                     processedUsageEvents.clear()
                     stopForegroundMonitor()
                     // Screen-off is an explicit termination condition for a committed
