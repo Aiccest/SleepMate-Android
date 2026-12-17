@@ -2,7 +2,6 @@ package com.sleepmate.app
 
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.media.Image
 import androidx.camera.core.ImageProxy
@@ -134,10 +133,6 @@ internal data class MlKitRecognizedFrame(
     val targetSelectionDiagnostic: String = "未提供目标跟踪诊断",
     val targetTrackingGeneration: Long = 0L
 ) {
-    /** Present for experiment/bitmap fallback frames; null on normal formal MediaImage frames. */
-    val bitmap: Bitmap?
-        get() = orientedFrame.bitmap
-
     val frameWidth: Int
         get() = orientedFrame.frameWidth
 
