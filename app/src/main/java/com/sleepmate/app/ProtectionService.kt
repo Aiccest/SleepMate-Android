@@ -3871,7 +3871,7 @@ internal fun shouldAdmitForegroundCameraFrame(
     screenInteractive && deviceInteractive && targetAppForeground && !keyguardLocked
 
 internal fun isMotionSensorAccuracyReliable(accuracy: Int): Boolean =
-    accuracy != SensorManager.SENSOR_STATUS_UNRELIABLE
+    accuracy in SensorManager.SENSOR_STATUS_ACCURACY_LOW..SensorManager.SENSOR_STATUS_ACCURACY_HIGH
 
 internal fun isFreshMotionSensorSample(
     sampleAtElapsedMs: Long,
