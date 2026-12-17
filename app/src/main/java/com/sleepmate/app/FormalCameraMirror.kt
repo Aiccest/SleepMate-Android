@@ -143,7 +143,7 @@ internal object FormalCameraMirror {
     fun publishExposure(windowId: Long, message: String) {
         if (subscribers.get() <= 0) return
         mutableSnapshot.update { current ->
-            if (!current.active || current.windowId != windowId) current
+            if (subscribers.get() <= 0 || !current.active || current.windowId != windowId) current
             else current.copy(exposureDiagnostic = message)
         }
     }
@@ -188,7 +188,7 @@ internal object FormalCameraMirror {
     fun publishResult(windowId: Long, result: FrameResult) {
         if (subscribers.get() <= 0) return
         mutableSnapshot.update { current ->
-            if (!current.active || current.windowId != windowId) current
+            if (subscribers.get() <= 0 || !current.active || current.windowId != windowId) current
             else {
                 val sameFrame = current.bitmapTimestampNs == result.timestampNs
                 current.copy(
