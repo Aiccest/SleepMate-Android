@@ -978,7 +978,7 @@ internal fun RecognitionExperimentScreen(
                             if (!cameraReady) Text("等待摄像头预览启动……", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
                             else if (liveOverlays.isEmpty()) Text("当前分析帧未检测到人脸", modifier = Modifier.align(Alignment.TopCenter).padding(8.dp), color = MaterialTheme.colorScheme.error)
                         }
-                        Text("黄：跟踪目标 · 绿：校验通过 · 红：未通过", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("黄色细框：当前目标 · 黄色点：眼睛位置", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("眼标记：位置 · 双眼概率：下方参数", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         // Frame diagnostics change frequently and can vary in line count. Keep them in a
                         // bounded, independently scrollable viewport so they cannot resize the page and
@@ -1084,110 +1084,27 @@ internal fun RecognitionExperimentScreen(
 
 }
 
-internal data class EyeOutlineSize(val halfWidth: Float, val halfHeight: Float)
-
-internal fun estimateEyeOutlineSize(interocularDistance: Float): EyeOutlineSize? {
-    if (!interocularDistance.isFinite() || interocularDistance <= 0f) return null
-    // A restrained geometric cue, not a measured eyelid boundary.
-    return EyeOutlineSize(
-        halfWidth = interocularDistance * 0.18f,
-        halfHeight = interocularDistance * 0.065f
-    )
-}
-
 @Composable
 private fun LiveFaceOverlayCanvas(faces: List<LiveFaceOverlay>, modifier: Modifier = Modifier) {
     Canvas(modifier) {
-        if (faces.isEmpty() || size.width <= 0f || size.height <= 0f) return@Canvas
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
+        val target = faces.firstOrNull { it.isTarget } ?: return@Canvas
         val canvas = drawContext.canvas.nativeCanvas
         val save = canvas.save()
-
         val facePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.YELLOW
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 2.5f
+            strokeWidth = 1.5f
         }
-        val eyeOutlinePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 2.5f
-            strokeCap = android.graphics.Paint.Cap.ROUND
-            strokeJoin = android.graphics.Paint.Join.ROUND
-        }
-        val eyeOutlinePath = android.graphics.Path()
-        val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        val eyePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.YELLOW
             style = android.graphics.Paint.Style.FILL
-            textSize = 34f
-            typeface = android.graphics.Typeface.create(
-                android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD
-            )
         }
-        faces.forEach { face ->
-            val alpha = 255
-            facePaint.color = when {
-                face.isTarget -> android.graphics.Color.YELLOW
-                face.accepted -> android.graphics.Color.GREEN
-                else -> android.graphics.Color.RED
+        canvas.drawRect(target.left, target.top, target.right, target.bottom, facePaint)
+        listOfNotNull(target.leftEye, target.rightEye).forEach { eye ->
+            if (eye.first.isFinite() && eye.second.isFinite()) {
+                canvas.drawCircle(eye.first, eye.second, 3.5f, eyePaint)
             }
-            facePaint.alpha = alpha
-            val left = face.left
-            val top = face.top
-            val right = face.right
-            val bottom = face.bottom
-            canvas.drawRect(left, top, right, bottom, facePaint)
-            labelPaint.color = facePaint.color
-            labelPaint.alpha = alpha
-            val label = when {
-                face.isTarget -> "F${face.faceNumber} · 目标"
-                face.accepted -> "F${face.faceNumber} · 合格"
-                else -> "F${face.faceNumber} · 未通过"
-            }
-            canvas.drawText(label, left, (top - 10f).coerceAtLeast(34f), labelPaint)
-            val leftEye = face.leftEye?.let { it.first to it.second }
-            val rightEye = face.rightEye?.let { it.first to it.second }
-            if (leftEye != null && rightEye != null) {
-                val dx = rightEye.first - leftEye.first
-                val dy = rightEye.second - leftEye.second
-                val interocularDistance = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-                val outlineSize = estimateEyeOutlineSize(interocularDistance)
-                if (outlineSize != null) {
-                    val rotationDegrees = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                    eyeOutlinePaint.color = android.graphics.Color.WHITE
-                    eyeOutlinePaint.alpha = alpha
-                    listOf(leftEye, rightEye).forEach { eye ->
-                        val eyeSave = canvas.save()
-                        canvas.rotate(rotationDegrees, eye.first, eye.second)
-                        val rx = outlineSize.halfWidth
-                        val ry = outlineSize.halfHeight
-                        eyeOutlinePath.reset()
-                        eyeOutlinePath.moveTo(eye.first - rx, eye.second)
-                        eyeOutlinePath.cubicTo(
-                            eye.first - rx * 0.45f, eye.second - ry * 1.15f,
-                            eye.first + rx * 0.45f, eye.second - ry * 1.15f,
-                            eye.first + rx, eye.second
-                        )
-                        eyeOutlinePath.cubicTo(
-                            eye.first + rx * 0.45f, eye.second + ry * 1.15f,
-                            eye.first - rx * 0.45f, eye.second + ry * 1.15f,
-                            eye.first - rx, eye.second
-                        )
-                        eyeOutlinePath.close()
-                        canvas.drawPath(eyeOutlinePath, eyeOutlinePaint)
-                        canvas.restoreToCount(eyeSave)
-                    }
-
-                    // Diagnostic anchors expose the exact ML Kit eye-center coordinates
-                    // used by the illustrative outlines. They let us distinguish a bad
-                    // landmark from a preview/overlay transform mismatch.
-                    val anchorPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                        style = android.graphics.Paint.Style.FILL
-                        color = android.graphics.Color.CYAN
-                        this.alpha = alpha
-                    }
-                    val anchorRadius = maxOf(4f, interocularDistance * 0.025f)
-                    canvas.drawCircle(leftEye.first, leftEye.second, anchorRadius, anchorPaint)
-                    canvas.drawCircle(rightEye.first, rightEye.second, anchorRadius, anchorPaint)
-                }
-            }
-            labelPaint.textAlign = android.graphics.Paint.Align.LEFT
         }
         canvas.restoreToCount(save)
     }
