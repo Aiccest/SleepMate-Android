@@ -11,6 +11,8 @@ internal fun evaluateAwakeConfirmationReason(
     hasMinimumEvidence: Boolean,
     awakeRatio: Float,
     unknownRatio: Float,
+    openFrames: Int,
+    unknownFrames: Int,
     minimumAwakeRatio: Float,
     maximumUnknownRatio: Float
 ): String? {
@@ -19,8 +21,8 @@ internal fun evaluateAwakeConfirmationReason(
     return when {
         awakeRatio >= minimumAwakeRatio && unknownRatio <= maximumUnknownRatio ->
             "original_thresholds"
-        awakeRatio >= unknownRatio ->
-            "open_ratio_gte_unknown_ratio"
+        openFrames >= unknownFrames ->
+            "open_frames_gte_unknown_frames"
         else -> null
     }
 }
