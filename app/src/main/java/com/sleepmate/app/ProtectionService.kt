@@ -709,7 +709,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         resumedActivities.clear()
         latestResumedActivityKey = null
         processedUsageEvents.clear()
-        if (!wasKnown) return
+        if (!wasKnown) {
+            // The first foreground query can fail before any known state exists.
+            // Still replace the startup/waiting notification so users are not led
+            // to believe foreground monitoring has been confirmed.
+            updateNotificationIfChanged("无法确认所选应用是否在前台；请检查使用情况访问权限")
+            return
+        }
         SleepMateLog.add(this, "所选应用前台状态变为未知：$reason；暂停检测但不判定为用户离开应用")
         detectionJob?.cancel()
         detectionJob = null
