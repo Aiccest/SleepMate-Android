@@ -31,6 +31,10 @@ internal class SharedExposureFeedbackCore {
     private var hardwareRequestPendingState = false
     private var expectedAeLockFeedback: Boolean? = null
     private var expectedManualFeedback: Boolean? = null
+    // Keep the last confirmed mode as a guard after the first matching result.
+    // In-flight frames from the previous repeating request can still arrive later.
+    private var confirmedAeLockFeedback: Boolean? = null
+    private var confirmedManualFeedback: Boolean? = null
 
     @get:Synchronized
     val isHardwareRequestPending: Boolean get() = hardwareRequestPendingState
@@ -98,15 +102,28 @@ internal class SharedExposureFeedbackCore {
     fun onCaptureFeedback(aeLockEnabled: Boolean?, manualExposureEnabled: Boolean?) {
         val expectedAe = expectedAeLockFeedback
         val expectedManual = expectedManualFeedback
+        val guardedAe = expectedAe ?: confirmedAeLockFeedback
+        val guardedManual = expectedManual ?: confirmedManualFeedback
         // Missing metadata is not contradictory feedback. Keep waiting for the
         // field that confirms the requested mode, while still accepting any
-        // independently available, non-conflicting state.
-        val aeConflicts = expectedAe != null && aeLockEnabled != null && aeLockEnabled != expectedAe
-        val manualConflicts = expectedManual != null && manualExposureEnabled != null &&
-            manualExposureEnabled != expectedManual
+        // independently available, non-conflicting state. The last confirmed
+        // value remains a guard after confirmation so late frames cannot revert it.
+        val aeConflicts = guardedAe != null && aeLockEnabled != null && aeLockEnabled != guardedAe
+        val manualConflicts = guardedManual != null && manualExposureEnabled != null &&
+            manualExposureEnabled != guardedManual
         val aeConfirmed = expectedAe != null && aeLockEnabled == expectedAe
         val manualConfirmed = expectedManual != null && manualExposureEnabled == expectedManual
-        if (aeConfirmed || manualConfirmed) cancelExpectedCaptureFeedback()
+        if (aeConfirmed) {
+            confirmedAeLockFeedback = expectedAe
+            expectedAeLockFeedback = null
+        }
+        if (manualConfirmed) {
+            confirmedManualFeedback = expectedManual
+            // Manual sensor mode necessarily disables AE lock.
+            confirmedAeLockFeedback = false
+            expectedManualFeedback = null
+            expectedAeLockFeedback = null
+        }
 
         // Filter each field independently: a stale mode value must not suppress
         // unrelated, valid feedback from the same capture result.
