@@ -489,7 +489,7 @@ private fun SleepMateApp(activity: MainActivity) {
     }
 
     fun updateSelection(updated: Set<String>) {
-        try {
+        val saved = try {
             MediaAppPreferences.saveSelectedPackages(activity, updated)
         } catch (error: Exception) {
             SleepMateLog.add(
@@ -497,6 +497,18 @@ private fun SleepMateApp(activity: MainActivity) {
                 "保存监测应用选择失败；保留界面原有选择，未向保护服务发布未持久化的配置：${error.javaClass.simpleName}: ${error.message}"
             )
             android.util.Log.e("SleepMate", "Unable to save selected media apps", error)
+            android.widget.Toast.makeText(
+                activity,
+                "监测应用选择保存失败，请检查存储状态后重试",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        if (!saved) {
+            SleepMateLog.add(
+                activity,
+                "保存监测应用选择失败；SharedPreferences commit 未确认成功，保留界面原有选择"
+            )
             android.widget.Toast.makeText(
                 activity,
                 "监测应用选择保存失败，请检查存储状态后重试",
