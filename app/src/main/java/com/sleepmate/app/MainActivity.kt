@@ -1,6 +1,7 @@
 package com.sleepmate.app
 
 import android.app.AppOpsManager
+import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
@@ -229,6 +230,21 @@ class MainActivity : ComponentActivity() {
         restoreProtectionSafely("Activity恢复前台")
     }
 
+    private fun isProtectionNotificationChannelEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        return try {
+            val channel = getSystemService(NotificationManager::class.java)
+                .getNotificationChannel(ProtectionService.PROTECTION_NOTIFICATION_CHANNEL_ID)
+            channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
+        } catch (error: Exception) {
+            SleepMateLog.record(
+                this,
+                "notification channel state query FAILED error=${error.javaClass.simpleName}:${error.message ?: "no_message"}"
+            )
+            false
+        }
+    }
+
     fun refreshPermissions(refreshAppList: Boolean = false) {
         cameraGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val previousNotificationsGranted = notificationsGranted
@@ -240,13 +256,16 @@ class MainActivity : ComponentActivity() {
         }
         val postNotificationsPermissionGranted = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        notificationsGranted = appNotificationsEnabled && postNotificationsPermissionGranted
+        val protectionChannelEnabled = isProtectionNotificationChannelEnabled()
+        notificationsGranted = appNotificationsEnabled &&
+            postNotificationsPermissionGranted &&
+            protectionChannelEnabled
         if (previousNotificationsGranted != notificationsGranted) {
             SleepMateLog.record(this, "notification availability state changed $previousNotificationsGranted -> $notificationsGranted sdk=${Build.VERSION.SDK_INT}")
         }
         SleepMateLog.record(
             this,
-            "permission snapshot notification sdk=${Build.VERSION.SDK_INT} postNotificationsPermission=$postNotificationsPermissionGranted appNotificationsEnabled=$appNotificationsEnabled displayedGranted=$notificationsGranted"
+            "permission snapshot notification sdk=${Build.VERSION.SDK_INT} postNotificationsPermission=$postNotificationsPermissionGranted appNotificationsEnabled=$appNotificationsEnabled protectionChannelEnabled=$protectionChannelEnabled displayedGranted=$notificationsGranted"
         )
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         adminActive = dpm.isAdminActive(ComponentName(this, SleepGuardAdminReceiver::class.java))
@@ -399,15 +418,25 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // POST_NOTIFICATIONS can remain granted while the user disables this
-        // app's notifications in system settings. A runtime permission dialog
-        // cannot reverse that app-level switch, so route the user to its settings.
-        if (!androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) {
-            val notificationSettingsIntent = if (Build.VERSION.SDK_INT >= 26) {
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            } else {
+        // The app-wide notification switch and the protection channel can be
+        // disabled independently on Android 8+. Route to the exact setting that
+        // is blocking the foreground/recovery notification.
+        val appNotificationsEnabled =
+            androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
+        val protectionChannelEnabled = isProtectionNotificationChannelEnabled()
+        val notificationSettingsIntent = when {
+            !appNotificationsEnabled && Build.VERSION.SDK_INT >= 26 ->
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            !appNotificationsEnabled ->
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-            }
+            !protectionChannelEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, ProtectionService.PROTECTION_NOTIFICATION_CHANNEL_ID)
+            else -> null
+        }
+        if (notificationSettingsIntent != null) {
             openSystemSettings(notificationSettingsIntent, "无法打开应用通知设置")
         } else {
             SleepMateLog.record(this, "notification settings request skipped reason=notifications_already_available")
