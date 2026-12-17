@@ -2104,7 +2104,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } ?: false
                 if (!activeSessionLeasesDrained) detectorSessions.retireActive()
             }
-            exposureSummary?.let { FormalCameraMirror.publishExposure(windowId, "本窗口曝光总结：$it") }
+            try {
+                exposureSummary?.let { FormalCameraMirror.publishExposure(windowId, "本窗口曝光总结：$it") }
+            } catch (_: Throwable) {
+                // Optional mirror diagnostics must not interrupt formal camera teardown.
+            }
             FormalCameraMirror.endWindow(windowId)
         }
     }
@@ -2771,7 +2775,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val frameState = quality.frameState
                             val unknownCause = quality.unknownCause
                             if (FormalCameraMirror.hasSubscribers) {
-                                val mirrorOverlay = targetFace?.let { face ->
+                                try {
+                                    val mirrorOverlay = targetFace?.let { face ->
                                     fun eyePoint(index: Int): Pair<Float, Float>? {
                                         val point = face.keypoints.getOrNull(index) ?: return null
                                         if (!point.x.isFinite() || !point.y.isFinite()) return null
@@ -2786,26 +2791,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                         rightEye = eyePoint(0)
                                     )
                                 }
-                                FormalCameraMirror.publishResult(
-                                    windowId,
-                                    FormalCameraMirror.FrameResult(
-                                        timestampNs = proxy.imageInfo.timestamp,
-                                        cameraRotationDegrees = rotation,
-                                        frameWidth = orientedWidth,
-                                        frameHeight = orientedHeight,
-                                        faceCount = quality.faceCount,
-                                        acceptedFaceCount = quality.acceptedFaceCount,
-                                        targetIndex = targetIndex,
-                                        leftEyeProbability = left,
-                                        rightEyeProbability = right,
-                                        frameState = frameState,
-                                        unknownCause = unknownCause,
-                                        recoveryRotationDegrees = detection.recoveryRotationDegrees,
-                                        recoveryAttempts = detection.recoveryAttempts,
-                                        elapsedMs = detection.elapsedNanos / 1_000_000.0,
-                                        overlay = mirrorOverlay
+                                    FormalCameraMirror.publishResult(
+                                        windowId,
+                                        FormalCameraMirror.FrameResult(
+                                            timestampNs = proxy.imageInfo.timestamp,
+                                            cameraRotationDegrees = rotation,
+                                            frameWidth = orientedWidth,
+                                            frameHeight = orientedHeight,
+                                            faceCount = quality.faceCount,
+                                            acceptedFaceCount = quality.acceptedFaceCount,
+                                            targetIndex = targetIndex,
+                                            leftEyeProbability = left,
+                                            rightEyeProbability = right,
+                                            frameState = frameState,
+                                            unknownCause = unknownCause,
+                                            recoveryRotationDegrees = detection.recoveryRotationDegrees,
+                                            recoveryAttempts = detection.recoveryAttempts,
+                                            elapsedMs = detection.elapsedNanos / 1_000_000.0,
+                                            overlay = mirrorOverlay
+                                        )
                                     )
-                                )
+                                } catch (_: Throwable) {
+                                    // Mirror allocation or publication failure cannot alter formal evidence.
+                                }
                             }
                             val faceEvidence = if (targetFace != null) {
                                 listOf(Triple(targetIndex!!, targetFace, frameState))
