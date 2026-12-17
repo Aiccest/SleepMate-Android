@@ -509,6 +509,10 @@ object SleepMateLog {
             } catch (_: Exception) {
                 // Logging failure must not escape into camera/service callbacks.
             }
+        } catch (error: Error) {
+            // Keep the scheduler state retryable, but never hide a fatal Error.
+            writerScheduled = false
+            throw error
         }
     }
 
