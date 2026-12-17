@@ -54,6 +54,45 @@ class AccelerometerMotionPolicyTest {
     }
 
     @Test
+    fun tiltThresholdRejectsSmallAngleButDetectsAboutTenDegrees() {
+        val baseline = AccelerometerReference(0f, 0f, gravity)
+        fun rotated(angleDegrees: Double): Triple<Float, Float, Float> {
+            val radians = Math.toRadians(angleDegrees)
+            val x = (gravity * kotlin.math.sin(radians)).toFloat()
+            val z = (gravity * kotlin.math.cos(radians)).toFloat()
+            return Triple(x, 0f, z)
+        }
+
+        val eightDegrees = rotated(8.0)
+        assertFalse(
+            isAccelerometerMotion(
+                magnitude = gravity,
+                x = eightDegrees.first,
+                y = eightDegrees.second,
+                z = eightDegrees.third,
+                reference = baseline,
+                gravityMagnitude = gravity,
+                magnitudeThreshold = 1.0f,
+                orientationDeltaThreshold = 1.5f
+            )
+        )
+
+        val tenDegrees = rotated(10.0)
+        assertTrue(
+            isAccelerometerMotion(
+                magnitude = gravity,
+                x = tenDegrees.first,
+                y = tenDegrees.second,
+                z = tenDegrees.third,
+                reference = baseline,
+                gravityMagnitude = gravity,
+                magnitudeThreshold = 1.0f,
+                orientationDeltaThreshold = 1.5f
+            )
+        )
+    }
+
+    @Test
     fun acceptsStableGravityVectorAndSmallSensorNoise() {
         assertFalse(
             isAccelerometerMotion(
