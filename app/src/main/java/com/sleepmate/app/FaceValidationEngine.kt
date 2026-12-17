@@ -155,7 +155,8 @@ internal class FaceValidationEngine(
     }
 
     companion object {
-        private const val MIN_FACE_WIDTH_RATIO = 0.05f
+        const val MIN_FACE_WIDTH_RATIO = 0.05f
+        const val PRODUCTION_MINIMUM_VISIBLE_AREA_RATIO = 0.45f
         private const val MAX_UNUSABLE_FRAMES = 1
     }
 }

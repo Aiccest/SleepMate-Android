@@ -601,7 +601,7 @@ internal class SharedMlKitDetectionCore(
     }
 
     companion object {
-        const val DEFAULT_MINIMUM_VISIBLE_AREA_RATIO = 0.45f
+        const val DEFAULT_MINIMUM_VISIBLE_AREA_RATIO = FaceValidationEngine.PRODUCTION_MINIMUM_VISIBLE_AREA_RATIO
         const val LEFT_EYE_OPEN_THRESHOLD = 0.25f
         const val RIGHT_EYE_OPEN_THRESHOLD = 0.25f
 

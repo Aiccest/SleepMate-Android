@@ -20,7 +20,7 @@ import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
 
-private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = 0.45f
+private const val MLKIT_MIN_VISIBLE_FACE_AREA_RATIO = FaceValidationEngine.PRODUCTION_MINIMUM_VISIBLE_AREA_RATIO
 /** Normalize signed rotation degrees into the [0, 360) range. */
 internal fun normalizeCameraRotationDegrees(rotationDegrees: Int): Int =
     ((rotationDegrees % 360) + 360) % 360
@@ -240,7 +240,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             // Match the downstream 5% face-width gate instead of ML Kit's
             // larger default minimum, allowing smaller distant faces to be
             // proposed without weakening downstream eye-probability validation.
-            .setMinFaceSize(0.05f)
+            .setMinFaceSize(FaceValidationEngine.MIN_FACE_WIDTH_RATIO)
             .build()
         detector = FaceDetection.getClient(options)
     }
@@ -369,7 +369,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
         frameHeight: Int
     ): Int = result.faces.indices.count { index ->
         val face = result.faces[index]
-        (face.right - face.left) / frameWidth.toFloat() >= 0.05f &&
+        (face.right - face.left) / frameWidth.toFloat() >= FaceValidationEngine.MIN_FACE_WIDTH_RATIO &&
             faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
     }
 
