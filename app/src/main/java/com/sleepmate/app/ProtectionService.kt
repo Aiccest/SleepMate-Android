@@ -3224,7 +3224,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun enterSleepCandidate(reason: String) {
         if (!screenInteractive || !foregroundStateKnown || !targetAppForeground ||
-            !isProtectionDesired(this)
+            isKeyguardLockedSafely() || !isProtectionDesired(this)
         ) {
             SleepMateLog.record(
                 this,
@@ -3253,7 +3253,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // enterSleepCandidate() is the single foreground-eligibility gate.
         // Once it commits the candidate, leaving the selected app is expected
         // during the HOME flow and must not abort the protection execution.
-        if (!screenInteractive || !power.isInteractive || !isProtectionDesired(this)) {
+        if (!screenInteractive || !power.isInteractive || isKeyguardLockedSafely() ||
+            !isProtectionDesired(this)
+        ) {
             triggered.set(false)
             SleepMateLog.record(
                 this,
@@ -3276,9 +3278,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             Log.w(TAG, "尝试暂停媒体失败；继续执行保护流程", e)
             SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
         }
-        if (!screenInteractive || !power.isInteractive || !isProtectionDesired(this)) {
+        if (!screenInteractive || !power.isInteractive || isKeyguardLockedSafely() ||
+            !isProtectionDesired(this)
+        ) {
             triggered.set(false)
-            SleepMateLog.add(this, "媒体暂停阶段结束后检测到保护终止条件；停止后续HOME/锁屏动作")
+            SleepMateLog.add(this, "媒体暂停阶段结束后检测到保护终止条件（含锁屏状态）；停止后续HOME/锁屏动作")
             return
         }
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
@@ -3360,6 +3364,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         screenInteractive = screenInteractive,
                         deviceInteractive = power.isInteractive,
                         protectionDesired = isProtectionDesired(this),
+                        keyguardUnlocked = !isKeyguardLockedSafely(),
                         adminActive = dpm.isAdminActive(
                             ComponentName(this, SleepGuardAdminReceiver::class.java)
                         )
@@ -3368,7 +3373,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
                 if (!lockRequested) {
-                    if (!screenInteractive || !power.isInteractive || !isProtectionDesired(this)) {
+                    if (!screenInteractive || !power.isInteractive || isKeyguardLockedSafely() ||
+                        !isProtectionDesired(this)
+                    ) {
                         SleepMateLog.add(this, "最终锁屏闸门发现保护流程已停止或屏幕已关闭；取消锁屏请求")
                         return
                     }
@@ -3932,10 +3939,12 @@ internal fun shouldExecuteDeviceAdminLock(
     screenInteractive: Boolean,
     deviceInteractive: Boolean,
     protectionDesired: Boolean,
+    keyguardUnlocked: Boolean,
     adminActive: Boolean
 ): Boolean =
     protectionJobActive &&
         screenInteractive &&
         deviceInteractive &&
         protectionDesired &&
+        keyguardUnlocked &&
         adminActive
