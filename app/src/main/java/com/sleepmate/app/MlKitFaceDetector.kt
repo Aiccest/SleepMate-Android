@@ -1038,7 +1038,9 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
 
     private fun finishInferenceTask() {
         val shouldClose = synchronized(inferenceLifecycleLock) {
-            if (pendingInferenceTasks > 0) pendingInferenceTasks--
+            // Every release follows one accepted reservation and is guarded by
+            // the task's AtomicBoolean once-callback.
+            pendingInferenceTasks--
             if (closeRequested && recoveryExecutorTerminated &&
                 pendingInferenceTasks == 0 && !detectorClosed
             ) {
