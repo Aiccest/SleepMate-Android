@@ -94,7 +94,6 @@ internal object FormalCameraMirror {
     }
 
     fun subscribe(): Closeable {
-        subscribers.incrementAndGet()
         val closed = AtomicBoolean(false)
         val subscription = Closeable {
             safely {
