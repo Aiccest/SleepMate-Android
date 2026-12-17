@@ -414,6 +414,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun refreshForegroundState(): Boolean {
         if (!screenInteractive) return false
+        val selected = try {
+            MediaAppPreferences.getSelectedPackages(this)
+        } catch (error: Exception) {
+            SleepMateLog.add(
+                this,
+                "所选应用配置读取失败：${error.javaClass.simpleName}: ${error.message}；前台状态转为未知，暂停检测并稍后重试"
+            )
+            Log.e(TAG, "读取所选监测应用配置失败", error)
+            markForegroundStateUnknown("所选应用配置读取异常")
+            return false
+        }
+        // With no selected targets there is nothing to monitor. Avoid checking
+        // Usage Access/keyguard state or replaying UsageEvents until a target exists.
+        if (selected.isEmpty()) {
+            lastUsageEventQueryAt = 0L
+            lastInitialUsageRecoveryAttemptElapsedMs = 0L
+            lastForegroundEventTimestamp = 0L
+            usageActivityState = UsageActivityState()
+            processedUsageEvents.clear()
+            lastForegroundPackage = null
+            lastLoggedForegroundPackage = null
+            setTargetAppForeground(false)
+            return true
+        }
         val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (keyguardManager.isKeyguardLocked) {
             markForegroundStateUnknown(
@@ -426,31 +450,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (!hasUsageAccess()) {
             markForegroundStateUnknown("使用情况访问权限不可用", resetRecoveryThrottle = true)
             return false
-        }
-
-        val selected = try {
-            MediaAppPreferences.getSelectedPackages(this)
-        } catch (error: Exception) {
-            SleepMateLog.add(
-                this,
-                "所选应用配置读取失败：${error.javaClass.simpleName}: ${error.message}；前台状态转为未知，暂停检测并稍后重试"
-            )
-            Log.e(TAG, "读取所选监测应用配置失败", error)
-            markForegroundStateUnknown("所选应用配置读取异常")
-            return false
-        }
-        // With no selected targets there is nothing to monitor. Avoid querying
-        // and replaying UsageEvents until the user selects an app again.
-        if (selected.isEmpty()) {
-            lastUsageEventQueryAt = 0L
-            lastInitialUsageRecoveryAttemptElapsedMs = 0L
-            lastForegroundEventTimestamp = 0L
-            usageActivityState = UsageActivityState()
-            processedUsageEvents.clear()
-            lastForegroundPackage = null
-            lastLoggedForegroundPackage = null
-            setTargetAppForeground(false)
-            return true
         }
         // UsageEvents timestamps use wall-clock time, but retry throttling must
         // use the monotonic elapsed-realtime clock so clock corrections cannot
