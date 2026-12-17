@@ -2780,20 +2780,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (FormalCameraMirror.hasSubscribers) {
                                 try {
                                     val mirrorOverlay = targetFace?.let { face ->
-                                    fun eyePoint(index: Int): Pair<Float, Float>? {
-                                        val point = face.keypoints.getOrNull(index) ?: return null
-                                        if (!point.x.isFinite() || !point.y.isFinite()) return null
-                                        return point.x to point.y
+                                        fun eyePoint(index: Int): Pair<Float, Float>? {
+                                            val point = face.keypoints.getOrNull(index) ?: return null
+                                            if (!point.x.isFinite() || !point.y.isFinite()) return null
+                                            return point.x to point.y
+                                        }
+                                        FormalCameraMirror.FaceOverlay(
+                                            left = face.left,
+                                            top = face.top,
+                                            right = face.right,
+                                            bottom = face.bottom,
+                                            leftEye = eyePoint(1),
+                                            rightEye = eyePoint(0)
+                                        )
                                     }
-                                    FormalCameraMirror.FaceOverlay(
-                                        left = face.left,
-                                        top = face.top,
-                                        right = face.right,
-                                        bottom = face.bottom,
-                                        leftEye = eyePoint(1),
-                                        rightEye = eyePoint(0)
-                                    )
-                                }
                                     FormalCameraMirror.publishResult(
                                         windowId,
                                         FormalCameraMirror.FrameResult(
@@ -2814,8 +2814,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                             overlay = mirrorOverlay
                                         )
                                     )
-                                } catch (_: Throwable) {
-                                    // Mirror allocation or publication failure cannot alter formal evidence.
+                                } catch (_: Exception) {
+                                    // Mirror publication failure cannot alter formal evidence.
                                 }
                             }
                             val faceEvidence = if (targetFace != null) {
