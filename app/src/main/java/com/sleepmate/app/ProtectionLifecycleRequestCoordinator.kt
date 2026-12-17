@@ -12,23 +12,21 @@ import java.util.concurrent.atomic.AtomicReference
  */
 internal class ProtectionLifecycleRequestCoordinator {
     private val requestLock = Any()
-    private data class PendingStartRequest(val id: Long)
-
     private val nextStartRequestId = AtomicLong(0L)
-    private val pendingStartRequest = AtomicReference<PendingStartRequest?>(null)
+    private val pendingStartRequest = AtomicReference<Long?>(null)
     private val stopPending = AtomicBoolean(false)
 
     fun <T> withLock(block: () -> T): T = synchronized(requestLock, block)
 
     fun tryMarkPending(): Long? {
-        val request = PendingStartRequest(nextStartRequestId.incrementAndGet())
-        return if (pendingStartRequest.compareAndSet(null, request)) request.id else null
+        val requestId = nextStartRequestId.incrementAndGet()
+        return if (pendingStartRequest.compareAndSet(null, requestId)) requestId else null
     }
 
     fun clearDelivered(requestId: Long?) {
         if (requestId == null) return
         val current = pendingStartRequest.get()
-        if (current?.id == requestId) pendingStartRequest.compareAndSet(current, null)
+        if (current == requestId) pendingStartRequest.compareAndSet(current, null)
     }
 
     fun clear() {
