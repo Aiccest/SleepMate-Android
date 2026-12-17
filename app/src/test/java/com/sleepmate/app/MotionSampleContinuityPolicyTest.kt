@@ -8,7 +8,7 @@ class MotionSampleContinuityPolicyTest {
     @Test
     fun doesNotResetWhenSamplesRemainWithinStaleTimeout() {
         assertFalse(
-            MotionSampleContinuityPolicy.shouldResetStillness(
+            shouldResetStillnessForStaleSample(
                 previousSampleAtElapsedMs = 10_000L,
                 currentSampleAtElapsedMs = 15_000L,
                 staleTimeoutMs = 5_000L
@@ -19,7 +19,7 @@ class MotionSampleContinuityPolicyTest {
     @Test
     fun resetsWhenSampleGapExceedsStaleTimeout() {
         assertTrue(
-            MotionSampleContinuityPolicy.shouldResetStillness(
+            shouldResetStillnessForStaleSample(
                 previousSampleAtElapsedMs = 10_000L,
                 currentSampleAtElapsedMs = 15_001L,
                 staleTimeoutMs = 5_000L
@@ -30,7 +30,7 @@ class MotionSampleContinuityPolicyTest {
     @Test
     fun doesNotTreatMissingPreviousSampleAsAnInterruptedInterval() {
         assertFalse(
-            MotionSampleContinuityPolicy.shouldResetStillness(
+            shouldResetStillnessForStaleSample(
                 previousSampleAtElapsedMs = 0L,
                 currentSampleAtElapsedMs = 15_001L,
                 staleTimeoutMs = 5_000L
