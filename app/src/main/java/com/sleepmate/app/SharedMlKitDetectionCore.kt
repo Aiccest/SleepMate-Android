@@ -193,7 +193,7 @@ internal class SharedMlKitDetectionCore(
     private fun interruptPendingTargetOnValidationExecutor() {
         try {
             validationExecutor.execute { validationEngine.onTechnicalFailure() }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // The core may already be shutting down; no later frame can use this selector.
         }
     }
@@ -461,6 +461,7 @@ internal class SharedMlKitDetectionCore(
                         dispatchError as? Exception
                             ?: RuntimeException("Unable to dispatch ML Kit completion handling", dispatchError)
                     )
+                    if (dispatchError is Error) throw dispatchError
                 }
             }
             if (error is Error) throw error
