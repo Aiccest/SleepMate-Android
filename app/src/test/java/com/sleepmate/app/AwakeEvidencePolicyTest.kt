@@ -41,10 +41,13 @@ class AwakeEvidencePolicyTest {
             null,
             evaluateAwakeConfirmationReason(
                 hasMinimumEvidence = true,
-                awakeRatio = 0.40f,
-                unknownRatio = 0.30f,
-                openFrames = 4,
-                unknownFrames = 5,
+                // These ratios use different denominators: 6/10 OPEN = 0.60,
+                // while 12/(10+12) UNKNOWN ~= 0.55. The old ratio comparison
+                // passed even though UNKNOWN frames outnumber OPEN frames.
+                awakeRatio = 0.60f,
+                unknownRatio = 0.55f,
+                openFrames = 6,
+                unknownFrames = 12,
                 minimumAwakeRatio = 0.30f,
                 maximumUnknownRatio = 0.50f
             )
