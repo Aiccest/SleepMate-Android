@@ -1203,14 +1203,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
     private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
-        // The previous window invalidates its ID before draining. Do not start
-        // a new session reset while any admitted old-window callback can still
-        // be preparing an NV21 frame or submitting its detector task.
-        val previousTasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
+        // The previous window closes frame admission before draining. Wait for
+        // leases on its active detector session; on timeout, retire that session.
+        // Its outstanding Tasks keep their own leases and remain isolated from a
+        // replacement session, subject to the pool's bounded session capacity.
+        val activeSessionLeasesDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
             while (detectorSessions.activeLeaseCount() != 0) delay(25L)
             true
         } ?: false
-        if (!previousTasksDrained) {
+        if (!activeSessionLeasesDrained) {
             // Detach a wedged session from future admissions. Its existing leases
             // retain the old core and MediaImage ownership until their Tasks finish.
             detectorSessions.retireActive()
@@ -1845,9 +1846,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }} " +
                     "elapsedMs=${windowEndedAtElapsedMs - windowStartedAtElapsedMs}; detaching analysis"
             )
-            // Stop new frames first, then allow every already-submitted ML Kit task
-            // to finish while this window is still current.
-            withContext(NonCancellable + Dispatchers.Main) {
+            // Stop new frames first, then wait boundedly for leases on the active
+            // detector session. Retired sessions may still finish independently;
+            // their Tasks cannot contribute results to this window.
                 runCameraCleanupStep("close window exposure controller") {
                     exposureController?.close()
                 }
@@ -1871,11 +1872,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             // Both detach operations are attempted independently. A failed
             // unbind is retried in finally and cannot skip the in-flight task drain.
-            val tasksDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
+            val activeSessionLeasesDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
                 while (detectorSessions.activeLeaseCount() != 0) delay(25L)
                 true
             } ?: false
-            if (!tasksDrained) {
+            if (!activeSessionLeasesDrained) {
                 cameraTaskDrainTimedOutInWindow = true
                 detectorSessions.retireActive()
             }
@@ -2007,11 +2008,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
             withContext(NonCancellable) {
-                val drained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
+                val activeSessionLeasesDrained = withTimeoutOrNull(CAMERA_TASK_DRAIN_TIMEOUT_MS) {
                     while (detectorSessions.activeLeaseCount() != 0) delay(25L)
                     true
                 } ?: false
-                if (!drained) detectorSessions.retireActive()
+                if (!activeSessionLeasesDrained) detectorSessions.retireActive()
             }
         }
     }
