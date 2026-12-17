@@ -785,7 +785,7 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             // If allocation failed while Tasks.await was still waiting, ML Kit may
             // still be reading the MediaImage. Do not complete the outer frame task
             // (and let CameraX close its proxy) until the submitted task is terminal.
-            submittedInferenceTask?.let(::awaitInferenceTaskTerminal)
+            submittedInferenceTask?.let(::awaitMlKitTaskTerminal)
             MlKitFaceDetectionResult(
                     System.nanoTime() - started,
                     emptyList(),
