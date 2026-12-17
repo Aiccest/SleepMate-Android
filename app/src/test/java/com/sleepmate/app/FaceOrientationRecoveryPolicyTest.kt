@@ -170,13 +170,20 @@ class FaceOrientationRecoveryPolicyTest {
     }
 
     @Test
+    fun multipleEligibleFacesDoNotCountAsMissingFaceFrames() {
+        assertEquals(0, FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(2, 2))
+        assertEquals(0, FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(2, 1))
+        assertEquals(3, FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(2, 0))
+    }
+
+    @Test
     fun directionLockMissingFaceCounterReleasesOnlyAfterThreeConsecutiveMisses() {
         var missing = 0
-        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
+        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, 0)
         assertEquals(1, missing)
         missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
         assertEquals(2, missing)
-        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, true)
+        missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, 1)
         assertEquals(0, missing)
         missing = FaceOrientationRecoveryPolicy.nextMissingFaceFrameCount(missing, false)
         assertEquals(1, missing)
