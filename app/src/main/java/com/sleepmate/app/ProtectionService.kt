@@ -2646,7 +2646,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val left = quality.leftEyeProbability
                             val right = quality.rightEyeProbability
                             val probabilitiesValid = quality.probabilitiesValid
-                            val bothOpen = quality.bothEyesOpen
                             val frameState = quality.frameState
                             val unknownCause = quality.unknownCause
                             val faceEvidence = if (targetFace != null) {
