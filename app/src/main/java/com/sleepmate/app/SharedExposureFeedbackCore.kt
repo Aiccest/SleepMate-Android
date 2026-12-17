@@ -84,6 +84,15 @@ internal class SharedExposureFeedbackCore {
         aeLockActiveState = false
     }
 
+    /** Reject exposure baselines from stale AE frames during/after manual-mode handoff. */
+    @Synchronized
+    fun shouldAcceptExposureMetadata(manualExposureEnabled: Boolean?): Boolean =
+        if (expectedManualFeedback == true || manualModeActiveState) {
+            manualExposureEnabled == true
+        } else {
+            true
+        }
+
     /** Synchronize the state machine with the camera's actual reported capture state. */
     @Synchronized
     fun onCaptureFeedback(aeLockEnabled: Boolean?, manualExposureEnabled: Boolean?) {
