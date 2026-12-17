@@ -242,6 +242,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         cameraWindowId++
                         resetOpenEyeConfirmationLocked()
                     }
+                    FormalCameraMirror.stopAll("屏幕关闭；正式摄像头已停止")
                     unregisterMotionSensor("屏幕关闭", "暂停全部检测")
                     updateNotification("屏幕已关闭；睡眠检测与摄像头已停止")
                 }
@@ -1391,6 +1392,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             cameraWindowAcceptingFrames = true
             cameraWindowId
         }
+        FormalCameraMirror.beginWindow(windowId)
         var analysis: ImageAnalysis? = null
         var provider: ProcessCameraProvider? = null
         var exposureController: CameraExposureController? = null
@@ -1602,6 +1604,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     } ?: return@rotationUpdate
                     val resetTicket = resetState.first
                     val resetGeneration = resetState.second
+                    FormalCameraMirror.clearFrame(windowId, "设备方向正在更新；等待正式检测新方向帧")
                     imageAnalysis.targetRotation = updatedRotation
                     val orientationReset = try {
                         submitDetectorSessionReset(createIfMissing = true)
@@ -1963,6 +1966,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraWindowId++
                 }
             }
+            FormalCameraMirror.endWindow(windowId)
             orientationAdmission.close()
             val coverageMs = if (firstSuccessfulFrameArrivalElapsedMs > 0L) {
                 lastSuccessfulFrameArrivalElapsedMs - firstSuccessfulFrameArrivalElapsedMs
@@ -2608,6 +2612,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Both the formal service and the recognition monitor enter the
             // exact same frame-preparation/inference path here.
             taskCompletionExecutor = java.util.concurrent.Executor { command -> command.run() }
+            // Optional, throttled display copy. This does not change formal admission or ML Kit input.
+            FormalCameraMirror.offerFrame(windowId, proxy)
             val formalSubmission = activeDetector.detectFormalFrame(
                 proxy,
                 enableLowLightFallback
@@ -2762,6 +2768,40 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val probabilitiesValid = quality.probabilitiesValid
                             val frameState = quality.frameState
                             val unknownCause = quality.unknownCause
+                            val mirrorOverlay = targetFace?.let { face ->
+                                fun eyePoint(index: Int): Pair<Float, Float>? {
+                                    val point = face.keypoints.getOrNull(index) ?: return null
+                                    if (!point.x.isFinite() || !point.y.isFinite()) return null
+                                    return point.x to point.y
+                                }
+                                FormalCameraMirror.FaceOverlay(
+                                    left = face.left,
+                                    top = face.top,
+                                    right = face.right,
+                                    bottom = face.bottom,
+                                    leftEye = eyePoint(1),
+                                    rightEye = eyePoint(0)
+                                )
+                            }
+                            FormalCameraMirror.publishResult(
+                                windowId,
+                                FormalCameraMirror.FrameResult(
+                                    timestampNs = proxy.imageInfo.timestamp,
+                                    frameWidth = orientedWidth,
+                                    frameHeight = orientedHeight,
+                                    faceCount = quality.faceCount,
+                                    acceptedFaceCount = quality.acceptedFaceCount,
+                                    targetIndex = targetIndex,
+                                    leftEyeProbability = left,
+                                    rightEyeProbability = right,
+                                    frameState = frameState,
+                                    unknownCause = unknownCause,
+                                    recoveryRotationDegrees = detection.recoveryRotationDegrees,
+                                    recoveryAttempts = detection.recoveryAttempts,
+                                    elapsedMs = detection.elapsedNanos / 1_000_000.0,
+                                    overlay = mirrorOverlay
+                                )
+                            )
                             val faceEvidence = if (targetFace != null) {
                                 listOf(Triple(targetIndex!!, targetFace, frameState))
                             } else emptyList()
@@ -3598,6 +3638,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Teardown must proceed even if critical diagnostics cannot be persisted.
         }
         running.value = false
+        FormalCameraMirror.stopAll()
         // Request markers are shared across service instances. Their request/delivery
         // paths own the transitions; clearing them during this instance's teardown
         // could erase a newer start already queued for its replacement.
