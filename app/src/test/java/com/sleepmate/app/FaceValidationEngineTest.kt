@@ -512,15 +512,24 @@ class FaceValidationEngineTest {
         assertFalse(engine.isTargetLockLost())
         assertEquals(lockedGeneration, engine.trackingGeneration())
 
+        // Check reversed ML Kit ordering against the same original locked box.
+        // The first assertion above moves the track to strongMatch; from that
+        // updated box, weakOverlap is no longer a weak secondary candidate.
+        val reversedEngine = FaceValidationEngine()
+        repeat(2) {
+            assertEquals(null, reversedEngine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
+        }
+        assertEquals(0, reversedEngine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
+        val reversedGeneration = reversedEngine.trackingGeneration()
         assertEquals(
             1,
-            engine.targetMlKitIndexForFrame(
+            reversedEngine.targetMlKitIndexForFrame(
                 candidates = listOf(weakOverlap, strongMatch),
                 acceptedIndexes = setOf(0, 1)
             )
         )
-        assertFalse(engine.isTargetLockLost())
-        assertEquals(lockedGeneration, engine.trackingGeneration())
+        assertFalse(reversedEngine.isTargetLockLost())
+        assertEquals(reversedGeneration, reversedEngine.trackingGeneration())
     }
 
     @Test
