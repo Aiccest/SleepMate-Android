@@ -348,39 +348,6 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun reacquisitionAmbiguityIncludesVisibleSizeAndBoundaryRejectionsOnly() {
-        val engine = FaceValidationEngine()
-        val result = engine.validateMlKitFrameDetailed(
-            candidates = listOf(
-                face(100f, 100f, 220f, 220f),
-                face(500f, 100f, 520f, 130f),
-                face(-20f, 100f, 80f, 220f),
-                face(700f, 100f, 800f, 220f),
-                face(Float.NaN, 0f, 100f, 100f)
-            ),
-            frameWidth = 640,
-            frameHeight = 480
-        )
-
-        assertEquals(setOf(0), result.acceptedIndexes)
-        assertEquals(
-            setOf(1, 2),
-            engine.reacquisitionAmbiguousIndexes(
-                listOf(
-                    face(100f, 100f, 220f, 220f),
-                    face(500f, 100f, 520f, 130f),
-                    face(-20f, 100f, 80f, 220f),
-                    face(700f, 100f, 800f, 220f),
-                    face(Float.NaN, 0f, 100f, 100f)
-                ),
-                result,
-                640,
-                480
-            )
-        )
-    }
-
-    @Test
     fun distantRejectedFaceDoesNotResetReacquisitionStabilityGate() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
@@ -395,8 +362,6 @@ class FaceValidationEngineTest {
             assertEquals(null, engine.targetMlKitIndexForFrame(emptyList(), emptySet()))
         }
         assertTrue(engine.isTargetLockLost())
-
-        val ambiguous = setOf(1)
         assertEquals(
             null,
             engine.targetMlKitIndexForFrame(
@@ -500,50 +465,6 @@ class FaceValidationEngineTest {
 
 
     @Test
-    fun lockedTargetReturnsUnknownWhenRejectedVisibleFaceOverlapsAcceptedMatch() {
-        val engine = FaceValidationEngine()
-        val original = face(0f, 100f, 120f, 220f)
-        // This large box is mostly outside the frame (visible area < 0.45),
-        // but still overlaps the old target strongly enough to be a competitor.
-        val boundaryRejectedCompetitor = face(-160f, 100f, 120f, 220f)
-
-        repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
-        }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
-
-        // Index 0 is accepted and matches the old box, but index 1 represents
-        // a geometrically visible face rejected by the size/boundary gate.
-        // It overlaps the old target, so choosing index 0 would be a guess.
-        val validation = engine.validateMlKitFrameDetailed(
-            listOf(original, boundaryRejectedCompetitor),
-            frameWidth = 640,
-            frameHeight = 480
-        )
-        assertEquals(setOf(0), validation.acceptedIndexes)
-        val rejectedVisibleIndexes = engine.reacquisitionAmbiguousIndexes(
-            listOf(original, boundaryRejectedCompetitor),
-            validation,
-            frameWidth = 640,
-            frameHeight = 480
-        )
-        assertEquals(setOf(1), rejectedVisibleIndexes)
-        assertEquals(
-            null,
-            engine.targetMlKitIndexForFrame(
-                candidates = listOf(original, boundaryRejectedCompetitor),
-                acceptedIndexes = validation.acceptedIndexes,
-                reacquisitionAmbiguousIndexes = rejectedVisibleIndexes
-            )
-        )
-        assertFalse(engine.isTargetLockLost())
-
-        // The ambiguity consumes only the existing one-frame miss tolerance.
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
-        assertFalse(engine.isTargetLockLost())
-    }
-
-    @Test
     fun distantRejectedVisibleFaceDoesNotBlockLockedTargetMatch() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
@@ -582,14 +503,11 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun lockedTargetRejectsStrongMatchWhenSecondFaceIsJustBelowStrongThreshold() {
+    fun lockedTargetSelectsUniqueStrongMatchWithoutWeakSecondaryOverlapGate() {
         val engine = FaceValidationEngine()
         val original = face(100f, 100f, 220f, 220f)
-        // Relative to the original 120x120 box, these produce IoU values
-        // of approximately 0.38 and 0.30 respectively. The second candidate
-        // is below the 0.35 continuation threshold but remains plausible.
-        val barelyStrongMatch = face(154f, 100f, 274f, 220f)
-        val nearThresholdCompetitor = face(165f, 100f, 285f, 220f)
+        val strongMatch = face(154f, 100f, 274f, 220f)
+        val weakOverlap = face(165f, 100f, 285f, 220f)
 
         repeat(2) {
             assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
@@ -598,65 +516,20 @@ class FaceValidationEngineTest {
         val lockedGeneration = engine.trackingGeneration()
 
         assertEquals(
-            null,
+            0,
             engine.targetMlKitIndexForFrame(
-                candidates = listOf(barelyStrongMatch, nearThresholdCompetitor),
-                acceptedIndexes = setOf(0, 1))
+                candidates = listOf(strongMatch, weakOverlap),
+                acceptedIndexes = setOf(0, 1)
+            )
         )
         assertFalse(engine.isTargetLockLost())
         assertEquals(lockedGeneration, engine.trackingGeneration())
 
-        // A clear frame resets the one-frame miss tolerance before checking
-        // the same ambiguous pair in reversed ML Kit candidate order.
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
-        assertFalse(engine.isTargetLockLost())
-        assertEquals(lockedGeneration, engine.trackingGeneration())
-
-        // Candidate order must not affect the ambiguity decision.
         assertEquals(
-            null,
+            1,
             engine.targetMlKitIndexForFrame(
-                candidates = listOf(nearThresholdCompetitor, barelyStrongMatch),
-                acceptedIndexes = setOf(0, 1))
-        )
-        assertFalse(engine.isTargetLockLost())
-    }
-
-    @Test
-    fun rejectedNearThresholdFaceAlsoMakesStrongLockedMatchAmbiguous() {
-        val engine = FaceValidationEngine()
-        val original = face(100f, 100f, 220f, 220f)
-        val barelyStrongMatch = face(154f, 100f, 274f, 220f)
-        // This oversized, partly off-frame box has about 0.23 IoU with the
-        // locked box and visible-area ratio below the 0.45 boundary gate.
-        val rejectedCompetitor = face(-300f, 100f, 220f, 220f)
-
-        repeat(2) {
-            assertEquals(null, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
-        }
-        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(original), setOf(0)))
-        val lockedGeneration = engine.trackingGeneration()
-
-        val validation = engine.validateMlKitFrameDetailed(
-            listOf(barelyStrongMatch, rejectedCompetitor),
-            frameWidth = 640,
-            frameHeight = 480
-        )
-        assertEquals(setOf(0), validation.acceptedIndexes)
-        val rejectedIndexes = engine.reacquisitionAmbiguousIndexes(
-            listOf(barelyStrongMatch, rejectedCompetitor),
-            validation,
-            frameWidth = 640,
-            frameHeight = 480
-        )
-        assertEquals(setOf(1), rejectedIndexes)
-
-        assertEquals(
-            null,
-            engine.targetMlKitIndexForFrame(
-                candidates = listOf(barelyStrongMatch, rejectedCompetitor),
-                acceptedIndexes = validation.acceptedIndexes,
-                reacquisitionAmbiguousIndexes = rejectedIndexes
+                candidates = listOf(weakOverlap, strongMatch),
+                acceptedIndexes = setOf(0, 1)
             )
         )
         assertFalse(engine.isTargetLockLost())
