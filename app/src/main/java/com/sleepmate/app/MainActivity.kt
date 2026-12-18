@@ -1083,7 +1083,7 @@ private fun StrategyScreen(onBack: () -> Unit) {
         ) {
             PageContentCard {
                 Text("权限用途说明", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("摄像头：用于在等待间隔和手机静止条件满足后，短暂采集前置画面并在本机判断人脸与双眼状态。")
+                Text("睡眠确认：等待间隔和手机静止条件满足后，显示悬浮提示“你还醒着吗？”，不采集图像或使用摄像头。")
                 Text("使用情况访问：用于识别当前处于前台的应用，以便只在你选择的应用中启动监测。")
                 Text("运行通知：用于显示前台服务运行通知。Android 13及以上可能询问通知权限，但它不是启动监测的前置条件；未开启时不主动弹出授权请求。")
                 Text("悬浮窗：用于辅助申请返回桌面的后台启动例外，不创建悬浮按钮；属于可选的系统特殊访问权限，不能由应用静默授予。")
@@ -1092,16 +1092,16 @@ private fun StrategyScreen(onBack: () -> Unit) {
             PageContentCard {
                 Text("工作流程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("1. 只在你选择的应用处于前台时进行睡眠监测；离开所选应用或屏幕熄灭时，暂停睡眠检测。")
-                Text("2. 应用进入前台后，先按设定间隔等待，再通过运动传感器判断手机是否静止。满足条件后，短暂启动前置摄像头进行检测。")
-                Text("3. 系统根据人脸和双眼状态判断是否有可靠的清醒证据。确认清醒则结束本轮并安排下一次检测；检测技术性无效则不判定入睡，按设定间隔重试。")
+                Text("2. 应用进入前台后，先按设定间隔等待，再通过运动传感器判断手机是否静止。满足条件后显示睡眠确认叠层。")
+                Text("3. 叠层显示“你还醒着吗？”。点击“我还醒着”会结束本轮并按设定间隔重新检测；10秒内没有响应则进入保护流程。")
                 Text("4. 检测窗口有效但未能确认清醒时，进入睡眠候选保护流程：尝试暂停媒体、返回桌面，并在满足设备管理员和屏幕状态等条件时锁定屏幕。")
-                Text("5. 每轮检测结束后关闭摄像头和运动传感器，避免它们持续运行。")
+                Text("5. 每轮提示结束后撤销叠层并停止运动传感器，避免无必要的后台运行。")
             }
             PageContentCard {
                 Text("隐私与系统限制", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("摄像头只在满足检测条件时短暂调用，画面设计为在本机处理，不上传。")
+                Text("无摄像头版本不会申请摄像头权限，不采集、处理或上传摄像头画面及人脸数据。")
                 Text("普通应用无法可靠读取其他应用内的全部触摸或按键操作；因此首页选择的首次等待间隔只是等待时长，不代表系统精确识别了这段时间内完全没有触摸。此流程不增加无障碍权限。")
-                Text("Android 对后台摄像头访问有严格限制。屏幕关闭或应用处于后台时，系统可能不允许启动摄像头；实际行为受 Android 版本和厂商系统影响。前台应用识别依赖 Android 使用情况访问权限；系统多窗口和厂商后台策略可能影响识别。")
+                Text("叠层提示依赖 Android 悬浮窗权限；前台应用识别依赖 Android 使用情况访问权限。系统多窗口和厂商后台策略可能影响识别与叠层显示。")
                 Text("以上为当前实现策略，不代表睡眠识别准确率、后台准点运行或省电效果已经通过真机验证。")
             }
         }
@@ -1454,7 +1454,7 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                 AboutLine("项目用途", "适合看手机容易犯困的你。看视频、刷短视频、阅读时，不知不觉就容易睡着？SleepMate 帮助监测你的使用状态，在符合条件时自动采取保护措施，减少手机一直亮屏运行的情况。")
                 AboutLine("版本", versionName)
                 AboutLine("项目状态", "当前代码已通过自动化单元测试、Android Lint 与 ARM64 Release 构建；尚未完成全面真机验证。")
-                AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
+                AboutLine("隐私原则", "无摄像头版本不采集摄像头画面或人脸数据；监测状态在本机处理。")
                 TextButton(
                     onClick = {
                         activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aiccest.github.io/SleepMate/")))
