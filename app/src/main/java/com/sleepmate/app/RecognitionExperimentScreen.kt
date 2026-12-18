@@ -1,28 +1,51 @@
 package com.sleepmate.app
 
-import androidx.lifecycle.LifecycleOwner
-
-import androidx.core.content.ContextCompat
-
-import androidx.compose.ui.viewinterop.AndroidView
-
-import androidx.compose.ui.platform.LocalContext
-
-import androidx.compose.runtime.setValue
-
-import androidx.compose.runtime.remember
-
-import androidx.compose.runtime.mutableStateOf
-
-import androidx.compose.runtime.LaunchedEffect
-
-import androidx.camera.view.PreviewView
-
-import androidx.camera.lifecycle.ProcessCameraProvider
-
-import androidx.camera.core.Preview
-
+import android.content.Context
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import java.util.Locale
+import kotlin.math.min
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
@@ -306,27 +329,32 @@ private fun ManualCameraPreview(
             var boundProvider: ProcessCameraProvider? = null
             var boundPreview: Preview? = null
             onStatus("正在申请前置摄像头…")
-            val providerFuture = ProcessCameraProvider.getInstance(context)
-            providerFuture.addListener({
-                if (!active) return@addListener
-                try {
-                    val provider = providerFuture.get()
-                    val preview = Preview.Builder().build().also {
-                        it.setSurfaceProvider(previewView.surfaceProvider)
+            try {
+                val providerFuture = ProcessCameraProvider.getInstance(context)
+                providerFuture.addListener({
+                    if (!active) return@addListener
+                    try {
+                        val provider = providerFuture.get()
+                        val preview = Preview.Builder().build().also {
+                            it.setSurfaceProvider(previewView.surfaceProvider)
+                        }
+                        boundProvider = provider
+                        boundPreview = preview
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_FRONT_CAMERA,
+                            preview
+                        )
+                        onStatus("手动预览中；此画面不参与正式识别或锁屏判断。")
+                    } catch (error: Exception) {
+                        onStatus("手动预览启动失败：${error.javaClass.simpleName}")
+                        lease.close()
                     }
-                    boundProvider = provider
-                    boundPreview = preview
-                    provider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_FRONT_CAMERA,
-                        preview
-                    )
-                    onStatus("手动预览中；此画面不参与正式识别或锁屏判断。")
-                } catch (error: Exception) {
-                    onStatus("手动预览启动失败：${error.javaClass.simpleName}")
-                    lease.close()
-                }
-            }, ContextCompat.getMainExecutor(context))
+                }, ContextCompat.getMainExecutor(context))
+            } catch (error: Exception) {
+                lease.close()
+                onStatus("手动预览初始化失败：${error.javaClass.simpleName}")
+            }
 
             onDispose {
                 active = false
