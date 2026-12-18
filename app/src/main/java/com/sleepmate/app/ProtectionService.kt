@@ -255,6 +255,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenInteractive = true
+                    if (!isProtectionDesired(this@ProtectionService) && !running.value) {
+                        SleepMateLog.add(this@ProtectionService, "实验识别服务收到屏幕亮起广播；保护未启用，不启动正式前台应用监测")
+                        RecognitionExperimentBridge.publishStatus("屏幕关闭后实验识别已暂停；请重新进入识别监视")
+                        return
+                    }
                     SleepMateLog.add(this@ProtectionService, "屏幕亮起广播；检查并恢复前台应用监测")
                     // Keep permission reconciliation alive even when Usage
                     // Access is currently revoked; refreshForegroundState will
