@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.asStateFlow
 internal data class ExperimentRecognitionFrame(
     val timestampNs: Long,
     val sourceTransform: OutputTransform?,
-    val faces: List<MlKitFaceBox>,
     val targetFace: MlKitFaceBox?,
     val diagnostic: String
 )
