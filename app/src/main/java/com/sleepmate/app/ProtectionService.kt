@@ -449,17 +449,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return START_NOT_STICKY
         }
         initializeRuntimeAfterForegroundPromotion()
-        recordServiceCreationDiagnostics()
-        SleepMateLog.add(
-            this,
-            "onStartCommand已完成前台提升；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务重建=$isServiceRecreation；onStartCommand到startForeground耗时=${foregroundPromotionElapsedMs}毫秒；服务实例创建后耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；监测循环活动=${foregroundMonitorJob?.isActive == true}"
-        )
         if (experimentOnlyStart) {
-            SleepMateLog.add(this, "识别实验已独立启动；使用服务唯一摄像头与正式识别核心；不累计正式保护证据")
             if (running.value) {
                 stopFormalMonitoringForExperiment()
             } else if (experimentObserverAttached && lifecycleRequests.hasExperimentHolders()) {
                 startExperimentCamera()
+            }
+            scope.launch(Dispatchers.IO) {
+                recordServiceCreationDiagnostics()
+                SleepMateLog.add(
+                    this@ProtectionService,
+                    "onStartCommand已完成前台提升；instance=${System.identityHashCode(this@ProtectionService)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务重建=$isServiceRecreation；onStartCommand到startForeground耗时=${foregroundPromotionElapsedMs}毫秒；服务实例创建后耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；监测循环活动=${foregroundMonitorJob?.isActive == true}"
+                )
+                SleepMateLog.add(this@ProtectionService, "识别实验已独立启动；使用服务唯一摄像头与正式识别核心；不累计正式保护证据")
             }
             // When the experiment alone started the service, wait for the UI's
             // read-only observer attachment before opening its Analysis window.
@@ -504,6 +506,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // When no monitor is active, startForegroundMonitor() launches the
         // initial refresh; UsageEvents retrieval is suspended onto Dispatchers.IO.
         startForegroundMonitor()
+        scope.launch(Dispatchers.IO) {
+            recordServiceCreationDiagnostics()
+            SleepMateLog.add(
+                this@ProtectionService,
+                "onStartCommand已完成前台提升；instance=${System.identityHashCode(this@ProtectionService)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务重建=$isServiceRecreation；onStartCommand到startForeground耗时=${foregroundPromotionElapsedMs}毫秒；服务实例创建后耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；监测循环活动=${foregroundMonitorJob?.isActive == true}"
+            )
+        }
         return START_STICKY
     }
 
@@ -528,7 +537,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         if (foregroundMonitorJob?.isActive == true) return
         lastMonitorHeartbeatAt = SystemClock.elapsedRealtime()
-        SleepMateLog.add(this, "前台应用监测循环已启动；心跳日志间隔=${MONITOR_HEARTBEAT_LOG_INTERVAL_MS / 60_000L}分钟；屏幕亮起=$screenInteractive")
         foregroundMonitorJob = scope.launch {
             while (isActive) {
                 try {
@@ -553,6 +561,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 delay(if (targetAppForeground) ACTIVE_FOREGROUND_POLL_MS else IDLE_FOREGROUND_POLL_MS)
             }
+        }
+        // Start the first foreground query before doing synchronous diagnostics.
+        scope.launch(Dispatchers.IO) {
+            SleepMateLog.add(
+                this@ProtectionService,
+                "前台应用监测循环已启动；心跳日志间隔=${MONITOR_HEARTBEAT_LOG_INTERVAL_MS / 60_000L}分钟；屏幕亮起=$screenInteractive"
+            )
         }
     }
 
