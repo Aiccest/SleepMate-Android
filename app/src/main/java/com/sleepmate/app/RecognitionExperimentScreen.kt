@@ -115,7 +115,7 @@ internal fun RecognitionExperimentScreen(
         onDispose { previewView.removeOnLayoutChangeListener(layoutListener) }
     }
 
-    DisposableEffect(activity, cameraGranted, protectionRunning, previewView) {
+    DisposableEffect(activity, cameraGranted, protectionRunning, protectionEnabled, previewView) {
         val shouldRequestCamera = cameraGranted && !protectionRunning && !protectionEnabled
         var requestActive = false
         fun startExperimentRequest() {
