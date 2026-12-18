@@ -291,7 +291,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     else if (lifecycleRequests.hasExperimentHolders()) startExperimentCamera()
                     if (running.value && !foregroundStateKnown) {
                         updateNotification("无法确认所选应用是否在前台；正在恢复前台状态")
-                    } else if (!targetAppForeground) {
+                    } else if (running.value && !targetAppForeground) {
                         updateNotification("已离开所选应用，睡眠检测已暂停")
                     }
                 }
@@ -1344,7 +1344,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val leftoverProvider = activeCameraProvider
             val detached = withContext(NonCancellable + Dispatchers.Main) {
                 runCameraCleanupStep("retry previous analyzer clear before new window") {
-                    leftoverAnalysis.clearAnalyzer()
+                    leftoverAnalysis?.clearAnalyzer()
                 }
                 // A successful unbind detaches the use case from CameraX even if
                 // clearAnalyzer itself failed; do not keep a stale active binding.
@@ -1689,6 +1689,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val resetTicket = resetState.first
                     val resetGeneration = resetState.second
                     imageAnalysis.targetRotation = updatedRotation
+                    previewUseCase.targetRotation = updatedRotation
                     val orientationReset = try {
                         submitDetectorSessionReset(createIfMissing = true)
                     } catch (resetError: Throwable) {
@@ -1933,6 +1934,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraWindowAcceptingFrames &&
                     screenInteractive &&
                     (experimentOnly || targetAppForeground) &&
+                    !isKeyguardLockedSafely() &&
                     !triggered.get()
             }
             if (!windowStillEligible) {
@@ -3801,13 +3803,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // lifecycle-bound use cases. Retry once after that transition before
             // deciding whether analyzer callbacks can no longer arrive.
             val lingeringAnalysis = activeImageAnalysis
-            if (lingeringAnalysis != null) {
+            val lingeringPreview = activePreview
+            if (lingeringAnalysis != null || lingeringPreview != null) {
                 val lingeringProvider = activeCameraProvider
                 val analyzerClearedAfterDestroy = runCameraCleanupStep("retry analyzer clear after lifecycle destroy") {
                     lingeringAnalysis.clearAnalyzer()
                 }
                 val detachedAfterDestroy = runCameraCleanupStep("retry analysis unbind after lifecycle destroy") {
-                    lingeringProvider?.unbind(lingeringAnalysis)
+                    val lingeringUseCases = listOfNotNull(lingeringAnalysis, lingeringPreview)
+                    lingeringProvider?.unbind(*lingeringUseCases.toTypedArray())
                         ?: throw IllegalStateException("Camera provider reference is unavailable after lifecycle destroy")
                 }
                 // CameraX automatically removes lifecycle-bound use cases when the
@@ -3818,8 +3822,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     !detachedAfterDestroy && !analyzerClearedAfterDestroy && lingeringProvider != null
                 ) {
                     runCameraCleanupStep("verify analysis detached by destroyed lifecycle") {
-                        if (lingeringProvider.isBound(lingeringAnalysis)) {
+                        if (lingeringAnalysis != null && lingeringProvider.isBound(lingeringAnalysis)) {
                             throw IllegalStateException("CameraX still reports the analysis use case as bound")
+                        }
+                        if (lingeringPreview != null && lingeringProvider.isBound(lingeringPreview)) {
+                            throw IllegalStateException("CameraX still reports the preview use case as bound")
                         }
                     }
                 } else false
@@ -3834,6 +3841,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // callbacks already queued, while in-flight ML Kit leases are gated
                     // separately. Keep the provider unbind attempt independent.
                     if (activeImageAnalysis === lingeringAnalysis) activeImageAnalysis = null
+                    if (activePreview === lingeringPreview) activePreview = null
                     if (activeCameraProvider === lingeringProvider) activeCameraProvider = null
                 }
             }
