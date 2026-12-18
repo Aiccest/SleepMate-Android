@@ -101,12 +101,12 @@ jobs:
         run: |
           aapt="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt"
           "$aapt" dump permissions SleepMate-arm64-v8a.apk | tee /tmp/sleepmate-apk-permissions.txt
-          if grep -E 'android\\.permission\\.(CAMERA|FOREGROUND_SERVICE_CAMERA)' /tmp/sleepmate-apk-permissions.txt; then
+          if grep -E 'android\.permission\.(CAMERA|FOREGROUND_SERVICE_CAMERA)' /tmp/sleepmate-apk-permissions.txt; then
             echo "::error::No-camera APK unexpectedly declares a camera permission"
             exit 1
           fi
           gradle --no-daemon :app:dependencies --configuration releaseRuntimeClasspath > /tmp/sleepmate-runtime-dependencies.txt
-          if grep -E 'androidx\\.camera|com\\.google\\.mlkit' /tmp/sleepmate-runtime-dependencies.txt; then
+          if grep -E 'androidx\.camera|com\.google\.mlkit' /tmp/sleepmate-runtime-dependencies.txt; then
             echo "::error::No-camera APK unexpectedly includes CameraX or ML Kit"
             exit 1
           fi
