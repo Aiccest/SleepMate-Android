@@ -51,6 +51,7 @@ private data class LiveFaceOverlay(
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
     protectionRunning: Boolean,
+    protectionEnabled: Boolean,
     cameraGranted: Boolean,
     onRequestCamera: () -> Unit,
     onBack: () -> Unit
@@ -115,7 +116,7 @@ internal fun RecognitionExperimentScreen(
     }
 
     DisposableEffect(activity, cameraGranted, protectionRunning, previewView) {
-        val shouldRequestCamera = cameraGranted && !protectionRunning
+        val shouldRequestCamera = cameraGranted && !protectionRunning && !protectionEnabled
         var requestActive = false
         fun startExperimentRequest() {
             if (!shouldRequestCamera || requestActive) return
@@ -178,6 +179,10 @@ internal fun RecognitionExperimentScreen(
                 when {
                     protectionRunning -> Text(
                         "正式保护正在运行。请先在首页主动停止保护，再打开识别监视；本页不会替你停止正式保护。",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    protectionEnabled -> Text(
+                        "正式保护已启用。请先在首页主动停止保护，再打开识别监视；本页不会替你停止正式保护。",
                         color = MaterialTheme.colorScheme.error
                     )
                     !cameraGranted -> {
