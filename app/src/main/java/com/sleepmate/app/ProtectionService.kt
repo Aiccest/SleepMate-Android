@@ -329,6 +329,38 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             this,
             "保护服务 onCreate；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；elapsedRealtime=$serviceCreatedAtElapsed；thread=${Thread.currentThread().name}；说明=单独记录创建时刻，用于区分绑定创建与启动命令交付延迟"
         )
+        // Build 1781 behavior: a bind-created replacement can otherwise wait
+        // indefinitely for Activity recreation before receiving ACTION_RECOVER.
+        // Normal startService/startForegroundService delivery arrives before this
+        // bounded fallback and makes the guard below a no-op.
+        android.os.Handler(mainLooper).postDelayed({
+            if (
+                activeInstance === this &&
+                lastStartId == 0 &&
+                !lifecycleRequests.isPending() &&
+                !lifecycleRequests.isStopPending() &&
+                isProtectionDesired(this) &&
+                !running.value
+            ) {
+                SleepMateLog.addCritical(
+                    this,
+                    "服务恢复诊断：实例创建250毫秒后仍未收到onStartCommand；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；running=${running.value}；期望保持开启=true；动作=沿用1781逻辑主动补发一次RECOVER启动请求"
+                )
+                try {
+                    requestServiceStart(this, ACTION_RECOVER)
+                    SleepMateLog.addCritical(
+                        this,
+                        "服务恢复请求已提交；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=$ACTION_RECOVER"
+                    )
+                } catch (error: Exception) {
+                    SleepMateLog.addCritical(
+                        this,
+                        "实例创建后的RECOVER补发失败：${error.javaClass.simpleName}: ${error.message}"
+                    )
+                    Log.e(TAG, "延迟服务恢复请求失败", error)
+                }
+            }
+        }, 250L)
     }
 
     /**
