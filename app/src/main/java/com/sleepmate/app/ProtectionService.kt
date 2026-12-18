@@ -1218,8 +1218,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun startExperimentCamera() {
         if (running.value || !lifecycleRequests.hasExperimentHolders() ||
-            !screenInteractive || isKeyguardLockedSafely() || experimentCameraJob?.isActive == true
+            experimentCameraJob?.isActive == true
         ) return
+        if (!screenInteractive) {
+            updateNotification("实验摄像头已暂停；等待屏幕亮起")
+            return
+        }
+        if (isKeyguardLockedSafely()) {
+            updateNotification("实验摄像头已暂停；等待解锁")
+            return
+        }
+        updateNotification("识别实验运行中")
         experimentRecognition.value = null
         experimentCameraJob = scope.launch {
             try {
