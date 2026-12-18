@@ -314,14 +314,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
             ?.takeIf { it >= 0L }
         SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
+        val experimentStart = intent?.action == ACTION_EXPERIMENT_START
         // Keep the request marked pending until the foreground transition has
-        // succeeded or the saved desired state has rejected this delivery.
+        // succeeded or the saved desired state / experiment holder has rejected it.
         // Serialize that decision with explicit start/stop calls so a stop
         // cannot slip between the desired-state check and foreground startup.
         val foregroundStarted = try {
             lifecycleRequests.acceptStartDelivery(
                 deliveredStartRequestId,
-                { isProtectionDesired(this) }
+                { if (experimentStart) lifecycleRequests.hasExperimentHolders() else isProtectionDesired(this) }
             ) {
                 if (intent == null) {
                     SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
@@ -329,7 +330,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
                 // Re-delivered reconcile/selection-change requests must not replace
                 // an active detection or sleep-confirmation status with the startup text.
-                val initialNotificationMessage = if (running.value) {
+                val initialNotificationMessage = if (experimentStart) {
+                    "识别实验运行中"
+                } else if (running.value) {
                     lastNotificationMessage ?: "睡眠保护已启动，正在等待监测条件"
                 } else {
                     "睡眠保护已启动，正在等待监测条件"
@@ -338,7 +341,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
                 // Publish running only after Android has accepted the foreground-service
                 // transition. If startForeground throws, callers must not see a live service.
-                running.value = true
+                if (!experimentStart) running.value = true
             }
         } catch (error: Exception) {
             SleepMateLog.addCritical(
@@ -367,6 +370,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (!foregroundStarted) {
             SleepMateLog.add(this, "收到启动/恢复请求，但用户期望状态为关闭；拒绝启动服务；action=${intent?.action ?: "系统重建（intent=null）"}")
             stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (experimentStart) {
+            SleepMateLog.add(this, "识别实验已独立启动；不启用正式前台监测与保护动作")
             return START_NOT_STICKY
         }
         // Let refreshForegroundState() load the selected targets first. With an
@@ -3753,9 +3760,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
+    private val experimentBinder = ExperimentBinder()
+
+    inner class ExperimentBinder : android.os.Binder() {
+        fun service(): ProtectionService = this@ProtectionService
+    }
+
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
-        return null
+        return experimentBinder
     }
 
     companion object {
@@ -3814,6 +3827,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         const val ACTION_START = "com.sleepmate.app.START"
         const val ACTION_RECOVER = "com.sleepmate.app.RECOVER"
+        private const val ACTION_EXPERIMENT_START = "com.sleepmate.app.EXPERIMENT_START"
         const val ACTION_SELECTION_CHANGED = "com.sleepmate.app.SELECTION_CHANGED"
         private const val ACTION_RECONCILE = "com.sleepmate.app.RECONCILE"
         private const val ACTIVE_FOREGROUND_POLL_MS = 2500L
@@ -3975,6 +3989,28 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
 
+        fun acquireExperiment(context: Context, token: String) {
+            val shouldStart = lifecycleRequests.withLock {
+                lifecycleRequests.acquireExperimentHolder(token)
+            }
+            if (shouldStart) {
+                try {
+                    requestServiceStart(context, ACTION_EXPERIMENT_START)
+                } catch (error: Exception) {
+                    lifecycleRequests.releaseExperimentHolder(token)
+                    throw error
+                }
+            }
+        }
+
+        fun releaseExperiment(context: Context, token: String) {
+            val shouldStop = lifecycleRequests.withLock {
+                lifecycleRequests.releaseExperimentHolder(token)
+                !lifecycleRequests.shouldKeepService(isProtectionDesired(context))
+            }
+            if (shouldStop) context.stopService(Intent(context, ProtectionService::class.java))
+        }
+
         fun stop(context: Context): Boolean {
             return lifecycleRequests.withLock {
                 lifecycleRequests.markStopPending()
@@ -3987,7 +4023,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } finally {
                     lifecycleRequests.clear()
                     try {
-                        context.stopService(Intent(context, ProtectionService::class.java))
+                        if (!lifecycleRequests.hasExperimentHolders()) {
+                            context.stopService(Intent(context, ProtectionService::class.java))
+                        }
                     } catch (error: Exception) {
                         lifecycleRequests.clearStopPending()
                         Log.e(TAG, "Unable to stop protection service", error)
