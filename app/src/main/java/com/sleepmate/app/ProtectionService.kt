@@ -154,7 +154,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val leftEyeY: Float?
     )
 
-    @androidx.annotation.OptIn(markerClass = [androidx.camera.view.TransformExperimental::class])
     internal data class ExperimentRecognitionSnapshot(
         val frameWidth: Int,
         val frameHeight: Int,
@@ -2451,6 +2450,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             "format=${proxy.format} planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
     }
 
+    @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
     private fun captureExperimentFrameBitmap(proxy: ImageProxy): Bitmap? {
         if (!experimentObserverAttached) return null
         val now = SystemClock.elapsedRealtime()
@@ -2461,30 +2461,33 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var oriented: Bitmap? = null
         var result: Bitmap? = null
         try {
-            source = proxy.toBitmap()
+            val inputBitmap = proxy.toBitmap()
+            source = inputBitmap
             val rotation = normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)
-            oriented = if (rotation == 0) {
-                source
+            val orientedBitmap = if (rotation == 0) {
+                inputBitmap
             } else {
                 Bitmap.createBitmap(
-                    source,
+                    inputBitmap,
                     0,
                     0,
-                    source.width,
-                    source.height,
+                    inputBitmap.width,
+                    inputBitmap.height,
                     Matrix().apply { postRotate(rotation.toFloat()) },
                     true
                 )
             }
-            val scale = minOf(1f, 640f / maxOf(oriented.width, oriented.height).toFloat())
-            val scaledWidth = (oriented.width * scale).toInt().coerceAtLeast(1)
-            val scaledHeight = (oriented.height * scale).toInt().coerceAtLeast(1)
-            result = if (scaledWidth == oriented.width && scaledHeight == oriented.height) {
-                oriented
+            oriented = orientedBitmap
+            val scale = minOf(1f, 640f / maxOf(orientedBitmap.width, orientedBitmap.height).toFloat())
+            val scaledWidth = (orientedBitmap.width * scale).toInt().coerceAtLeast(1)
+            val scaledHeight = (orientedBitmap.height * scale).toInt().coerceAtLeast(1)
+            val displayBitmap = if (scaledWidth == orientedBitmap.width && scaledHeight == orientedBitmap.height) {
+                orientedBitmap
             } else {
-                Bitmap.createScaledBitmap(oriented, scaledWidth, scaledHeight, true)
+                Bitmap.createScaledBitmap(orientedBitmap, scaledWidth, scaledHeight, true)
             }
-            return result
+            result = displayBitmap
+            return displayBitmap
         } catch (_: Exception) {
             return null
         } catch (_: OutOfMemoryError) {
