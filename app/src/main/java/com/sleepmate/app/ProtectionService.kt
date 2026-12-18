@@ -4214,7 +4214,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         fun releaseExperiment(context: Context, token: String) {
             lifecycleRequests.withLock {
                 lifecycleRequests.releaseExperimentHolder(token)
-                if (!lifecycleRequests.shouldKeepService(isProtectionDesired(context))) {
+                val protectionStillDesired = isProtectionDesired(context) && !lifecycleRequests.isStopPending()
+                if (!lifecycleRequests.shouldKeepService(protectionStillDesired)) {
                     // Serialize stopService with a later acquire. A new page that
                     // arrives while Android is processing this stop sees the gate
                     // and reissues an experiment start instead of binding a dying service.
