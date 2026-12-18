@@ -1239,9 +1239,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun startExperimentCamera() {
-        // The experiment is an independent camera client only while formal
-        // protection is disabled. "running" is published after startForeground,
-        // so it alone leaves a startup race where the experiment could bind first.
+        // With protection disabled, the service opens a read-only Analysis window
+        // for the attached observer. The experiment page never owns a CameraX use case.
         if (isProtectionDesired(this) || running.value || !experimentObserverAttached ||
             !lifecycleRequests.hasExperimentHolders() ||
             experimentCameraJob?.isActive == true
@@ -2231,15 +2230,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (!analysisDetached) {
                     analysis?.let { useCase ->
                         runCameraCleanupStep("clear window analyzer in finally") { useCase.clearAnalyzer() }
-                        val analysisUnbound = runCameraCleanupStep("unbind window use cases in finally") {
-                            provider?.let { cameraProvider ->
-                            cameraProvider.unbind(useCase)
-                        } ?: throw IllegalStateException("Window camera provider reference is unavailable")
+                        val analysisUnbound = runCameraCleanupStep("unbind window analysis in finally") {
+                            provider?.unbind(useCase)
                                 ?: throw IllegalStateException("Window camera provider reference is unavailable")
                         }
                         if (analysisUnbound) {
                             if (activeImageAnalysis === useCase) activeImageAnalysis = null
-                                if (activeCameraProvider === provider) activeCameraProvider = null
+                            if (activeCameraProvider === provider) activeCameraProvider = null
                         }
                     }
                 }
