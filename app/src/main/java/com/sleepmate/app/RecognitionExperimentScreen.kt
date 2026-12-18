@@ -95,6 +95,7 @@ private data class LiveFaceOverlay(
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
     protectionRunning: Boolean,
+    protectionEnabled: Boolean,
     cameraGranted: Boolean,
     onRequestCamera: () -> Unit,
     onBack: () -> Unit
@@ -131,7 +132,7 @@ internal fun RecognitionExperimentScreen(
     val experimentPageScrollState = rememberScrollState()
     val liveDiagnosticVerticalScrollState = rememberScrollState()
     val previewViewMeasured = previewViewSize.width > 0 && previewViewSize.height > 0
-    DisposableEffect(activity, cameraGranted, protectionRunning, previewView, previewViewMeasured, previewViewLayoutVersion) {
+    DisposableEffect(activity, cameraGranted, protectionRunning, protectionEnabled, previewView, previewViewMeasured, previewViewLayoutVersion) {
         var provider: ProcessCameraProvider? = null
         var boundAnalysis: ImageAnalysis? = null
         var boundPreview: Preview? = null
@@ -156,7 +157,7 @@ internal fun RecognitionExperimentScreen(
         val activityDestroyCleanupScheduled = AtomicBoolean(false)
         val analysisExecutorShutdown = AtomicBoolean(false)
         var applicationLifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
-        val analysisExecutor = if (cameraGranted && !protectionRunning) Executors.newSingleThreadExecutor() else null
+        val analysisExecutor = if (cameraGranted && !protectionRunning && !protectionEnabled) Executors.newSingleThreadExecutor() else null
         // A task can complete after onDispose shuts down the analyzer executor.
         // Fall back to the task-completion thread so its frame owner always runs.
         val detectionCompletionExecutor = java.util.concurrent.Executor { command ->
@@ -295,7 +296,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
 
-        if (cameraGranted && !protectionRunning && analysisExecutor != null && previewView.isAttachedToWindow && previewViewMeasured) {
+        if (cameraGranted && !protectionRunning && !protectionEnabled && analysisExecutor != null && previewView.isAttachedToWindow && previewViewMeasured) {
             detector = try {
                 SharedMlKitDetectionCore(
                     activity.applicationContext
@@ -1062,6 +1063,10 @@ internal fun RecognitionExperimentScreen(
                 when {
                     protectionRunning -> Text(
                         "正式保护正在运行。请先在首页主动停止保护，再打开识别监视；本页不会替你停止正式保护。",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    protectionEnabled -> Text(
+                        "正式保护已启用。请先在首页主动停止保护，再打开识别监视；本页不会替你停止正式保护。",
                         color = MaterialTheme.colorScheme.error
                     )
                     !cameraGranted -> {
