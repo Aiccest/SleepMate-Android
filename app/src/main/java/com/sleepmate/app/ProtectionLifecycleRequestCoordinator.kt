@@ -76,11 +76,7 @@ internal class ProtectionLifecycleRequestCoordinator {
     }
 
     fun shouldSkipStart(
-        isReconcile: Boolean,
         running: Boolean,
         explicitRestartAfterStop: Boolean = false
-    ): Boolean {
-        if (explicitRestartAfterStop) return false
-        return if (isReconcile) !running else running && !stopPending
-    }
+    ): Boolean = running && !stopPending && !explicitRestartAfterStop
 }
