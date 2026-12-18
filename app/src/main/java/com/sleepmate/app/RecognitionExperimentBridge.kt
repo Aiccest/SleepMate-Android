@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * formal camera session. It carries presentation only; it never changes the
  * protection-enabled or service-running state.
  */
+@androidx.annotation.OptIn(markerClass = [androidx.camera.view.TransformExperimental::class])
 internal data class ExperimentRecognitionFrame(
     val timestampNs: Long,
     val sourceTransform: OutputTransform?,
