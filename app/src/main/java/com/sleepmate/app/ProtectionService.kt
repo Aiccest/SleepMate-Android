@@ -1409,6 +1409,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         ).apply {
             leftMargin = dp(24)
             rightMargin = dp(24)
+            topMargin = -dp(18)
         })
 
         val params = WindowManager.LayoutParams(
