@@ -1488,7 +1488,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var orientationAdmissionInitialized = false
         SleepMateLog.record(
             this,
-            "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()}"
+            "camera window #$windowId opening; duration=${if (experimentMode) "until experiment stop" else "${CAMERA_WINDOW_MS}ms"}; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()}"
         )
         try {
             SleepMateLog.record(this, "camera permission granted")
@@ -1950,8 +1950,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "binding front camera to service lifecycle")
             val bindStartedAtElapsedMs = SystemClock.elapsedRealtime()
             val boundCamera = withContext(Dispatchers.Main) {
-                if (previewUseCase != null) {
-                    resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, previewUseCase, imageAnalysis)
+                val previewForBinding = previewUseCase
+                if (previewForBinding != null) {
+                    resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, previewForBinding, imageAnalysis)
                 } else {
                     resolvedProvider.bindToLifecycle(this@ProtectionService, CameraSelector.DEFAULT_FRONT_CAMERA, imageAnalysis)
                 }
@@ -1984,7 +1985,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 null
             }
             activeExposureController = exposureController
-            SleepMateLog.record(this, "front camera bound; exposure capability detection started; analysis started; 10-second maximum timer begins")
+            SleepMateLog.record(
+                this,
+                "front camera bound; exposure capability detection started; analysis started; " +
+                    if (experimentMode) "experiment remains active until the experiment request ends"
+                    else "10-second maximum timer begins"
+            )
 
             val windowStartedAtElapsedMs = SystemClock.elapsedRealtime()
             while (
