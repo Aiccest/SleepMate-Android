@@ -316,24 +316,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         super.onCreate()
         activeInstance = this
         serviceCreatedAtElapsed = SystemClock.elapsedRealtime()
-        val instanceId = System.identityHashCode(this)
-        try {
-            val lifecyclePrefs = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-            val previousInstanceId = lifecyclePrefs.getInt("last_service_instance", 0)
-            val previousPid = lifecyclePrefs.getInt("last_service_pid", -1)
-            val previousCreatedAt = lifecyclePrefs.getLong("last_service_created_at", 0L)
-            if (previousInstanceId != 0) {
-                SleepMateLog.add(this, "检测到上一次服务实例记录；previousInstance=$previousInstanceId；previousPid=$previousPid；previousCreatedElapsed=$previousCreatedAt；currentInstance=$instanceId；currentPid=${Process.myPid()}；pidChanged=${previousPid != Process.myPid()}；说明=记录可确认实例变化，但不能单凭此记录确定系统回收原因")
-            }
-            lifecyclePrefs.edit()
-                .putInt("last_service_instance", instanceId)
-                .putInt("last_service_pid", Process.myPid())
-                .putLong("last_service_created_at", serviceCreatedAtElapsed)
-                .apply()
-        } catch (error: Exception) {
-            Log.e(TAG, "Unable to read or persist service-instance diagnostics; continuing service initialization", error)
-        }
-        SleepMateLog.add(this, "服务实例创建；instance=$instanceId；pid=${Process.myPid()}；elapsedRealtime=$serviceCreatedAtElapsed；期望保持开启=${isProtectionDesired(this)}；说明=等待系统调用onStartCommand后再决定是否启动前台服务")
         createNotificationChannel()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
@@ -355,6 +337,27 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     }
 
+    private fun recordServiceCreationDiagnostics() {
+        val instanceId = System.identityHashCode(this)
+        try {
+            val lifecyclePrefs = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            val previousInstanceId = lifecyclePrefs.getInt("last_service_instance", 0)
+            val previousPid = lifecyclePrefs.getInt("last_service_pid", -1)
+            val previousCreatedAt = lifecyclePrefs.getLong("last_service_created_at", 0L)
+            if (previousInstanceId != 0) {
+                SleepMateLog.add(this, "检测到上一次服务实例记录；previousInstance=$previousInstanceId；previousPid=$previousPid；previousCreatedElapsed=$previousCreatedAt；currentInstance=$instanceId；currentPid=${Process.myPid()}；pidChanged=${previousPid != Process.myPid()}；说明=记录可确认实例变化，但不能单凭此记录确定系统回收原因")
+            }
+            lifecyclePrefs.edit()
+                .putInt("last_service_instance", instanceId)
+                .putInt("last_service_pid", Process.myPid())
+                .putLong("last_service_created_at", serviceCreatedAtElapsed)
+                .apply()
+        } catch (error: Exception) {
+            Log.e(TAG, "Unable to read or persist service-instance diagnostics; continuing service initialization", error)
+        }
+        SleepMateLog.add(this, "服务实例创建；instance=$instanceId；pid=${Process.myPid()}；elapsedRealtime=$serviceCreatedAtElapsed；期望保持开启=${isProtectionDesired(this)}；说明=等待系统调用onStartCommand后再决定是否启动前台服务")
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         val startCommandEnteredAtElapsedMs = SystemClock.elapsedRealtime()
@@ -365,7 +368,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val deliveredStartRequestId = intent
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
             ?.takeIf { it >= 0L }
-        SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
         val experimentStartAction = intent?.action == ACTION_EXPERIMENT_START
         var experimentOnlyStart = false
         // Keep the request marked pending until the foreground transition has
@@ -382,10 +384,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 },
                 allowWhenStopPending = experimentStartAction
             ) {
-                if (intent == null) {
-                    SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
-                }
-                SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
                 // Re-delivered reconcile/selection-change requests must not replace
                 // an active detection or sleep-confirmation status with the startup text.
                 val initialNotificationMessage = if (experimentOnlyStart) {
@@ -404,6 +402,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (!experimentOnlyStart) running.value = true
             }
         } catch (error: Exception) {
+            recordServiceCreationDiagnostics()
             SleepMateLog.addCritical(
                 this,
                 if (experimentOnlyStart) {
@@ -434,13 +433,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return START_NOT_STICKY
         }
         if (!foregroundStarted) {
+            recordServiceCreationDiagnostics()
             SleepMateLog.add(this, "收到启动/恢复请求，但用户期望状态为关闭；拒绝启动服务；action=${intent?.action ?: "系统重建（intent=null）"}")
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        recordServiceCreationDiagnostics()
         SleepMateLog.add(
             this,
-            "前台服务通知已提交；onStartCommand到startForeground耗时=${foregroundPromotionElapsedMs}毫秒；服务实例创建后耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；action=$lastStartAction；startId=$startId"
+            "onStartCommand已完成前台提升；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务重建=$isServiceRecreation；onStartCommand到startForeground耗时=${foregroundPromotionElapsedMs}毫秒；服务实例创建后耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；监测循环活动=${foregroundMonitorJob?.isActive == true}"
         )
         if (experimentOnlyStart) {
             SleepMateLog.add(this, "识别实验已独立启动；使用服务唯一摄像头与正式识别核心；不累计正式保护证据")
