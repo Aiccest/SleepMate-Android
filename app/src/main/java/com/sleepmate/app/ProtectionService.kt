@@ -4220,6 +4220,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // arrives while Android is processing this stop sees the gate
                     // and reissues an experiment start instead of binding a dying service.
                     lifecycleRequests.markStopPending()
+                    lifecycleRequests.clear()
                     context.stopService(Intent(context, ProtectionService::class.java))
                 }
             }
