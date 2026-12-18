@@ -268,7 +268,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
             ?.takeIf { it >= 0L }
         // Keep the request marked pending until the foreground transition has
-        // succeeded or the saved desired state / experiment holder has rejected it.
+        // succeeded or the saved protection state has rejected it.
         // Serialize that decision with explicit start/stop calls so a stop
         // cannot slip between the desired-state check and foreground startup.
         val foregroundStarted = try {
@@ -884,11 +884,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         usageActivityState = UsageActivityState()
         processedUsageEvents.clear()
         val hasActiveDetectionResources =
-            wasKnown ||
-                detectionJob?.isActive == true ||
-                cameraJob?.isActive == true ||
-                sensorRegistered ||
-                synchronized(cameraWindowStateLock) { cameraWindowAcceptingFrames }
+            wasKnown || detectionJob?.isActive == true || sleepPromptJob?.isActive == true || sensorRegistered
         if (!hasActiveDetectionResources) {
             // The first foreground query can fail before any known state exists.
             // Avoid repeating teardown/logging when there is nothing to stop, but
@@ -1952,7 +1948,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // A 1.5 m/s² gravity-vector change is approximately a 9° device rotation.
         private const val ORIENTATION_MOVEMENT_THRESHOLD = 1.5f
         private const val TAG = "SleepMate"
-        // Keep the legacy channel ID: Android persists channel identity and user-controlled settings by ID.
+        // Keep the existing channel ID so Android retains user-controlled notification settings.
         const val PROTECTION_NOTIFICATION_CHANNEL_ID = "sleepguard_protection"
         private const val NOTIFICATION_ID = 1001
 
@@ -2120,14 +2116,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
 // Small predicates used only by ProtectionService stay beside their call sites.
 // They remain internal so JVM tests can verify the exact safety conditions.
-internal fun shouldAdmitForegroundCameraFrame(
-    screenInteractive: Boolean,
-    deviceInteractive: Boolean,
-    targetAppForeground: Boolean,
-    keyguardLocked: Boolean
-): Boolean =
-    screenInteractive && deviceInteractive && targetAppForeground && !keyguardLocked
-
 internal fun isMotionSensorRegistrationUsable(
     sensorRegistered: Boolean,
     registrationAtElapsedMs: Long
@@ -2152,18 +2140,6 @@ internal fun shouldResetStillnessForStaleSample(
     staleTimeoutMs: Long
 ): Boolean = previousSampleAtElapsedMs > 0L &&
     currentSampleAtElapsedMs - previousSampleAtElapsedMs > staleTimeoutMs
-
-internal fun shouldShutdownCameraExecutor(
-    detectorClosing: Boolean,
-    inFlightDetectorTasks: Int,
-    cameraAnalysisDetached: Boolean
-): Boolean = detectorClosing && inFlightDetectorTasks == 0 && cameraAnalysisDetached
-
-internal fun isCameraAnalysisDetached(
-    unbindSucceeded: Boolean,
-    providerReportsDetached: Boolean,
-    analyzerCleared: Boolean = false
-): Boolean = unbindSucceeded || providerReportsDetached || analyzerCleared
 
 internal fun shouldExecuteProtectionAction(
     protectionJobActive: Boolean,
