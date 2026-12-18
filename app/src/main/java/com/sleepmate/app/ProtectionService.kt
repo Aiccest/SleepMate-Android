@@ -355,7 +355,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
             ?.takeIf { it >= 0L }
         SleepMateLog.add(this, "onStartCommand进入；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；期望保持开启=${isProtectionDesired(this)}；flags=$flags；服务重建=$isServiceRecreation；前台状态=重新查询")
-        val experimentStart = intent?.action == ACTION_EXPERIMENT_START
+        val experimentStartAction = intent?.action == ACTION_EXPERIMENT_START
+        var experimentOnlyStart = false
         // Keep the request marked pending until the foreground transition has
         // succeeded or the saved desired state / experiment holder has rejected it.
         // Serialize that decision with explicit start/stop calls so a stop
@@ -363,7 +364,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val foregroundStarted = try {
             lifecycleRequests.acceptStartDelivery(
                 deliveredStartRequestId,
-                { if (experimentStart) lifecycleRequests.hasExperimentHolders() else isProtectionDesired(this) }
+                {
+                    val protectionDesired = isProtectionDesired(this)
+                    experimentOnlyStart = experimentStartAction && !protectionDesired
+                    if (experimentOnlyStart) lifecycleRequests.hasExperimentHolders() else protectionDesired
+                }
             ) {
                 if (intent == null) {
                     SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
@@ -371,7 +376,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.add(this, "保护服务收到启动请求；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent?.action ?: "系统重建"}；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}")
                 // Re-delivered reconcile/selection-change requests must not replace
                 // an active detection or sleep-confirmation status with the startup text.
-                val initialNotificationMessage = if (experimentStart) {
+                val initialNotificationMessage = if (experimentOnlyStart) {
                     "识别实验运行中"
                 } else if (running.value) {
                     lastNotificationMessage ?: "睡眠保护已启动，正在等待监测条件"
@@ -382,7 +387,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
                 // Publish running only after Android has accepted the foreground-service
                 // transition. If startForeground throws, callers must not see a live service.
-                if (!experimentStart) running.value = true
+                if (!experimentOnlyStart) running.value = true
             }
         } catch (error: Exception) {
             SleepMateLog.addCritical(
@@ -413,7 +418,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (experimentStart) {
+        if (experimentOnlyStart) {
             SleepMateLog.add(this, "识别实验已独立启动；使用服务唯一摄像头与正式识别核心；不累计正式保护证据")
             startExperimentCamera()
             return START_NOT_STICKY
