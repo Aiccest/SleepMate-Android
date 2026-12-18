@@ -2025,125 +2025,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
-        try {
-            SleepMateLog.addCritical(this, "保护服务 onDestroy；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；lastStartAction=$lastStartAction；lastStartId=$lastStartId；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}；说明=onDestroy本身无法区分系统回收、用户停止或其他销毁原因")
-        } catch (_: Exception) {
-            // Teardown must proceed even if critical diagnostics cannot be persisted.
-        }
         running.value = false
-        abandonMediaPauseAudioFocus()
-        // Request markers are shared across service instances. Their request/delivery
-        // paths own the transitions; clearing them during this instance's teardown
-        // could erase a newer start already queued for its replacement.
-        detectionJob?.cancel()
-        cameraJob?.cancel()
         dismissSleepPrompt()
-        experimentCameraJob?.cancel()
+        detectionJob?.cancel()
         protectionJob?.cancel()
         foregroundMonitorJob?.cancel()
         scope.cancel()
         unregisterMotionSensor("保护服务销毁", "服务停止")
-        if (sensorRegistered) {
-            // One bounded retry for a transient platform unregister failure.
-            unregisterMotionSensor("保护服务销毁（二次清理）", "服务停止")
-        }
         if (screenReceiverRegistered) {
-            try {
-                unregisterReceiver(screenReceiver)
-            } catch (_: Exception) {
-                // Receiver teardown is best-effort once the service is already stopping.
-            } finally {
-                screenReceiverRegistered = false
-            }
+            try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
+            screenReceiverRegistered = false
         }
-        synchronized(cameraWindowStateLock) {
-            cameraWindowAcceptingFrames = false
-            cameraWindowId++
-            resetOpenEyeConfirmationLocked()
-        }
-        // Close exposure feedback synchronously before service teardown. An analyzer
-        // callback may already have passed frame admission and still be sampling luma;
-        // close() prevents it from submitting a control request to the dying camera.
-        runCameraCleanupStep("close exposure controller during service destroy") {
-            activeExposureController?.close()
-        }
-        activeExposureController = null
-        // Stop new frames before marking the detector as closing. Even if
-        // CameraX rejects analyzer detachment, detector shutdown must continue.
-        val analysisAtDestroy = activeImageAnalysis
-        val providerAtDestroy = activeCameraProvider
-        runCameraCleanupStep("clear analyzer during service destroy") {
-            analysisAtDestroy?.clearAnalyzer()
-        }
-        val analysisUnboundAtDestroy = runCameraCleanupStep("unbind analysis during service destroy") {
-            analysisAtDestroy?.let { analysis ->
-                providerAtDestroy?.unbind(analysis)
-                    ?: throw IllegalStateException("Active camera provider reference is unavailable during service destroy")
-            }
-        }
-        // A successful unbind is the decisive boundary: even if clearAnalyzer()
-        // failed, CameraX can no longer submit new callbacks for this use case.
-        // Keep the references only when unbind itself failed so the executor
-        // shutdown gate can protect callbacks queued during lifecycle teardown.
-        if (analysisUnboundAtDestroy) {
-            if (activeImageAnalysis === analysisAtDestroy) activeImageAnalysis = null
-            if (activeCameraProvider === providerAtDestroy) activeCameraProvider = null
-        }
-        synchronized(detectorLock) {
-            // Stop all future session acquisition immediately. closeDetectorIfIdle()
-            // retires the pool after LifecycleService reaches DESTROYED; outstanding
-            // frame/reset leases keep their own sessions alive until terminal completion.
-            detectorClosing.set(true)
-        }
-        // Let LifecycleService publish DESTROYED before the camera executor is
-        // shut down. CameraX may still be detaching lifecycle-bound use cases
-        // after an explicit clearAnalyzer/unbind failure; queued callbacks must
-        // retain a live executor long enough to close their ImageProxy instances.
-        try {
-            super.onDestroy()
-        } finally {
-            // LifecycleService now reports DESTROYED, allowing CameraX to detach
-            // lifecycle-bound use cases. Retry once after that transition before
-            // deciding whether analyzer callbacks can no longer arrive.
-            val lingeringAnalysis = activeImageAnalysis
-            if (lingeringAnalysis != null) {
-                val lingeringProvider = activeCameraProvider
-                val analyzerClearedAfterDestroy = runCameraCleanupStep("retry analyzer clear after lifecycle destroy") {
-                    lingeringAnalysis?.clearAnalyzer()
-                }
-                val detachedAfterDestroy = runCameraCleanupStep("retry analysis unbind after lifecycle destroy") {
-                    lingeringProvider?.unbind(lingeringAnalysis)
-                        ?: throw IllegalStateException("Camera provider reference is unavailable after lifecycle destroy")
-                }
-                // CameraX automatically removes lifecycle-bound use cases when the
-                // LifecycleOwner reaches DESTROYED. If explicit unbind still failed,
-                // verify the provider's actual binding state before retaining the
-                // executor forever. shutdown() still drains callbacks already queued.
-                val providerReportsDetached = if (
-                    !detachedAfterDestroy && !analyzerClearedAfterDestroy && lingeringProvider != null
-                ) {
-                    runCameraCleanupStep("verify analysis detached by destroyed lifecycle") {
-                        if (lingeringAnalysis != null && lingeringProvider.isBound(lingeringAnalysis)) {
-                            throw IllegalStateException("CameraX still reports the analysis use case as bound")
-                        }
-                    }
-                } else false
-                if (isCameraAnalysisDetached(
-                        unbindSucceeded = detachedAfterDestroy,
-                        providerReportsDetached = providerReportsDetached,
-                        analyzerCleared = analyzerClearedAfterDestroy
-                    )
-                ) {
-                    // A successful clearAnalyzer() is sufficient for executor safety:
-                    // no new analyzer callbacks can be submitted. shutdown() drains
-                    // callbacks already queued, while in-flight ML Kit leases are gated
-                    // separately. Keep the provider unbind attempt independent.
-                    if (activeImageAnalysis === lingeringAnalysis) activeImageAnalysis = null
-                    if (activeCameraProvider === lingeringProvider) activeCameraProvider = null
-                }
-            }
-            closeDetectorIfIdle()
-        }
+        abandonMediaPauseAudioFocus()
+        super.onDestroy()
     }
 
     private fun stopFormalMonitoringForExperiment() {
