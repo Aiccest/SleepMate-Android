@@ -3084,6 +3084,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                         if (experimentCameraActive && windowId == cameraWindowId) {
                             RecognitionExperimentBridge.clearFrame()
+                            RecognitionExperimentBridge.publishStatus(
+                                "识别结果处理失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
+                            )
                         }
                         try {
                             SleepMateLog.record(
@@ -3100,6 +3103,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     if (!frameResultHandled.compareAndSet(false, true)) return@addOnFailureListener
                     if (experimentCameraActive && windowId == cameraWindowId) {
                         RecognitionExperimentBridge.clearFrame()
+                        RecognitionExperimentBridge.publishStatus(
+                            "ML Kit 本帧检测失败：${e.javaClass.simpleName}：${e.message ?: "未知错误"}"
+                        )
                     }
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId &&
