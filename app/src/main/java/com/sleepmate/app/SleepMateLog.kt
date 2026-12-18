@@ -115,6 +115,20 @@ object SleepMateLog {
     )
 
 
+    internal fun translateDiagnosticMessage(message: String): String {
+        val exceptionStart = Regex(
+            """(?i)\\b(?:error|exception|cause)\\s*[:=]|\\b[A-Za-z0-9_]*(?:Exception|Error)\\b"""
+        ).find(message)?.range?.first ?: message.length
+        val ownedDiagnostic = message.substring(0, exceptionStart)
+        val originalException = message.substring(exceptionStart)
+        var translated = ownedDiagnostic
+        diagnosticTranslations.entries.sortedByDescending { it.key.length }.forEach { (source, target) ->
+            val pattern = Regex("(?<![A-Za-z0-9_])" + Regex.escape(source) + "(?![A-Za-z0-9_])")
+            translated = pattern.replace(translated) { target }
+        }
+        return translated + originalException
+    }
+
     private data class QueuedEntry(
         val id: Long,
         val timestampMs: Long,
