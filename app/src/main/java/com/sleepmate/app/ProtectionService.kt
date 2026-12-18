@@ -76,6 +76,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var activeExposureController: CameraExposureController? = null
     private lateinit var sensorManager: SensorManager
     private lateinit var usageStatsManager: UsageStatsManager
+    private var screenReceiverRegistered = false
+    private var runtimeInitialized = false
 
     @Volatile private var targetAppForeground = false
     // False means foreground state is unknown, not that the selected app is backgrounded.
@@ -316,7 +318,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         super.onCreate()
         activeInstance = this
         serviceCreatedAtElapsed = SystemClock.elapsedRealtime()
-        createNotificationChannel()
+    }
+
+    /**
+     * Runtime dependencies are initialized only after Android has accepted the
+     * foreground notification. None of these are needed to construct that first
+     * notification; keep screen registration before the interactive snapshot.
+     */
+    private fun initializeRuntimeAfterForegroundPromotion() {
+        if (runtimeInitialized) return
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val filter = IntentFilter().apply {
@@ -324,17 +334,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        // Register before taking the initial snapshot. Reading first can miss a
-        // screen transition between the query and registration, leaving this
-        // service with a stale interactive state and starting monitoring while off.
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(screenReceiver, filter)
         }
+        screenReceiverRegistered = true
         screenInteractive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-
-
+        runtimeInitialized = true
     }
 
     private fun recordServiceCreationDiagnostics() {
@@ -384,6 +391,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 },
                 allowWhenStopPending = experimentStartAction
             ) {
+                createNotificationChannel()
                 // Re-delivered reconcile/selection-change requests must not replace
                 // an active detection or sleep-confirmation status with the startup text.
                 val initialNotificationMessage = if (experimentOnlyStart) {
@@ -438,6 +446,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        initializeRuntimeAfterForegroundPromotion()
         recordServiceCreationDiagnostics()
         SleepMateLog.add(
             this,
@@ -3962,7 +3971,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // One bounded retry for a transient platform unregister failure.
             unregisterMotionSensor("保护服务销毁（二次清理）", "服务停止")
         }
-        try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenReceiver)
+            } catch (_: Exception) {
+                // Receiver teardown is best-effort once the service is already stopping.
+            } finally {
+                screenReceiverRegistered = false
+            }
+        }
         synchronized(cameraWindowStateLock) {
             cameraWindowAcceptingFrames = false
             cameraWindowId++
