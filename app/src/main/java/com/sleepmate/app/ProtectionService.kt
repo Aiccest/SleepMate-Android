@@ -65,7 +65,7 @@ import kotlin.coroutines.resumeWithException
 class ProtectionService : LifecycleService(), SensorEventListener {
     private val mediaPauseFocusChangeListener = AudioManager.OnAudioFocusChangeListener { }
     @Volatile private var mediaPauseAudioFocusRequest: Any? = null
-    @Volatile private var mediaPauseAudioFocusHeld = false
+    @Volatile private var mediaPauseAudioFocusRequested = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val detectorLock = Any()
@@ -3845,6 +3845,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // active, in which case setTargetAppForeground() deliberately defers restart.
         protectionJob = job
         job.invokeOnCompletion {
+            // Release focus on every terminal path, including early returns,
+            // cancellation, and failures that never reach the lock attempt.
+            abandonMediaPauseAudioFocus()
             scope.launch(Dispatchers.Main.immediate) {
                 if (!triggered.get() && screenInteractive && targetAppForeground &&
                     isProtectionDesired(this@ProtectionService)
@@ -4131,7 +4134,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 AudioManager.AUDIOFOCUS_GAIN
             )
         }
-        mediaPauseAudioFocusHeld = focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        // A delayed request remains pending with the system and must also be abandoned.
+        mediaPauseAudioFocusRequested =
+            focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    focusResult == AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
 
         val focusDescription = when (focusResult) {
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "已获得音频焦点"
@@ -4147,7 +4154,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun abandonMediaPauseAudioFocus() {
-        if (!mediaPauseAudioFocusHeld) return
+        if (!mediaPauseAudioFocusRequested) return
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -4159,7 +4166,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } catch (error: Exception) {
             Log.w(TAG, "释放媒体暂停音频焦点失败", error)
         } finally {
-            mediaPauseAudioFocusHeld = false
+            mediaPauseAudioFocusRequested = false
             mediaPauseAudioFocusRequest = null
         }
     }
@@ -4225,6 +4232,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Teardown must proceed even if critical diagnostics cannot be persisted.
         }
         running.value = false
+        abandonMediaPauseAudioFocus()
         // Request markers are shared across service instances. Their request/delivery
         // paths own the transitions; clearing them during this instance's teardown
         // could erase a newer start already queued for its replacement.
