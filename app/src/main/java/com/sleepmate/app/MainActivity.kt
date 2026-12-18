@@ -173,9 +173,12 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Submit recovery before synchronous permission/system-service snapshots.
+        // The service owns its own runtime permission checks; UI refresh is not a
+        // prerequisite for restoring the user's already-enabled protection.
+        restoreProtectionSafely("Activity创建")
         refreshPermissions()
         setContent { SleepMateApp(this) }
-        restoreProtectionSafely("Activity创建")
     }
 
     private fun restoreProtectionSafely(reason: String) {
@@ -224,10 +227,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Reconcile protection first so permission and package-list refresh work
+        // cannot postpone a missing foreground service's restart request.
+        restoreProtectionSafely("Activity恢复前台")
         // Package/icon enumeration is needed on return from external settings,
         // not during the initial permission snapshot or every protection start.
         refreshPermissions(refreshAppList = true)
-        restoreProtectionSafely("Activity恢复前台")
     }
 
     private fun isProtectionNotificationChannelEnabled(): Boolean {
