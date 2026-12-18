@@ -1,7 +1,6 @@
 package com.sleepmate.app
 
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -16,8 +15,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object CameraSessionGate {
     private val mutex = Mutex()
 
-    suspend fun <T> withFormalOwner(block: suspend () -> T): T =
-        mutex.withLock { block() }
+    suspend fun <T> withFormalOwner(block: suspend () -> T): T {
+        mutex.lock()
+        return try {
+            block()
+        } finally {
+            mutex.unlock()
+        }
+    }
 
     fun tryAcquireManual(): Closeable? {
         if (!mutex.tryLock()) return null

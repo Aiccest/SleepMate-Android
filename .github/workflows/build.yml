@@ -134,3 +134,5 @@ jobs:
             --title "SleepMate four-path recognition experiment - Build ${{ github.run_number }}" \
             --notes "Signed ARM64 APK for the four-path image recognition experiment. Install the APK directly; no ZIP extraction required. This experiment is isolated from the production sleep-protection detection path." \
             --prerelease
+
+# Temporary branch-specific validation trigger for the camera ownership gate.
