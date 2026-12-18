@@ -5,6 +5,10 @@ on:
       - fix/formal-camera-preview-from-c2b39afd
   workflow_dispatch:
 
+concurrency:
+  group: formal-camera-preview-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
