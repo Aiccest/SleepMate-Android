@@ -317,12 +317,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         super.onStartCommand(intent, flags, startId)
         lastStartAction = intent?.action ?: "系统重建（intent=null）"
         lastStartId = startId
-        if (intent?.action == ACTION_EXPERIMENT_START) {
-            if (running.value || isProtectionDesired(this)) {
-                RecognitionExperimentBridge.publishStatus("正式保护已启用或正在运行；实验页不会启动摄像头")
-                stopSelf(startId)
-                return START_NOT_STICKY
-            }
+        if (intent?.action == ACTION_EXPERIMENT_START && running.value) {
+            RecognitionExperimentBridge.publishStatus("正式保护正在运行；实验页不会启动摄像头")
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_EXPERIMENT_START && !isProtectionDesired(this)) {
             experimentCameraActive = true
             try {
                 startForeground(NOTIFICATION_ID, notification("识别实验运行中；不执行睡眠判定或锁屏"))
@@ -358,11 +357,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             experimentCameraJob?.cancel()
             RecognitionExperimentBridge.clearFrame()
             RecognitionExperimentBridge.publishStatus("实验识别已停止")
-            if (!running.value && !isProtectionDesired(this)) {
+            if (running.value) return START_NOT_STICKY
+            if (!isProtectionDesired(this)) {
                 stopForeground(true)
                 stopSelf(startId)
+                return START_NOT_STICKY
             }
-            return START_NOT_STICKY
+            // If protection became desired while the experiment page was closing,
+            // let this delivery continue through the ordinary protection startup path.
         }
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
         val deliveredStartRequestId = intent
