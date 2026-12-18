@@ -329,8 +329,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // not keep analyzing an app that the user has just deselected.
         val requiresImmediateForegroundRefresh = intent == null ||
             intent.action == ACTION_RECOVER ||
-            intent.action == ACTION_SELECTION_CHANGED ||
-            intent.action == ACTION_RECONCILE
+            intent.action == ACTION_SELECTION_CHANGED
         if (requiresImmediateForegroundRefresh) {
             // Invalidate any poll already suspended in UsageEvents before starting
             // this refresh, so an older result cannot publish after the recovery.
@@ -1934,7 +1933,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         const val ACTION_START = "com.sleepmate.app.START"
         const val ACTION_RECOVER = "com.sleepmate.app.RECOVER"
         const val ACTION_SELECTION_CHANGED = "com.sleepmate.app.SELECTION_CHANGED"
-        private const val ACTION_RECONCILE = "com.sleepmate.app.RECONCILE"
         private const val ACTIVE_FOREGROUND_POLL_MS = 2500L
         private const val IDLE_FOREGROUND_POLL_MS = 4500L
         private const val MOTION_SENSOR_SAMPLING_PERIOD_US = 300_000
@@ -1963,9 +1961,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         ) {
             lifecycleRequests.withLock {
                 if (lifecycleRequests.shouldSkipStart(
-                        action == ACTION_RECONCILE,
-                        running.value,
-                        explicitRestartAfterStop
+                        running = running.value,
+                        explicitRestartAfterStop = explicitRestartAfterStop
                     )
                 ) return@withLock
                 val requestId = lifecycleRequests.tryMarkPending() ?: return@withLock
@@ -2075,7 +2072,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // A failed persistence write must not let Activity recreation undo
                 // an explicit stop request in the still-running process.
                 if (!lifecycleRequests.shouldRestore(isProtectionDesired(context))) return@withLock
-                requestServiceStart(context, if (running.value) ACTION_RECONCILE else ACTION_RECOVER)
+                // The active service already polls foreground state. Reopening the UI
+                // must not enqueue another foreground promotion and duplicate refresh.
+                if (!running.value) requestServiceStart(context, ACTION_RECOVER)
             }
         }
 
