@@ -1618,10 +1618,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             )
             val imageAnalysis = imageAnalysisBuilder.build()
             analysis = imageAnalysis
-            val previewUseCase = Preview.Builder()
-                .setTargetRotation(cameraTargetRotation)
-                .build()
-            previewUseCase.setSurfaceProvider(experimentPreviewSurfaceProvider)
+            // Formal monitoring has no preview dependency. Attach a Preview
+            // use case only while the experiment page has explicitly requested
+            // the live image; ImageAnalysis remains the sole detection input.
+            val previewUseCase = experimentPreviewSurfaceProvider?.let { surfaceProvider ->
+                Preview.Builder()
+                    .setTargetRotation(cameraTargetRotation)
+                    .build()
+                    .also { it.setSurfaceProvider(surfaceProvider) }
+            }
             preview = previewUseCase
             activeCameraProvider = resolvedProvider
             activeImageAnalysis = imageAnalysis
@@ -1732,7 +1737,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val resetTicket = resetState.first
                     val resetGeneration = resetState.second
                     imageAnalysis.targetRotation = updatedRotation
-                    previewUseCase.targetRotation = updatedRotation
+                    previewUseCase?.targetRotation = updatedRotation
                     val orientationReset = try {
                         submitDetectorSessionReset(createIfMissing = true)
                     } catch (resetError: Throwable) {
@@ -1986,12 +1991,21 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "binding front camera to service lifecycle")
             val bindStartedAtElapsedMs = SystemClock.elapsedRealtime()
             val boundCamera = withContext(Dispatchers.Main) {
-                resolvedProvider.bindToLifecycle(
-                    this@ProtectionService,
-                    CameraSelector.DEFAULT_FRONT_CAMERA,
-                    imageAnalysis,
-                    preview ?: throw IllegalStateException("Preview use case was not created")
-                )
+                val requestedPreview = preview
+                if (requestedPreview == null) {
+                    resolvedProvider.bindToLifecycle(
+                        this@ProtectionService,
+                        CameraSelector.DEFAULT_FRONT_CAMERA,
+                        imageAnalysis
+                    )
+                } else {
+                    resolvedProvider.bindToLifecycle(
+                        this@ProtectionService,
+                        CameraSelector.DEFAULT_FRONT_CAMERA,
+                        imageAnalysis,
+                        requestedPreview
+                    )
+                }
             }
             val bindCompletedAtElapsedMs = SystemClock.elapsedRealtime()
             SleepMateLog.record(
