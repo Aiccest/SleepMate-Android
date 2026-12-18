@@ -17,13 +17,12 @@ internal data class FaceFrameValidation(
 )
 
 /**
- * Applies geometric face admission and selects the only eligible face in the
- * current frame. Identity tracking is deliberately omitted: the sleep monitor
- * needs one usable face, not a multi-person tracker.
+ * Applies geometric face admission and selects the largest eligible face in
+ * the current frame. Temporal identity tracking is deliberately omitted.
  *
- * Evidence generations separate usable single-face observations. One
- * missing/ambiguous frame is tolerated; a second consecutive unusable frame or
- * any technical failure ends the current evidence epoch.
+ * Evidence generations separate usable target observations. One missing frame
+ * is tolerated; a second consecutive unusable frame or technical failure ends
+ * the current evidence epoch.
  */
 internal class FaceValidationEngine(
     private val minimumVisibleAreaRatio: Float = PRODUCTION_MINIMUM_VISIBLE_AREA_RATIO
@@ -54,9 +53,9 @@ internal class FaceValidationEngine(
     }
 
     /**
-     * Use a target only when exactly one accepted, finite, non-degenerate face
-     * exists in this frame. No IoU matching, candidate-order tracking, or
-     * multi-face identity arbitration is performed.
+     * Select the largest accepted, finite, non-degenerate face.
+     * Additional people must not make an otherwise usable target disappear.
+     * No temporal IoU or candidate-order tracker is introduced.
      */
     fun targetMlKitIndexForFrame(
         candidates: List<MlKitFaceBox>,
@@ -69,7 +68,10 @@ internal class FaceValidationEngine(
                     face.right > face.left && face.bottom > face.top
             } == true
         }
-        val targetIndex = eligibleIndexes.singleOrNull()
+        val targetIndex = eligibleIndexes.maxByOrNull { index ->
+            val face = candidates[index]
+            (face.right - face.left).toDouble() * (face.bottom - face.top).toDouble()
+        }
         if (targetIndex == null) {
             if (hasCurrentTarget) {
                 consecutiveUnusableFrames++
