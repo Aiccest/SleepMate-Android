@@ -505,7 +505,13 @@ private fun SleepMateApp(activity: MainActivity) {
         ThemeMode.DARK -> true
     }
     val running by ProtectionService.running.collectAsState()
-    val protectionEnabled = ProtectionService.isProtectionDesired(activity)
+    val protectionEnabled = try {
+        activity.getSharedPreferences("sleepmate_protection_state", android.content.Context.MODE_PRIVATE)
+            .getBoolean("protection_enabled", false)
+    } catch (error: Exception) {
+        SleepMateLog.record(activity, "实验页保护状态读取失败；按保护开启处理以避免启动实验摄像头：${error.javaClass.simpleName}")
+        true
+    }
     var selectedPackages by remember {
         mutableStateOf(
             try {
