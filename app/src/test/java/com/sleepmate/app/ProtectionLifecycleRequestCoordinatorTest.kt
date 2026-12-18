@@ -55,7 +55,7 @@ class ProtectionLifecycleRequestCoordinatorTest {
         assertTrue(foregroundStarted)
         assertFalse(coordinator.isStopPending())
         assertFalse(coordinator.isPending())
-        assertTrue(coordinator.shouldSkipStart(isReconcile = false, running = true))
+        assertTrue(coordinator.shouldSkipStart(running = true))
     }
 
     @Test
@@ -140,12 +140,17 @@ class ProtectionLifecycleRequestCoordinatorTest {
     }
 
     @Test
-    fun reconcileOnlyRunsForAnAlreadyRunningService() {
+    fun ordinaryStartIsSkippedWhenAlreadyRunningButExplicitRestartIsNot() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
 
-        assertTrue(coordinator.shouldSkipStart(isReconcile = true, running = false))
-        assertFalse(coordinator.shouldSkipStart(isReconcile = true, running = true))
-        assertFalse(coordinator.shouldSkipStart(isReconcile = false, running = false))
+        assertFalse(coordinator.shouldSkipStart(running = false))
+        assertTrue(coordinator.shouldSkipStart(running = true))
+        assertFalse(
+            coordinator.shouldSkipStart(
+                running = true,
+                explicitRestartAfterStop = true
+            )
+        )
     }
 
     @Test
@@ -160,7 +165,6 @@ class ProtectionLifecycleRequestCoordinatorTest {
         assertTrue(restartingAfterStop)
         assertFalse(
             coordinator.shouldSkipStart(
-                isReconcile = false,
                 running = true,
                 explicitRestartAfterStop = restartingAfterStop
             )
