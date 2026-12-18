@@ -695,15 +695,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     return false
                 }
                 val candidateState = withContext(Dispatchers.Default) {
-                    UsageActivityState().also { state ->
-                        for (item in candidate) {
-                            reduceUsageActivityState(
-                                state, item.eventType, item.packageName,
-                                item.className, Build.VERSION.SDK_INT
-                            )
+                    val state = UsageActivityState()
+                    for ((index, item) in candidate.withIndex()) {
+                        // A large replay is CPU work too. Stop it promptly when the
+                        // target selection or screen state invalidates this snapshot.
+                        if ((index and 0x3F) == 0 &&
+                            (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get())
+                        ) {
+                            return@withContext null
                         }
+                        reduceUsageActivityState(
+                            state, item.eventType, item.packageName,
+                            item.className, Build.VERSION.SDK_INT
+                        )
                     }
-                }
+                    state
+                } ?: return false
                 if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
                     return false
                 }
