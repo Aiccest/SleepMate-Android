@@ -4154,6 +4154,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     this,
                     "最近任务移除后保护服务恢复启动失败；instance=${System.identityHashCode(this)}；异常=${error.javaClass.simpleName}:${error.message}"
                 )
+                // If Android rejects the background FGS start, keep a normal
+                // recovery notice visible instead of silently losing all status.
+                notifyRecoveryRequired(this, "等待系统允许恢复")
                 Log.e(TAG, "Unable to restart protection after task removal", error)
             }
         }
