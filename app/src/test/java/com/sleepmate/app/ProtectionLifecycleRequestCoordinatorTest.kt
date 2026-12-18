@@ -391,4 +391,33 @@ class ProtectionLifecycleRequestCoordinatorTest {
 
         assertTrue(maxActive.get() == 1)
     }
+    @Test
+    fun reacquiringExperimentHolderDuringPendingStopAllowsReplacementServiceStart() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.acquireExperimentHolder("old-binding")
+        coordinator.releaseExperimentHolder("old-binding")
+        coordinator.markStopPending()
+
+        // Binding death releases the old page session, then Android requires
+        // a fresh bind. The replacement holder must revive the service even
+        // while stopService() for the old instance is still being processed.
+        assertTrue(coordinator.acquireExperimentHolder("replacement-binding"))
+        val requestId = coordinator.tryMarkPending()
+        assertNotNull(requestId)
+        var foregroundStarted = false
+
+        val accepted = coordinator.acceptStartDelivery(
+            requestId,
+            desiredEnabled = { coordinator.hasExperimentHolders() },
+            allowWhenStopPending = true
+        ) {
+            foregroundStarted = true
+        }
+
+        assertTrue(accepted)
+        assertTrue(foregroundStarted)
+        assertTrue(coordinator.hasExperimentHolders())
+        assertTrue(coordinator.isStopPending())
+    }
+
 }
