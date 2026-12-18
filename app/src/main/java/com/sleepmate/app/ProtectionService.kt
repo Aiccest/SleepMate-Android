@@ -4078,36 +4078,25 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun pauseForegroundMediaBestEffort() {
-        val selectedPackages = MediaAppPreferences.getSelectedPackages(this)
-        // The last package is only a usable media target while the foreground
-        // monitor still confirms that a selected app is actually in front.
-        // Unknown state must never send a stale pause broadcast to an old app.
-        val targetPackage = lastForegroundPackage?.takeIf {
-            foregroundStateKnown && targetAppForeground && it in selectedPackages
-        }
-        if (targetPackage == null) {
-            val reason = if (!foregroundStateKnown) "前台状态未知" else "当前前台应用不在所选媒体应用列表中"
-            SleepMateLog.add(this, "$reason；跳过定向暂停广播，继续保护流程")
+        // Only dispatch a global media key while the foreground monitor still
+        // confirms that a selected app is in front. The system routes the key
+        // to the active media session; do not guess a package or send a stale
+        // event when foreground state is unknown.
+        if (!foregroundStateKnown || !targetAppForeground) {
+            val reason = if (!foregroundStateKnown) "前台状态未知" else "当前没有所选应用处于前台"
+            SleepMateLog.add(this, "$reason；跳过系统媒体暂停按键分发，继续保护流程")
             return
         }
 
-        val down = Intent(Intent.ACTION_MEDIA_BUTTON)
-            .setPackage(targetPackage)
-            .putExtra(
-                Intent.EXTRA_KEY_EVENT,
-                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)
-            )
-        val up = Intent(Intent.ACTION_MEDIA_BUTTON)
-            .setPackage(targetPackage)
-            .putExtra(
-                Intent.EXTRA_KEY_EVENT,
-                KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)
-            )
-
-        sendOrderedBroadcast(down, null)
-        sendOrderedBroadcast(up, null)
-        SleepMateLog.add(this, "已向当前前台媒体应用发送MEDIA_PAUSE按键广播：$targetPackage；播放器是否响应由应用自身决定")
-        updateNotification("已发送媒体暂停指令；正在返回桌面")
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        audioManager.dispatchMediaKeyEvent(
+            KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)
+        )
+        audioManager.dispatchMediaKeyEvent(
+            KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)
+        )
+        SleepMateLog.add(this, "已通过AudioManager向Android系统分发MEDIA_PAUSE按键；播放器是否响应由当前媒体会话决定")
+        updateNotification("已向系统发送媒体暂停指令；正在返回桌面")
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
