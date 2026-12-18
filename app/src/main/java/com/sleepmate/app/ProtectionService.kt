@@ -16,9 +16,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.hardware.camera2.CameraCaptureSession
-import android.hardware.camera2.CaptureRequest
-import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.os.IBinder
 import android.app.AppOpsManager
@@ -32,18 +29,10 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
-import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.WindowManager
-import androidx.camera.core.CameraState
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
-import androidx.camera.core.CameraSelector
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.LifecycleService
@@ -52,34 +41,15 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import java.util.LinkedHashSet
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 class ProtectionService : LifecycleService(), SensorEventListener {
     private val mediaPauseFocusChangeListener = AudioManager.OnAudioFocusChangeListener { }
     @Volatile private var mediaPauseAudioFocusRequest: Any? = null
     @Volatile private var mediaPauseAudioFocusRequested = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private val detectorLock = Any()
-    private val detectorSessions = DetectorSessionPool<SharedMlKitDetectionCore>(maxSessions = 2)
-    private val detectorClosing = AtomicBoolean(false)
-    private val cameraExecutorShutdown = AtomicBoolean(false)
-    private val inFlightDetectorTasks = AtomicInteger(0)
-    @Volatile private var maxInFlightDetectorTasksInWindow = 0
-    @Volatile private var totalRecoveryAttemptsInWindow = 0L
-    @Volatile private var recoveryFramesInWindow = 0
-    @Volatile private var totalMlKitNanosInWindow = 0L
-    @Volatile private var activeImageAnalysis: ImageAnalysis? = null
-    @Volatile private var activeCameraProvider: ProcessCameraProvider? = null
-    @Volatile private var activeExposureController: CameraExposureController? = null
     private lateinit var sensorManager: SensorManager
     private lateinit var usageStatsManager: UsageStatsManager
     private var screenReceiverRegistered = false
@@ -115,93 +85,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var sensorRegisteredAtElapsedMs = 0L
     @Volatile private var lastSensorEventAtElapsedMs = 0L
     private var lastInvalidMotionSampleLogAtElapsedMs = 0L
-    @Volatile private var firstSuccessfulFrameArrivalElapsedMs = 0L
-    @Volatile private var firstAcceptedFaceResultElapsedMs = 0L
-    @Volatile private var firstMlKitResultCompletedAtElapsedMs = 0L
-    @Volatile private var lastSuccessfulFrameArrivalElapsedMs = 0L
-    @Volatile private var maxSuccessfulFrameGapMs = 0L
-    @Volatile private var awakeConfirmedInWindow = false
-    // Decision evidence is scoped to one usable single-face evidence generation; diagnostic totals remain window-wide.
-    @Volatile private var lastTargetEvidenceGenerationInWindow: Long? = null
-    @Volatile private var awakeEvidenceReliableFramesInWindow = 0
-    @Volatile private var awakeEvidenceUnknownFramesInWindow = 0
-    @Volatile private var awakeEvidenceOpenFramesInWindow = 0
-    @Volatile private var awakeEvidenceClosedFramesInWindow = 0
-    @Volatile private var sleepCandidateInWindow = false
-    @Volatile private var firstAwakeEvidenceFrameAtElapsedMs = 0L
-    @Volatile private var lastAwakeEvidenceFrameAtElapsedMs = 0L
-    @Volatile private var faceMissingFramesInWindow = 0
-    @Volatile private var consecutiveNoFaceFramesInWindow = 0
-    @Volatile private var lowLightEnhancementUsedInWindow = false
-    @Volatile private var validationRejectedFramesInWindow = 0
-    @Volatile private var faceCandidatesInWindow = 0
-    @Volatile private var rejectedInvalidFrameDimensionsInWindow = 0
-    @Volatile private var rejectedInvalidFaceBoundsInWindow = 0
-    @Volatile private var rejectedFaceBoundsOutsideImageInWindow = 0
-    @Volatile private var rejectedFaceBoundsExceedImageInWindow = 0
-    @Volatile private var rejectedFaceTooSmallInWindow = 0
-    @Volatile private var reliableEyeFramesInWindow = 0
-    @Volatile private var unknownEyeFramesInWindow = 0
-    @Volatile private var unknownNoFaceFramesInWindow = 0
-    @Volatile private var unknownFaceRejectedFramesInWindow = 0
-    @Volatile private var unknownNoUniqueTargetFramesInWindow = 0
-    @Volatile private var unknownEyeProbabilityInvalidFramesInWindow = 0
-    @Volatile private var unknownOtherFramesInWindow = 0
-    @Volatile private var unknownDiagnosticSamplesInWindow = 0
-    @Volatile private var bothEyesOpenFramesInWindow = 0
-    @Volatile private var detectorFailureFramesInWindow = 0
-    private val cameraInputDiagnosticFramesLoggedInWindow = AtomicInteger(0)
-    private val cameraInputNullFrameLoggedInWindow = AtomicBoolean(false)
-    private val mlKitResultDiagnosticSamplesInWindow = AtomicInteger(0)
-    @Volatile private var eyeDiagnosticSamplesInWindow = 0
-    @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
-    @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
-    internal data class ExperimentFaceSnapshot(
-        val left: Float,
-        val top: Float,
-        val right: Float,
-        val bottom: Float,
-        val rightEyeX: Float?,
-        val rightEyeY: Float?,
-        val leftEyeX: Float?,
-        val leftEyeY: Float?
-    )
-
-    internal data class ExperimentRecognitionSnapshot(
-        val frameWidth: Int,
-        val frameHeight: Int,
-        val faces: List<ExperimentFaceSnapshot>,
-        val targetIndex: Int?,
-        val leftEyeProbability: Float?,
-        val rightEyeProbability: Float?,
-        val frameState: String,
-        val unknownCause: String?,
-        val recoveryRotationDegrees: Int,
-        val recoveryAttempts: Int,
-        val elapsedNanos: Long,
-        val frameBitmap: Bitmap
-    )
-
-    private data class CameraWindowResult(
-        val analysisWindowValid: Boolean,
-        val awakeConfirmed: Boolean,
-        val sleepCandidate: Boolean
-    )
-    private data class CameraFrameAdmission(
-        val dropReason: String?,
-        val detector: SharedMlKitDetectionCore?,
-        val frameEntryCount: Int,
-        val detectorLease: DetectorSessionPool.Lease<SharedMlKitDetectionCore>? = null,
-        val staleCallbackCount: Long? = null,
-        val activeWindowId: Long? = null,
-        val frameArrivalElapsedMs: Long = 0L,
-        val orientationAdmissionGeneration: Long? = null
-    )
-    @Volatile private var cameraTaskDrainTimedOutInWindow = false
-    internal val experimentRecognition = MutableStateFlow<ExperimentRecognitionSnapshot?>(null)
-    @Volatile private var experimentObserverAttached = false
-    @Volatile private var lastExperimentBitmapCaptureAtElapsedMs = 0L
-    private val cameraWindowStateLock = Any()
     private var lastActivityAt = 0L
     private var stillSince = 0L
     private var motionDiagnosticWindowStartedAtElapsedMs = 0L
@@ -210,56 +93,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var motionDiagnosticStillSampleCount = 0
     private var motionDiagnosticStateTransitionCount = 0
     private var lastMotionDiagnosticClassification: Boolean? = null
-    @Volatile private var validFrameAnalyzedInWindow = false
-    @Volatile private var analyzedFrameCount = 0
-    @Volatile private var analyzeFrameEntryCountInWindow = 0
-    // Stale callbacks belong to no active window; keep only a process-wide diagnostic count.
-    private val staleAnalyzerCallbackCount = AtomicLong(0L)
-    @Volatile private var triggeredDropCountInWindow = 0
-    @Volatile private var screenOffDropCountInWindow = 0
-    @Volatile private var targetForegroundDropCountInWindow = 0
-    @Volatile private var detectorUnavailableCountInWindow = 0
-    @Volatile private var orientationResetDropCountInWindow = 0
-    @Volatile private var detectorBusyDropCountInWindow = 0
-    @Volatile private var imageNullCountInWindow = 0
-    @Volatile private var mlKitSubmittedCountInWindow = 0
-    @Volatile private var mlKitSuccessCountInWindow = 0
-    @Volatile private var mlKitFailureCountInWindow = 0
-    @Volatile private var mlKitCompleteCountInWindow = 0
-    @Volatile private var framesWithFaceInWindow = 0
     private var serviceCreatedAtElapsed = 0L
     private var serviceCreatedAtWallTimeMs = 0L
     private val triggered = AtomicBoolean(false)
 
-    // Read diagnostic switches once per admitted frame. A user toggle takes
-    // effect on the next frame without repeated preference reads in callback locks.
-    private fun shouldCollectVerboseCameraDiagnostics(): Boolean =
-        SleepMateLog.isLoggingEnabled(this) &&
-            SleepMateLog.isVerboseCameraDiagnosticsEnabled(this)
     @Volatile private var screenInteractive = true
     @Volatile private var lastNotificationMessage: String? = null
 
     private var detectionJob: Job? = null
-    private var cameraJob: Job? = null
-    private var experimentCameraJob: Job? = null
     private var protectionJob: Job? = null
     private var sleepPromptJob: Job? = null
     private var sleepPromptView: android.view.View? = null
-    private val cameraMutex = Mutex()
     // Foreground refresh can be requested by both the monitor and service reconciliation.
     // Keep state reconstruction serialized while UsageEvents I/O runs off the main thread.
     private val foregroundRefreshMutex = Mutex()
     // Invalidates results whose UsageEvents read overlapped a screen-off or target change.
     private val foregroundRefreshGeneration = AtomicLong(0L)
-    @Volatile private var cameraWindowId = 0L
-    // Invalidates results captured before a display-orientation boundary.
-    private val cameraOrientationGeneration = AtomicLong(0L)
-    // Guarded by cameraWindowStateLock; closes admission at the window deadline
-    // while allowing callbacks admitted before that point to finish normally.
-    private var cameraWindowAcceptingFrames = false
-    // Also guarded by cameraWindowStateLock. Frames arriving during an orientation
-    // reset are closed immediately instead of entering the detector pipeline.
-    private var cameraOrientationResetPending = false
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
