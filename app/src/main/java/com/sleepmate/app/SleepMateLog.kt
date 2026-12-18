@@ -41,7 +41,7 @@ object SleepMateLog {
     }
 
     fun setKeyLogsEnabled(context: Context, enabled: Boolean): Boolean =
-        setDiagnosticBoolean(context, KEY_KEY_LOGS_ENABLED, enabled, defaultValue = true, flushCameraBatch = true)
+        setDiagnosticBoolean(context, KEY_KEY_LOGS_ENABLED, enabled, defaultValue = true)
 
     fun add(context: Context, message: String) {
         try {
@@ -62,7 +62,6 @@ object SleepMateLog {
         try {
             synchronized(stateLock) {
                 if (!isLoggingEnabled(context) || !isKeyLogsEnabled(context)) return
-                flushCameraBatchLocked(context)
                 enqueueEntryLocked(context, message, critical = true)
             }
         } catch (error: Exception) {
@@ -73,44 +72,6 @@ object SleepMateLog {
     // Translate SleepMate-owned diagnostic labels at the single logging boundary.
     // Android/ML Kit exception class names, error codes, package names and values remain intact.
     private val diagnosticTranslations = mapOf(
-        "camera summary" to "摄像头检测汇总",
-        "awake confirmed in window" to "本轮检测已确认清醒",
-        "awakePct" to "确认睁眼比例",
-        "unknownPct" to "无法判断比例",
-        "valid" to "本轮检测有效",
-        "frames" to "检测画面数",
-        "analyzerCallbacks" to "图像分析回调次数",
-        "analyzeEntries" to "进入图像分析次数",
-        "stale" to "过期画面",
-        "triggered" to "已触发保护流程",
-        "screenOff" to "屏幕已关闭",
-        "targetBackground" to "目标应用已退到后台",
-        "detectorUnavailable" to "人脸检测器不可用",
-        "submitted" to "已提交分析",
-        "success" to "分析成功",
-        "complete" to "分析完成",
-        "coverageMs" to "有效检测覆盖时长毫秒",
-        "maxGapMs" to "最长检测间隔毫秒",
-        "drainTimeout" to "图像分析等待超时",
-        "faceMissing" to "未检测到人脸帧数",
-        "validationRejected" to "人脸验证未通过帧数",
-        "openFrames" to "双眼同时达到睁眼标准帧数",
-        "validEyeFrames" to "眼睛数据有效帧数",
-        "unknownEyeFrames" to "无法判断眼睛状态帧数",
-        "awakeRatio" to "确认睁眼比例",
-        "unknownRatio" to "无法判断比例",
-        "thresholds" to "判定阈值",
-        "faceCandidates" to "人脸候选总数",
-        "invalidFrameDimensions" to "图像尺寸无效",
-        "invalidFaceBounds" to "人脸框无效",
-        "boundsOutside" to "人脸框完全超出图像",
-        "boundsExceed" to "人脸框超出图像边界",
-        "tooSmall" to "人脸宽度不足5%",
-        "left" to "左眼",
-        "right" to "右眼",
-        "rawEAR" to "原始眼睛纵横比",
-        "window" to "检测窗口",
-        "rotation" to "图像旋转角度",
         "instance" to "服务实例",
         "pid" to "进程编号",
         "startId" to "启动编号",
@@ -238,7 +199,6 @@ object SleepMateLog {
         pendingEntries.clear()
         pendingEntries.addAll(retained)
         val retainedIds = pendingEntries.mapTo(HashSet()) { it.id }
-        pendingCameraEntries.removeAll { it.id !in retainedIds }
         val iterator = writeOperations.iterator()
         while (iterator.hasNext()) {
             val operation = iterator.next()
@@ -484,8 +444,7 @@ object SleepMateLog {
                 val protectionEnabled = context.getSharedPreferences(PROTECTION_PREFS, Context.MODE_PRIVATE)
                     .getBoolean(KEY_PROTECTION_ENABLED, false)
                 if (!protectionEnabled) return
-                flushCameraBatchLocked(context)
-                enqueueEntryLocked(context, message)
+                        enqueueEntryLocked(context, message)
             }
         } catch (error: Exception) {
             reportAppendFailure(error)
@@ -603,7 +562,7 @@ object SleepMateLog {
         }
 
         // Timestamp formatting and display-list assembly do not hold the lock
-        // needed by camera callbacks to enqueue their next diagnostic entry.
+        // needed by service callbacks to enqueue their next diagnostic entry.
         val visiblePending = snapshot.third.map { entry ->
             val message = entry.translatedMessage ?: entry.message
             "${formatTimestamp(entry.timestampMs)}  $message"
