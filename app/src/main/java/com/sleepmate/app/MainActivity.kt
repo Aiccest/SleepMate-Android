@@ -553,7 +553,7 @@ private fun SleepMateApp(activity: MainActivity) {
 
     MaterialTheme(colorScheme = if (useDarkTheme) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            when (Screen.valueOf(screen)) {
+            when (Screen.entries.firstOrNull { it.name == screen } ?: Screen.HOME) {
                 Screen.HOME -> HomeScreen(
                     activity = activity,
                     running = running,
