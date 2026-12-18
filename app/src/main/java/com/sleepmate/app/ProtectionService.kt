@@ -482,16 +482,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // A live monitor may currently be sleeping in its polling delay. A
         // changed target list must invalidate the old foreground decision now,
         // not keep analyzing an app that the user has just deselected.
-        if (intent?.action == ACTION_SELECTION_CHANGED) {
+        val requiresImmediateForegroundRefresh = intent == null ||
+            intent.action == ACTION_RECOVER ||
+            intent.action == ACTION_SELECTION_CHANGED ||
+            intent.action == ACTION_RECONCILE
+        if (requiresImmediateForegroundRefresh) {
+            // Invalidate any poll already suspended in UsageEvents before starting
+            // this refresh, so an older result cannot publish after the recovery.
             foregroundRefreshGeneration.incrementAndGet()
-            lastInitialUsageRecoveryAttemptElapsedMs = 0L
+            if (intent?.action == ACTION_SELECTION_CHANGED) {
+                lastInitialUsageRecoveryAttemptElapsedMs = 0L
+            }
         }
-        if ((intent == null ||
-                intent.action == ACTION_RECOVER ||
-                intent.action == ACTION_SELECTION_CHANGED ||
-                intent.action == ACTION_RECONCILE
-            ) && foregroundMonitorJob?.isActive == true
-        ) {
+        if (requiresImmediateForegroundRefresh && foregroundMonitorJob?.isActive == true) {
             scope.launch {
                 try {
                     refreshForegroundState()
