@@ -1302,8 +1302,47 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val title = android.widget.TextView(this).apply { text = "你还醒着吗？"; textSize = 19f; setTextColor(android.graphics.Color.WHITE); gravity = android.view.Gravity.CENTER }
         val detail = android.widget.TextView(this).apply { text = "10秒内点击下方按钮，表示你仍然清醒"; textSize = 14f; setTextColor(android.graphics.Color.LTGRAY); gravity = android.view.Gravity.CENTER; setPadding(0, dp(8), 0, dp(14)) }
         val awake = android.widget.Button(this).apply { text = "我还醒着" }
+        val countdownSize = dp(104)
+        val countdown = object : android.view.View(this) {
+            private val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.DKGRAY
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = dp(6).toFloat()
+                strokeCap = android.graphics.Paint.Cap.ROUND
+            }
+            private val progressPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.rgb(255, 190, 70)
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = dp(6).toFloat()
+                strokeCap = android.graphics.Paint.Cap.ROUND
+            }
+            private val numberPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                textSize = dp(30).toFloat()
+                textAlign = android.graphics.Paint.Align.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            var remainingFraction: Float = 1f
+                set(value) { field = value.coerceIn(0f, 1f); invalidate() }
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val inset = dp(10).toFloat()
+                val bounds = android.graphics.RectF(inset, inset, width - inset, height - inset)
+                canvas.drawArc(bounds, 0f, 360f, false, trackPaint)
+                if (remainingFraction > 0f) {
+                    canvas.drawArc(bounds, -90f, 360f * remainingFraction, false, progressPaint)
+                }
+                val seconds = kotlin.math.ceil(10f * remainingFraction).toInt().coerceAtLeast(0)
+                val baseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f
+                canvas.drawText(seconds.toString(), width / 2f, baseline, numberPaint)
+            }
+        }
         panel.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
         panel.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
+        panel.addView(countdown, android.widget.LinearLayout.LayoutParams(countdownSize, countdownSize).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(12)
+        })
         panel.addView(awake, android.widget.LinearLayout.LayoutParams(-1, -2))
         val params = WindowManager.LayoutParams(dp(300), WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
@@ -1336,8 +1375,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         SleepMateLog.add(this, "已显示睡眠确认叠层；timeoutMs=10000")
         unregisterMotionSensor("睡眠确认叠层已显示", "等待用户响应")
         sleepPromptJob = scope.launch {
-            delay(10_000L)
+            val startedAt = SystemClock.elapsedRealtime()
+            val deadline = startedAt + 10_000L
+            while (isActive) {
+                val remainingMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                countdown.remainingFraction = remainingMs / 10_000f
+                if (remainingMs == 0L) break
+                delay(minOf(50L, remainingMs))
+            }
             if (sleepPromptView === panel) {
+                countdown.remainingFraction = 0f
                 dismissPrompt()
                 if (screenInteractive && targetAppForeground && foregroundStateKnown && !isKeyguardLockedSafely() && isProtectionDesired(this@ProtectionService))
                     enterSleepCandidate("overlay_prompt_timeout")
