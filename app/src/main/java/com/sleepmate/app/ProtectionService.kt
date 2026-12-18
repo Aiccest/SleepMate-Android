@@ -347,35 +347,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         screenInteractive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
-        // Match the known-good Build 1781 recovery path: some OEM service
-        // recreation paths create the instance before redelivering its start.
-        // If no start arrives, submit one bounded ACTION_RECOVER request.
-        android.os.Handler(mainLooper).postDelayed({
-            if (lastStartId == 0 &&
-                !lifecycleRequests.isPending() &&
-                !lifecycleRequests.isStopPending() &&
-                isProtectionDesired(this) &&
-                !running.value
-            ) {
-                SleepMateLog.add(
-                    this,
-                    "服务恢复诊断：实例创建250毫秒后仍未收到onStartCommand；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；running=${running.value}；期望保持开启=true；动作=主动补发一次RECOVER启动请求"
-                )
-                try {
-                    requestServiceStart(this, ACTION_RECOVER)
-                    SleepMateLog.add(
-                        this,
-                        "服务恢复请求已提交；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=$ACTION_RECOVER"
-                    )
-                } catch (error: Exception) {
-                    SleepMateLog.add(
-                        this,
-                        "实例创建后的RECOVER补发失败：${error.javaClass.simpleName}: ${error.message}"
-                    )
-                    Log.e(TAG, "延迟服务恢复请求失败", error)
-                }
-            }
-        }, 250L)
+
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -479,7 +451,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // A live monitor may currently be sleeping in its polling delay. A
         // changed target list must invalidate the old foreground decision now,
         // not keep analyzing an app that the user has just deselected.
-        if (intent?.action == ACTION_SELECTION_CHANGED && foregroundMonitorJob?.isActive == true) {
+        if ((intent?.action == ACTION_SELECTION_CHANGED || intent?.action == ACTION_RECONCILE) &&
+            foregroundMonitorJob?.isActive == true
+        ) {
             try {
                 refreshForegroundState()
             } catch (error: Exception) {
