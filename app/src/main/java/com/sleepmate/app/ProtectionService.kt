@@ -2074,6 +2074,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(
                 this,
                 "camera analysis ended; reason=${when {
+                    experimentOnly -> "experiment_session_ended"
                     endedEarlyForAwake -> "awake_confirmed"
                     endedEarlyForSleepCandidate -> "reliable_bilateral_closed_eye_evidence"
                     else -> "10_second_timeout_or_protection"
