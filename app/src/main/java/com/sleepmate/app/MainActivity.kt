@@ -141,7 +141,6 @@ private object ThemePreferences {
 }
 
 class MainActivity : ComponentActivity() {
-    var cameraGranted by mutableStateOf(false)
     var adminActive by mutableStateOf(false)
     var usageAccessGranted by mutableStateOf(false)
     var overlayPermissionGranted by mutableStateOf(false)
@@ -160,9 +159,6 @@ class MainActivity : ComponentActivity() {
         onSystemHomePressed?.invoke()
     }
 
-    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        cameraGranted = it
-    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationsGranted = granted
         SleepMateLog.record(
@@ -251,7 +247,6 @@ class MainActivity : ComponentActivity() {
     }
 
     fun refreshPermissions(refreshAppList: Boolean = false) {
-        cameraGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val previousNotificationsGranted = notificationsGranted
         val appNotificationsEnabled = try {
             androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
@@ -404,7 +399,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun requestCamera() = cameraPermission.launch(android.Manifest.permission.CAMERA)
     fun requestNotificationsIfNeeded() {
         val runtimePermissionGranted = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -573,8 +567,8 @@ private fun SleepMateApp(activity: MainActivity) {
                                 "请先选择需要监测的应用。",
                                 android.widget.Toast.LENGTH_LONG
                             ).show()
-                        } else if (!activity.cameraGranted) activity.requestCamera()
-                        else if (!activity.usageAccessGranted) activity.openUsageAccess()
+                        } else if (!activity.usageAccessGranted) activity.openUsageAccess()
+                        else if (!activity.overlayPermissionGranted) activity.openOverlayPermission()
                         else {
                             if (!activity.adminActive) {
                                 android.widget.Toast.makeText(
@@ -837,7 +831,7 @@ private fun HomeScreen(
                     }
                 }
                 Text(
-                    "此间隔同时用于首次等待和每次正常复查。手机连续静止约8秒后启动摄像头；单次检测最多10秒。",
+                    "此间隔同时用于首次等待和每次正常复查。手机连续静止约8秒后显示睡眠确认叠层；等待响应最多10秒。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -863,9 +857,6 @@ private fun HomeScreen(
                         { activity.requestNotificationsIfNeeded() }
                     } else null
                 )
-                PermissionLine("授权摄像头", activity.cameraGranted) {
-                    activity.requestCamera()
-                }
                 PermissionLine("开启使用情况访问", activity.usageAccessGranted) {
                     activity.openUsageAccess()
                 }
@@ -881,7 +872,7 @@ private fun HomeScreen(
                     color = if (activity.adminActive) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
                 )
                 Text(
-                    "悬浮窗权限用于申请 Android 后台启动桌面的例外；SleepMate 不会创建悬浮按钮或遮挡其他应用。是否生效仍取决于手机系统。",
+                    "悬浮窗权限用于显示睡眠确认提示；手机静止达到条件后，SleepMate 会显示“你还醒着吗？”，10秒内未点击仍然清醒则执行保护流程。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -947,7 +938,6 @@ private fun SettingsScreen(
             SettingsEntry("监测应用管理", "选择需要纳入睡眠保护的应用", onMonitorApps)
             SettingsEntry("低功耗监测策略", "查看监测流程、权限用途与隐私限制", onStrategy)
             SettingsEntry("外观主题", "跟随系统或手动选择浅色、深色", onTheme)
-            SettingsEntry("正式识别监视", "实时画面与识别参数", onRecognitionExperiment)
             SettingsEntry("运行日志", "查看最近运行记录，方便排查问题", onLogs)
             SettingsEntry("关于 SleepMate", "项目用途、版本状态、隐私说明与项目介绍", onAbout)
             Spacer(Modifier.height(8.dp))
