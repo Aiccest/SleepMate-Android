@@ -482,8 +482,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             foregroundRefreshGeneration.incrementAndGet()
             lastInitialUsageRecoveryAttemptElapsedMs = 0L
         }
-        if ((intent?.action == ACTION_SELECTION_CHANGED || intent?.action == ACTION_RECONCILE) &&
-            foregroundMonitorJob?.isActive == true
+        if ((intent == null ||
+                intent.action == ACTION_RECOVER ||
+                intent.action == ACTION_SELECTION_CHANGED ||
+                intent.action == ACTION_RECONCILE
+            ) && foregroundMonitorJob?.isActive == true
         ) {
             scope.launch {
                 try {
@@ -493,11 +496,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } catch (error: Exception) {
                     SleepMateLog.add(
                         this@ProtectionService,
-                        "监测应用列表变更后立即刷新前台状态失败；转为未知并暂停检测：" +
+                        "服务恢复/监测应用列表变更后立即刷新前台状态失败；转为未知并暂停检测：" +
                             "${error.javaClass.simpleName}: ${error.message}"
                     )
                     markForegroundStateUnknown(
-                        reason = "监测应用列表变更后的前台刷新异常：${error.javaClass.simpleName}",
+                        reason = "服务恢复/监测应用列表变更后的前台刷新异常：${error.javaClass.simpleName}",
                         notificationMessage = "无法确认所选应用是否在前台；睡眠检测已暂停，正在重试"
                     )
                 }
