@@ -3991,6 +3991,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         fun attachPreview(surfaceProvider: Preview.SurfaceProvider?) {
             experimentPreviewSurfaceProvider = surfaceProvider
             activePreview?.setSurfaceProvider(surfaceProvider)
+            if (surfaceProvider != null) experimentRecognition.value = null
         }
     }
 
