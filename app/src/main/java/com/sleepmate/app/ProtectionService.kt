@@ -156,6 +156,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val leftEyeY: Float?
     )
 
+    @androidx.annotation.OptIn(markerClass = [androidx.camera.view.TransformExperimental::class])
     internal data class ExperimentRecognitionSnapshot(
         val frameWidth: Int,
         val frameHeight: Int,
