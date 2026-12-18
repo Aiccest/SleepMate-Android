@@ -229,6 +229,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var experimentCameraJob: Job? = null
     private var protectionJob: Job? = null
     private val cameraMutex = Mutex()
+    // Foreground refresh can be requested by both the monitor and service reconciliation.
+    // Keep state reconstruction serialized while UsageEvents I/O runs off the main thread.
+    private val foregroundRefreshMutex = Mutex()
     @Volatile private var cameraWindowId = 0L
     // Invalidates results captured before a display-orientation boundary.
     private val cameraOrientationGeneration = AtomicLong(0L)
@@ -292,9 +295,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // Keep permission reconciliation alive even when Usage
                     // Access is currently revoked; refreshForegroundState will
                     // remain unknown until a successful query becomes possible.
-                    // When it starts a new monitor, Main.immediate performs its first
-                    // refresh inline on this receiver thread. Avoid a duplicate query
-                    // or rescheduling the same detection.
+                    // A newly started monitor performs its first refresh asynchronously;
+                    // avoid issuing a second query or rescheduling the same detection.
                     if (running.value) startForegroundMonitor()
                     else if (lifecycleRequests.hasExperimentHolders()) startExperimentCamera()
                     if (running.value && !foregroundStateKnown) {
@@ -454,18 +456,22 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if ((intent?.action == ACTION_SELECTION_CHANGED || intent?.action == ACTION_RECONCILE) &&
             foregroundMonitorJob?.isActive == true
         ) {
-            try {
-                refreshForegroundState()
-            } catch (error: Exception) {
-                SleepMateLog.add(
-                    this,
-                    "监测应用列表变更后立即刷新前台状态失败；转为未知并暂停检测：" +
-                        "${error.javaClass.simpleName}: ${error.message}"
-                )
-                markForegroundStateUnknown(
-                    reason = "监测应用列表变更后的前台刷新异常：${error.javaClass.simpleName}",
-                    notificationMessage = "无法确认所选应用是否在前台；睡眠检测已暂停，正在重试"
-                )
+            scope.launch {
+                try {
+                    refreshForegroundState()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    SleepMateLog.add(
+                        this@ProtectionService,
+                        "监测应用列表变更后立即刷新前台状态失败；转为未知并暂停检测：" +
+                            "${error.javaClass.simpleName}: ${error.message}"
+                    )
+                    markForegroundStateUnknown(
+                        reason = "监测应用列表变更后的前台刷新异常：${error.javaClass.simpleName}",
+                        notificationMessage = "无法确认所选应用是否在前台；睡眠检测已暂停，正在重试"
+                    )
+                }
             }
         }
         // When no monitor is active, startForegroundMonitor() performs the
@@ -529,7 +535,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         foregroundMonitorJob = null
     }
 
-    private fun refreshForegroundState(): Boolean {
+    private suspend fun refreshForegroundState(): Boolean =
+        foregroundRefreshMutex.withLock { refreshForegroundStateLocked() }
+
+    private suspend fun refreshForegroundStateLocked(): Boolean {
         if (!screenInteractive) return false
         val selected = try {
             MediaAppPreferences.getSelectedPackages(this)
@@ -600,36 +609,32 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val className: String?
         )
 
-        fun readEvents(startTime: Long): List<UsageEventSnapshot>? {
-            return try {
-                val events = usageStatsManager.queryEvents(startTime, now) ?: run {
-                    SleepMateLog.add(
-                        this,
-                        "UsageStats前台事件查询返回null；本轮状态转为未知并稍后重试"
-                    )
-                    markForegroundStateUnknown("UsageEvents查询返回null")
-                    return null
+        suspend fun readEvents(startTime: Long): List<UsageEventSnapshot>? {
+            val snapshots = try {
+                withContext(Dispatchers.IO) {
+                    val events = usageStatsManager.queryEvents(startTime, now) ?: return@withContext null
+                    val result = ArrayList<UsageEventSnapshot>()
+                    val event = UsageEvents.Event()
+                    while (events.hasNextEvent()) {
+                        events.getNextEvent(event)
+                        val relevantLifecycleEvent =
+                            isUsageActivityResumedEvent(event.eventType, Build.VERSION.SDK_INT) ||
+                                isUsageActivityPausedEvent(event.eventType, Build.VERSION.SDK_INT) ||
+                                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                    (event.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
+                                        event.eventType == UsageEvents.Event.DEVICE_STARTUP))
+                        if (!relevantLifecycleEvent) continue
+                        result += UsageEventSnapshot(
+                            timestamp = event.timeStamp,
+                            eventType = event.eventType,
+                            packageName = event.packageName,
+                            className = event.className
+                        )
+                    }
+                    result
                 }
-
-                val snapshots = ArrayList<UsageEventSnapshot>()
-                val event = UsageEvents.Event()
-                while (events.hasNextEvent()) {
-                    events.getNextEvent(event)
-                    val relevantLifecycleEvent =
-                        isUsageActivityResumedEvent(event.eventType, Build.VERSION.SDK_INT) ||
-                            isUsageActivityPausedEvent(event.eventType, Build.VERSION.SDK_INT) ||
-                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                                (event.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
-                                    event.eventType == UsageEvents.Event.DEVICE_STARTUP))
-                    if (!relevantLifecycleEvent) continue
-                    snapshots += UsageEventSnapshot(
-                        timestamp = event.timeStamp,
-                        eventType = event.eventType,
-                        packageName = event.packageName,
-                        className = event.className
-                    )
-                }
-                snapshots
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 SleepMateLog.add(
                     this,
@@ -637,8 +642,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
                 Log.e(TAG, "前台应用事件查询/读取失败", e)
                 markForegroundStateUnknown("UsageEvents查询或读取异常")
-                null
+                return null
             }
+            if (snapshots == null) {
+                SleepMateLog.add(
+                    this,
+                    "UsageStats前台事件查询返回null；本轮状态转为未知并稍后重试"
+                )
+                markForegroundStateUnknown("UsageEvents查询返回null")
+            }
+            return snapshots
         }
 
         val isInitialRecovery = lastUsageEventQueryAt == 0L
