@@ -679,19 +679,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 INITIAL_USAGE_EVENT_WINDOW_MS        // 24-hour hard maximum
             )
             var resolvedSnapshots: List<UsageEventSnapshot>? = null
+            var resolvedState: UsageActivityState? = null
             for (windowMs in recoveryWindows) {
                 val candidate = readEvents((now - windowMs).coerceAtLeast(0L)) ?: return false
-                var candidateState = UsageActivityState()
-                for (item in candidate) {
-                    reduceUsageActivityState(
-                        candidateState, item.eventType, item.packageName,
-                        item.className, Build.VERSION.SDK_INT
-                    )
+                val candidateState = withContext(Dispatchers.Default) {
+                    UsageActivityState().also { state ->
+                        for (item in candidate) {
+                            reduceUsageActivityState(
+                                state, item.eventType, item.packageName,
+                                item.className, Build.VERSION.SDK_INT
+                            )
+                        }
+                    }
                 }
                 val candidateLatest = candidateState.latestActivityKey
 
                 if (candidateLatest != null && (candidateState.resumedCounts[candidateLatest] ?: 0) > 0) {
                     resolvedSnapshots = candidate
+                    resolvedState = candidateState
                     SleepMateLog.add(
                         this,
                         "前台历史恢复已明确；回放窗口=${windowMs / 60_000L}分钟；事件数=${candidate.size}；无需继续向更早历史追溯"
@@ -712,8 +717,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 return false
             }
 
-            // A successful initial reconstruction starts a clean event baseline.
-            usageActivityState = UsageActivityState()
+            // Keep the reconstructed state; replaying the same history again below
+            // would repeat the expensive reducer pass without changing its result.
+            usageActivityState = checkNotNull(resolvedState)
             processedUsageEvents.clear()
         } else {
             snapshots = readEvents(
@@ -751,10 +757,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> "PAUSED"
                 else -> null
             }
-            reduceUsageActivityState(
-                usageActivityState, item.eventType, item.packageName,
-                className, Build.VERSION.SDK_INT
-            )
+            if (!isInitialRecovery) {
+                reduceUsageActivityState(
+                    usageActivityState, item.eventType, item.packageName,
+                    className, Build.VERSION.SDK_INT
+                )
+            }
             if (isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) &&
                 item.timestamp > lastForegroundEventTimestamp
             ) {
