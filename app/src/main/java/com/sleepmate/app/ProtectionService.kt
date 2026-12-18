@@ -243,6 +243,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var cameraJob: Job? = null
     private var experimentCameraJob: Job? = null
     private var protectionJob: Job? = null
+    private var sleepPromptJob: Job? = null
+    private var sleepPromptView: android.view.View? = null
     private val cameraMutex = Mutex()
     // Foreground refresh can be requested by both the monitor and service reconciliation.
     // Keep state reconstruction serialized while UsageEvents I/O runs off the main thread.
@@ -1147,6 +1149,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } else {
             detectionJob?.cancel()
             cameraJob?.cancel()
+            dismissSleepPrompt()
             unregisterMotionSensor("离开所选应用", "暂停检测")
             // Once formal protection has been queued, leaving the selected app must not
             // clear its triggered state or cancel the HOME/lock sequence.
@@ -1536,7 +1539,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 return@launch
             }
             SleepMateLog.record(this@ProtectionService, "phone still for ${stillFor}ms; starting camera window")
-            startCameraCheck()
+            showSleepPrompt()
         }
     }
 
@@ -1593,6 +1596,72 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
+    /** Shows a non-camera confirmation overlay after the normal idle + stillness gates. */
+    private fun showSleepPrompt() {
+        if (!screenInteractive || !foregroundStateKnown || !targetAppForeground || triggered.get() ||
+            isKeyguardLockedSafely() || sleepPromptJob?.isActive == true
+        ) return
+        if (!Settings.canDrawOverlays(this)) {
+            updateNotification("需要允许显示在其他应用上层，才能显示睡眠确认提示")
+            SleepMateLog.add(this, "无摄像头确认提示未显示：悬浮窗权限未授予")
+            return
+        }
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            setBackgroundColor(android.graphics.Color.rgb(35, 39, 48))
+            elevation = dp(12).toFloat()
+        }
+        val title = android.widget.TextView(this).apply { text = "你还醒着吗？"; textSize = 19f; setTextColor(android.graphics.Color.WHITE); gravity = android.view.Gravity.CENTER }
+        val detail = android.widget.TextView(this).apply { text = "如果仍在使用手机，请点击下方按钮"; textSize = 14f; setTextColor(android.graphics.Color.LTGRAY); gravity = android.view.Gravity.CENTER; setPadding(0, dp(8), 0, dp(14)) }
+        val awake = android.widget.Button(this).apply { text = "我还醒着" }
+        panel.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
+        panel.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
+        panel.addView(awake, android.widget.LinearLayout.LayoutParams(-1, -2))
+        val params = WindowManager.LayoutParams(dp(300), WindowManager.LayoutParams.WRAP_CONTENT,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, android.graphics.PixelFormat.TRANSLUCENT
+        ).apply { gravity = android.view.Gravity.CENTER }
+        fun dismissPrompt() {
+            sleepPromptJob?.cancel(); sleepPromptJob = null
+            val old = sleepPromptView; sleepPromptView = null
+            if (old != null) try { wm.removeView(old) } catch (_: Exception) { }
+        }
+        awake.setOnClickListener {
+            dismissPrompt()
+            if (!isProtectionDesired(this) || !screenInteractive || !targetAppForeground || isKeyguardLockedSafely()) return@setOnClickListener
+            triggered.set(false); lastActivityAt = SystemClock.elapsedRealtime(); stillSince = 0L
+            unregisterMotionSensor("用户确认仍然清醒", "按设定间隔重新等待")
+            val interval = DetectionIntervalPreferences.getIntervalMs(this)
+            updateNotification("已确认仍然清醒；${DetectionIntervalPreferences.getMinutes(this)}分钟后重新检测")
+            SleepMateLog.add(this, "用户点击我还醒着；本轮睡眠保护取消")
+            scheduleDetection(interval, requireIdle = true)
+        }
+        try { wm.addView(panel, params); sleepPromptView = panel }
+        catch (error: Exception) {
+            SleepMateLog.add(this, "睡眠确认叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
+            updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限"); return
+        }
+        updateNotification("正在等待睡眠确认提示响应（最多10秒）")
+        SleepMateLog.add(this, "已显示无摄像头睡眠确认叠层；timeoutMs=10000")
+        sleepPromptJob = scope.launch {
+            delay(10_000L)
+            if (sleepPromptView === panel) {
+                dismissPrompt()
+                if (screenInteractive && targetAppForeground && foregroundStateKnown && !isKeyguardLockedSafely() && isProtectionDesired(this@ProtectionService))
+                    enterSleepCandidate("overlay_prompt_timeout")
+            }
+        }
+    }
+
+    private fun dismissSleepPrompt() {
+        sleepPromptJob?.cancel(); sleepPromptJob = null
+        val view = sleepPromptView; sleepPromptView = null
+        if (view != null) try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view) } catch (_: Exception) { }
+    }
     private fun startCameraCheck() {
         if (cameraJob?.isActive == true || !screenInteractive || !targetAppForeground || triggered.get()) return
         if (isKeyguardLockedSafely()) {
@@ -4238,6 +4307,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // could erase a newer start already queued for its replacement.
         detectionJob?.cancel()
         cameraJob?.cancel()
+        dismissSleepPrompt()
         experimentCameraJob?.cancel()
         protectionJob?.cancel()
         foregroundMonitorJob?.cancel()
