@@ -232,6 +232,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // Foreground refresh can be requested by both the monitor and service reconciliation.
     // Keep state reconstruction serialized while UsageEvents I/O runs off the main thread.
     private val foregroundRefreshMutex = Mutex()
+    // Invalidates results whose UsageEvents read overlapped a screen-off or target change.
+    private val foregroundRefreshGeneration = AtomicLong(0L)
     @Volatile private var cameraWindowId = 0L
     // Invalidates results captured before a display-orientation boundary.
     private val cameraOrientationGeneration = AtomicLong(0L)
@@ -246,6 +248,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     SleepMateLog.add(this@ProtectionService, "屏幕关闭广播；暂停前台应用监测")
+                    foregroundRefreshGeneration.incrementAndGet()
                     screenInteractive = false
                     // Foreground state is no longer trustworthy while the screen is
                     // off: UsageEvents are not polled during this period. Invalidate
@@ -453,6 +456,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // A live monitor may currently be sleeping in its polling delay. A
         // changed target list must invalidate the old foreground decision now,
         // not keep analyzing an app that the user has just deselected.
+        if (intent?.action == ACTION_SELECTION_CHANGED) {
+            foregroundRefreshGeneration.incrementAndGet()
+            lastInitialUsageRecoveryAttemptElapsedMs = 0L
+        }
         if ((intent?.action == ACTION_SELECTION_CHANGED || intent?.action == ACTION_RECONCILE) &&
             foregroundMonitorJob?.isActive == true
         ) {
@@ -540,6 +547,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private suspend fun refreshForegroundStateLocked(): Boolean {
         if (!screenInteractive) return false
+        val refreshGeneration = foregroundRefreshGeneration.get()
         val selected = try {
             MediaAppPreferences.getSelectedPackages(this)
         } catch (error: Exception) {
@@ -725,6 +733,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             snapshots = readEvents(
                 (lastUsageEventQueryAt - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
             ) ?: return false
+        }
+
+        // The query ran off-main. A screen-off or target-selection change may have
+        // happened while it was suspended; never publish that now-stale snapshot.
+        if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
+            return false
         }
 
         // UsageEvents does not expose its hidden Activity instance ID to ordinary
