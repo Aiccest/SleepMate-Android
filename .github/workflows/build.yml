@@ -15,6 +15,7 @@ on:
       - audit/restart-from-1610
       - fix/experiment-single-camera-owner-from-c2b39afd
       - debug/foreground-replay-event-tail
+      - test/1781-250ms-bind-recovery
 
 # Builds and artifact uploads need no repository write access.
 permissions:
