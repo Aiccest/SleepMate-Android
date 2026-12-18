@@ -1297,7 +1297,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val root = android.widget.FrameLayout(this).apply {
             // Deep graphite scrim: the app remains faintly visible underneath,
             // while the confirmation becomes the only visual focus.
-            setBackgroundColor(android.graphics.Color.argb(232, 9, 11, 15))
+            setBackgroundColor(android.graphics.Color.argb(218, 9, 11, 15))
             isClickable = true
             isFocusable = false
             systemUiVisibility = (
