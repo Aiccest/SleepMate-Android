@@ -18,7 +18,7 @@ class ProtectionBootReceiver : BroadcastReceiver() {
             ProtectionService.restoreIfEnabled(context)
             SleepMateLog.add(context, "${reason}恢复请求已执行；仅在此前保护状态为开启时尝试恢复")
         } catch (e: Exception) {
-            // Some Android/OEM versions may reject starting a camera foreground
+            // Some Android/OEM versions may reject starting a foreground
             // service from the background. Keep the saved user choice unchanged;
             // MainActivity retries when the user next opens the app.
             SleepMateLog.add(context, "${reason}后自动恢复失败：${e.javaClass.simpleName}: ${e.message}；保留原保护开启状态，等待用户打开应用重试")
