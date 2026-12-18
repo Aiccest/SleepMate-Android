@@ -270,6 +270,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraJob = null
                     experimentCameraJob?.cancel()
                     experimentCameraJob = null
+                    experimentRecognition.value = null
                     stillSince = 0L
                     synchronized(cameraWindowStateLock) {
                         cameraWindowAcceptingFrames = false
@@ -1246,6 +1247,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         updateNotification("识别实验运行中")
         experimentRecognition.value = null
         experimentCameraJob = scope.launch {
+            val thisJob = currentCoroutineContext()[Job]
             try {
                 while (isActive && lifecycleRequests.hasExperimentHolders() &&
                     !running.value && screenInteractive && !isKeyguardLockedSafely()
@@ -1256,8 +1258,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                 }
                 if (isActive && lifecycleRequests.hasExperimentHolders() && !running.value) {
+                    experimentRecognition.value = null
                     if (!screenInteractive) updateNotification("实验摄像头已暂停；等待屏幕亮起")
                     else if (isKeyguardLockedSafely()) updateNotification("实验摄像头已暂停；等待解锁")
+                    if (experimentCameraJob === thisJob) experimentCameraJob = null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1266,7 +1270,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     "实验摄像头识别停止：${error.javaClass.simpleName}: ${error.message ?: "no message"}")
                 experimentRecognition.value = null
             } finally {
-                if (!running.value) experimentRecognition.value = null
+                if (!running.value && experimentCameraJob === thisJob) {
+                    experimentRecognition.value = null
+                    experimentCameraJob = null
+                }
             }
         }
     }
