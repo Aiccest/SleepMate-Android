@@ -422,6 +422,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // experiment window detaches and drains before formal monitoring binds.
         experimentCameraJob?.cancel()
         experimentCameraJob = null
+        experimentRecognition.value = null
         // Let refreshForegroundState() load the selected targets first. With an
         // explicitly empty selection, Usage Access is unnecessary and must not
         // trigger a permission warning; non-empty selections are gated there.
