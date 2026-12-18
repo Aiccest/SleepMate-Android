@@ -1446,7 +1446,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         if (triggered.compareAndSet(false, true)) {
             SleepMateLog.record(this, "sleep candidate confirmed by fail-closed rule reason=$reason")
-            updateNotification("未能可靠确认双眼同时睁开；进入睡眠候选保护流程")
+            updateNotification("10秒内未收到清醒确认；进入睡眠候选保护流程")
             launchProtectionExecution()
         } else {
             SleepMateLog.record(this, "sleep candidate already triggered; additional reason=$reason")
