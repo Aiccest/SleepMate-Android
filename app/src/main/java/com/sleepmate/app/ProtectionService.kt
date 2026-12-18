@@ -3848,7 +3848,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     inner class ExperimentBinder : android.os.Binder() {
         fun service(): ProtectionService = this@ProtectionService
-        fun recognition() = experimentRecognition
+        internal fun recognition() = experimentRecognition
     }
 
     override fun onBind(intent: Intent): IBinder? {
