@@ -13,6 +13,7 @@ on:
       - repair/build1216-resource-lifecycle
       - fix/1517-protection-posture-handoff
       - audit/restart-from-1610
+      - fix/experiment-independent-camera-from-c2b39afd
 
 # Builds and artifact uploads need no repository write access.
 permissions:
