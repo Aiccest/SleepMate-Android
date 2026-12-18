@@ -615,6 +615,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val event = UsageEvents.Event()
                 while (events.hasNextEvent()) {
                     events.getNextEvent(event)
+                    val relevantLifecycleEvent =
+                        isUsageActivityResumedEvent(event.eventType, Build.VERSION.SDK_INT) ||
+                            isUsageActivityPausedEvent(event.eventType, Build.VERSION.SDK_INT) ||
+                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                (event.eventType == UsageEvents.Event.DEVICE_SHUTDOWN ||
+                                    event.eventType == UsageEvents.Event.DEVICE_STARTUP))
+                    if (!relevantLifecycleEvent) continue
                     snapshots += UsageEventSnapshot(
                         timestamp = event.timeStamp,
                         eventType = event.eventType,
@@ -651,8 +658,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             lastInitialUsageRecoveryAttemptElapsedMs = nowElapsedMs.coerceAtLeast(1L)
 
-            // One ordinary recovery window, then one bounded fallback. Avoid
-            // repeatedly replaying several overlapping histories on every startup.
+            // Escalate only when the shorter history cannot reconstruct an active
+            // Activity. The 24-hour window remains a hard recovery bound.
             val recoveryWindows = longArrayOf(
                 INITIAL_USAGE_EVENT_WINDOW_MS / 24L,  // 1 hour: normal fast path
                 INITIAL_USAGE_EVENT_WINDOW_MS / 4L,   // 6 hours: intermediate fallback
@@ -712,16 +719,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Keep every identity that can still reappear in the next overlapping
         // query. A fixed count cap can evict live keys during a dense event burst.
         pruneUsageEventDeduplicationKeys(processedUsageEvents, deduplicationWindowStart)
-        val eventKeys = buildUsageEventDeduplicationKeys(
-            snapshots.map { item ->
-                "${item.timestamp}:${item.eventType}:${item.packageName}:${item.className.orEmpty()}"
-            }
-        )
-        for ((item, eventKey) in snapshots.zip(eventKeys)) {
+        // Only events in the overlap can reappear in the next query. Build
+        // occurrence keys for that small tail instead of allocating a second
+        // full-history list of base keys, keys, and zipped pairs.
+        val recentEventOccurrences = HashMap<String, Int>()
+        for (item in snapshots) {
             val className = item.className
-            if (item.timestamp >= deduplicationWindowStart &&
-                !processedUsageEvents.add(eventKey)
-            ) continue
+            if (item.timestamp >= deduplicationWindowStart) {
+                val baseKey =
+                    "${item.timestamp}:${item.eventType}:${item.packageName}:${item.className.orEmpty()}"
+                val occurrence = recentEventOccurrences[baseKey] ?: 0
+                recentEventOccurrences[baseKey] = occurrence + 1
+                if (!processedUsageEvents.add("$baseKey:$occurrence")) continue
+            }
 
             val eventTypeName = when {
                 isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) -> "RESUMED"
