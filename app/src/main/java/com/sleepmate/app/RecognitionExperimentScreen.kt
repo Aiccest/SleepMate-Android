@@ -101,6 +101,17 @@ internal fun RecognitionExperimentScreen(
         }
     }
 
+    DisposableEffect(previewView) {
+        val layoutListener = android.view.View.OnLayoutChangeListener {
+                _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+                RecognitionExperimentBridge.clearFrame()
+            }
+        }
+        previewView.addOnLayoutChangeListener(layoutListener)
+        onDispose { previewView.removeOnLayoutChangeListener(layoutListener) }
+    }
+
     DisposableEffect(activity, cameraGranted, protectionRunning, previewView) {
         val shouldRequestCamera = cameraGranted && !protectionRunning
         if (shouldRequestCamera) {
