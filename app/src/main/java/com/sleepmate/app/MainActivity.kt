@@ -1146,25 +1146,6 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         }
     }
     val filteredEntries = entries.filter { line ->
-        // Pending entries may still be in their original English form; the
-        // background writer translates them only when persisting. Recognize the
-        // source markers as well so category membership does not change on flush.
-        val isEyeDiagnostic = line.contains("确认睁眼比例") ||
-            line.contains("本轮检测已确认清醒") ||
-            line.contains("双眼同时达到睁眼标准") ||
-            line.contains("双眼同时睁开") ||
-            line.contains("双眼未同时达到睁眼标准") ||
-            line.contains("技术性无效") ||
-            line.contains("双眼睁开帧数") ||
-            line.contains("awake confirmed in window") ||
-            line.contains("openFrames=") ||
-            line.contains("validEyeFrames=") ||
-            line.contains("unknownEyeFrames=") ||
-            line.contains("awakeRatio=") ||
-            line.contains("awakePct=") ||
-            line.contains("lastLeft=") ||
-            line.contains("lastRight=") ||
-            Regex("""\bclass=(?:OPEN|NOT_BOTH_OPEN|TECHNICAL_INVALID)\b""").containsMatchIn(line)
         val explicitFailure = listOf("异常", "失败", "错误", "无效", "不可用")
             .any { line.contains(it) }
         val failureCount = Regex("""(?:失败次数|失败数量)\s*[=:：]\s*(?:[1-9]\d*(?:\.\d+)?|是)""")
@@ -1181,8 +1162,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         val isException = explicitFailure || failureCount || errorValue || timeoutValue ||
             technicalFailureMarker
         val categoryMatches = when (category) {
-            "运行" -> !isEyeDiagnostic && !isException
-            "眼睛" -> isEyeDiagnostic
+            "运行" -> !isException
             "异常" -> isException
             else -> true
         }
@@ -1254,7 +1234,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("全部", "运行", "眼睛", "异常").forEach { item ->
+                    listOf("全部", "运行", "异常").forEach { item ->
                         FilterChip(
                             selected = category == item,
                             onClick = {
