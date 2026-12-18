@@ -3826,21 +3826,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // lifecycle-bound use cases. Retry once after that transition before
             // deciding whether analyzer callbacks can no longer arrive.
             val lingeringAnalysis = activeImageAnalysis
-            if (lingeringAnalysis != null) {
+            val lingeringPreview = activePreviewUseCase
+            if (lingeringAnalysis != null || lingeringPreview != null) {
                 val lingeringProvider = activeCameraProvider
-                val analyzerClearedAfterDestroy = runCameraCleanupStep("retry analyzer clear after lifecycle destroy") {
-                    lingeringAnalysis.clearAnalyzer()
-                }
-                val detachedAfterDestroy = runCameraCleanupStep("retry analysis unbind after lifecycle destroy") {
-                    lingeringProvider?.unbind(lingeringAnalysis)
+                val analyzerClearedAfterDestroy = lingeringAnalysis?.let { analysis ->
+                    runCameraCleanupStep("retry analyzer clear after lifecycle destroy") {
+                        analysis.clearAnalyzer()
+                    }
+                } ?: true
+                val detachedAfterDestroy = runCameraCleanupStep("retry camera use-case unbind after lifecycle destroy") {
+                    lingeringProvider?.unbind(*listOfNotNull(lingeringPreview, lingeringAnalysis).toTypedArray())
                         ?: throw IllegalStateException("Camera provider reference is unavailable after lifecycle destroy")
                 }
-                // CameraX automatically removes lifecycle-bound use cases when the
+                // CameraX normally removes lifecycle-bound use cases when the
                 // LifecycleOwner reaches DESTROYED. If explicit unbind still failed,
-                // verify the provider's actual binding state before retaining the
-                // executor forever. shutdown() still drains callbacks already queued.
-                val providerReportsDetached = if (
-                    !detachedAfterDestroy && !analyzerClearedAfterDestroy && lingeringProvider != null
+                // verify Preview and ImageAnalysis independently before dropping refs.
+                val providerReportsAnalysisDetached = if (
+                    !detachedAfterDestroy && !analyzerClearedAfterDestroy &&
+                    lingeringAnalysis != null && lingeringProvider != null
                 ) {
                     runCameraCleanupStep("verify analysis detached by destroyed lifecycle") {
                         if (lingeringProvider.isBound(lingeringAnalysis)) {
@@ -3848,18 +3851,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     }
                 } else false
-                if (isCameraAnalysisDetached(
-                        unbindSucceeded = detachedAfterDestroy,
-                        providerReportsDetached = providerReportsDetached,
-                        analyzerCleared = analyzerClearedAfterDestroy
-                    )
+                val providerReportsPreviewDetached = if (
+                    !detachedAfterDestroy && lingeringPreview != null && lingeringProvider != null
                 ) {
-                    // A successful clearAnalyzer() is sufficient for executor safety:
-                    // no new analyzer callbacks can be submitted. shutdown() drains
-                    // callbacks already queued, while in-flight ML Kit leases are gated
-                    // separately. Keep the provider unbind attempt independent.
-                    if (activeImageAnalysis === lingeringAnalysis) activeImageAnalysis = null
-                    if (activeCameraProvider === lingeringProvider) activeCameraProvider = null
+                    runCameraCleanupStep("verify preview detached by destroyed lifecycle") {
+                        if (lingeringProvider.isBound(lingeringPreview)) {
+                            throw IllegalStateException("CameraX still reports the preview use case as bound")
+                        }
+                    }
+                } else false
+                val analysisDetached = lingeringAnalysis == null || isCameraAnalysisDetached(
+                    unbindSucceeded = detachedAfterDestroy,
+                    providerReportsDetached = providerReportsAnalysisDetached,
+                    analyzerCleared = analyzerClearedAfterDestroy
+                )
+                val previewDetached = lingeringPreview == null || detachedAfterDestroy ||
+                    providerReportsPreviewDetached || lingeringProvider == null
+                if (analysisDetached && activeImageAnalysis === lingeringAnalysis) {
+                    activeImageAnalysis = null
+                }
+                if (previewDetached && activePreviewUseCase === lingeringPreview) {
+                    activePreviewUseCase = null
+                }
+                if (analysisDetached && previewDetached && activeCameraProvider === lingeringProvider) {
+                    activeCameraProvider = null
                 }
             }
             closeDetectorIfIdle()
