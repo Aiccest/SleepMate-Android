@@ -77,6 +77,50 @@ class ProtectionLifecycleRequestCoordinatorTest {
     }
 
     @Test
+    fun heldExperimentStartMayRunDuringStopGateWithoutClearingIt() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.acquireExperimentHolder("experiment-page")
+        coordinator.markStopPending()
+        val requestId = coordinator.tryMarkPending()
+        assertNotNull(requestId)
+        var foregroundStarted = false
+
+        val accepted = coordinator.acceptStartDelivery(
+            requestId,
+            desiredEnabled = { coordinator.hasExperimentHolders() },
+            allowWhenStopPending = true
+        ) {
+            foregroundStarted = true
+        }
+
+        assertTrue(accepted)
+        assertTrue(foregroundStarted)
+        assertTrue(coordinator.isStopPending())
+        assertTrue(coordinator.hasExperimentHolders())
+    }
+
+    @Test
+    fun formalStartRemainsBlockedDuringStopGateEvenWhenExperimentHolderExists() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.acquireExperimentHolder("experiment-page")
+        coordinator.markStopPending()
+        val requestId = coordinator.tryMarkPending()
+        assertNotNull(requestId)
+        var foregroundStarted = false
+
+        val accepted = coordinator.acceptStartDelivery(
+            requestId,
+            desiredEnabled = { true }
+        ) {
+            foregroundStarted = true
+        }
+
+        assertFalse(accepted)
+        assertFalse(foregroundStarted)
+        assertTrue(coordinator.isStopPending())
+    }
+
+    @Test
     fun staleQueuedStartCannotUndoStopWhenDesiredStateWriteFailed() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         coordinator.markStopPending()
