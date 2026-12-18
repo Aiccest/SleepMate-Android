@@ -1025,10 +1025,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
         val selectedAppResumed = foreground in selected
-        if (serviceRecoveryNeedsFreshForegroundEvent &&
-            !selectedAppResumed &&
-            lastForegroundEventTimestamp < serviceCreatedAtWallTimeMs
-        ) {
+        if (shouldDeferRecoveredNonTargetForeground(
+                isServiceRecovery = serviceRecoveryNeedsFreshForegroundEvent,
+                selectedAppResumed = selectedAppResumed,
+                latestResumedEventTimestamp = lastForegroundEventTimestamp,
+                serviceCreatedAtWallTimeMs = serviceCreatedAtWallTimeMs
+            )) {
             // A restored desktop/other-app Activity may predate service recreation.
             // Only a RESUMED event at or after this instance was created can prove
             // that the user actually moved to another app during recovery.
