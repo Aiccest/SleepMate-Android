@@ -37,6 +37,8 @@ import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.view.transform.ImageProxyTransformFactory
+import androidx.camera.view.transform.OutputTransform
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -165,7 +167,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val unknownCause: String?,
         val recoveryRotationDegrees: Int,
         val recoveryAttempts: Int,
-        val elapsedNanos: Long
+        val elapsedNanos: Long,
+        val sourceTransform: OutputTransform? = null
     )
 
     private data class CameraWindowResult(
@@ -2735,6 +2738,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 finishDetectorTaskOnce?.invoke()
                 return
             }
+            // Preserve the exact ImageProxy-to-PreviewView transform for the
+            // optional experiment overlay. It is display-only and computed only
+            // while a page has attached a preview surface.
+            val experimentSourceTransform = if (experimentPreviewSurfaceProvider != null) {
+                try {
+                    ImageProxyTransformFactory().apply {
+                        setUsingCropRect(false)
+                        setUsingRotationDegrees(true)
+                    }.getOutputTransform(proxy)
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
             // Normal formal frames stay on the direct MediaImage path; low-light
             // enhancement uses an owned NV21 buffer. Sideways recovery changes
             // rotation metadata and maps results, without materializing a Bitmap.
@@ -2828,7 +2844,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 unknownCause = experimentQuality.unknownCause,
                                 recoveryRotationDegrees = detection.recoveryRotationDegrees,
                                 recoveryAttempts = detection.recoveryAttempts,
-                                elapsedNanos = detection.elapsedNanos
+                                elapsedNanos = detection.elapsedNanos,
+                                sourceTransform = experimentSourceTransform
                             )
                             // Experiment mode is a read-only mirror of this exact
                             // inference. It must not accumulate formal sleep evidence.
