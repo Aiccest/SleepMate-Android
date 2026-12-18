@@ -25,6 +25,9 @@ import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.os.Process
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -60,6 +63,9 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class ProtectionService : LifecycleService(), SensorEventListener {
+    private val mediaPauseFocusChangeListener = AudioManager.OnAudioFocusChangeListener { }
+    @Volatile private var mediaPauseAudioFocusRequest: Any? = null
+    @Volatile private var mediaPauseAudioFocusRequested = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val detectorLock = Any()
@@ -481,6 +487,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // notification guard mistakes this failed instance for a live one.
                 val wasRunning = running.value
                 running.value = false
+        abandonMediaPauseAudioFocus()
                 if (wasRunning) {
                     try {
                         stopForeground(true)
@@ -3838,6 +3845,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // active, in which case setTargetAppForeground() deliberately defers restart.
         protectionJob = job
         job.invokeOnCompletion {
+            // Release focus on every terminal path, including early returns,
+            // cancellation, and failures that never reach the lock attempt.
+            abandonMediaPauseAudioFocus()
             scope.launch(Dispatchers.Main.immediate) {
                 if (!triggered.get() && screenInteractive && targetAppForeground &&
                     isProtectionDesired(this@ProtectionService)
@@ -4025,20 +4035,27 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // Linearize the final lock decision with explicit start/stop requests.
                 // The earlier admin snapshot may be stale after the HOME confirmation
                 // delay, and cancellation can race the final synchronous lock call.
-                val lockRequested = lifecycleRequests.withLock {
-                    shouldExecuteDeviceAdminLock(
-                        protectionJobActive = currentJob?.isActive == true,
-                        screenInteractive = screenInteractive,
-                        deviceInteractive = power.isInteractive,
-                        protectionDesired = isProtectionDesired(this),
-                        stopPending = lifecycleRequests.isStopPending(),
-                        keyguardUnlocked = !isKeyguardLockedSafely(),
-                        adminActive = dpm.isAdminActive(
-                            ComponentName(this, SleepGuardAdminReceiver::class.java)
-                        )
-                    ).also { allowed ->
-                        if (allowed) dpm.lockNow()
+                val lockRequested = try {
+                    lifecycleRequests.withLock {
+                        shouldExecuteDeviceAdminLock(
+                            protectionJobActive = currentJob?.isActive == true,
+                            screenInteractive = screenInteractive,
+                            deviceInteractive = power.isInteractive,
+                            protectionDesired = isProtectionDesired(this),
+                            stopPending = lifecycleRequests.isStopPending(),
+                            keyguardUnlocked = !isKeyguardLockedSafely(),
+                            adminActive = dpm.isAdminActive(
+                                ComponentName(this, SleepGuardAdminReceiver::class.java)
+                            )
+                        ).also { allowed ->
+                            if (allowed) dpm.lockNow()
+                        }
                     }
+                } finally {
+                    // Media focus is only needed for the pause/lock handoff.
+                    // Release it immediately after the lock attempt, not when the
+                    // long-lived foreground protection service is eventually destroyed.
+                    abandonMediaPauseAudioFocus()
                 }
                 if (!lockRequested) {
                     if (!screenInteractive || !power.isInteractive || isKeyguardLockedSafely() ||
@@ -4078,36 +4095,80 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun pauseForegroundMediaBestEffort() {
-        val selectedPackages = MediaAppPreferences.getSelectedPackages(this)
-        // The last package is only a usable media target while the foreground
-        // monitor still confirms that a selected app is actually in front.
-        // Unknown state must never send a stale pause broadcast to an old app.
-        val targetPackage = lastForegroundPackage?.takeIf {
-            foregroundStateKnown && targetAppForeground && it in selectedPackages
-        }
-        if (targetPackage == null) {
-            val reason = if (!foregroundStateKnown) "前台状态未知" else "当前前台应用不在所选媒体应用列表中"
-            SleepMateLog.add(this, "$reason；跳过定向暂停广播，继续保护流程")
+        // Only dispatch global media controls while a selected app is confirmed
+        // in front. Unknown foreground state must never pause an unrelated player.
+        if (!foregroundStateKnown || !targetAppForeground) {
+            val reason = if (!foregroundStateKnown) "前台状态未知" else "当前没有所选应用处于前台"
+            SleepMateLog.add(this, "$reason；跳过系统媒体暂停和音频焦点请求，继续保护流程")
             return
         }
 
-        val down = Intent(Intent.ACTION_MEDIA_BUTTON)
-            .setPackage(targetPackage)
-            .putExtra(
-                Intent.EXTRA_KEY_EVENT,
-                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)
-            )
-        val up = Intent(Intent.ACTION_MEDIA_BUTTON)
-            .setPackage(targetPackage)
-            .putExtra(
-                Intent.EXTRA_KEY_EVENT,
-                KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)
-            )
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.dispatchMediaKeyEvent(
+            KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)
+        )
+        audioManager.dispatchMediaKeyEvent(
+            KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)
+        )
 
-        sendOrderedBroadcast(down, null)
-        sendOrderedBroadcast(up, null)
-        SleepMateLog.add(this, "已向当前前台媒体应用发送MEDIA_PAUSE按键广播：$targetPackage；播放器是否响应由应用自身决定")
-        updateNotification("已发送媒体暂停指令；正在返回桌面")
+        // Also take permanent media focus, matching the system-level strategy:
+        // this asks the active player to yield audio focus instead of relying
+        // solely on its handling of the media-button event.
+        val focusResult = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(mediaPauseFocusChangeListener)
+                .build()
+            mediaPauseAudioFocusRequest = request
+            audioManager.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                mediaPauseFocusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+        // A delayed request remains pending with the system and must also be abandoned.
+        mediaPauseAudioFocusRequested =
+            focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    focusResult == AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+
+        val focusDescription = when (focusResult) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "已获得音频焦点"
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> "音频焦点请求已延迟"
+            AudioManager.AUDIOFOCUS_REQUEST_FAILED -> "音频焦点请求未获批准"
+            else -> "音频焦点请求结果=$focusResult"
+        }
+        SleepMateLog.add(
+            this,
+            "已通过AudioManager向Android系统分发MEDIA_PAUSE按键；$focusDescription；播放器是否暂停仍由当前媒体会话决定"
+        )
+        updateNotification("已向系统发送媒体暂停和音频焦点请求；正在返回桌面")
+    }
+
+    private fun abandonMediaPauseAudioFocus() {
+        if (!mediaPauseAudioFocusRequested) return
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                (mediaPauseAudioFocusRequest as? AudioFocusRequest)?.let(audioManager::abandonAudioFocusRequest)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(mediaPauseFocusChangeListener)
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "释放媒体暂停音频焦点失败", error)
+        } finally {
+            mediaPauseAudioFocusRequested = false
+            mediaPauseAudioFocusRequest = null
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
@@ -4171,6 +4232,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Teardown must proceed even if critical diagnostics cannot be persisted.
         }
         running.value = false
+        abandonMediaPauseAudioFocus()
         // Request markers are shared across service instances. Their request/delivery
         // paths own the transitions; clearing them during this instance's teardown
         // could erase a newer start already queued for its replacement.
