@@ -211,6 +211,71 @@ class ProtectionLifecycleRequestCoordinatorTest {
     }
 
     @Test
+    fun experimentHolderKeepsServiceAliveWithoutChangingProtectionIntent() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+
+        assertFalse(coordinator.shouldKeepService(protectionDesired = false))
+        assertTrue(coordinator.acquireExperimentHolder("screen-1"))
+        assertTrue(coordinator.shouldKeepService(protectionDesired = false))
+        assertTrue(coordinator.hasExperimentHolders())
+        assertTrue(coordinator.shouldKeepService(protectionDesired = true))
+
+        assertTrue(coordinator.releaseExperimentHolder("screen-1"))
+        assertFalse(coordinator.hasExperimentHolders())
+        assertFalse(coordinator.shouldKeepService(protectionDesired = false))
+        assertTrue(coordinator.shouldKeepService(protectionDesired = true))
+    }
+
+    @Test
+    fun experimentHolderAcquireAndReleaseAreIdempotent() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+
+        assertTrue(coordinator.acquireExperimentHolder("stable-token"))
+        assertFalse(coordinator.acquireExperimentHolder("stable-token"))
+        assertTrue(coordinator.experimentHolderCount() == 1)
+
+        assertTrue(coordinator.releaseExperimentHolder("stable-token"))
+        assertFalse(coordinator.releaseExperimentHolder("stable-token"))
+        assertTrue(coordinator.experimentHolderCount() == 0)
+    }
+
+    @Test
+    fun releasingOneExperimentDoesNotReleaseAnotherOrFormalProtection() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.acquireExperimentHolder("page-a")
+        coordinator.acquireExperimentHolder("page-b")
+
+        assertTrue(coordinator.releaseExperimentHolder("page-a"))
+        assertTrue(coordinator.shouldKeepService(protectionDesired = false))
+        assertTrue(coordinator.experimentHolderCount() == 1)
+
+        assertTrue(coordinator.releaseExperimentHolder("page-b"))
+        assertFalse(coordinator.shouldKeepService(protectionDesired = false))
+        assertTrue(coordinator.shouldKeepService(protectionDesired = true))
+    }
+
+    @Test
+    fun concurrentExperimentAcquiresKeepDistinctHolders() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        val ready = CountDownLatch(32)
+        val start = CountDownLatch(1)
+        val workers = List(32) { index ->
+            Thread {
+                ready.countDown()
+                start.await()
+                coordinator.acquireExperimentHolder("holder-$index")
+            }.apply { start() }
+        }
+
+        ready.await()
+        start.countDown()
+        workers.forEach { it.join() }
+
+        assertTrue(coordinator.experimentHolderCount() == 32)
+        assertTrue(coordinator.shouldKeepService(protectionDesired = false))
+    }
+
+    @Test
     fun serializedLifecycleOperationsNeverOverlap() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         val ready = CountDownLatch(24)

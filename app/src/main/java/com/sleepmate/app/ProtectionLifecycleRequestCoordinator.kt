@@ -12,6 +12,9 @@ internal class ProtectionLifecycleRequestCoordinator {
     private var nextStartRequestId = 0L
     private var pendingStartRequest: Long? = null
     private var stopPending = false
+    // Experiment holders keep the service alive without changing the persisted
+    // protection intent. Tokens make acquire/release idempotent across recomposition.
+    private val experimentHolders = LinkedHashSet<String>()
 
     fun <T> withLock(block: () -> T): T = synchronized(requestLock, block)
 
@@ -37,6 +40,27 @@ internal class ProtectionLifecycleRequestCoordinator {
     }
 
     fun isStopPending(): Boolean = synchronized(requestLock) { stopPending }
+
+    fun acquireExperimentHolder(token: String): Boolean = synchronized(requestLock) {
+        require(token.isNotBlank()) { "Experiment holder token must not be blank" }
+        experimentHolders.add(token)
+    }
+
+    fun releaseExperimentHolder(token: String): Boolean = synchronized(requestLock) {
+        experimentHolders.remove(token)
+    }
+
+    fun hasExperimentHolders(): Boolean = synchronized(requestLock) {
+        experimentHolders.isNotEmpty()
+    }
+
+    fun experimentHolderCount(): Int = synchronized(requestLock) {
+        experimentHolders.size
+    }
+
+    fun shouldKeepService(protectionDesired: Boolean): Boolean = synchronized(requestLock) {
+        protectionDesired || experimentHolders.isNotEmpty()
+    }
 
     fun markStopPending() = synchronized(requestLock) {
         stopPending = true
