@@ -4032,20 +4032,27 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // Linearize the final lock decision with explicit start/stop requests.
                 // The earlier admin snapshot may be stale after the HOME confirmation
                 // delay, and cancellation can race the final synchronous lock call.
-                val lockRequested = lifecycleRequests.withLock {
-                    shouldExecuteDeviceAdminLock(
-                        protectionJobActive = currentJob?.isActive == true,
-                        screenInteractive = screenInteractive,
-                        deviceInteractive = power.isInteractive,
-                        protectionDesired = isProtectionDesired(this),
-                        stopPending = lifecycleRequests.isStopPending(),
-                        keyguardUnlocked = !isKeyguardLockedSafely(),
-                        adminActive = dpm.isAdminActive(
-                            ComponentName(this, SleepGuardAdminReceiver::class.java)
-                        )
-                    ).also { allowed ->
-                        if (allowed) dpm.lockNow()
+                val lockRequested = try {
+                    lifecycleRequests.withLock {
+                        shouldExecuteDeviceAdminLock(
+                            protectionJobActive = currentJob?.isActive == true,
+                            screenInteractive = screenInteractive,
+                            deviceInteractive = power.isInteractive,
+                            protectionDesired = isProtectionDesired(this),
+                            stopPending = lifecycleRequests.isStopPending(),
+                            keyguardUnlocked = !isKeyguardLockedSafely(),
+                            adminActive = dpm.isAdminActive(
+                                ComponentName(this, SleepGuardAdminReceiver::class.java)
+                            )
+                        ).also { allowed ->
+                            if (allowed) dpm.lockNow()
+                        }
                     }
+                } finally {
+                    // Media focus is only needed for the pause/lock handoff.
+                    // Release it immediately after the lock attempt, not when the
+                    // long-lived foreground protection service is eventually destroyed.
+                    abandonMediaPauseAudioFocus()
                 }
                 if (!lockRequested) {
                     if (!screenInteractive || !power.isInteractive || isKeyguardLockedSafely() ||
