@@ -495,8 +495,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
         if (requiresImmediateForegroundRefresh && foregroundMonitorJob?.isActive == true) {
+            // Capture before launch so a later recovery can invalidate even a
+            // coroutine that has not yet been scheduled.
+            val refreshGeneration = foregroundRefreshGeneration.get()
             scope.launch {
-                val refreshGeneration = foregroundRefreshGeneration.get()
                 try {
                     refreshForegroundState()
                 } catch (error: CancellationException) {
