@@ -353,16 +353,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             RecognitionExperimentBridge.publishStatus("正在启动正式摄像头识别流程……")
             if (experimentCameraJob?.isActive != true) {
                 experimentCameraJob = scope.launch {
+                    var experimentFailed = false
                     try {
                         runCameraWindow(experimentMode = true)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
+                        experimentFailed = true
+                        RecognitionExperimentBridge.clearFrame()
                         RecognitionExperimentBridge.publishStatus("正式识别流程异常：${error.javaClass.simpleName}：${error.message ?: "未知错误"}")
                         SleepMateLog.record(this@ProtectionService, "recognition experiment camera failed: ${error.javaClass.simpleName}: ${error.message}")
                     } finally {
                         if (experimentRequestGeneration.get() == experimentRequestId) {
+                            val endedUnexpectedly = experimentCameraActive
                             experimentCameraActive = false
+                            if (endedUnexpectedly && !experimentFailed) {
+                                RecognitionExperimentBridge.clearFrame()
+                                RecognitionExperimentBridge.publishStatus("正式识别窗口已结束；请重新进入识别监视")
+                            }
                         }
                         if (!experimentCameraActive && !running.value && !isProtectionDesired(this@ProtectionService)) {
                             stopForeground(true)
