@@ -1061,12 +1061,8 @@ internal fun RecognitionExperimentScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
-                    protectionRunning -> Text(
-                        "正式保护正在运行。请先在首页主动停止保护，再打开识别监视；本页不会替你停止正式保护。",
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    protectionEnabled -> Text(
-                        "正式保护已启用。请先在首页主动停止保护，再打开识别监视；本页不会替你停止正式保护。",
+                    protectionRunning || protectionEnabled -> Text(
+                        "正式保护已启用，请先停止保护后再使用识别监视。",
                         color = MaterialTheme.colorScheme.error
                     )
                     !cameraGranted -> {
