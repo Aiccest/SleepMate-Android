@@ -4325,7 +4325,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // ordinary recovery notice. A running foreground service owns
                     // this ID until its stop completes; do not cancel its FGS notice
                     // while it is still active.
-                    if (!running.value) {
+                    if (!running.value && !lifecycleRequests.hasExperimentHolders()) {
                         try {
                             context.getSystemService(NotificationManager::class.java)
                                 .cancel(NOTIFICATION_ID)
