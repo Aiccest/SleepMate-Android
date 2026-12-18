@@ -2903,7 +2903,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     ExperimentRecognitionFrame(
                                         timestampNs = proxy.imageInfo.timestamp,
                                         sourceTransform = experimentFrameSourceTransform,
-                                        faces = faces,
                                         targetFace = targetFace,
                                         diagnostic = diagnostic
                                     )
