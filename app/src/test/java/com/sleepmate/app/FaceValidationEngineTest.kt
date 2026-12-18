@@ -107,11 +107,19 @@ class FaceValidationEngineTest {
     }
 
     @Test
-    fun multipleAcceptedFacesRemainUnknownInsteadOfGuessing() {
+    fun multipleAcceptedFacesSelectTheLargestFaceAsTheSingleTarget() {
         val engine = FaceValidationEngine()
-        val first = face(100f, 100f, 220f, 220f)
-        val second = face(360f, 100f, 480f, 220f)
-        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(first, second), setOf(0, 1)))
+        val smaller = face(100f, 100f, 220f, 220f)
+        val larger = face(320f, 80f, 500f, 260f)
+        assertEquals(1, engine.targetMlKitIndexForFrame(listOf(smaller, larger), setOf(0, 1)))
+    }
+
+    @Test
+    fun aSecondSmallerAcceptedFaceDoesNotHideThePrimaryTarget() {
+        val engine = FaceValidationEngine()
+        val primary = face(100f, 100f, 260f, 260f)
+        val secondary = face(400f, 100f, 470f, 170f)
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(primary, secondary), setOf(0, 1)))
     }
 
     @Test
