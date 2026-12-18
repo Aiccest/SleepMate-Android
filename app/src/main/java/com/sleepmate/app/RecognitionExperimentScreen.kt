@@ -296,7 +296,7 @@ internal fun RecognitionExperimentScreen(
             }
         }
 
-        if (cameraGranted && !protectionRunning && analysisExecutor != null && previewView.isAttachedToWindow && previewViewMeasured) {
+        if (cameraGranted && !protectionRunning && !protectionEnabled && analysisExecutor != null && previewView.isAttachedToWindow && previewViewMeasured) {
             detector = try {
                 SharedMlKitDetectionCore(
                     activity.applicationContext
