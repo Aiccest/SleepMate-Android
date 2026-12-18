@@ -690,6 +690,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             var resolvedState: UsageActivityState? = null
             for (windowMs in recoveryWindows) {
                 val candidate = readEvents((now - windowMs).coerceAtLeast(0L)) ?: return false
+                // Do not widen an obsolete query after a screen or selection change.
+                if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
+                    return false
+                }
                 val candidateState = withContext(Dispatchers.Default) {
                     UsageActivityState().also { state ->
                         for (item in candidate) {
@@ -699,6 +703,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             )
                         }
                     }
+                }
+                if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
+                    return false
                 }
                 val candidateLatest = candidateState.latestActivityKey
 
