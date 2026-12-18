@@ -383,10 +383,13 @@ internal class MlKitFaceDetector(context: Context) : Closeable {
             (face.right - face.left) / frameWidth.toFloat() >= FaceValidationEngine.MIN_FACE_WIDTH_RATIO &&
                 faceVisibleAreaRatio(face, frameWidth, frameHeight) >= MLKIT_MIN_VISIBLE_FACE_AREA_RATIO
         }
-        // The formal monitor tracks one subject. Any second eligible face makes
-        // the frame ambiguous, even if that face has incomplete eye landmarks.
-        if (eligibleIndexes.size != 1) return null
-        val targetIndex = eligibleIndexes.single()
+        // Use the largest eligible face for orientation recovery as well as
+        // formal target selection. A second person must not disable correction
+        // for the primary (largest) face.
+        val targetIndex = eligibleIndexes.maxByOrNull { index ->
+            val face = result.faces[index]
+            (face.right - face.left).toDouble() * (face.bottom - face.top).toDouble()
+        } ?: return null
         // A half-turn requires explicit reversed eye/nose/mouth order. If that
         // evidence is absent, retain the lighter eye-line/Euler quarter-turn path.
         val face = result.faces[targetIndex]
