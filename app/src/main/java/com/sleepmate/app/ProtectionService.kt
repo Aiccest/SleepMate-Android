@@ -2097,7 +2097,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         useCase.clearAnalyzer()
                     }
                     val analysisUnbound = runCameraCleanupStep("unbind window use cases") {
-                        provider?.unbind(useCase, preview ?: throw IllegalStateException("Window preview reference is unavailable"))
+                        provider?.let { cameraProvider ->
+                            val boundPreview = preview
+                            if (boundPreview == null) cameraProvider.unbind(useCase)
+                            else cameraProvider.unbind(useCase, boundPreview)
+                        } ?: throw IllegalStateException("Window camera provider reference is unavailable")
                     }
                     // Unbind is the decisive CameraX detachment boundary. A
                     // clearAnalyzer failure is logged, but cannot keep an already-
@@ -2246,7 +2250,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     analysis?.let { useCase ->
                         runCameraCleanupStep("clear window analyzer in finally") { useCase.clearAnalyzer() }
                         val analysisUnbound = runCameraCleanupStep("unbind window use cases in finally") {
-                            provider?.unbind(useCase, preview ?: throw IllegalStateException("Window preview reference is unavailable"))
+                            provider?.let { cameraProvider ->
+                            val boundPreview = preview
+                            if (boundPreview == null) cameraProvider.unbind(useCase)
+                            else cameraProvider.unbind(useCase, boundPreview)
+                        } ?: throw IllegalStateException("Window camera provider reference is unavailable")
                                 ?: throw IllegalStateException("Window camera provider reference is unavailable")
                         }
                         if (analysisUnbound) {
