@@ -382,6 +382,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Serialize that decision with explicit start/stop calls so a stop
         // cannot slip between the desired-state check and foreground startup.
         val foregroundStarted = try {
+            // Channel creation is required before posting, but does not need to
+            // hold the lifecycle request lock that serializes explicit stop/start.
+            createNotificationChannel()
             lifecycleRequests.acceptStartDelivery(
                 deliveredStartRequestId,
                 {
@@ -391,7 +394,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 },
                 allowWhenStopPending = experimentStartAction
             ) {
-                createNotificationChannel()
                 // Re-delivered reconcile/selection-change requests must not replace
                 // an active detection or sleep-confirmation status with the startup text.
                 val initialNotificationMessage = if (experimentOnlyStart) {
