@@ -325,6 +325,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         super.onCreate()
         activeInstance = this
         serviceCreatedAtElapsed = SystemClock.elapsedRealtime()
+        SleepMateLog.addCritical(
+            this,
+            "保护服务 onCreate；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；elapsedRealtime=$serviceCreatedAtElapsed；thread=${Thread.currentThread().name}；说明=单独记录创建时刻，用于区分绑定创建与启动命令交付延迟"
+        )
     }
 
     /**
@@ -378,6 +382,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var foregroundPromotionElapsedMs = -1L
         lastStartAction = intent?.action ?: "系统重建（intent=null）"
         lastStartId = startId
+        SleepMateLog.addCritical(
+            this,
+            "保护服务 onStartCommand 入口；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；flags=$flags；实例创建至命令入口耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；thread=${Thread.currentThread().name}"
+        )
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
         val deliveredStartRequestId = intent
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
@@ -4282,7 +4290,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
+        SleepMateLog.addCritical(
+            this,
+            "保护服务 onBind；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent.action}；实例创建后=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；已有启动命令=$lastStartId"
+        )
         return experimentBinder
+    }
+
+    override fun onUnbind(intent: Intent): Boolean {
+        SleepMateLog.addCritical(
+            this,
+            "保护服务 onUnbind；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent.action}；实例创建后=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；已有启动命令=$lastStartId"
+        )
+        return super.onUnbind(intent)
     }
 
     companion object {
