@@ -325,6 +325,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         super.onCreate()
         activeInstance = this
         serviceCreatedAtElapsed = SystemClock.elapsedRealtime()
+        SleepMateLog.addCritical(
+            this,
+            "保护服务 onCreate；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；elapsedRealtime=$serviceCreatedAtElapsed；thread=${Thread.currentThread().name}；说明=单独记录创建时刻，用于区分绑定创建与启动命令交付延迟"
+        )
     }
 
     /**
@@ -378,6 +382,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var foregroundPromotionElapsedMs = -1L
         lastStartAction = intent?.action ?: "系统重建（intent=null）"
         lastStartId = startId
+        SleepMateLog.addCritical(
+            this,
+            "保护服务 onStartCommand 入口；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；flags=$flags；实例创建至命令入口耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；thread=${Thread.currentThread().name}"
+        )
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
         val deliveredStartRequestId = intent
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
@@ -807,6 +815,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 val candidateState = recovered.first
                 val candidateLatest = candidateState.latestActivityKey
+                val latestResumeCount = candidateLatest?.let { candidateState.resumedCounts[it] ?: 0 } ?: 0
+                val activePageSummary = candidateState.resumedCounts.entries.joinToString(",") { entry ->
+                    "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}×${entry.value}"
+                }
+                val replayEventTail = candidate.takeLast(10).joinToString(" || ") { item ->
+                    val typeName = when {
+                        isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) -> "RESUMED"
+                        isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> "PAUSED"
+                        item.eventType == UsageEvents.Event.DEVICE_SHUTDOWN -> "DEVICE_SHUTDOWN"
+                        item.eventType == UsageEvents.Event.DEVICE_STARTUP -> "DEVICE_STARTUP"
+                        else -> item.eventType.toString()
+                    }
+                    "${item.timestamp}:$typeName:${item.packageName}/${item.className ?: "<null>"}"
+                }
+                val replayOutOfOrderPairs = candidate.zipWithNext().count { (before, after) ->
+                    after.timestamp < before.timestamp
+                }
                 continuationState = candidateState
                 continuationRecentSnapshots = recovered.second
                 continuationLastForegroundEventTimestamp = recovered.third
@@ -822,7 +847,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     SleepMateLog.add(
                         this,
-                        "前台历史恢复已明确；回放窗口=${windowMs / 60_000L}分钟；事件数=${candidate.size}；最新页面=${candidateLatest.substringBefore('\u0000')}；所选应用恢复页面=[${recoveredActivePages.ifEmpty { "无" }}]；无需继续向更早历史追溯"
+                        "前台历史恢复已明确；回放窗口=${windowMs / 60_000L}分钟；事件数=${candidate.size}；最新页面=${candidateLatest.substringBefore('\u0000')}；最新页面恢复计数=$latestResumeCount；全部恢复页面=[$activePageSummary]；所选应用恢复页面=[${recoveredActivePages.ifEmpty { "无" }}]；事件时间倒序相邻对=$replayOutOfOrderPairs；最近10条事件=[$replayEventTail]；无需继续向更早历史追溯"
                     )
                     break
                 }
@@ -4265,7 +4290,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
+        SleepMateLog.addCritical(
+            this,
+            "保护服务 onBind；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent.action}；实例创建后=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；已有启动命令=$lastStartId"
+        )
         return experimentBinder
+    }
+
+    override fun onUnbind(intent: Intent): Boolean {
+        SleepMateLog.addCritical(
+            this,
+            "保护服务 onUnbind；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent.action}；实例创建后=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；已有启动命令=$lastStartId"
+        )
+        return super.onUnbind(intent)
     }
 
     companion object {

@@ -14,6 +14,7 @@ on:
       - fix/1517-protection-posture-handoff
       - audit/restart-from-1610
       - fix/experiment-single-camera-owner-from-c2b39afd
+      - debug/foreground-replay-event-tail
 
 # Builds and artifact uploads need no repository write access.
 permissions:
