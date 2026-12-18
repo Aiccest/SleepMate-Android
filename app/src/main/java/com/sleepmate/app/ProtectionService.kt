@@ -705,9 +705,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (candidateLatest != null && (candidateState.resumedCounts[candidateLatest] ?: 0) > 0) {
                     resolvedSnapshots = candidate
                     resolvedState = candidateState
+                    val recoveredActivePages = candidateState.resumedCounts.entries
+                        .filter { it.key.substringBefore('\u0000') in selected }
+                        .joinToString(",") { entry ->
+                            "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}×${entry.value}"
+                        }
                     SleepMateLog.add(
                         this,
-                        "前台历史恢复已明确；回放窗口=${windowMs / 60_000L}分钟；事件数=${candidate.size}；无需继续向更早历史追溯"
+                        "前台历史恢复已明确；回放窗口=${windowMs / 60_000L}分钟；事件数=${candidate.size}；最新页面=${candidateLatest.substringBefore('\u0000')}；所选应用恢复页面=[${recoveredActivePages.ifEmpty { "无" }}]；无需继续向更早历史追溯"
                     )
                     break
                 }
@@ -782,7 +787,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ) {
                 lastForegroundEventTimestamp = item.timestamp
             }
-            if (eventTypeName != null) {
+            if (!isInitialRecovery && eventTypeName != null) {
                 val eventPackage = item.packageName
                 val relevant = eventPackage in selected ||
                     eventPackage == lastForegroundPackage ||
