@@ -357,6 +357,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        val startCommandEnteredAtElapsedMs = SystemClock.elapsedRealtime()
+        var foregroundPromotionElapsedMs = -1L
         lastStartAction = intent?.action ?: "系统重建（intent=null）"
         lastStartId = startId
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
@@ -395,6 +397,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 lastNotificationMessage = initialNotificationMessage
                 startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
+                foregroundPromotionElapsedMs =
+                    SystemClock.elapsedRealtime() - startCommandEnteredAtElapsedMs
                 // Publish running only after Android has accepted the foreground-service
                 // transition. If startForeground throws, callers must not see a live service.
                 if (!experimentOnlyStart) running.value = true
@@ -434,6 +438,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        SleepMateLog.add(
+            this,
+            "前台服务通知已提交；onStartCommand到startForeground耗时=${foregroundPromotionElapsedMs}毫秒；服务实例创建后耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；action=$lastStartAction；startId=$startId"
+        )
         if (experimentOnlyStart) {
             SleepMateLog.add(this, "识别实验已独立启动；使用服务唯一摄像头与正式识别核心；不累计正式保护证据")
             if (running.value) {
