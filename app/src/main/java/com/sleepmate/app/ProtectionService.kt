@@ -141,6 +141,31 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var eyeDiagnosticSamplesInWindow = 0
     @Volatile private var lastLeftEyeProbabilityInWindow: Float? = null
     @Volatile private var lastRightEyeProbabilityInWindow: Float? = null
+    internal data class ExperimentFaceSnapshot(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val rightEyeX: Float?,
+        val rightEyeY: Float?,
+        val leftEyeX: Float?,
+        val leftEyeY: Float?
+    )
+
+    internal data class ExperimentRecognitionSnapshot(
+        val frameWidth: Int,
+        val frameHeight: Int,
+        val faces: List<ExperimentFaceSnapshot>,
+        val targetIndex: Int?,
+        val leftEyeProbability: Float?,
+        val rightEyeProbability: Float?,
+        val frameState: String,
+        val unknownCause: String?,
+        val recoveryRotationDegrees: Int,
+        val recoveryAttempts: Int,
+        val elapsedNanos: Long
+    )
+
     private data class CameraWindowResult(
         val analysisWindowValid: Boolean,
         val awakeConfirmed: Boolean,
@@ -157,6 +182,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val orientationAdmissionGeneration: Long? = null
     )
     @Volatile private var cameraTaskDrainTimedOutInWindow = false
+    internal val experimentRecognition = MutableStateFlow<ExperimentRecognitionSnapshot?>(null)
     private val cameraWindowStateLock = Any()
     private var lastActivityAt = 0L
     private var stillSince = 0L
@@ -2668,6 +2694,43 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     orientationAdmission.isGenerationCurrent(it)
                                 } != true
                             ) return@synchronized
+                            // Publish the current, orientation-valid recognition result before
+                            // formal protection's foreground/screen gates. The experiment is a
+                            // read-only view of this inference and must work while no target app
+                            // is selected in the foreground; it never contributes sleep evidence.
+                            val experimentQuality = recognizedFrame.quality
+                            fun validEyePoint(point: MlKitFacePoint?, limit: Int): Pair<Float, Float>? =
+                                point?.takeIf {
+                                    it.x.isFinite() && it.y.isFinite() &&
+                                        it.x in 0f..orientedWidth.toFloat() &&
+                                        it.y in 0f..orientedHeight.toFloat()
+                                }?.let { it.x to it.y }
+                            experimentRecognition.value = ExperimentRecognitionSnapshot(
+                                frameWidth = orientedWidth,
+                                frameHeight = orientedHeight,
+                                faces = faces.map { face ->
+                                    val rightEye = validEyePoint(face.keypoints.getOrNull(0), orientedWidth)
+                                    val leftEye = validEyePoint(face.keypoints.getOrNull(1), orientedWidth)
+                                    ExperimentFaceSnapshot(
+                                        left = face.left,
+                                        top = face.top,
+                                        right = face.right,
+                                        bottom = face.bottom,
+                                        rightEyeX = rightEye?.first,
+                                        rightEyeY = rightEye?.second,
+                                        leftEyeX = leftEye?.first,
+                                        leftEyeY = leftEye?.second
+                                    )
+                                },
+                                targetIndex = experimentQuality.targetIndex,
+                                leftEyeProbability = experimentQuality.leftEyeProbability,
+                                rightEyeProbability = experimentQuality.rightEyeProbability,
+                                frameState = experimentQuality.frameState,
+                                unknownCause = experimentQuality.unknownCause,
+                                recoveryRotationDegrees = detection.recoveryRotationDegrees,
+                                recoveryAttempts = detection.recoveryAttempts,
+                                elapsedNanos = detection.elapsedNanos
+                            )
                             // All callback diagnostics are attributed to the window that
                             // submitted this task, never whichever window is currently active.
                             totalMlKitNanosInWindow += detection.elapsedNanos
@@ -3785,6 +3848,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     inner class ExperimentBinder : android.os.Binder() {
         fun service(): ProtectionService = this@ProtectionService
+        fun recognition() = experimentRecognition
     }
 
     override fun onBind(intent: Intent): IBinder? {
