@@ -92,6 +92,7 @@ internal fun RecognitionExperimentScreen(
                     if (disposed || !acquired || !bound) return
                     val experimentBinder = binder as? ProtectionService.ExperimentBinder
                     if (experimentBinder == null) {
+                        stopExperimentPageSession()
                         connectionStatus = "服务接口不可用"
                         return
                     }
