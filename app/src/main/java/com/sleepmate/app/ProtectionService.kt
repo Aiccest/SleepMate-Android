@@ -1351,8 +1351,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (leftoverAnalysis != null || leftoverPreview != null) {
             val leftoverProvider = activeCameraProvider
             val detached = withContext(NonCancellable + Dispatchers.Main) {
-                runCameraCleanupStep("retry previous analyzer clear before new window") {
-                    leftoverAnalysis.clearAnalyzer()
+                leftoverAnalysis?.let { previousAnalysis ->
+                    runCameraCleanupStep("retry previous analyzer clear before new window") {
+                        previousAnalysis.clearAnalyzer()
+                    }
                 }
                 // A successful unbind detaches the use case from CameraX even if
                 // clearAnalyzer itself failed; do not keep a stale active binding.
