@@ -4328,10 +4328,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         Log.e(TAG, "Unable to stop protection service", error)
                         throw error
                     }
-                    // When no service is running, the shared ID may still hold an
-                    // ordinary recovery notice. A running foreground service owns
-                    // this ID until its stop completes; do not cancel its FGS notice
-                    // while it is still active.
+                    // When neither formal protection nor an experiment holder
+                    // retains the service, the shared ID may still hold an ordinary
+                    // recovery notice and can be cleared. Otherwise the foreground
+                    // service still owns this ID and its ongoing notification.
                     if (!running.value && !lifecycleRequests.hasExperimentHolders()) {
                         try {
                             context.getSystemService(NotificationManager::class.java)
