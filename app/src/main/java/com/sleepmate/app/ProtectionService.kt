@@ -347,36 +347,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         screenInteractive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
-        // Some OEM restart paths create the sticky service instance without
-        // promptly redelivering onStartCommand. Do not leave that instance
-        // inert: issue one bounded recovery request if Android has not delivered
-        // any start request and no newer start/stop transition is pending.
-        android.os.Handler(mainLooper).postDelayed({
-            if (lastStartId == 0 &&
-                !lifecycleRequests.isPending() &&
-                !lifecycleRequests.isStopPending() &&
-                isProtectionDesired(this) &&
-                !running.value
-            ) {
-                SleepMateLog.add(
-                    this,
-                    "服务恢复诊断：实例创建250毫秒后仍未收到onStartCommand；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；running=${running.value}；期望保持开启=true；动作=主动补发一次RECOVER启动请求"
-                )
-                try {
-                    requestServiceStart(this, ACTION_RECOVER)
-                    SleepMateLog.add(
-                        this,
-                        "服务恢复请求已提交；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=$ACTION_RECOVER"
-                    )
-                } catch (error: Exception) {
-                    SleepMateLog.add(
-                        this,
-                        "实例创建后的RECOVER补发失败：${error.javaClass.simpleName}: ${error.message}"
-                    )
-                    Log.e(TAG, "延迟服务恢复请求失败", error)
-                }
-            }
-        }, 250L)
+
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
