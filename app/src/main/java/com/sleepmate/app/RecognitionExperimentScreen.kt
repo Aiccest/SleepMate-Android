@@ -97,7 +97,7 @@ internal fun RecognitionExperimentScreen(
                     experimentBinder.attachPreview(previewView.surfaceProvider)
                     service = experimentBinder.service()
                     connectionStatus = if (protectionRunning) {
-                        "已连接正式保护服务；显示其当前摄像头会话"
+                        "已连接正式保护服务；共享识别结果，预览随正式摄像头窗口接入"
                     } else {
                         "实验摄像头已连接；使用正式识别管线"
                     }
