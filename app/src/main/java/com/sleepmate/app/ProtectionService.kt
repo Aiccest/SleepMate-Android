@@ -2906,7 +2906,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                         timestampNs = proxy.imageInfo.timestamp,
                                         sourceTransform = experimentFrameSourceTransform,
                                         targetFace = targetFace,
-                                        diagnostic = diagnostic
+                                        diagnostic = diagnostic,
+                                        exposureDiagnostic = activeExposureController?.summary()
+                                            ?: "曝光控制器尚未就绪"
                                     )
                                 )
                             }
