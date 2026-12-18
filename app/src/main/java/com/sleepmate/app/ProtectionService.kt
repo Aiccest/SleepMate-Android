@@ -2887,8 +2887,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val targetFace = recognizedFrame.targetFace
                             if (experimentCameraActive && windowId == cameraWindowId) {
                                 val recoveryRotation = recognizedFrame.detection.recoveryRotationDegrees
-                                val displayRotation = (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-                                    ?.defaultDisplay?.rotation ?: -1
+                                val displayRotation = (getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager)
+                                    ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation ?: -1
                                 val diagnostic = buildString {
                                     appendLine("人脸：${quality.faceCount}")
                                     appendLine("合格：${quality.acceptedFaceCount}")
