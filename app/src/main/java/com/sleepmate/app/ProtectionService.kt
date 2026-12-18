@@ -4233,6 +4233,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (service != null) {
                                 service.stopFormalMonitoringForExperiment()
                             } else {
+                                lifecycleRequests.clearStopPending()
                                 requestServiceStart(context, ACTION_EXPERIMENT_START)
                             }
                         } else {
