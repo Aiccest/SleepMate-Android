@@ -2382,7 +2382,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             "format=${proxy.format} planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
     }
 
-    @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
+    @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class, androidx.camera.view.TransformExperimental::class])
     private fun analyzeFrame(
         proxy: ImageProxy,
         windowId: Long,
