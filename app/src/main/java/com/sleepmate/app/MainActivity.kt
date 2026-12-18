@@ -505,6 +505,7 @@ private fun SleepMateApp(activity: MainActivity) {
         ThemeMode.DARK -> true
     }
     val running by ProtectionService.running.collectAsState()
+    val protectionEnabled = ProtectionService.isProtectionDesired(activity)
     var selectedPackages by remember {
         mutableStateOf(
             try {
@@ -661,6 +662,7 @@ private fun SleepMateApp(activity: MainActivity) {
                 Screen.RECOGNITION_EXPERIMENT -> RecognitionExperimentScreen(
                     activity = activity,
                     protectionRunning = running,
+                    protectionEnabled = protectionEnabled,
                     cameraGranted = activity.cameraGranted,
                     onRequestCamera = { activity.requestCamera() },
                     onBack = { screen = Screen.SETTINGS.name }
