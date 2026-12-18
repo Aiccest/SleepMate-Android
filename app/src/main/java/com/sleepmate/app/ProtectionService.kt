@@ -393,7 +393,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } catch (error: Exception) {
             SleepMateLog.addCritical(
                 this,
-                "保护服务未能进入前台；保留用户开启意图并发布恢复提示；异常=${error.javaClass.simpleName}: ${error.message}"
+                if (experimentOnlyStart) {
+                    "识别实验服务未能进入前台；不改变正式保护意图；异常=${error.javaClass.simpleName}: ${error.message}"
+                } else {
+                    "保护服务未能进入前台；保留用户开启意图并发布恢复提示；异常=${error.javaClass.simpleName}: ${error.message}"
+                }
             )
             lifecycleRequests.withLock {
                 // A repeated foreground transition can fail on an already-running
@@ -409,7 +413,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         Log.w(TAG, "Unable to remove the failed foreground notification", cleanupError)
                     }
                 }
-                notifyRecoveryRequired(this@ProtectionService, "等待系统允许恢复")
+                if (!experimentOnlyStart) {
+                    notifyRecoveryRequired(this@ProtectionService, "等待系统允许恢复")
+                }
                 stopSelf(startId)
             }
             return START_NOT_STICKY
