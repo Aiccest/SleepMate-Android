@@ -4,9 +4,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.RectF
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.camera.view.PreviewView
+import androidx.camera.view.transform.CoordinateTransform
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +52,7 @@ import kotlin.math.min
  * This screen only attaches a Preview surface and observes the service's
  * recognition snapshots; it never creates an analyzer or detector.
  */
+@androidx.annotation.OptIn(markerClass = [androidx.camera.view.TransformExperimental::class])
 @Composable
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
@@ -222,34 +225,62 @@ internal fun RecognitionExperimentScreen(
                         )
                         if (snapshot != null && snapshot.frameWidth > 0 && snapshot.frameHeight > 0) {
                             Canvas(Modifier.fillMaxSize()) {
-                                val scale = min(
-                                    size.width / snapshot.frameWidth.toFloat(),
-                                    size.height / snapshot.frameHeight.toFloat()
-                                )
-                                val offsetX = (size.width - snapshot.frameWidth * scale) / 2f
-                                val offsetY = (size.height - snapshot.frameHeight * scale) / 2f
+                                val coordinateTransform = snapshot.sourceTransform?.let { source ->
+                                    previewView.outputTransform?.let { output ->
+                                        CoordinateTransform(source, output)
+                                    }
+                                }
                                 snapshot.targetIndex
                                     ?.let { snapshot.faces.getOrNull(it) }
                                     ?.let { face ->
-                                        val left = offsetX + face.left * scale
-                                        val top = offsetY + face.top * scale
-                                        val right = offsetX + face.right * scale
-                                        val bottom = offsetY + face.bottom * scale
-                                        drawRect(
-                                            color = Color.Yellow,
-                                            topLeft = Offset(left, top),
-                                            size = Size(right - left, bottom - top),
-                                            style = Stroke(width = 1.5.dp.toPx())
-                                        )
-                                        listOfNotNull(
-                                            face.leftEyeX?.let { x -> face.leftEyeY?.let { y -> x to y } },
-                                            face.rightEyeX?.let { x -> face.rightEyeY?.let { y -> x to y } }
-                                        ).forEach { eye ->
-                                            drawCircle(
+                                        if (coordinateTransform != null) {
+                                            val faceRect = RectF(face.left, face.top, face.right, face.bottom)
+                                            coordinateTransform.mapRect(faceRect)
+                                            drawRect(
                                                 color = Color.Yellow,
-                                                radius = 3.dp.toPx(),
-                                                center = Offset(offsetX + eye.first * scale, offsetY + eye.second * scale)
+                                                topLeft = Offset(faceRect.left, faceRect.top),
+                                                size = Size(faceRect.width(), faceRect.height()),
+                                                style = Stroke(width = 1.5.dp.toPx())
                                             )
+                                            listOfNotNull(
+                                                face.leftEyeX?.let { x -> face.leftEyeY?.let { y -> x to y } },
+                                                face.rightEyeX?.let { x -> face.rightEyeY?.let { y -> x to y } }
+                                            ).forEach { eye ->
+                                                val point = floatArrayOf(eye.first, eye.second)
+                                                coordinateTransform.mapPoints(point)
+                                                drawCircle(
+                                                    color = Color.Yellow,
+                                                    radius = 3.dp.toPx(),
+                                                    center = Offset(point[0], point[1])
+                                                )
+                                            }
+                                        } else {
+                                            val scale = min(
+                                                size.width / snapshot.frameWidth.toFloat(),
+                                                size.height / snapshot.frameHeight.toFloat()
+                                            )
+                                            val offsetX = (size.width - snapshot.frameWidth * scale) / 2f
+                                            val offsetY = (size.height - snapshot.frameHeight * scale) / 2f
+                                            val left = offsetX + face.left * scale
+                                            val top = offsetY + face.top * scale
+                                            val right = offsetX + face.right * scale
+                                            val bottom = offsetY + face.bottom * scale
+                                            drawRect(
+                                                color = Color.Yellow,
+                                                topLeft = Offset(left, top),
+                                                size = Size(right - left, bottom - top),
+                                                style = Stroke(width = 1.5.dp.toPx())
+                                            )
+                                            listOfNotNull(
+                                                face.leftEyeX?.let { x -> face.leftEyeY?.let { y -> x to y } },
+                                                face.rightEyeX?.let { x -> face.rightEyeY?.let { y -> x to y } }
+                                            ).forEach { eye ->
+                                                drawCircle(
+                                                    color = Color.Yellow,
+                                                    radius = 3.dp.toPx(),
+                                                    center = Offset(offsetX + eye.first * scale, offsetY + eye.second * scale)
+                                                )
+                                            }
                                         }
                                     }
                             }
