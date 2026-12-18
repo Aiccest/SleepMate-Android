@@ -3082,6 +3082,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         } catch (_: Throwable) {
                             // Callback failure accounting must not block task completion cleanup.
                         }
+                        if (experimentCameraActive && windowId == cameraWindowId) {
+                            RecognitionExperimentBridge.clearFrame()
+                        }
                         try {
                             SleepMateLog.record(
                                 this@ProtectionService,
@@ -3095,6 +3098,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
                     if (!frameResultHandled.compareAndSet(false, true)) return@addOnFailureListener
+                    if (experimentCameraActive && windowId == cameraWindowId) {
+                        RecognitionExperimentBridge.clearFrame()
+                    }
                     synchronized(cameraWindowStateLock) {
                         if (windowId == cameraWindowId &&
                             frameOrientationGeneration == cameraOrientationGeneration.get() &&
