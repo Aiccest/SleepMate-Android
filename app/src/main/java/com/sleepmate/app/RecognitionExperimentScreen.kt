@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
@@ -249,7 +250,7 @@ internal fun RecognitionExperimentScreen(
                                             color = Color.Yellow,
                                             topLeft = Offset(left, top),
                                             size = Size(right - left, bottom - top),
-                                            style = Stroke(width = 1.5.dp.toPx())
+                                            style = Stroke(width = 1.0f)
                                         )
                                         listOfNotNull(
                                             face.leftEyeX?.let { x -> face.leftEyeY?.let { y -> x to y } },
@@ -257,7 +258,7 @@ internal fun RecognitionExperimentScreen(
                                         ).forEach { eye ->
                                             drawCircle(
                                                 color = Color.Yellow,
-                                                radius = 3.dp.toPx(),
+                                                radius = 2.5f,
                                                 center = Offset(
                                                     offsetX + eye.first * scale,
                                                     offsetY + eye.second * scale
@@ -268,30 +269,55 @@ internal fun RecognitionExperimentScreen(
                             }
                         }
                     }
-                    Text(connectionStatus, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        connectionStatus,
+                        modifier = Modifier.height(20.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     Text(
                         if (snapshot == null) {
-                            if (protectionRunning) "等待正式监测的下一帧；正式相机窗关闭期间不会另开摄像头。"
-                            else "等待服务只读 Analysis 窗口的首帧及 ML Kit 识别结果…"
+                            if (protectionRunning) "人脸：--    目标：--    状态：等待正式监测帧"
+                            else "人脸：--    目标：--    状态：等待只读识别帧"
                         } else {
                             "人脸：${snapshot.faces.size}    目标：${snapshot.targetIndex?.let { "F${it + 1}" } ?: "--"}    状态：${snapshot.frameState}"
                         },
+                        modifier = Modifier.height(22.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    if (snapshot != null) {
-                        val left = snapshot.leftEyeProbability
-                            ?.takeIf { it.isFinite() }
-                            ?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                        val right = snapshot.rightEyeProbability
-                            ?.takeIf { it.isFinite() }
-                            ?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
-                        Text("左眼概率：$left    右眼概率：$right")
-                        Text(
-                            "方向恢复：${snapshot.recoveryRotationDegrees}°    探测：${snapshot.recoveryAttempts}    " +
-                                "耗时：${String.format(Locale.US, "%.1f", snapshot.elapsedNanos / 1_000_000.0)} ms"
-                        )
-                        snapshot.unknownCause?.let { Text("未知原因：$it") }
-                    }
+                    val left = snapshot?.leftEyeProbability
+                        ?.takeIf { it.isFinite() }
+                        ?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                    val right = snapshot?.rightEyeProbability
+                        ?.takeIf { it.isFinite() }
+                        ?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
+                    Text(
+                        "左眼概率：$left    右眼概率：$right",
+                        modifier = Modifier.height(20.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "方向恢复：${snapshot?.recoveryRotationDegrees ?: "--"}°    探测：${snapshot?.recoveryAttempts ?: "--"}    " +
+                            "耗时：${snapshot?.let { String.format(Locale.US, "%.1f", it.elapsedNanos / 1_000_000.0) } ?: "--"} ms",
+                        modifier = Modifier.height(20.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "未知原因：${snapshot?.unknownCause ?: "--"}",
+                        modifier = Modifier.height(20.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
