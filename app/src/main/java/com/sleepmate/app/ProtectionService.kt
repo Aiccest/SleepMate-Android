@@ -242,6 +242,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     detectionJob = null
                     cameraJob?.cancel()
                     cameraJob = null
+                    if (experimentCameraActive) {
+                        RecognitionExperimentBridge.clearFrame()
+                        RecognitionExperimentBridge.publishStatus("屏幕关闭；实验识别已暂停")
+                    }
                     experimentCameraActive = false
                     experimentRequestGeneration.incrementAndGet()
                     experimentCameraJob?.cancel()
@@ -1698,6 +1702,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     } ?: return@rotationUpdate
                     val resetTicket = resetState.first
                     val resetGeneration = resetState.second
+                    if (experimentMode) RecognitionExperimentBridge.clearFrame()
                     imageAnalysis.targetRotation = updatedRotation
                     previewUseCase?.targetRotation = updatedRotation
                     val orientationReset = try {
