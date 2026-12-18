@@ -306,12 +306,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // remain unknown until a successful query becomes possible.
                     // A newly started monitor performs its first refresh asynchronously;
                     // avoid issuing a second query or rescheduling the same detection.
-                    if (running.value) startForegroundMonitor()
-                    else if (lifecycleRequests.hasExperimentHolders()) startExperimentCamera()
-                    if (running.value && !foregroundStateKnown) {
+                    if (running.value) {
+                        // The monitor's first refresh is asynchronous. Do not publish
+                        // the cached targetAppForeground value here: screen-off has
+                        // deliberately reset it to false, so doing so can overwrite
+                        // the recovery result with a stale "left selected app" notice.
                         updateNotification("无法确认所选应用是否在前台；正在恢复前台状态")
-                    } else if (running.value && !targetAppForeground) {
-                        updateNotification("已离开所选应用，睡眠检测已暂停")
+                        startForegroundMonitor()
+                    } else if (lifecycleRequests.hasExperimentHolders()) {
+                        startExperimentCamera()
                     }
                 }
             }
