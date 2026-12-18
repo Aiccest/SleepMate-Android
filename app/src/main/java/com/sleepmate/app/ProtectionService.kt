@@ -89,6 +89,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // After an empty 24-hour reconstruction, do not convert "no known Activity"
     // into a confirmed background state until a new RESUMED event arrives.
     private var awaitingForegroundResumeAfterRecovery = false
+    // After ACTION_RECOVER, a historical non-target RESUMED page alone is not enough
+    // to publish "left selected app"; wait for a post-recovery foreground event.
+    private var serviceRecoveryNeedsFreshForegroundEvent = false
     // Shared lifecycle state for startup replay and incremental UsageEvents.
     private var usageActivityState = UsageActivityState()
     private val resumedActivities get() = usageActivityState.resumedCounts
@@ -219,6 +222,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var mlKitCompleteCountInWindow = 0
     @Volatile private var framesWithFaceInWindow = 0
     private var serviceCreatedAtElapsed = 0L
+    private var serviceCreatedAtWallTimeMs = 0L
     private val triggered = AtomicBoolean(false)
 
     // Read diagnostic switches once per admitted frame. A user toggle takes
@@ -325,6 +329,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         super.onCreate()
         activeInstance = this
         serviceCreatedAtElapsed = SystemClock.elapsedRealtime()
+        serviceCreatedAtWallTimeMs = System.currentTimeMillis()
         SleepMateLog.addCritical(
             this,
             "保护服务 onCreate；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；elapsedRealtime=$serviceCreatedAtElapsed；thread=${Thread.currentThread().name}；说明=单独记录创建时刻，用于区分绑定创建与启动命令交付延迟"
@@ -419,6 +424,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             "保护服务 onStartCommand 入口；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；flags=$flags；实例创建至命令入口耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；thread=${Thread.currentThread().name}"
         )
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
+        serviceRecoveryNeedsFreshForegroundEvent = isServiceRecreation
         val deliveredStartRequestId = intent
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
             ?.takeIf { it >= 0L }
@@ -671,6 +677,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             usageActivityState = UsageActivityState()
             processedUsageEvents.clear()
             awaitingForegroundResumeAfterRecovery = false
+            serviceRecoveryNeedsFreshForegroundEvent = false
             lastForegroundPackage = null
             lastLoggedForegroundPackage = null
             setTargetAppForeground(false)
@@ -1013,10 +1020,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         if (observedResumeAfterUnresolvedRecovery) {
             awaitingForegroundResumeAfterRecovery = false
+            serviceRecoveryNeedsFreshForegroundEvent = false
         }
         val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
         val selectedAppResumed = foreground in selected
+        if (shouldDeferRecoveredNonTargetForeground(
+                isServiceRecovery = serviceRecoveryNeedsFreshForegroundEvent,
+                selectedAppResumed = selectedAppResumed,
+                latestResumedEventTimestamp = lastForegroundEventTimestamp,
+                serviceCreatedAtWallTimeMs = serviceCreatedAtWallTimeMs
+            )) {
+            // A restored desktop/other-app Activity may predate service recreation.
+            // Only a RESUMED event at or after this instance was created can prove
+            // that the user actually moved to another app during recovery.
+            serviceRecoveryNeedsFreshForegroundEvent = false
+            awaitingForegroundResumeAfterRecovery = true
+            SleepMateLog.add(
+                this,
+                "服务恢复后历史回放仅找到非所选应用页面；暂不判定已离开，等待恢复后的新RESUMED事件；latest=${foreground ?: "无/未知"}"
+            )
+            updateNotificationIfChanged("无法确认所选应用是否在前台；正在恢复前台状态")
+            return false
+        }
+        serviceRecoveryNeedsFreshForegroundEvent = false
         if (lastLoggedForegroundPackage != foreground) {
             SleepMateLog.add(
                 this,
