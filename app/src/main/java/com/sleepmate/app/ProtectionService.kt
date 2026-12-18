@@ -64,7 +64,7 @@ import kotlin.coroutines.resumeWithException
 
 class ProtectionService : LifecycleService(), SensorEventListener {
     private val mediaPauseFocusChangeListener = AudioManager.OnAudioFocusChangeListener { }
-    @Volatile private var mediaPauseAudioFocusRequest: AudioFocusRequest? = null
+    @Volatile private var mediaPauseAudioFocusRequest: Any? = null
     @Volatile private var mediaPauseAudioFocusHeld = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -4144,7 +4144,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                mediaPauseAudioFocusRequest?.let(audioManager::abandonAudioFocusRequest)
+                (mediaPauseAudioFocusRequest as? AudioFocusRequest)?.let(audioManager::abandonAudioFocusRequest)
             } else {
                 @Suppress("DEPRECATION")
                 audioManager.abandonAudioFocus(mediaPauseFocusChangeListener)
