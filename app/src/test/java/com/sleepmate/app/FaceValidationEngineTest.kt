@@ -115,6 +115,33 @@ class FaceValidationEngineTest {
     }
 
     @Test
+    fun primaryFaceRemainsSelectedWhenAnotherPersonBecomesLarger() {
+        val engine = FaceValidationEngine()
+        val smaller = face(100f, 100f, 220f, 220f)
+        val primary = face(320f, 80f, 500f, 260f)
+        assertEquals(1, engine.targetMlKitIndexForFrame(listOf(smaller, primary), setOf(0, 1)))
+
+        // Candidate order changes and the other person is now the larger face.
+        val otherPerson = face(70f, 70f, 270f, 270f)
+        val trackedPrimary = face(310f, 90f, 490f, 270f)
+        assertEquals(
+            0,
+            engine.targetMlKitIndexForFrame(listOf(trackedPrimary, otherPerson), setOf(0, 1))
+        )
+    }
+
+    @Test
+    fun distantRemainingPersonDoesNotImmediatelyStealTheCurrentTarget() {
+        val engine = FaceValidationEngine()
+        val primary = face(320f, 80f, 500f, 260f)
+        val otherPerson = face(70f, 70f, 270f, 270f)
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(primary), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0)))
+        assertEquals(null, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0)))
+        assertEquals(0, engine.targetMlKitIndexForFrame(listOf(otherPerson), setOf(0)))
+    }
+
+    @Test
     fun aSecondSmallerAcceptedFaceDoesNotHideThePrimaryTarget() {
         val engine = FaceValidationEngine()
         val primary = face(100f, 100f, 260f, 260f)
