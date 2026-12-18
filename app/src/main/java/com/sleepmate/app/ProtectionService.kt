@@ -654,8 +654,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // One ordinary recovery window, then one bounded fallback. Avoid
             // repeatedly replaying several overlapping histories on every startup.
             val recoveryWindows = longArrayOf(
-                INITIAL_USAGE_EVENT_WINDOW_MS / 24L,  // 1 hour
-                INITIAL_USAGE_EVENT_WINDOW_MS         // 24-hour maximum
+                INITIAL_USAGE_EVENT_WINDOW_MS / 24L,  // 1 hour: normal fast path
+                INITIAL_USAGE_EVENT_WINDOW_MS / 4L,   // 6 hours: intermediate fallback
+                INITIAL_USAGE_EVENT_WINDOW_MS        // 24-hour hard maximum
             )
             var resolvedSnapshots: List<UsageEventSnapshot>? = null
             for (windowMs in recoveryWindows) {
