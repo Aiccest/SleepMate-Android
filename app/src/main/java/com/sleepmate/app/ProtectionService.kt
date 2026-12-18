@@ -432,7 +432,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         if (experimentOnlyStart) {
             SleepMateLog.add(this, "识别实验已独立启动；使用服务唯一摄像头与正式识别核心；不累计正式保护证据")
-            if (running.value) stopFormalMonitoringForExperiment() else startExperimentCamera()
+            if (running.value) {
+                stopFormalMonitoringForExperiment()
+            } else if (experimentPreviewSurfaceProvider != null) {
+                startExperimentCamera()
+            }
+            // When the experiment alone started the service, wait for the UI's
+            // Binder attachment before binding CameraX so its optional Preview
+            // surface is present from the first camera session.
             return START_NOT_STICKY
         }
         // A formal start takes over the service-owned camera. The cancelled
@@ -4005,7 +4012,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         fun attachPreview(surfaceProvider: Preview.SurfaceProvider?) {
             experimentPreviewSurfaceProvider = surfaceProvider
             activePreview?.setSurfaceProvider(surfaceProvider)
-            if (surfaceProvider != null) experimentRecognition.value = null
+            if (surfaceProvider != null) {
+                experimentRecognition.value = null
+                if (!running.value && lifecycleRequests.hasExperimentHolders()) {
+                    startExperimentCamera()
+                }
+            }
         }
     }
 
