@@ -151,9 +151,15 @@ internal fun RecognitionExperimentScreen(
                         connection,
                         Context.BIND_AUTO_CREATE
                     )
-                    connectionStatus = if (bound) "正在连接唯一摄像头服务…" else "无法绑定摄像头服务"
+                    if (bound) {
+                        connectionStatus = "正在连接唯一摄像头服务…"
+                    } else {
+                        connectionStatus = "无法绑定摄像头服务"
+                        stopExperimentPageSession()
+                    }
                 } catch (error: Exception) {
                     connectionStatus = "启动实验失败：${error.javaClass.simpleName}"
+                    stopExperimentPageSession()
                 }
             }
 
