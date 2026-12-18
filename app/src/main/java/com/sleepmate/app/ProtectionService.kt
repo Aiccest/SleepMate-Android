@@ -421,7 +421,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         if (experimentOnlyStart) {
             SleepMateLog.add(this, "识别实验已独立启动；使用服务唯一摄像头与正式识别核心；不累计正式保护证据")
-            startExperimentCamera()
+            if (running.value) stopFormalMonitoringForExperiment() else startExperimentCamera()
             return START_NOT_STICKY
         }
         // A formal start takes over the service-owned camera. The cancelled
@@ -4075,7 +4075,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // service. Delivering ACTION_EXPERIMENT_START to that instance
                 // would replace its protection notification with experiment text
                 // and take the experiment-only early return in onStartCommand().
-                if (action == ACTION_EXPERIMENT_START && running.value) return@withLock
+                if (action == ACTION_EXPERIMENT_START && running.value && !lifecycleRequests.isStopPending()) return@withLock
                 if (lifecycleRequests.shouldSkipStart(
                         action == ACTION_RECONCILE,
                         running.value,
@@ -4196,11 +4196,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         fun acquireExperiment(context: Context, token: String) {
             val shouldStartService = lifecycleRequests.withLock {
                 val added = lifecycleRequests.acquireExperimentHolder(token)
-                added && activeInstance == null
+                added && (activeInstance == null || lifecycleRequests.isStopPending())
             }
             if (shouldStartService) {
                 try {
-                    val action = if (isProtectionDesired(context)) ACTION_RECOVER else ACTION_EXPERIMENT_START
+                    val action = if (lifecycleRequests.isStopPending() || !isProtectionDesired(context)) {
+                        ACTION_EXPERIMENT_START
+                    } else ACTION_RECOVER
                     requestServiceStart(context, action)
                 } catch (error: Exception) {
                     lifecycleRequests.releaseExperimentHolder(token)
@@ -4210,11 +4212,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         fun releaseExperiment(context: Context, token: String) {
-            val shouldStop = lifecycleRequests.withLock {
+            lifecycleRequests.withLock {
                 lifecycleRequests.releaseExperimentHolder(token)
-                !lifecycleRequests.shouldKeepService(isProtectionDesired(context))
+                if (!lifecycleRequests.shouldKeepService(isProtectionDesired(context))) {
+                    // Serialize stopService with a later acquire. A new page that
+                    // arrives while Android is processing this stop sees the gate
+                    // and reissues an experiment start instead of binding a dying service.
+                    lifecycleRequests.markStopPending()
+                    context.stopService(Intent(context, ProtectionService::class.java))
+                }
             }
-            if (shouldStop) context.stopService(Intent(context, ProtectionService::class.java))
         }
 
         fun stop(context: Context): Boolean {
