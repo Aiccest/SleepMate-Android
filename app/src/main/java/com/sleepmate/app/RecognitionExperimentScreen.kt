@@ -172,6 +172,13 @@ internal fun RecognitionExperimentScreen(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
+                            "曝光：${frame?.exposureDiagnostic ?: "等待曝光反馈"}",
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3
+                        )
+                        Text(
                             serviceStatus,
                             modifier = Modifier.fillMaxWidth(),
                             style = MaterialTheme.typography.bodySmall,
