@@ -197,7 +197,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var detectionJob: Job? = null
     private var cameraJob: Job? = null
     private var protectionJob: Job? = null
-    private val cameraMutex = Mutex()
     @Volatile private var cameraWindowId = 0L
     // Invalidates results captured before a display-orientation boundary.
     private val cameraOrientationGeneration = AtomicLong(0L)
@@ -1249,7 +1248,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
-    private suspend fun runCameraWindow(): CameraWindowResult = cameraMutex.withLock {
+    private suspend fun runCameraWindow(): CameraWindowResult = CameraSessionGate.withFormalOwner {
         // The previous window closes frame admission before draining. Wait for
         // leases on its active detector session; on timeout, retire that session.
         // Its outstanding Tasks keep their own leases and remain isolated from a

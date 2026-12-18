@@ -1,5 +1,29 @@
 package com.sleepmate.app
 
+import androidx.lifecycle.LifecycleOwner
+
+import androidx.core.content.ContextCompat
+
+import androidx.compose.ui.viewinterop.AndroidView
+
+import androidx.compose.ui.platform.LocalContext
+
+import androidx.compose.runtime.setValue
+
+import androidx.compose.runtime.remember
+
+import androidx.compose.runtime.mutableStateOf
+
+import androidx.compose.runtime.LaunchedEffect
+
+import androidx.camera.view.PreviewView
+
+import androidx.camera.lifecycle.ProcessCameraProvider
+
+import androidx.camera.core.Preview
+
+import androidx.camera.core.CameraSelector
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -35,9 +59,9 @@ import java.util.Locale
 import kotlin.math.min
 
 /**
- * Read-only window onto the formal service camera. This screen never binds a
- * CameraX use case, creates a detector, changes camera orientation, or writes
- * a second set of recognition diagnostics.
+ * Shows the formal service camera mirror, with an explicitly separate manual
+ * preview available only while formal protection is stopped. Manual preview
+ * never creates a detector or contributes recognition/decision evidence.
  */
 @Composable
 internal fun RecognitionExperimentScreen(
@@ -51,6 +75,11 @@ internal fun RecognitionExperimentScreen(
         val subscription = FormalCameraMirror.subscribe()
         onDispose { subscription.close() }
     }
+    var manualPreviewRequested by remember { mutableStateOf(false) }
+    var manualPreviewStatus by remember { mutableStateOf("手动预览未启动") }
+    LaunchedEffect(protectionRunning, mirror.active) {
+        if (protectionRunning || mirror.active) manualPreviewRequested = false
+    }
 
     Column(
         modifier = Modifier
@@ -63,6 +92,55 @@ internal fun RecognitionExperimentScreen(
             Text("正式识别监视", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onBack) { Text("返回") }
+        }
+
+        if (cameraGranted && !mirror.active) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("手动预览", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "只显示实时画面，不运行 ML Kit，也不产生正式识别结果。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            enabled = !protectionRunning,
+                            onClick = { manualPreviewRequested = !manualPreviewRequested }
+                        ) {
+                            Text(if (manualPreviewRequested) "停止预览" else "开始预览")
+                        }
+                    }
+                    if (protectionRunning) {
+                        Text(
+                            "正式保护运行中；手动预览已禁用，等待正式监测自己的摄像头窗口。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (manualPreviewRequested) {
+                        ManualCameraPreview(
+                            modifier = Modifier.fillMaxWidth().height(280.dp),
+                            onStatus = { manualPreviewStatus = it }
+                        )
+                        Text(
+                            manualPreviewStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            manualPreviewStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
 
         Card(Modifier.fillMaxWidth()) {
@@ -198,4 +276,76 @@ internal fun RecognitionExperimentScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ManualCameraPreview(
+    modifier: Modifier = Modifier,
+    onStatus: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = context as? LifecycleOwner
+    val previewView = remember(context) {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+    }
+
+    DisposableEffect(previewView, lifecycleOwner) {
+        val lease = CameraSessionGate.tryAcquireManual()
+        if (lease == null) {
+            onStatus("摄像头当前正由正式监测占用；不能同时启动手动预览。")
+            onDispose { }
+        } else if (lifecycleOwner == null) {
+            lease.close()
+            onStatus("当前页面没有可用的 Android 生命周期，无法启动预览。")
+            onDispose { }
+        } else {
+            var active = true
+            var boundProvider: ProcessCameraProvider? = null
+            var boundPreview: Preview? = null
+            onStatus("正在申请前置摄像头…")
+            val providerFuture = ProcessCameraProvider.getInstance(context)
+            providerFuture.addListener({
+                if (!active) return@addListener
+                try {
+                    val provider = providerFuture.get()
+                    val preview = Preview.Builder().build().also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+                    boundProvider = provider
+                    boundPreview = preview
+                    provider.bindToLifecycle(
+                        lifecycleOwner,
+                        CameraSelector.DEFAULT_FRONT_CAMERA,
+                        preview
+                    )
+                    onStatus("手动预览中；此画面不参与正式识别或锁屏判断。")
+                } catch (error: Exception) {
+                    onStatus("手动预览启动失败：${error.javaClass.simpleName}")
+                    lease.close()
+                }
+            }, ContextCompat.getMainExecutor(context))
+
+            onDispose {
+                active = false
+                try {
+                    val provider = boundProvider
+                    val preview = boundPreview
+                    if (provider != null && preview != null) provider.unbind(preview)
+                } catch (_: Exception) {
+                    // The preview is optional; releasing the process-wide gate is
+                    // still required so formal protection can acquire the camera.
+                } finally {
+                    lease.close()
+                }
+            }
+        }
+    }
+
+    AndroidView(
+        factory = { previewView },
+        modifier = modifier
+    )
 }
