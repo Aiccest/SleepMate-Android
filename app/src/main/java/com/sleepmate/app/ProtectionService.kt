@@ -1374,7 +1374,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val bounds = android.graphics.RectF(inset, inset, width - inset, height - inset)
                 canvas.drawArc(bounds, 0f, 360f, false, trackPaint)
                 if (remainingFraction > 0f) {
-                    canvas.drawArc(bounds, -90f, 360f * remainingFraction, false, progressPaint)
+                    canvas.drawArc(bounds, -90f + 360f * (1f - remainingFraction), 360f * remainingFraction, false, progressPaint)
                 }
                 val seconds = kotlin.math.ceil(10f * remainingFraction).toInt().coerceAtLeast(0)
                 val centerX = width / 2f
