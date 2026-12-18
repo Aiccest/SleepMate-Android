@@ -271,7 +271,7 @@ internal fun RecognitionExperimentScreen(
                     }
                     Text(
                         connectionStatus,
-                        modifier = Modifier.height(20.dp),
+                        modifier = Modifier.height(24.dp),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
@@ -284,7 +284,7 @@ internal fun RecognitionExperimentScreen(
                         } else {
                             "人脸：${snapshot.faces.size}    目标：${snapshot.targetIndex?.let { "F${it + 1}" } ?: "--"}    状态：${snapshot.frameState}"
                         },
-                        modifier = Modifier.height(22.dp),
+                        modifier = Modifier.height(24.dp),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
@@ -298,7 +298,7 @@ internal fun RecognitionExperimentScreen(
                         ?.let { String.format(Locale.US, "%.2f", it) } ?: "--"
                     Text(
                         "左眼概率：$left    右眼概率：$right",
-                        modifier = Modifier.height(20.dp),
+                        modifier = Modifier.height(24.dp),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -306,14 +306,14 @@ internal fun RecognitionExperimentScreen(
                     Text(
                         "方向恢复：${snapshot?.recoveryRotationDegrees ?: "--"}°    探测：${snapshot?.recoveryAttempts ?: "--"}    " +
                             "耗时：${snapshot?.let { String.format(Locale.US, "%.1f", it.elapsedNanos / 1_000_000.0) } ?: "--"} ms",
-                        modifier = Modifier.height(20.dp),
+                        modifier = Modifier.height(24.dp),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         "未知原因：${snapshot?.unknownCause ?: "--"}",
-                        modifier = Modifier.height(20.dp),
+                        modifier = Modifier.height(24.dp),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
