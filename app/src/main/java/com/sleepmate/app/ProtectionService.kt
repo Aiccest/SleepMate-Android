@@ -2857,8 +2857,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             val targetIndex = quality.targetIndex
                             val targetFace = recognizedFrame.targetFace
                             if (experimentCameraActive && windowId == cameraWindowId) {
-                                val eyeText = if (quality.probabilitiesValid) "${quality.leftEyeProbability} / ${quality.rightEyeProbability}" else "-- / --"
-                                val diagnostic = "人脸：${quality.faceCount}\\n合格：${quality.acceptedFaceCount}\\n目标：${targetIndex?.let { "F${it + 1}" } ?: "--"}\\n左/右眼概率：$eyeText\\n帧状态：${quality.frameState}\\n未知原因：${quality.unknownCause ?: "无"}\\n恢复方向：${recognizedFrame.detection.recoveryRotationDegrees}°\\n探测次数：${recognizedFrame.detection.recoveryAttempts}\\n耗时：${recognizedFrame.detection.elapsedNanos / 1_000_000.0} ms\\n来源：ProtectionService 正式识别链路"
+                                val recoveryRotation = recognizedFrame.detection.recoveryRotationDegrees
+                                val displayRotation = (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                                    ?.defaultDisplay?.rotation ?: -1
+                                val diagnostic = buildString {
+                                    appendLine("人脸：${quality.faceCount}")
+                                    appendLine("合格：${quality.acceptedFaceCount}")
+                                    appendLine("目标：${targetIndex?.let { "F${it + 1}" } ?: "--"}")
+                                    appendLine("左眼概率：${quality.leftEyeProbability?.toString() ?: "--"}")
+                                    appendLine("右眼概率：${quality.rightEyeProbability?.toString() ?: "--"}")
+                                    appendLine("帧状态：${quality.frameState}")
+                                    appendLine("未知原因：${quality.unknownCause ?: "无"}")
+                                    appendLine("恢复方向：${recoveryRotation}°")
+                                    appendLine("探测次数：${recognizedFrame.detection.recoveryAttempts}")
+                                    appendLine("耗时：${recognizedFrame.detection.elapsedNanos / 1_000_000.0} ms")
+                                    appendLine(
+                                        "方向链路：displayRotation=$displayRotation；configurationOrientation=${resources.configuration.orientation}；" +
+                                            "raw=${proxy.width}×${proxy.height}；CameraX rotation=${proxy.imageInfo.rotationDegrees}°；" +
+                                            "base=${normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)}°；" +
+                                            "recovery=${recoveryRotation}°；combined=${normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees + recoveryRotation)}°"
+                                    )
+                                    appendLine("检测坐标帧：${orientedWidth}×${orientedHeight}")
+                                    appendLine("捕获时间戳：${proxy.imageInfo.timestamp}")
+                                    append("来源：ProtectionService 正式识别链路")
+                                }
                                 RecognitionExperimentBridge.publishFrame(
                                     ExperimentRecognitionFrame(
                                         timestampNs = proxy.imageInfo.timestamp,
