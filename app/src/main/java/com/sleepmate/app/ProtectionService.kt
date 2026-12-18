@@ -4174,12 +4174,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         fun acquireExperiment(context: Context, token: String) {
-            val shouldStart = lifecycleRequests.withLock {
-                lifecycleRequests.acquireExperimentHolder(token)
+            val shouldStartService = lifecycleRequests.withLock {
+                val added = lifecycleRequests.acquireExperimentHolder(token)
+                added && activeInstance == null
             }
-            if (shouldStart) {
+            if (shouldStartService) {
                 try {
-                    requestServiceStart(context, ACTION_EXPERIMENT_START)
+                    val action = if (isProtectionDesired(context)) ACTION_RECOVER else ACTION_EXPERIMENT_START
+                    requestServiceStart(context, action)
                 } catch (error: Exception) {
                     lifecycleRequests.releaseExperimentHolder(token)
                     throw error
