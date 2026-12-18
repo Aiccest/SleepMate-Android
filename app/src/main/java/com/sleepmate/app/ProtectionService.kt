@@ -643,6 +643,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (lastInitialUsageRecoveryAttemptElapsedMs > 0L &&
                 nowElapsedMs - lastInitialUsageRecoveryAttemptElapsedMs < INITIAL_USAGE_RECOVERY_RETRY_MS
             ) {
+                markForegroundStateUnknown(
+                    reason = "前台历史恢复仍处于重试间隔内",
+                    notificationMessage = "无法确认所选应用是否在前台；正在恢复前台状态"
+                )
                 return false
             }
             lastInitialUsageRecoveryAttemptElapsedMs = nowElapsedMs.coerceAtLeast(1L)
@@ -679,6 +683,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.add(
                     this,
                     "前台历史恢复仍无法明确；已达到24小时最大回放范围；保持待确认并稍后重试，不将未知状态判定为离开目标应用"
+                )
+                markForegroundStateUnknown(
+                    reason = "前台历史回放后仍没有可确认的活动页面",
+                    notificationMessage = "无法确认所选应用是否在前台；正在恢复前台状态"
                 )
                 return false
             }
