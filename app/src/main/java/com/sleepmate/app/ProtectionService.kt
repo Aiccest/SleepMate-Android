@@ -807,6 +807,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 val candidateState = recovered.first
                 val candidateLatest = candidateState.latestActivityKey
+                val latestResumeCount = candidateLatest?.let { candidateState.resumedCounts[it] ?: 0 } ?: 0
+                val activePageSummary = candidateState.resumedCounts.entries.joinToString(",") { entry ->
+                    "${entry.key.substringBefore('\\u0000')}/${entry.key.substringAfter('\\u0000')}×${entry.value}"
+                }
+                val replayEventTail = candidate.takeLast(10).joinToString(" || ") { item ->
+                    val typeName = when {
+                        isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) -> "RESUMED"
+                        isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> "PAUSED"
+                        item.eventType == UsageEvents.Event.DEVICE_SHUTDOWN -> "DEVICE_SHUTDOWN"
+                        item.eventType == UsageEvents.Event.DEVICE_STARTUP -> "DEVICE_STARTUP"
+                        else -> item.eventType.toString()
+                    }
+                    "${item.timestamp}:$typeName:${item.packageName}/${item.className ?: "<null>"}"
+                }
+                val replayOutOfOrderPairs = candidate.zipWithNext().count { (before, after) ->
+                    after.timestamp < before.timestamp
+                }
                 continuationState = candidateState
                 continuationRecentSnapshots = recovered.second
                 continuationLastForegroundEventTimestamp = recovered.third
