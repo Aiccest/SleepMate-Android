@@ -4133,7 +4133,33 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        SleepMateLog.add(this, "SleepMate最近任务被划掉；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startAction=$lastStartAction；startId=$lastStartId；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}；屏幕亮起=$screenInteractive；目标应用前台=$targetAppForeground；最近识别=$lastForegroundPackage；rootAction=${rootIntent?.action}")
+        val protectionDesired = isProtectionDesired(this)
+        val serviceRunning = running.value
+        SleepMateLog.addCritical(
+            this,
+            "SleepMate最近任务被划掉；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startAction=$lastStartAction；startId=$lastStartId；期望保持开启=$protectionDesired；服务运行中=$serviceRunning；监测循环活动=${foregroundMonitorJob?.isActive == true}；屏幕亮起=$screenInteractive；目标应用前台=$targetAppForeground；最近识别=$lastForegroundPackage；rootAction=${rootIntent?.action}"
+        )
+        if (shouldRequestTaskRemovalRecovery(protectionDesired, serviceRunning)) {
+            try {
+                // Task removal can be followed by immediate teardown of a bind-created
+                // instance. Submit a real start request here instead of relying only
+                // on that instance's delayed onCreate fallback.
+                requestServiceStart(this, ACTION_RECOVER)
+                SleepMateLog.addCritical(
+                    this,
+                    "最近任务移除后已提交保护服务恢复启动；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=$ACTION_RECOVER"
+                )
+            } catch (error: Exception) {
+                SleepMateLog.addCritical(
+                    this,
+                    "最近任务移除后保护服务恢复启动失败；instance=${System.identityHashCode(this)}；异常=${error.javaClass.simpleName}:${error.message}"
+                )
+                // If Android rejects the background FGS start, keep a normal
+                // recovery notice visible instead of silently losing all status.
+                notifyRecoveryRequired(this, "等待系统允许恢复")
+                Log.e(TAG, "Unable to restart protection after task removal", error)
+            }
+        }
         super.onTaskRemoved(rootIntent)
     }
 
