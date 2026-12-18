@@ -15,7 +15,8 @@ internal data class ExperimentRecognitionFrame(
     val timestampNs: Long,
     val sourceTransform: OutputTransform?,
     val targetFace: MlKitFaceBox?,
-    val diagnostic: String
+    val diagnostic: String,
+    val exposureDiagnostic: String
 )
 
 internal object RecognitionExperimentBridge {
