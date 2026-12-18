@@ -18,6 +18,7 @@ on:
       - test/1781-250ms-bind-recovery
       - fix/recovery-unknown-until-fresh-foreground
       - fix/task-removed-service-recovery
+      - change/system-media-key-dispatch
 
 # Builds and artifact uploads need no repository write access.
 permissions:
