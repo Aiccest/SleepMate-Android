@@ -2096,10 +2096,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         Log.e(TAG, "Unable to stop protection service", error)
                         throw error
                     }
-                    // When neither formal protection nor an experiment holder
-                    // retains the service, the shared ID may still hold an ordinary
-                    // recovery notice and can be cleared. Otherwise the foreground
-                    // service still owns this ID and its ongoing notification.
+                    // Clear the recovery notice after stopping the service.
                     if (!running.value) {
                         try {
                             context.getSystemService(NotificationManager::class.java)
