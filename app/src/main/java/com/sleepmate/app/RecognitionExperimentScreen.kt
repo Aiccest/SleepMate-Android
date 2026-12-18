@@ -34,6 +34,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 
 private data class LiveFaceOverlay(
     val left: Float,
@@ -114,7 +116,8 @@ internal fun RecognitionExperimentScreen(
 
     DisposableEffect(activity, cameraGranted, protectionRunning, previewView) {
         val shouldRequestCamera = cameraGranted && !protectionRunning
-        if (shouldRequestCamera) {
+        fun startExperimentRequest() {
+            if (!shouldRequestCamera) return
             RecognitionExperimentBridge.clearFrame()
             RecognitionExperimentBridge.attachSurfaceProvider(previewView.surfaceProvider)
             val request = Intent(activity, ProtectionService::class.java).apply {
@@ -128,18 +131,33 @@ internal fun RecognitionExperimentScreen(
                 )
             }
         }
-        onDispose {
-            if (shouldRequestCamera) {
-                RecognitionExperimentBridge.attachSurfaceProvider(null)
-                val stop = Intent(activity, ProtectionService::class.java).apply {
-                    action = ProtectionService.ACTION_EXPERIMENT_STOP
-                }
-                try {
-                    ContextCompat.startForegroundService(activity, stop)
-                } catch (_: Exception) {
-                    // The service may already have completed its own teardown.
-                }
+        fun stopExperimentRequest() {
+            if (!shouldRequestCamera) return
+            RecognitionExperimentBridge.attachSurfaceProvider(null)
+            RecognitionExperimentBridge.clearFrame()
+            val stop = Intent(activity, ProtectionService::class.java).apply {
+                action = ProtectionService.ACTION_EXPERIMENT_STOP
             }
+            try {
+                ContextCompat.startForegroundService(activity, stop)
+            } catch (_: Exception) {
+                // The service may already have completed its own teardown.
+            }
+        }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> startExperimentRequest()
+                Lifecycle.Event.ON_STOP -> stopExperimentRequest()
+                else -> Unit
+            }
+        }
+        activity.lifecycle.addObserver(lifecycleObserver)
+        if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            startExperimentRequest()
+        }
+        onDispose {
+            activity.lifecycle.removeObserver(lifecycleObserver)
+            stopExperimentRequest()
         }
     }
 
