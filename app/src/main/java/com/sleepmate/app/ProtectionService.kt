@@ -496,11 +496,17 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         if (requiresImmediateForegroundRefresh && foregroundMonitorJob?.isActive == true) {
             scope.launch {
+                val refreshGeneration = foregroundRefreshGeneration.get()
                 try {
                     refreshForegroundState()
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
+                    // Do not let an exception from this refresh overwrite a newer
+                    // recovery/selection/screen transition.
+                    if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
+                        return@launch
+                    }
                     SleepMateLog.add(
                         this@ProtectionService,
                         "服务恢复/监测应用列表变更后立即刷新前台状态失败；转为未知并暂停检测：" +
@@ -549,11 +555,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         lastMonitorHeartbeatAt = SystemClock.elapsedRealtime()
         foregroundMonitorJob = scope.launch {
             while (isActive) {
+                val refreshGeneration = foregroundRefreshGeneration.get()
                 try {
                     refreshForegroundState()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    // A newer refresh may have superseded this poll while it was
+                    // waiting for the foreground mutex. Its failure is no longer
+                    // authoritative and must not publish an unknown state.
+                    if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
+                        continue
+                    }
                     SleepMateLog.add(this@ProtectionService, "前台监测循环异常；前台状态转为未知并暂停检测，稍后重试：${e.javaClass.simpleName}: ${e.message}")
                     Log.e(TAG, "前台应用监测循环执行失败", e)
                     // An unexpected query/reducer failure means the cached foreground
