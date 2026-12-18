@@ -249,7 +249,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     experimentCameraActive = false
                     experimentRequestGeneration.incrementAndGet()
                     experimentCameraJob?.cancel()
-                    experimentCameraJob = null
                     stillSince = 0L
                     synchronized(cameraWindowStateLock) {
                         cameraWindowAcceptingFrames = false
