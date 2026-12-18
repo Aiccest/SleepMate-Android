@@ -4045,7 +4045,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } finally {
                     lifecycleRequests.clear()
                     try {
-                        if (!lifecycleRequests.hasExperimentHolders()) {
+                        if (lifecycleRequests.hasExperimentHolders()) {
+                            activeInstance?.stopFormalMonitoringForExperiment()
+                        } else {
                             context.stopService(Intent(context, ProtectionService::class.java))
                         }
                     } catch (error: Exception) {
