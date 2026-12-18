@@ -222,6 +222,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var mlKitCompleteCountInWindow = 0
     @Volatile private var framesWithFaceInWindow = 0
     private var serviceCreatedAtElapsed = 0L
+    private var serviceCreatedAtWallTimeMs = 0L
     private val triggered = AtomicBoolean(false)
 
     // Read diagnostic switches once per admitted frame. A user toggle takes
@@ -328,6 +329,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         super.onCreate()
         activeInstance = this
         serviceCreatedAtElapsed = SystemClock.elapsedRealtime()
+        serviceCreatedAtWallTimeMs = System.currentTimeMillis()
         SleepMateLog.addCritical(
             this,
             "保护服务 onCreate；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；elapsedRealtime=$serviceCreatedAtElapsed；thread=${Thread.currentThread().name}；说明=单独记录创建时刻，用于区分绑定创建与启动命令交付延迟"
@@ -1023,10 +1025,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
         val selectedAppResumed = foreground in selected
-        if (serviceRecoveryNeedsFreshForegroundEvent && !selectedAppResumed) {
+        if (serviceRecoveryNeedsFreshForegroundEvent &&
+            !selectedAppResumed &&
+            lastForegroundEventTimestamp < serviceCreatedAtWallTimeMs
+        ) {
             // A restored desktop/other-app Activity may predate service recreation.
-            // Keep the state unknown until a new RESUMED event establishes the
-            // post-recovery foreground, rather than pinning a possibly stale false.
+            // Only a RESUMED event at or after this instance was created can prove
+            // that the user actually moved to another app during recovery.
             serviceRecoveryNeedsFreshForegroundEvent = false
             awaitingForegroundResumeAfterRecovery = true
             SleepMateLog.add(
