@@ -196,28 +196,30 @@ internal fun RecognitionExperimentScreen(
                                 )
                                 val offsetX = (size.width - snapshot.frameWidth * scale) / 2f
                                 val offsetY = (size.height - snapshot.frameHeight * scale) / 2f
-                                snapshot.faces.forEachIndexed { index, face ->
-                                    val left = offsetX + face.left * scale
-                                    val top = offsetY + face.top * scale
-                                    val right = offsetX + face.right * scale
-                                    val bottom = offsetY + face.bottom * scale
-                                    drawRect(
-                                        color = if (index == snapshot.targetIndex) Color.Yellow else Color.Cyan,
-                                        topLeft = Offset(left, top),
-                                        size = Size(right - left, bottom - top),
-                                        style = Stroke(width = 1.5.dp.toPx())
-                                    )
-                                    listOfNotNull(
-                                        face.leftEyeX?.let { x -> face.leftEyeY?.let { y -> x to y } },
-                                        face.rightEyeX?.let { x -> face.rightEyeY?.let { y -> x to y } }
-                                    ).forEach { eye ->
-                                        drawCircle(
+                                snapshot.targetIndex
+                                    ?.let { snapshot.faces.getOrNull(it) }
+                                    ?.let { face ->
+                                        val left = offsetX + face.left * scale
+                                        val top = offsetY + face.top * scale
+                                        val right = offsetX + face.right * scale
+                                        val bottom = offsetY + face.bottom * scale
+                                        drawRect(
                                             color = Color.Yellow,
-                                            radius = 3.dp.toPx(),
-                                            center = Offset(offsetX + eye.first * scale, offsetY + eye.second * scale)
+                                            topLeft = Offset(left, top),
+                                            size = Size(right - left, bottom - top),
+                                            style = Stroke(width = 1.5.dp.toPx())
                                         )
+                                        listOfNotNull(
+                                            face.leftEyeX?.let { x -> face.leftEyeY?.let { y -> x to y } },
+                                            face.rightEyeX?.let { x -> face.rightEyeY?.let { y -> x to y } }
+                                        ).forEach { eye ->
+                                            drawCircle(
+                                                color = Color.Yellow,
+                                                radius = 3.dp.toPx(),
+                                                center = Offset(offsetX + eye.first * scale, offsetY + eye.second * scale)
+                                            )
+                                        }
                                     }
-                                }
                             }
                         }
                     }
