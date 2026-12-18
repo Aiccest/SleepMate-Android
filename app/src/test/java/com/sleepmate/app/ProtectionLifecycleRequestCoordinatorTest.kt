@@ -255,6 +255,28 @@ class ProtectionLifecycleRequestCoordinatorTest {
     }
 
     @Test
+    fun delayedExperimentStartIsRejectedAfterItsLastHolderIsReleased() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.acquireExperimentHolder("experiment-page")
+        val requestId = coordinator.tryMarkPending()
+        assertNotNull(requestId)
+        coordinator.releaseExperimentHolder("experiment-page")
+
+        var foregroundStarted = false
+        val accepted = coordinator.acceptStartDelivery(
+            requestId,
+            desiredEnabled = { coordinator.hasExperimentHolders() }
+        ) {
+            foregroundStarted = true
+        }
+
+        assertFalse(accepted)
+        assertFalse(foregroundStarted)
+        assertFalse(coordinator.hasExperimentHolders())
+        assertFalse(coordinator.isPending())
+    }
+
+    @Test
     fun concurrentExperimentAcquiresKeepDistinctHolders() {
         val coordinator = ProtectionLifecycleRequestCoordinator()
         val ready = CountDownLatch(32)
