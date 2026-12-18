@@ -1483,7 +1483,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         var orientationAdmissionInitialized = false
         SleepMateLog.record(
             this,
-            "camera window #$windowId opening; duration=${CAMERA_WINDOW_MS}ms; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()}"
+            "camera window #$windowId opening; mode=${if (experimentOnly) "experiment_until_released" else "formal_${CAMERA_WINDOW_MS}ms"}; selector=DEFAULT_FRONT_CAMERA; verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()}"
         )
         try {
             SleepMateLog.record(this, "camera permission granted")
@@ -1978,7 +1978,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 null
             }
             activeExposureController = exposureController
-            SleepMateLog.record(this, "front camera bound; exposure capability detection started; analysis started; 10-second maximum timer begins")
+            SleepMateLog.record(this, if (experimentOnly) {
+                "experiment camera bound; shared ML Kit recognition active; formal evidence and protection actions disabled"
+            } else {
+                "front camera bound; exposure capability detection started; analysis started; 10-second maximum timer begins"
+            })
 
             val windowStartedAtElapsedMs = SystemClock.elapsedRealtime()
             while (
@@ -3807,7 +3811,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (lingeringAnalysis != null || lingeringPreview != null) {
                 val lingeringProvider = activeCameraProvider
                 val analyzerClearedAfterDestroy = runCameraCleanupStep("retry analyzer clear after lifecycle destroy") {
-                    lingeringAnalysis.clearAnalyzer()
+                    lingeringAnalysis?.clearAnalyzer()
                 }
                 val detachedAfterDestroy = runCameraCleanupStep("retry analysis unbind after lifecycle destroy") {
                     val lingeringUseCases = listOfNotNull(lingeringAnalysis, lingeringPreview)
