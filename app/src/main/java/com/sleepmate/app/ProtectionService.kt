@@ -1241,7 +1241,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun startExperimentCamera() {
-        if (running.value || !lifecycleRequests.hasExperimentHolders() ||
+        // The experiment is an independent camera client only while formal
+        // protection is disabled. "running" is published after startForeground,
+        // so it alone leaves a startup race where the experiment could bind first.
+        if (isProtectionDesired(this) || running.value ||
+            !lifecycleRequests.hasExperimentHolders() ||
             experimentCameraJob?.isActive == true
         ) return
         if (!screenInteractive) {
@@ -1258,7 +1262,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val thisJob = currentCoroutineContext()[Job]
             try {
                 while (isActive && lifecycleRequests.hasExperimentHolders() &&
-                    !running.value && screenInteractive && !isKeyguardLockedSafely()
+                    !isProtectionDesired(this@ProtectionService) && !running.value &&
+                    screenInteractive && !isKeyguardLockedSafely()
                 ) {
                     runCameraWindow(experimentOnly = true)
                     if (isActive && lifecycleRequests.hasExperimentHolders() && !running.value) {
