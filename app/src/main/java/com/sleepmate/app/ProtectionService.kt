@@ -328,6 +328,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             RecognitionExperimentBridge.publishStatus("正式保护正在运行；实验页不会启动摄像头")
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_EXPERIMENT_START && experimentCameraActive) {
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_EXPERIMENT_START && !isProtectionDesired(this) && !experimentCameraActive) {
             val experimentRequestId = experimentRequestGeneration.incrementAndGet()
             experimentCameraActive = true
