@@ -424,6 +424,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        // A newly accepted formal protection request takes ownership from an
+        // experiment session before the formal monitor can open its next window.
+        if (experimentCameraActive) {
+            experimentCameraActive = false
+            experimentCameraJob?.cancel()
+            RecognitionExperimentBridge.clearFrame()
+            RecognitionExperimentBridge.publishStatus("正式保护启动；实验识别已交还摄像头")
+        }
         // Let refreshForegroundState() load the selected targets first. With an
         // explicitly empty selection, Usage Access is unnecessary and must not
         // trigger a permission warning; non-empty selections are gated there.
@@ -3695,6 +3703,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Teardown must proceed even if critical diagnostics cannot be persisted.
         }
         running.value = false
+        experimentCameraActive = false
+        experimentCameraJob?.cancel()
         // Request markers are shared across service instances. Their request/delivery
         // paths own the transitions; clearing them during this instance's teardown
         // could erase a newer start already queued for its replacement.
