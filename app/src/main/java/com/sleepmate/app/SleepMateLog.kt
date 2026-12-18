@@ -117,7 +117,7 @@ object SleepMateLog {
 
     internal fun translateDiagnosticMessage(message: String): String {
         val exceptionStart = Regex(
-            """(?i)\\b(?:error|exception|cause)\\s*[:=]|\\b[A-Za-z0-9_]*(?:Exception|Error)\\b"""
+            """(?i)\b(?:error|exception|cause)\s*[:=]|\b[A-Za-z0-9_]*(?:Exception|Error)\b"""
         ).find(message)?.range?.first ?: message.length
         val ownedDiagnostic = message.substring(0, exceptionStart)
         val originalException = message.substring(exceptionStart)
