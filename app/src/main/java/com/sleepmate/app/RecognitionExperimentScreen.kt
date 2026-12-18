@@ -116,8 +116,10 @@ internal fun RecognitionExperimentScreen(
 
     DisposableEffect(activity, cameraGranted, protectionRunning, previewView) {
         val shouldRequestCamera = cameraGranted && !protectionRunning
+        var requestActive = false
         fun startExperimentRequest() {
-            if (!shouldRequestCamera) return
+            if (!shouldRequestCamera || requestActive) return
+            requestActive = true
             RecognitionExperimentBridge.clearFrame()
             RecognitionExperimentBridge.attachSurfaceProvider(previewView.surfaceProvider)
             val request = Intent(activity, ProtectionService::class.java).apply {
@@ -126,13 +128,16 @@ internal fun RecognitionExperimentScreen(
             try {
                 ContextCompat.startForegroundService(activity, request)
             } catch (error: Exception) {
+                requestActive = false
+                RecognitionExperimentBridge.attachSurfaceProvider(null)
                 RecognitionExperimentBridge.publishStatus(
                     "实验摄像头服务启动失败：${error.javaClass.simpleName}：${error.message ?: "未知错误"}"
                 )
             }
         }
         fun stopExperimentRequest() {
-            if (!shouldRequestCamera) return
+            if (!shouldRequestCamera || !requestActive) return
+            requestActive = false
             RecognitionExperimentBridge.attachSurfaceProvider(null)
             RecognitionExperimentBridge.clearFrame()
             val stop = Intent(activity, ProtectionService::class.java).apply {
@@ -146,8 +151,8 @@ internal fun RecognitionExperimentScreen(
         }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> startExperimentRequest()
-                Lifecycle.Event.ON_STOP -> stopExperimentRequest()
+                Lifecycle.Event.ON_RESUME -> startExperimentRequest()
+                Lifecycle.Event.ON_PAUSE -> stopExperimentRequest()
                 else -> Unit
             }
         }
