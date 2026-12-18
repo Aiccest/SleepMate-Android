@@ -727,6 +727,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             var resolvedRecentSnapshots: List<UsageEventSnapshot>? = null
             var resolvedState: UsageActivityState? = null
             var resolvedLastForegroundEventTimestamp = 0L
+            // Retain the widest successfully reconstructed state even when no
+            // Activity is currently resumed. A later retry can then read only
+            // events newer than this anchor instead of replaying 24 hours again.
+            var continuationState: UsageActivityState? = null
+            var continuationRecentSnapshots: List<UsageEventSnapshot> = emptyList()
+            var continuationLastForegroundEventTimestamp = 0L
             for (windowMs in recoveryWindows) {
                 val candidate = readEvents((now - windowMs).coerceAtLeast(0L)) ?: return false
                 // Do not widen an obsolete query after a screen or selection change.
@@ -764,6 +770,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 val candidateState = recovered.first
                 val candidateLatest = candidateState.latestActivityKey
+                continuationState = candidateState
+                continuationRecentSnapshots = recovered.second
+                continuationLastForegroundEventTimestamp = recovered.third
 
                 if (candidateLatest != null && (candidateState.resumedCounts[candidateLatest] ?: 0) > 0) {
                     resolvedRecentSnapshots = recovered.second
@@ -791,6 +800,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     reason = "前台历史回放后仍没有可确认的活动页面",
                     notificationMessage = "无法确认所选应用是否在前台；正在恢复前台状态"
                 )
+                // The history query itself succeeded, so its reducer state is a
+                // valid continuation point even though it did not identify an
+                // active page. Preserve only the overlap identities needed to
+                // make the next incremental query idempotent.
+                continuationState?.let { state ->
+                    usageActivityState = state
+                    lastForegroundEventTimestamp = continuationLastForegroundEventTimestamp
+                    lastUsageEventQueryAt = now
+                    processedUsageEvents.clear()
+                    val overlapKeys = continuationRecentSnapshots
+                        .filter { it.timestamp >= (now - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L) }
+                        .map { item ->
+                            "${item.timestamp}:${item.eventType}:${item.packageName}:${item.className.orEmpty()}"
+                        }
+                    processedUsageEvents.addAll(buildUsageEventDeduplicationKeys(overlapKeys))
+                    SleepMateLog.add(
+                        this,
+                        "前台历史回放已建立增量续接点；后续仅查询新事件及5秒重叠区，不重复回放完整历史"
+                    )
+                }
                 return false
             }
 
