@@ -85,9 +85,10 @@ internal class ProtectionLifecycleRequestCoordinator {
     fun acceptStartDelivery(
         requestId: Long?,
         desiredEnabled: () -> Boolean,
+        allowWhenStopPending: Boolean = false,
         startForeground: () -> Unit
     ): Boolean = withLock {
-        if (stopPending || !desiredEnabled()) {
+        if ((stopPending && !allowWhenStopPending) || !desiredEnabled()) {
             clearDelivered(requestId)
             false
         } else {
