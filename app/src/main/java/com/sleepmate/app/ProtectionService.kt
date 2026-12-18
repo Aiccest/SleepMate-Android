@@ -334,6 +334,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (intent?.action == ACTION_EXPERIMENT_START && experimentCameraActive) {
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_EXPERIMENT_START && isProtectionDesired(this)) {
+            RecognitionExperimentBridge.publishStatus("正式保护已启用；实验页不会启动摄像头")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_EXPERIMENT_START && !isProtectionDesired(this) && !experimentCameraActive) {
             val experimentRequestId = experimentRequestGeneration.incrementAndGet()
             experimentCameraActive = true
@@ -3946,7 +3951,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val KEY_PROTECTION_DESIRED = "protection_enabled"
         private const val EXTRA_START_REQUEST_ID = "protection_start_request_id"
 
-        private fun isProtectionDesired(context: Context): Boolean {
+        internal fun isProtectionDesired(context: Context): Boolean {
             return try {
                 context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
                     .getBoolean(KEY_PROTECTION_DESIRED, false)
