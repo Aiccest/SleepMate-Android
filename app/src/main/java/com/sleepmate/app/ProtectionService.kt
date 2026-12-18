@@ -25,6 +25,9 @@ import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.os.Process
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -60,6 +63,9 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class ProtectionService : LifecycleService(), SensorEventListener {
+    private val mediaPauseFocusChangeListener = AudioManager.OnAudioFocusChangeListener { }
+    @Volatile private var mediaPauseAudioFocusRequest: AudioFocusRequest? = null
+    @Volatile private var mediaPauseAudioFocusHeld = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val detectorLock = Any()
@@ -481,6 +487,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // notification guard mistakes this failed instance for a live one.
                 val wasRunning = running.value
                 running.value = false
+        abandonMediaPauseAudioFocus()
                 if (wasRunning) {
                     try {
                         stopForeground(true)
@@ -4078,25 +4085,76 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun pauseForegroundMediaBestEffort() {
-        // Only dispatch a global media key while the foreground monitor still
-        // confirms that a selected app is in front. The system routes the key
-        // to the active media session; do not guess a package or send a stale
-        // event when foreground state is unknown.
+        // Only dispatch global media controls while a selected app is confirmed
+        // in front. Unknown foreground state must never pause an unrelated player.
         if (!foregroundStateKnown || !targetAppForeground) {
             val reason = if (!foregroundStateKnown) "前台状态未知" else "当前没有所选应用处于前台"
-            SleepMateLog.add(this, "$reason；跳过系统媒体暂停按键分发，继续保护流程")
+            SleepMateLog.add(this, "$reason；跳过系统媒体暂停和音频焦点请求，继续保护流程")
             return
         }
 
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.dispatchMediaKeyEvent(
             KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)
         )
         audioManager.dispatchMediaKeyEvent(
             KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)
         )
-        SleepMateLog.add(this, "已通过AudioManager向Android系统分发MEDIA_PAUSE按键；播放器是否响应由当前媒体会话决定")
-        updateNotification("已向系统发送媒体暂停指令；正在返回桌面")
+
+        // Also take permanent media focus, matching the system-level strategy:
+        // this asks the active player to yield audio focus instead of relying
+        // solely on its handling of the media-button event.
+        val focusResult = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(mediaPauseFocusChangeListener)
+                .build()
+            mediaPauseAudioFocusRequest = request
+            audioManager.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                mediaPauseFocusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+        mediaPauseAudioFocusHeld = focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+
+        val focusDescription = when (focusResult) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "已获得音频焦点"
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> "音频焦点请求已延迟"
+            AudioManager.AUDIOFOCUS_REQUEST_FAILED -> "音频焦点请求未获批准"
+            else -> "音频焦点请求结果=$focusResult"
+        }
+        SleepMateLog.add(
+            this,
+            "已通过AudioManager向Android系统分发MEDIA_PAUSE按键；$focusDescription；播放器是否暂停仍由当前媒体会话决定"
+        )
+        updateNotification("已向系统发送媒体暂停和音频焦点请求；正在返回桌面")
+    }
+
+    private fun abandonMediaPauseAudioFocus() {
+        if (!mediaPauseAudioFocusHeld) return
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mediaPauseAudioFocusRequest?.let(audioManager::abandonAudioFocusRequest)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(mediaPauseFocusChangeListener)
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "释放媒体暂停音频焦点失败", error)
+        } finally {
+            mediaPauseAudioFocusHeld = false
+            mediaPauseAudioFocusRequest = null
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
