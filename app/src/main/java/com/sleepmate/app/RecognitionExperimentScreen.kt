@@ -84,6 +84,8 @@ internal fun RecognitionExperimentScreen(
             var bound = false
             var disposed = false
             var connectedBinder: ProtectionService.ExperimentBinder? = null
+            lateinit var stopExperimentPageSession: () -> Unit
+            lateinit var startExperimentPageSession: () -> Unit
 
             val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, binder: android.os.IBinder?) {
@@ -112,19 +114,21 @@ internal fun RecognitionExperimentScreen(
                 }
 
                 override fun onBindingDied(name: ComponentName?) {
-                    connectedBinder?.attachPreview(null)
-                    connectedBinder = null
-                    service = null
-                    recognition = null
-                    connectionStatus = "服务绑定已失效"
+                    stopExperimentPageSession()
+                    connectionStatus = "服务绑定已失效，正在重新连接…"
+                    // Android requires a fresh bind after onBindingDied. Reacquire
+                    // the holder as well so a dying service cannot leave a stale
+                    // experiment request behind.
+                    startExperimentPageSession()
                 }
 
                 override fun onNullBinding(name: ComponentName?) {
+                    stopExperimentPageSession()
                     connectionStatus = "服务未提供绑定接口"
                 }
             }
 
-            fun stopExperimentPageSession() {
+            stopExperimentPageSession = {
                 connectedBinder?.attachPreview(null)
                 connectedBinder = null
                 service = null
@@ -139,7 +143,7 @@ internal fun RecognitionExperimentScreen(
                 }
             }
 
-            fun startExperimentPageSession() {
+            startExperimentPageSession = {
                 if (disposed || acquired ||
                     !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
                 ) return
