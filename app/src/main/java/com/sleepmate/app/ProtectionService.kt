@@ -3988,7 +3988,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     inner class ExperimentBinder : android.os.Binder() {
         fun service(): ProtectionService = this@ProtectionService
-        internal fun recognition() = experimentRecognition
         fun attachPreview(surfaceProvider: Preview.SurfaceProvider?) {
             experimentPreviewSurfaceProvider = surfaceProvider
             activePreview?.setSurfaceProvider(surfaceProvider)
