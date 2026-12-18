@@ -3894,6 +3894,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             explicitRestartAfterStop: Boolean = false
         ) {
             lifecycleRequests.withLock {
+                // An experiment holder can attach to the already-running formal
+                // service. Delivering ACTION_EXPERIMENT_START to that instance
+                // would replace its protection notification with experiment text
+                // and take the experiment-only early return in onStartCommand().
+                if (action == ACTION_EXPERIMENT_START && running.value) return@withLock
                 if (lifecycleRequests.shouldSkipStart(
                         action == ACTION_RECONCILE,
                         running.value,
