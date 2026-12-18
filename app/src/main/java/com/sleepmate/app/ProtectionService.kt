@@ -686,16 +686,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 INITIAL_USAGE_EVENT_WINDOW_MS / 4L,   // 6 hours: intermediate fallback
                 INITIAL_USAGE_EVENT_WINDOW_MS        // 24-hour hard maximum
             )
-            var resolvedSnapshots: List<UsageEventSnapshot>? = null
+            var resolvedRecentSnapshots: List<UsageEventSnapshot>? = null
             var resolvedState: UsageActivityState? = null
+            var resolvedLastForegroundEventTimestamp = 0L
             for (windowMs in recoveryWindows) {
                 val candidate = readEvents((now - windowMs).coerceAtLeast(0L)) ?: return false
                 // Do not widen an obsolete query after a screen or selection change.
                 if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
                     return false
                 }
-                val candidateState = withContext(Dispatchers.Default) {
+                val recovered = withContext(Dispatchers.Default) {
                     val state = UsageActivityState()
+                    val recentEvents = ArrayList<UsageEventSnapshot>()
+                    var latestResumedTimestamp = 0L
+                    val overlapStart = (now - USAGE_EVENT_OVERLAP_MS).coerceAtLeast(0L)
                     for ((index, item) in candidate.withIndex()) {
                         // A large replay is CPU work too. Stop it promptly when the
                         // target selection or screen state invalidates this snapshot.
@@ -708,17 +712,25 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             state, item.eventType, item.packageName,
                             item.className, Build.VERSION.SDK_INT
                         )
+                        if (item.timestamp >= overlapStart) recentEvents += item
+                        if (isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) &&
+                            item.timestamp > latestResumedTimestamp
+                        ) {
+                            latestResumedTimestamp = item.timestamp
+                        }
                     }
-                    state
+                    Triple(state, recentEvents, latestResumedTimestamp)
                 } ?: return false
                 if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
                     return false
                 }
+                val candidateState = recovered.first
                 val candidateLatest = candidateState.latestActivityKey
 
                 if (candidateLatest != null && (candidateState.resumedCounts[candidateLatest] ?: 0) > 0) {
-                    resolvedSnapshots = candidate
+                    resolvedRecentSnapshots = recovered.second
                     resolvedState = candidateState
+                    resolvedLastForegroundEventTimestamp = recovered.third
                     val recoveredActivePages = candidateState.resumedCounts.entries
                         .filter { it.key.substringBefore('\u0000') in selected }
                         .joinToString(",") { entry ->
@@ -732,7 +744,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
 
-            snapshots = resolvedSnapshots ?: run {
+            snapshots = resolvedRecentSnapshots ?: run {
                 SleepMateLog.add(
                     this,
                     "前台历史恢复仍无法明确；已达到24小时最大回放范围；保持待确认并稍后重试，不将未知状态判定为离开目标应用"
@@ -747,6 +759,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Keep the reconstructed state; replaying the same history again below
             // would repeat the expensive reducer pass without changing its result.
             usageActivityState = checkNotNull(resolvedState)
+            lastForegroundEventTimestamp = resolvedLastForegroundEventTimestamp
             processedUsageEvents.clear()
         } else {
             snapshots = readEvents(
@@ -785,7 +798,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 if (!processedUsageEvents.add("$baseKey:$occurrence")) continue
             }
 
-            val eventTypeName = when {
+            val eventTypeName = if (isInitialRecovery) null else when {
                 isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) -> "RESUMED"
                 isUsageActivityPausedEvent(item.eventType, Build.VERSION.SDK_INT) -> "PAUSED"
                 else -> null
@@ -796,7 +809,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     className, Build.VERSION.SDK_INT
                 )
             }
-            if (isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) &&
+            if (!isInitialRecovery &&
+                isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) &&
                 item.timestamp > lastForegroundEventTimestamp
             ) {
                 lastForegroundEventTimestamp = item.timestamp
