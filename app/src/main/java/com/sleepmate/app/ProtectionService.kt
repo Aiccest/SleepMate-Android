@@ -278,6 +278,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         "实验摄像头已暂停；等待屏幕亮起"
                     } else "屏幕已关闭；睡眠检测与摄像头已停止")
                 }
+                Intent.ACTION_USER_PRESENT -> {
+                    if (!running.value && lifecycleRequests.hasExperimentHolders()) {
+                        startExperimentCamera()
+                    }
+                }
                 Intent.ACTION_SCREEN_ON -> {
                     screenInteractive = true
                     SleepMateLog.add(this@ProtectionService, "屏幕亮起广播；检查并恢复前台应用监测")
@@ -327,6 +332,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         // Register before taking the initial snapshot. Reading first can miss a
         // screen transition between the query and registration, leaving this
@@ -1990,7 +1996,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 !awakeConfirmedInWindow &&
                 !sleepCandidateInWindow &&
                 !triggered.get() &&
-                !cameraWindowInvalidated.get()
+                !cameraWindowInvalidated.get() &&
+                (!experimentOnly || !isKeyguardLockedSafely())
             ) {
                 delay(50L)
             }
