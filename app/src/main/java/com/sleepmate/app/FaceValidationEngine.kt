@@ -66,7 +66,10 @@ internal class FaceValidationEngine(
         frameWidth: Int = 640,
         frameHeight: Int = 480
     ): Int? {
-        if (frameWidth <= 0 || frameHeight <= 0) return null
+        if (frameWidth <= 0 || frameHeight <= 0) {
+            recordUnusableFrame()
+            return null
+        }
         val eligibleIndexes = acceptedIndexes.filter { index ->
             candidates.getOrNull(index)?.let { face ->
                 face.left.isFinite() && face.top.isFinite() &&
