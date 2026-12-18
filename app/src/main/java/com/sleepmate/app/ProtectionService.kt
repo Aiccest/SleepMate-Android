@@ -1240,6 +1240,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         delay(250L)
                     }
                 }
+                if (isActive && lifecycleRequests.hasExperimentHolders() && !running.value) {
+                    if (!screenInteractive) updateNotification("实验摄像头已暂停；等待屏幕亮起")
+                    else if (isKeyguardLockedSafely()) updateNotification("实验摄像头已暂停；等待解锁")
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
