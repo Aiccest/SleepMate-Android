@@ -78,9 +78,9 @@ internal class ProtectionLifecycleRequestCoordinator {
     }
 
     /**
-     * Applies the same serialized decision used when Android delivers a queued
-     * start: reject stale deliveries after an explicit stop, or accept the
-     * current desired state and clear stop-pending only around foreground startup.
+     * Applies the serialized decision used when Android delivers a queued start.
+     * Formal starts remain rejected after an explicit stop. An experiment-only
+     * start may keep the service alive while that stop gate remains closed.
      */
     fun acceptStartDelivery(
         requestId: Long?,
