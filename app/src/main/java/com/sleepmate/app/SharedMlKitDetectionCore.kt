@@ -450,7 +450,9 @@ internal class SharedMlKitDetectionCore(
                         )
                         val targetIndex = validationEngine.targetMlKitIndexForFrame(
                             detection.faces,
-                            validation.acceptedIndexes
+                            validation.acceptedIndexes,
+                            orientedFrame.frameWidth,
+                            orientedFrame.frameHeight
                         )
                         val targetFace = targetIndex?.let { detection.faces.getOrNull(it) }
                         completion.setResult(
