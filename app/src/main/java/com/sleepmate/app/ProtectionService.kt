@@ -1333,7 +1333,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             elevation = dp(12).toFloat()
         }
         val title = android.widget.TextView(this).apply { text = "你还醒着吗？"; textSize = 19f; setTextColor(android.graphics.Color.WHITE); gravity = android.view.Gravity.CENTER }
-        val detail = android.widget.TextView(this).apply { text = "如果仍在使用手机，请点击下方按钮"; textSize = 14f; setTextColor(android.graphics.Color.LTGRAY); gravity = android.view.Gravity.CENTER; setPadding(0, dp(8), 0, dp(14)) }
+        val detail = android.widget.TextView(this).apply { text = "10秒内点击下方按钮，表示你仍然清醒"; textSize = 14f; setTextColor(android.graphics.Color.LTGRAY); gravity = android.view.Gravity.CENTER; setPadding(0, dp(8), 0, dp(14)) }
         val awake = android.widget.Button(this).apply { text = "我还醒着" }
         panel.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
         panel.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
