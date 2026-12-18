@@ -250,7 +250,7 @@ internal fun RecognitionExperimentScreen(
                                             color = Color.Yellow,
                                             topLeft = Offset(left, top),
                                             size = Size(right - left, bottom - top),
-                                            style = Stroke(width = 1.0f)
+                                            style = Stroke(width = 0.7f)
                                         )
                                         listOfNotNull(
                                             face.leftEyeX?.let { x -> face.leftEyeY?.let { y -> x to y } },
@@ -258,7 +258,7 @@ internal fun RecognitionExperimentScreen(
                                         ).forEach { eye ->
                                             drawCircle(
                                                 color = Color.Yellow,
-                                                radius = 2.5f,
+                                                radius = 1.5f,
                                                 center = Offset(
                                                     offsetX + eye.first * scale,
                                                     offsetY + eye.second * scale
