@@ -1127,9 +1127,6 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     var periodMenuExpanded by remember { mutableStateOf(false) }
     var loggingEnabled by remember { mutableStateOf(SleepMateLog.isLoggingEnabled(activity)) }
     var keyLogsEnabled by remember { mutableStateOf(SleepMateLog.isKeyLogsEnabled(activity)) }
-    var verboseCameraDiagnostics by remember {
-        mutableStateOf(SleepMateLog.isVerboseCameraDiagnosticsEnabled(activity))
-    }
     var verboseRuntimeDiagnostics by remember {
         mutableStateOf(SleepMateLog.isVerboseRuntimeDiagnosticsEnabled(activity))
     }
