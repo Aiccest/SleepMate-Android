@@ -1290,64 +1290,135 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this))
             return
         }
+
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
-        val panel = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(16))
-            setBackgroundColor(android.graphics.Color.rgb(35, 39, 48))
-            elevation = dp(12).toFloat()
+        val root = android.widget.FrameLayout(this).apply {
+            // Deep graphite scrim: the app remains faintly visible underneath,
+            // while the confirmation becomes the only visual focus.
+            setBackgroundColor(android.graphics.Color.argb(232, 9, 11, 15))
+            isClickable = true
+            isFocusable = false
         }
-        val title = android.widget.TextView(this).apply { text = "你还醒着吗？"; textSize = 19f; setTextColor(android.graphics.Color.WHITE); gravity = android.view.Gravity.CENTER }
-        val detail = android.widget.TextView(this).apply { text = "10秒内点击下方按钮，表示你仍然清醒"; textSize = 14f; setTextColor(android.graphics.Color.LTGRAY); gravity = android.view.Gravity.CENTER; setPadding(0, dp(8), 0, dp(14)) }
-        val awake = android.widget.Button(this).apply { text = "我还醒着" }
-        val countdownSize = dp(104)
+        val content = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(dp(30), dp(34), dp(30), dp(34))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.argb(185, 25, 29, 36))
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), android.graphics.Color.argb(55, 255, 255, 255))
+            }
+            elevation = dp(18).toFloat()
+        }
+        val eyebrow = android.widget.TextView(this).apply {
+            text = "S L E E P M A T E"
+            textSize = 11f
+            letterSpacing = 0.22f
+            setTextColor(android.graphics.Color.rgb(157, 165, 178))
+            gravity = android.view.Gravity.CENTER
+        }
+        val title = android.widget.TextView(this).apply {
+            text = "你还醒着吗？"
+            textSize = 25f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, dp(18), 0, dp(8))
+        }
+        val detail = android.widget.TextView(this).apply {
+            text = "轻触下方按钮，继续保持清醒"
+            textSize = 14f
+            setTextColor(android.graphics.Color.rgb(170, 178, 190))
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, 0, 0, dp(28))
+        }
+        val countdownSize = dp(156)
         val countdown = object : android.view.View(this) {
             private val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.DKGRAY
+                color = android.graphics.Color.argb(75, 210, 218, 230)
                 style = android.graphics.Paint.Style.STROKE
-                strokeWidth = dp(6).toFloat()
+                strokeWidth = dp(5).toFloat()
                 strokeCap = android.graphics.Paint.Cap.ROUND
             }
             private val progressPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.rgb(255, 190, 70)
+                color = android.graphics.Color.rgb(222, 228, 238)
                 style = android.graphics.Paint.Style.STROKE
-                strokeWidth = dp(6).toFloat()
+                strokeWidth = dp(5).toFloat()
                 strokeCap = android.graphics.Paint.Cap.ROUND
             }
             private val numberPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.WHITE
-                textSize = dp(30).toFloat()
+                textSize = dp(43).toFloat()
                 textAlign = android.graphics.Paint.Align.CENTER
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+            }
+            private val unitPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.rgb(157, 165, 178)
+                textSize = dp(11).toFloat()
+                textAlign = android.graphics.Paint.Align.CENTER
+                letterSpacing = 0f
             }
             var remainingFraction: Float = 1f
                 set(value) { field = value.coerceIn(0f, 1f); invalidate() }
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
-                val inset = dp(10).toFloat()
+                val inset = dp(9).toFloat()
                 val bounds = android.graphics.RectF(inset, inset, width - inset, height - inset)
                 canvas.drawArc(bounds, 0f, 360f, false, trackPaint)
                 if (remainingFraction > 0f) {
                     canvas.drawArc(bounds, -90f, 360f * remainingFraction, false, progressPaint)
                 }
                 val seconds = kotlin.math.ceil(10f * remainingFraction).toInt().coerceAtLeast(0)
-                val baseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f
-                canvas.drawText(seconds.toString(), width / 2f, baseline, numberPaint)
+                val centerX = width / 2f
+                val numberBaseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f - dp(5)
+                canvas.drawText(seconds.toString(), centerX, numberBaseline, numberPaint)
+                canvas.drawText("秒", centerX, numberBaseline + dp(25), unitPaint)
             }
         }
-        panel.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
-        panel.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
-        panel.addView(countdown, android.widget.LinearLayout.LayoutParams(countdownSize, countdownSize).apply {
+        val awake = android.widget.Button(this).apply {
+            text = "我还醒着"
+            textSize = 16f
+            isAllCaps = false
+            setTextColor(android.graphics.Color.rgb(20, 23, 29))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(232, 236, 243))
+                cornerRadius = dp(16).toFloat()
+            }
+            minHeight = dp(54)
+            elevation = dp(2).toFloat()
+        }
+
+        content.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
+        content.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
+        content.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
+        content.addView(countdown, android.widget.LinearLayout.LayoutParams(countdownSize, countdownSize).apply {
             gravity = android.view.Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(12)
+            bottomMargin = dp(30)
         })
-        panel.addView(awake, android.widget.LinearLayout.LayoutParams(-1, -2))
-        val params = WindowManager.LayoutParams(dp(300), WindowManager.LayoutParams.WRAP_CONTENT,
+        content.addView(awake, android.widget.LinearLayout.LayoutParams(-1, dp(54)))
+        root.addView(content, android.widget.FrameLayout.LayoutParams(
+            dp(320), -2, android.view.Gravity.CENTER
+        ).apply {
+            leftMargin = dp(24)
+            rightMargin = dp(24)
+        })
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = android.view.Gravity.CENTER }
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            android.graphics.PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = android.view.Gravity.CENTER
+            // Do not dim the app separately; the root view supplies the designed scrim.
+            dimAmount = 0f
+        }
+
         fun dismissPrompt() {
             sleepPromptJob?.cancel(); sleepPromptJob = null
             val old = sleepPromptView; sleepPromptView = null
@@ -1363,27 +1434,26 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.add(this, "用户点击我还醒着；本轮睡眠保护取消")
             scheduleDetection(interval, requireIdle = true)
         }
-        try { wm.addView(panel, params); sleepPromptView = panel }
+        try { wm.addView(root, params); sleepPromptView = root }
         catch (error: Exception) {
-            SleepMateLog.add(this, "睡眠确认叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
+            SleepMateLog.add(this, "睡眠确认全屏叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
             updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限")
             unregisterMotionSensor("睡眠确认叠层显示失败", "按设定间隔重试")
             scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this))
             return
         }
         updateNotification("正在等待睡眠确认提示响应（最多10秒）")
-        SleepMateLog.add(this, "已显示睡眠确认叠层；timeoutMs=10000")
+        SleepMateLog.add(this, "已显示全屏睡眠确认叠层；style=deep_graphite；timeoutMs=10000")
         unregisterMotionSensor("睡眠确认叠层已显示", "等待用户响应")
         sleepPromptJob = scope.launch {
-            val startedAt = SystemClock.elapsedRealtime()
-            val deadline = startedAt + 10_000L
+            val deadline = SystemClock.elapsedRealtime() + 10_000L
             while (isActive) {
                 val remainingMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
                 countdown.remainingFraction = remainingMs / 10_000f
                 if (remainingMs == 0L) break
                 delay(minOf(50L, remainingMs))
             }
-            if (sleepPromptView === panel) {
+            if (sleepPromptView === root) {
                 countdown.remainingFraction = 0f
                 dismissPrompt()
                 if (screenInteractive && targetAppForeground && foregroundStateKnown && !isKeyguardLockedSafely() && isProtectionDesired(this@ProtectionService))
