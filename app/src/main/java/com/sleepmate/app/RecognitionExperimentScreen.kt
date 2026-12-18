@@ -43,6 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import java.util.Locale
 import kotlin.math.min
@@ -148,7 +150,8 @@ internal fun RecognitionExperimentScreen(
                     } else if (manualPreviewRequested) {
                         ManualCameraPreview(
                             modifier = Modifier.fillMaxWidth().height(280.dp),
-                            onStatus = { manualPreviewStatus = it }
+                            onStatus = { manualPreviewStatus = it },
+                            onStopped = { manualPreviewRequested = false }
                         )
                         Text(
                             manualPreviewStatus,
@@ -304,7 +307,8 @@ internal fun RecognitionExperimentScreen(
 @Composable
 private fun ManualCameraPreview(
     modifier: Modifier = Modifier,
-    onStatus: (String) -> Unit
+    onStatus: (String) -> Unit,
+    onStopped: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = context as? LifecycleOwner
@@ -326,8 +330,32 @@ private fun ManualCameraPreview(
             onDispose { }
         } else {
             var active = true
+            var released = false
             var boundProvider: ProcessCameraProvider? = null
             var boundPreview: Preview? = null
+            fun releaseCamera() {
+                if (released) return
+                released = true
+                active = false
+                try {
+                    val provider = boundProvider
+                    val preview = boundPreview
+                    if (provider != null && preview != null) provider.unbind(preview)
+                } catch (_: Exception) {
+                    // The preview is optional; releasing the process-wide gate is
+                    // still required so formal protection can acquire the camera.
+                } finally {
+                    lease.close()
+                }
+            }
+            val lifecycleObserver = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) {
+                    releaseCamera()
+                    onStatus("应用进入后台，手动预览已自动停止。")
+                    onStopped()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
             onStatus("正在申请前置摄像头…")
             try {
                 val providerFuture = ProcessCameraProvider.getInstance(context)
@@ -348,26 +376,17 @@ private fun ManualCameraPreview(
                         onStatus("手动预览中；此画面不参与正式识别或锁屏判断。")
                     } catch (error: Exception) {
                         onStatus("手动预览启动失败：${error.javaClass.simpleName}")
-                        lease.close()
+                        releaseCamera()
                     }
                 }, ContextCompat.getMainExecutor(context))
             } catch (error: Exception) {
-                lease.close()
                 onStatus("手动预览初始化失败：${error.javaClass.simpleName}")
+                releaseCamera()
             }
 
             onDispose {
-                active = false
-                try {
-                    val provider = boundProvider
-                    val preview = boundPreview
-                    if (provider != null && preview != null) provider.unbind(preview)
-                } catch (_: Exception) {
-                    // The preview is optional; releasing the process-wide gate is
-                    // still required so formal protection can acquire the camera.
-                } finally {
-                    lease.close()
-                }
+                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                releaseCamera()
             }
         }
     }
