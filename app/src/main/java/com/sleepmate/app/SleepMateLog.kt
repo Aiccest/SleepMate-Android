@@ -70,7 +70,7 @@ object SleepMateLog {
     }
 
     // Translate SleepMate-owned diagnostic labels at the single logging boundary.
-    // Android/ML Kit exception class names, error codes, package names and values remain intact.
+    // Platform exception class names, error codes, package names and values remain intact.
     private val diagnosticTranslations = mapOf(
         "instance" to "服务实例",
         "pid" to "进程编号",
