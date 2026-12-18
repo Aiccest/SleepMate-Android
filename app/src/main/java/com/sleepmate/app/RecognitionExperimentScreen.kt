@@ -143,10 +143,10 @@ internal fun RecognitionExperimentScreen(
                 }
             }
 
-            startExperimentPageSession = {
+            startExperimentPageSession = start@{
                 if (disposed || acquired ||
                     !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-                ) return
+                ) return@start
                 try {
                     ProtectionService.acquireExperiment(activity, holderToken)
                     acquired = true
