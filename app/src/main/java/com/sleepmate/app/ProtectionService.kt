@@ -690,6 +690,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // A newer recovery/selection/screen transition may have invalidated
+                // this read while UsageStatsManager was suspended on the IO dispatcher.
+                // A stale failure must not clear the state established by that newer request.
+                if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
+                    return null
+                }
                 SleepMateLog.add(
                     this,
                     "UsageStats前台事件查询/读取失败：${e.javaClass.simpleName}: ${e.message}；状态转为未知，暂停检测并稍后重试"
@@ -699,6 +705,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 return null
             }
             if (snapshots == null) {
+                // Treat a null result like an exception: only the current refresh
+                // generation is allowed to publish an unknown foreground state.
+                if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
+                    return null
+                }
                 SleepMateLog.add(
                     this,
                     "UsageStats前台事件查询返回null；本轮状态转为未知并稍后重试"
