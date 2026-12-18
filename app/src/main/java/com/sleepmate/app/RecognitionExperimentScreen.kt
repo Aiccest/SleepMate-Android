@@ -152,9 +152,6 @@ internal fun RecognitionExperimentScreen(
             }
         }
         activity.lifecycle.addObserver(lifecycleObserver)
-        if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            startExperimentRequest()
-        }
         onDispose {
             activity.lifecycle.removeObserver(lifecycleObserver)
             stopExperimentRequest()
