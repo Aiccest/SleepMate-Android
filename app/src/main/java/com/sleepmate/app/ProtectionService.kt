@@ -1454,6 +1454,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private suspend fun performProtection() {
+        val currentJob = currentCoroutineContext()[Job]
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
         // enterSleepCandidate() is the single foreground-eligibility gate.
         // Once it commits the candidate, leaving the selected app is expected
