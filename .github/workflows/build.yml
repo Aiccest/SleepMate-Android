@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+      - variant/2506-no-camera-overlay
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
       - experiment/build645-locked-roll-recovery
