@@ -366,9 +366,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 deliveredStartRequestId,
                 {
                     val protectionDesired = isProtectionDesired(this)
-                    experimentOnlyStart = experimentStartAction && !protectionDesired
+                    experimentOnlyStart = experimentStartAction && (lifecycleRequests.isStopPending() || !protectionDesired)
                     if (experimentOnlyStart) lifecycleRequests.hasExperimentHolders() else protectionDesired
-                }
+                },
+                allowWhenStopPending = experimentStartAction
             ) {
                 if (intent == null) {
                     SleepMateLog.add(this, "系统以null intent重建服务；用户期望保持开启=true；继续初始化前台服务和监测循环")
@@ -4233,7 +4234,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             if (service != null) {
                                 service.stopFormalMonitoringForExperiment()
                             } else {
-                                lifecycleRequests.clearStopPending()
                                 requestServiceStart(context, ACTION_EXPERIMENT_START)
                             }
                         } else {
