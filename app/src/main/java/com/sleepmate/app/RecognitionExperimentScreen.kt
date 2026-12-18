@@ -147,7 +147,12 @@ internal fun RecognitionExperimentScreen(
             try {
                 ContextCompat.startForegroundService(activity, stop)
             } catch (_: Exception) {
-                // The service may already have completed its own teardown.
+                // If Android rejects the stop command while the Activity is leaving
+                // the foreground, stopping this experiment-only service is still
+                // safe. Never stop a service that owns or is recovering protection.
+                if (!ProtectionService.running.value && !ProtectionService.isProtectionDesired(activity)) {
+                    activity.stopService(stop)
+                }
             }
         }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
