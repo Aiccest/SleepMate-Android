@@ -201,6 +201,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var cameraJob: Job? = null
     private var experimentCameraJob: Job? = null
     @Volatile private var experimentCameraActive = false
+    private val experimentRequestGeneration = AtomicLong(0L)
     private var protectionJob: Job? = null
     private val cameraMutex = Mutex()
     @Volatile private var cameraWindowId = 0L
@@ -242,6 +243,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraJob?.cancel()
                     cameraJob = null
                     experimentCameraActive = false
+                    experimentRequestGeneration.incrementAndGet()
                     experimentCameraJob?.cancel()
                     experimentCameraJob = null
                     stillSince = 0L
@@ -326,7 +328,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             RecognitionExperimentBridge.publishStatus("正式保护正在运行；实验页不会启动摄像头")
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_EXPERIMENT_START && !isProtectionDesired(this)) {
+        if (intent?.action == ACTION_EXPERIMENT_START && !isProtectionDesired(this) && !experimentCameraActive) {
+            val experimentRequestId = experimentRequestGeneration.incrementAndGet()
             experimentCameraActive = true
             try {
                 startForeground(NOTIFICATION_ID, notification("识别实验运行中；不执行睡眠判定或锁屏"))
@@ -347,8 +350,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         RecognitionExperimentBridge.publishStatus("正式识别流程异常：${error.javaClass.simpleName}：${error.message ?: "未知错误"}")
                         SleepMateLog.record(this@ProtectionService, "recognition experiment camera failed: ${error.javaClass.simpleName}: ${error.message}")
                     } finally {
-                        if (experimentCameraActive) experimentCameraActive = false
-                        if (!running.value && !isProtectionDesired(this@ProtectionService)) {
+                        if (experimentRequestGeneration.get() == experimentRequestId) {
+                            experimentCameraActive = false
+                        }
+                        if (!experimentCameraActive && !running.value && !isProtectionDesired(this@ProtectionService)) {
                             stopForeground(true)
                             stopSelf()
                         }
@@ -359,13 +364,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         if (intent?.action == ACTION_EXPERIMENT_STOP) {
             experimentCameraActive = false
+            experimentRequestGeneration.incrementAndGet()
             experimentCameraJob?.cancel()
             RecognitionExperimentBridge.clearFrame()
             RecognitionExperimentBridge.publishStatus("实验识别已停止")
             if (running.value) return START_NOT_STICKY
             if (!isProtectionDesired(this)) {
-                stopForeground(true)
-                stopSelf(startId)
+                if (experimentCameraJob == null || experimentCameraJob?.isCompleted == true) {
+                    stopForeground(true)
+                    stopSelf(startId)
+                }
                 return START_NOT_STICKY
             }
             // If protection became desired while the experiment page was closing,
@@ -435,6 +443,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // experiment session before the formal monitor can open its next window.
         if (experimentCameraActive) {
             experimentCameraActive = false
+            experimentRequestGeneration.incrementAndGet()
             experimentCameraJob?.cancel()
             RecognitionExperimentBridge.clearFrame()
             RecognitionExperimentBridge.publishStatus("正式保护启动；实验识别已交还摄像头")
@@ -3733,6 +3742,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         running.value = false
         experimentCameraActive = false
+        experimentRequestGeneration.incrementAndGet()
         experimentCameraJob?.cancel()
         // Request markers are shared across service instances. Their request/delivery
         // paths own the transitions; clearing them during this instance's teardown
