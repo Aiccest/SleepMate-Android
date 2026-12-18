@@ -809,7 +809,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val candidateLatest = candidateState.latestActivityKey
                 val latestResumeCount = candidateLatest?.let { candidateState.resumedCounts[it] ?: 0 } ?: 0
                 val activePageSummary = candidateState.resumedCounts.entries.joinToString(",") { entry ->
-                    "${entry.key.substringBefore('\\u0000')}/${entry.key.substringAfter('\\u0000')}×${entry.value}"
+                    "${entry.key.substringBefore('\u0000')}/${entry.key.substringAfter('\u0000')}×${entry.value}"
                 }
                 val replayEventTail = candidate.takeLast(10).joinToString(" || ") { item ->
                     val typeName = when {
@@ -839,7 +839,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     SleepMateLog.add(
                         this,
-                        "前台历史恢复已明确；回放窗口=${windowMs / 60_000L}分钟；事件数=${candidate.size}；最新页面=${candidateLatest.substringBefore('\u0000')}；所选应用恢复页面=[${recoveredActivePages.ifEmpty { "无" }}]；无需继续向更早历史追溯"
+                        "前台历史恢复已明确；回放窗口=${windowMs / 60_000L}分钟；事件数=${candidate.size}；最新页面=${candidateLatest.substringBefore('\u0000')}；最新页面恢复计数=$latestResumeCount；全部恢复页面=[$activePageSummary]；所选应用恢复页面=[${recoveredActivePages.ifEmpty { "无" }}]；事件时间倒序相邻对=$replayOutOfOrderPairs；最近10条事件=[$replayEventTail]；无需继续向更早历史追溯"
                     )
                     break
                 }
