@@ -4318,8 +4318,25 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 },
                 KEY_PROTECTION_DESIRED
             )
-            writer.setDesired(enabled) { error ->
-                Log.w(TAG, "Stored protection state is invalid; rollback baseline defaults to disabled", error)
+            val previousDesired = isProtectionDesired(context)
+            SleepMateLog.addCritical(
+                context,
+                "保护期望状态写入请求；旧值=${previousDesired}；新值=${enabled}；线程=${Thread.currentThread().name}"
+            )
+            try {
+                writer.setDesired(enabled) { error ->
+                    Log.w(TAG, "Stored protection state is invalid; rollback baseline defaults to disabled", error)
+                }
+                SleepMateLog.addCritical(
+                    context,
+                    "保护期望状态写入完成；旧值=${previousDesired}；新值=${isProtectionDesired(context)}；请求值=${enabled}"
+                )
+            } catch (error: Throwable) {
+                SleepMateLog.addCritical(
+                    context,
+                    "保护期望状态写入失败；旧值=${previousDesired}；请求值=${enabled}；异常=${error.javaClass.simpleName}:${error.message}"
+                )
+                throw error
             }
         }
 
@@ -4515,6 +4532,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 lifecycleRequests.releaseExperimentHolder(token)
                 val protectionStillDesired = isProtectionDesired(context) && !lifecycleRequests.isStopPending()
                 if (!lifecycleRequests.shouldKeepService(protectionStillDesired)) {
+                    SleepMateLog.addCritical(
+                        context,
+                        "实验页面释放导致服务停止请求；保护期望开启=${protectionStillDesired}；实验持有者仍存在=${lifecycleRequests.hasExperimentHolders()}；token=${token}"
+                    )
                     // Serialize stopService with a later acquire. A new page that
                     // arrives while Android is processing this stop sees the gate
                     // and reissues an experiment start instead of binding a dying service.
@@ -4526,6 +4547,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         fun stop(context: Context): Boolean {
+            val callerStack = Thread.currentThread().stackTrace
+                .drop(2)
+                .take(10)
+                .joinToString(" <- ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+            SleepMateLog.addCritical(
+                context,
+                "收到正式保护停止请求；保护期望开启=${isProtectionDesired(context)}；服务运行中=${running.value}；调用线程=${Thread.currentThread().name}；调用栈=${callerStack}"
+            )
             return lifecycleRequests.withLock {
                 lifecycleRequests.markStopPending()
                 var desiredStatePersisted = true
