@@ -267,6 +267,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         serviceCreatedAtElapsed = SystemClock.elapsedRealtime()
         val instanceId = System.identityHashCode(this)
         try {
@@ -3599,6 +3600,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         try {
             SleepMateLog.addCritical(this, "保护服务 onDestroy；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；服务实例存活=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；lastStartAction=$lastStartAction；lastStartId=$lastStartId；期望保持开启=${isProtectionDesired(this)}；监测循环活动=${foregroundMonitorJob?.isActive == true}；说明=onDestroy本身无法区分系统回收、用户停止或其他销毁原因")
         } catch (_: Exception) {
@@ -3709,6 +3711,25 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
+    private fun stopFormalMonitoringForExperiment() {
+        stopForegroundMonitor()
+        detectionJob?.cancel()
+        detectionJob = null
+        cameraJob?.cancel()
+        cameraJob = null
+        protectionJob?.cancel()
+        protectionJob = null
+        triggered.set(false)
+        synchronized(cameraWindowStateLock) {
+            cameraWindowAcceptingFrames = false
+            cameraWindowId++
+            resetOpenEyeConfirmationLocked()
+        }
+        unregisterMotionSensor("正式保护已关闭", "实验页仍持有服务")
+        running.value = false
+        updateNotification("识别实验运行中")
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(PROTECTION_NOTIFICATION_CHANNEL_ID, "SleepMate 保护状态", NotificationManager.IMPORTANCE_LOW)
@@ -3776,6 +3797,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Shared lifecycle request state is isolated in a pure Kotlin coordinator
         // so production transitions and JVM tests exercise the same implementation.
         private val lifecycleRequests = ProtectionLifecycleRequestCoordinator()
+        @Volatile private var activeInstance: ProtectionService? = null
         private const val PREFERENCES_NAME = "sleepmate_protection_state"
         private const val KEY_PROTECTION_DESIRED = "protection_enabled"
         private const val EXTRA_START_REQUEST_ID = "protection_start_request_id"
