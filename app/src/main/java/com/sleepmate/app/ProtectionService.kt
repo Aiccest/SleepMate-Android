@@ -481,8 +481,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
             }
         }
-        // When no monitor is active, startForegroundMonitor() performs the
-        // initial foreground refresh synchronously on Main.immediate.
+        // When no monitor is active, startForegroundMonitor() launches the
+        // initial refresh; UsageEvents retrieval is suspended onto Dispatchers.IO.
         startForegroundMonitor()
         return START_STICKY
     }
