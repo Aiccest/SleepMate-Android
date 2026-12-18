@@ -17,12 +17,12 @@ internal data class FaceFrameValidation(
 )
 
 /**
- * Applies geometric face admission and selects the largest eligible face in
- * the current frame. Temporal identity tracking is deliberately omitted.
+ * Applies geometric face admission and keeps a lightweight center-based lock
+ * on the selected face across frames. No IoU matrix or multi-track manager is
+ * needed for the single protected target.
  *
- * Evidence generations separate usable target observations. One missing frame
- * is tolerated; a second consecutive unusable frame or technical failure ends
- * the current evidence epoch.
+ * One missing frame is tolerated. After the second consecutive miss, the next
+ * usable frame may acquire the largest eligible face again.
  */
 internal class FaceValidationEngine(
     private val minimumVisibleAreaRatio: Float = PRODUCTION_MINIMUM_VISIBLE_AREA_RATIO
@@ -35,6 +35,8 @@ internal class FaceValidationEngine(
 
     private var hasCurrentTarget = false
     private var consecutiveUnusableFrames = 0
+    private var previousTargetCenterX = Float.NaN
+    private var previousTargetCenterY = Float.NaN
     private var targetEvidenceGeneration = 0L
     fun evidenceGeneration(): Long = targetEvidenceGeneration
 
@@ -48,19 +50,23 @@ internal class FaceValidationEngine(
             endCurrentEvidenceEpoch()
         } else {
             consecutiveUnusableFrames = 0
+            clearPreviousTargetCenter()
             targetEvidenceGeneration++
         }
     }
 
     /**
-     * Select the largest accepted, finite, non-degenerate face.
-     * Additional people must not make an otherwise usable target disappear.
-     * No temporal IoU or candidate-order tracker is introduced.
+     * Select the largest eligible face on acquisition, then prefer the face
+     * nearest the prior target center. This keeps the same person selected when
+     * another person enters the frame or becomes larger.
      */
     fun targetMlKitIndexForFrame(
         candidates: List<MlKitFaceBox>,
-        acceptedIndexes: Set<Int>
+        acceptedIndexes: Set<Int>,
+        frameWidth: Int = 640,
+        frameHeight: Int = 480
     ): Int? {
+        if (frameWidth <= 0 || frameHeight <= 0) return null
         val eligibleIndexes = acceptedIndexes.filter { index ->
             candidates.getOrNull(index)?.let { face ->
                 face.left.isFinite() && face.top.isFinite() &&
@@ -68,16 +74,37 @@ internal class FaceValidationEngine(
                     face.right > face.left && face.bottom > face.top
             } == true
         }
-        val targetIndex = eligibleIndexes.maxByOrNull { index ->
-            val face = candidates[index]
-            (face.right - face.left).toDouble() * (face.bottom - face.top).toDouble()
-        }
-        if (targetIndex == null) {
-            if (hasCurrentTarget) {
-                consecutiveUnusableFrames++
-                if (consecutiveUnusableFrames > MAX_UNUSABLE_FRAMES) endCurrentEvidenceEpoch()
-            }
+        if (eligibleIndexes.isEmpty()) {
+            recordUnusableFrame()
             return null
+        }
+
+        val targetIndex = if (hasCurrentTarget &&
+            previousTargetCenterX.isFinite() && previousTargetCenterY.isFinite()
+        ) {
+            val nearestIndex = eligibleIndexes.minByOrNull { index ->
+                val face = candidates[index]
+                val dx = (face.left + face.right) / (2f * frameWidth) - previousTargetCenterX
+                val dy = (face.top + face.bottom) / (2f * frameHeight) - previousTargetCenterY
+                dx * dx + dy * dy
+            }
+            nearestIndex?.takeIf { index ->
+                val face = candidates[index]
+                val dx = (face.left + face.right) / (2f * frameWidth) - previousTargetCenterX
+                val dy = (face.top + face.bottom) / (2f * frameHeight) - previousTargetCenterY
+                dx * dx + dy * dy <= MAX_TARGET_CENTER_DISTANCE_RATIO * MAX_TARGET_CENTER_DISTANCE_RATIO
+            } ?: run {
+                recordUnusableFrame()
+                return null
+            }
+        } else {
+            eligibleIndexes.maxByOrNull { index ->
+                val face = candidates[index]
+                (face.right - face.left).toDouble() * (face.bottom - face.top).toDouble()
+            } ?: run {
+                recordUnusableFrame()
+                return null
+            }
         }
 
         if (!hasCurrentTarget) {
@@ -85,13 +112,29 @@ internal class FaceValidationEngine(
             hasCurrentTarget = true
         }
         consecutiveUnusableFrames = 0
+        val selectedFace = candidates[targetIndex]
+        previousTargetCenterX = (selectedFace.left + selectedFace.right) / (2f * frameWidth)
+        previousTargetCenterY = (selectedFace.top + selectedFace.bottom) / (2f * frameHeight)
         return targetIndex
+    }
+
+    private fun recordUnusableFrame() {
+        if (hasCurrentTarget) {
+            consecutiveUnusableFrames++
+            if (consecutiveUnusableFrames > MAX_UNUSABLE_FRAMES) endCurrentEvidenceEpoch()
+        }
+    }
+
+    private fun clearPreviousTargetCenter() {
+        previousTargetCenterX = Float.NaN
+        previousTargetCenterY = Float.NaN
     }
 
     private fun endCurrentEvidenceEpoch() {
         if (hasCurrentTarget) {
             hasCurrentTarget = false
             consecutiveUnusableFrames = 0
+            clearPreviousTargetCenter()
             targetEvidenceGeneration++
         }
     }
@@ -148,5 +191,6 @@ internal class FaceValidationEngine(
         const val MIN_FACE_WIDTH_RATIO = 0.05f
         const val PRODUCTION_MINIMUM_VISIBLE_AREA_RATIO = 0.45f
         private const val MAX_UNUSABLE_FRAMES = 1
+        private const val MAX_TARGET_CENTER_DISTANCE_RATIO = 0.25f
     }
 }
