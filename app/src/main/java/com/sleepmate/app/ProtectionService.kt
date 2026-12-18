@@ -1277,6 +1277,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.add(this@ProtectionService,
                     "实验摄像头识别停止：${error.javaClass.simpleName}: ${error.message ?: "no message"}")
                 experimentRecognition.value = null
+                if (!running.value && lifecycleRequests.hasExperimentHolders()) {
+                    updateNotification("实验摄像头启动失败；重新进入实验页重试")
+                }
             } finally {
                 if (!running.value && experimentCameraJob === thisJob) {
                     experimentRecognition.value = null
