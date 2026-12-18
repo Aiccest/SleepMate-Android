@@ -13,10 +13,7 @@ import kotlinx.coroutines.flow.update
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.nio.ByteBuffer
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadFactory
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -201,16 +198,9 @@ internal object FormalCameraMirror {
     private val lastCopyAtMs = AtomicLong(0L)
     private val pendingInput = AtomicReference<PreviewInput?>(null)
     private val conversionScheduled = AtomicBoolean(false)
-    private val conversionExecutor = ThreadPoolExecutor(
-        0,
-        1,
-        2L,
-        TimeUnit.SECONDS,
-        LinkedBlockingQueue(),
-        ThreadFactory { runnable ->
-            Thread(runnable, "SleepMate-Preview-Mirror").apply { isDaemon = true }
-        }
-    )
+    private val conversionExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "SleepMate-Preview-Mirror").apply { isDaemon = true }
+    }
 
     private inline fun safely(block: () -> Unit) {
         try {
