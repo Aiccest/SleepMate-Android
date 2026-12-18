@@ -1321,7 +1321,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         ) return
         if (!Settings.canDrawOverlays(this)) {
             updateNotification("需要允许显示在其他应用上层，才能显示睡眠确认提示")
-            SleepMateLog.add(this, "无摄像头确认提示未显示：悬浮窗权限未授予")
+            SleepMateLog.add(this, "睡眠确认提示未显示：悬浮窗权限未授予")
+            unregisterMotionSensor("悬浮窗权限不可用", "按设定间隔重试")
+            scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this))
             return
         }
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -1361,10 +1363,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         try { wm.addView(panel, params); sleepPromptView = panel }
         catch (error: Exception) {
             SleepMateLog.add(this, "睡眠确认叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
-            updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限"); return
+            updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限")
+            unregisterMotionSensor("睡眠确认叠层显示失败", "按设定间隔重试")
+            scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this))
+            return
         }
         updateNotification("正在等待睡眠确认提示响应（最多10秒）")
-        SleepMateLog.add(this, "已显示无摄像头睡眠确认叠层；timeoutMs=10000")
+        SleepMateLog.add(this, "已显示睡眠确认叠层；timeoutMs=10000")
+        unregisterMotionSensor("睡眠确认叠层已显示", "等待用户响应")
         sleepPromptJob = scope.launch {
             delay(10_000L)
             if (sleepPromptView === panel) {
