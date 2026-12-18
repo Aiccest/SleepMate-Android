@@ -2156,7 +2156,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 coverageMs >= MIN_VALID_ANALYSIS_COVERAGE_MS &&
                 maximumWindowGapMs <= MAX_VALID_ANALYSIS_FRAME_GAP_MS &&
                 !cameraTaskDrainTimedOutInWindow
-            if (shouldCollectVerboseCameraDiagnostics()) {
+            if (experimentOnly) {
+                SleepMateLog.record(
+                    this,
+                    "experiment camera session #$windowId ended; elapsedMs=${windowEndedAtElapsedMs - windowStartedAtElapsedMs}; " +
+                        "recognition snapshots are read-only and excluded from formal evidence"
+                )
+            } else if (shouldCollectVerboseCameraDiagnostics()) {
                 SleepMateLog.record(
                     this,
                     "camera window #$windowId summary: valid=$windowValid verboseCameraDiagnostics=${shouldCollectVerboseCameraDiagnostics()} frames=$analyzedFrameCount " +
