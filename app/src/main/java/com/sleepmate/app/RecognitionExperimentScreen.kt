@@ -77,9 +77,45 @@ internal fun RecognitionExperimentScreen(
         } else {
             var acquired = false
             var bound = false
+            var disposed = false
             var connectedBinder: ProtectionService.ExperimentBinder? = null
+
+            fun stopExperimentPageSession() {
+                connectedBinder?.attachPreview(null)
+                connectedBinder = null
+                service = null
+                recognition = null
+                if (bound) {
+                    try { activity.unbindService(connection) } catch (_: IllegalArgumentException) { }
+                    bound = false
+                }
+                if (acquired) {
+                    try { ProtectionService.releaseExperiment(activity, holderToken) } catch (_: Exception) { }
+                    acquired = false
+                }
+            }
+
+            fun startExperimentPageSession() {
+                if (disposed || acquired ||
+                    !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                ) return
+                try {
+                    ProtectionService.acquireExperiment(activity, holderToken)
+                    acquired = true
+                    bound = activity.bindService(
+                        Intent(activity, ProtectionService::class.java),
+                        connection,
+                        Context.BIND_AUTO_CREATE
+                    )
+                    connectionStatus = if (bound) "正在连接唯一摄像头服务…" else "无法绑定摄像头服务"
+                } catch (error: Exception) {
+                    connectionStatus = "启动实验失败：${error.javaClass.simpleName}"
+                }
+            }
+
             val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, binder: android.os.IBinder?) {
+                    if (disposed || !acquired || !bound) return
                     val experimentBinder = binder as? ProtectionService.ExperimentBinder
                     if (experimentBinder == null) {
                         connectionStatus = "服务接口不可用"
@@ -115,28 +151,21 @@ internal fun RecognitionExperimentScreen(
                     connectionStatus = "服务未提供绑定接口"
                 }
             }
-            try {
-                ProtectionService.acquireExperiment(activity, holderToken)
-                acquired = true
-                bound = activity.bindService(
-                    Intent(activity, ProtectionService::class.java),
-                    connection,
-                    Context.BIND_AUTO_CREATE
-                )
-                connectionStatus = if (bound) "正在连接唯一摄像头服务…" else "无法绑定摄像头服务"
-            } catch (error: Exception) {
-                connectionStatus = "启动实验失败：${error.javaClass.simpleName}"
+
+            val lifecycleObserver = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> startExperimentPageSession()
+                    Lifecycle.Event.ON_STOP -> stopExperimentPageSession()
+                    else -> Unit
+                }
             }
+            activity.lifecycle.addObserver(lifecycleObserver)
+            startExperimentPageSession()
+
             onDispose {
-                connectedBinder?.attachPreview(null)
-                service = null
-                recognition = null
-                if (bound) {
-                    try { activity.unbindService(connection) } catch (_: IllegalArgumentException) { }
-                }
-                if (acquired) {
-                    try { ProtectionService.releaseExperiment(activity, holderToken) } catch (_: Exception) { }
-                }
+                disposed = true
+                activity.lifecycle.removeObserver(lifecycleObserver)
+                stopExperimentPageSession()
             }
         }
     }
