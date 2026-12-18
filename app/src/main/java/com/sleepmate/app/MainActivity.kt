@@ -63,7 +63,7 @@ data class InstalledMonitorApp(
 )
 
 private enum class Screen {
-    HOME, SETTINGS, MONITOR_APPS, STRATEGY, ABOUT, LOGS, THEME, RECOGNITION_EXPERIMENT
+    HOME, SETTINGS, MONITOR_APPS, STRATEGY, ABOUT, LOGS, THEME
 }
 
 private enum class ThemeMode(val label: String) {
@@ -627,7 +627,6 @@ private fun SleepMateApp(activity: MainActivity) {
                     onAbout = { screen = Screen.ABOUT.name },
                     onLogs = { screen = Screen.LOGS.name },
                     onTheme = { screen = Screen.THEME.name },
-                    onRecognitionExperiment = { screen = Screen.RECOGNITION_EXPERIMENT.name },
                     onTestLock = {
                         try {
                             activity.refreshPermissions()
@@ -657,13 +656,6 @@ private fun SleepMateApp(activity: MainActivity) {
                 Screen.STRATEGY -> StrategyScreen(onBack = { screen = Screen.SETTINGS.name })
                 Screen.ABOUT -> AboutScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
                 Screen.LOGS -> LogsScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
-                Screen.RECOGNITION_EXPERIMENT -> RecognitionExperimentScreen(
-                    activity = activity,
-                    protectionRunning = running,
-                    cameraGranted = activity.cameraGranted,
-                    onRequestCamera = { activity.requestCamera() },
-                    onBack = { screen = Screen.SETTINGS.name }
-                )
                 Screen.THEME -> ThemeScreen(
                     selected = themeMode,
                     onBack = { screen = Screen.SETTINGS.name },
@@ -926,7 +918,6 @@ private fun SettingsScreen(
     onAbout: () -> Unit,
     onLogs: () -> Unit,
     onTheme: () -> Unit,
-    onRecognitionExperiment: () -> Unit,
     onTestLock: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -1260,20 +1251,6 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                         }
                     )
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("摄像头逐帧诊断", modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = verboseCameraDiagnostics,
-                        onCheckedChange = { enabled ->
-                            if (SleepMateLog.setVerboseCameraDiagnosticsEnabled(activity, enabled)) {
-                                verboseCameraDiagnostics = enabled
-                            } else {
-                                android.widget.Toast.makeText(activity, "摄像头诊断设置保存失败，请重试", android.widget.Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    )
-                }
-
                 HorizontalDivider(Modifier.padding(vertical = 2.dp))
                 Row(
                     Modifier.fillMaxWidth(),
