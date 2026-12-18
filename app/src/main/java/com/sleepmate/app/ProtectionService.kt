@@ -2699,7 +2699,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // read-only view of this inference and must work while no target app
                             // is selected in the foreground; it never contributes sleep evidence.
                             val experimentQuality = recognizedFrame.quality
-                            fun validEyePoint(point: MlKitFacePoint?, limit: Int): Pair<Float, Float>? =
+                            fun validEyePoint(point: MlKitFacePoint?): Pair<Float, Float>? =
                                 point?.takeIf {
                                     it.x.isFinite() && it.y.isFinite() &&
                                         it.x in 0f..orientedWidth.toFloat() &&
@@ -2709,8 +2709,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                 frameWidth = orientedWidth,
                                 frameHeight = orientedHeight,
                                 faces = faces.map { face ->
-                                    val rightEye = validEyePoint(face.keypoints.getOrNull(0), orientedWidth)
-                                    val leftEye = validEyePoint(face.keypoints.getOrNull(1), orientedWidth)
+                                    val rightEye = validEyePoint(face.keypoints.getOrNull(0))
+                                    val leftEye = validEyePoint(face.keypoints.getOrNull(1))
                                     ExperimentFaceSnapshot(
                                         left = face.left,
                                         top = face.top,
