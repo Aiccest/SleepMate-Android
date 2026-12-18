@@ -29,6 +29,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.view.KeyEvent
 import android.view.Surface
@@ -36,9 +37,7 @@ import android.view.WindowManager
 import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.view.transform.ImageProxyTransformFactory
-import androidx.camera.view.transform.OutputTransform
+import androidx.camera.core.toBitmap
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -74,7 +73,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var recoveryFramesInWindow = 0
     @Volatile private var totalMlKitNanosInWindow = 0L
     @Volatile private var activeImageAnalysis: ImageAnalysis? = null
-    @Volatile private var activePreview: Preview? = null
     @Volatile private var activeCameraProvider: ProcessCameraProvider? = null
     @Volatile private var activeExposureController: CameraExposureController? = null
     private lateinit var sensorManager: SensorManager
@@ -169,7 +167,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val recoveryRotationDegrees: Int,
         val recoveryAttempts: Int,
         val elapsedNanos: Long,
-        val sourceTransform: OutputTransform? = null
+        val frameBitmap: Bitmap
     )
 
     private data class CameraWindowResult(
@@ -189,6 +187,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     )
     @Volatile private var cameraTaskDrainTimedOutInWindow = false
     internal val experimentRecognition = MutableStateFlow<ExperimentRecognitionSnapshot?>(null)
+    @Volatile private var experimentObserverAttached = false
+    @Volatile private var lastExperimentBitmapCaptureAtElapsedMs = 0L
     private val cameraWindowStateLock = Any()
     private var lastActivityAt = 0L
     private var stillSince = 0L
@@ -434,12 +434,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.add(this, "识别实验已独立启动；使用服务唯一摄像头与正式识别核心；不累计正式保护证据")
             if (running.value) {
                 stopFormalMonitoringForExperiment()
-            } else if (experimentPreviewSurfaceProvider != null) {
+            } else if (experimentObserverAttached && lifecycleRequests.hasExperimentHolders()) {
                 startExperimentCamera()
             }
             // When the experiment alone started the service, wait for the UI's
-            // Binder attachment before binding CameraX so its optional Preview
-            // surface is present from the first camera session.
+            // read-only observer attachment before opening its Analysis window.
             return START_NOT_STICKY
         }
         // A formal start takes over the service-owned camera. The cancelled
@@ -1244,7 +1243,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // The experiment is an independent camera client only while formal
         // protection is disabled. "running" is published after startForeground,
         // so it alone leaves a startup race where the experiment could bind first.
-        if (isProtectionDesired(this) || running.value ||
+        if (isProtectionDesired(this) || running.value || !experimentObserverAttached ||
             !lifecycleRequests.hasExperimentHolders() ||
             experimentCameraJob?.isActive == true
         ) return
@@ -1261,16 +1260,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         experimentCameraJob = scope.launch {
             val thisJob = currentCoroutineContext()[Job]
             try {
-                while (isActive && lifecycleRequests.hasExperimentHolders() &&
+                while (isActive && experimentObserverAttached && lifecycleRequests.hasExperimentHolders() &&
                     !isProtectionDesired(this@ProtectionService) && !running.value &&
                     screenInteractive && !isKeyguardLockedSafely()
                 ) {
                     runCameraWindow(experimentOnly = true)
-                    if (isActive && lifecycleRequests.hasExperimentHolders() && !running.value) {
+                    if (isActive && experimentObserverAttached && lifecycleRequests.hasExperimentHolders() && !running.value) {
                         delay(250L)
                     }
                 }
-                if (isActive && lifecycleRequests.hasExperimentHolders() && !running.value) {
+                if (isActive && experimentObserverAttached && lifecycleRequests.hasExperimentHolders() && !running.value) {
                     experimentRecognition.value = null
                     if (!screenInteractive) updateNotification("实验摄像头已暂停；等待屏幕亮起")
                     else if (isKeyguardLockedSafely()) updateNotification("实验摄像头已暂停；等待解锁")
@@ -1397,8 +1396,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // A previous detach failure must never be followed by a second bound
         // ImageAnalysis use case. Retry the retained binding before opening a window.
         val leftoverAnalysis = activeImageAnalysis
-        val leftoverPreview = activePreview
-        if (leftoverAnalysis != null || leftoverPreview != null) {
+        if (leftoverAnalysis != null) {
             val leftoverProvider = activeCameraProvider
             val detached = withContext(NonCancellable + Dispatchers.Main) {
                 runCameraCleanupStep("retry previous analyzer clear before new window") {
@@ -1407,11 +1405,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 // A successful unbind detaches the use case from CameraX even if
                 // clearAnalyzer itself failed; do not keep a stale active binding.
                 runCameraCleanupStep("retry previous analysis unbind before new window") {
-                    val staleUseCases = listOfNotNull(leftoverAnalysis, leftoverPreview)
-                    if (staleUseCases.isNotEmpty()) {
-                        leftoverProvider?.unbind(*staleUseCases.toTypedArray())
-                            ?: throw IllegalStateException("Previous camera provider reference is unavailable")
-                    }
+                    leftoverProvider?.unbind(leftoverAnalysis)
+                        ?: throw IllegalStateException("Previous camera provider reference is unavailable")
                 }
             }
             if (!detached) {
@@ -1420,7 +1415,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
             }
             if (activeImageAnalysis === leftoverAnalysis) activeImageAnalysis = null
-            if (activePreview === leftoverPreview) activePreview = null
             if (activeCameraProvider === leftoverProvider) activeCameraProvider = null
         }
         // CameraX provider initialization is independent of ML Kit's serialized
@@ -1529,7 +1523,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             cameraWindowId
         }
         var analysis: ImageAnalysis? = null
-        var preview: Preview? = null
         var provider: ProcessCameraProvider? = null
         var exposureController: CameraExposureController? = null
         var exposureSummary: String? = null
@@ -1633,19 +1626,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             )
             val imageAnalysis = imageAnalysisBuilder.build()
             analysis = imageAnalysis
-            // Formal monitoring has no preview dependency. Attach a Preview
-            // use case only while the experiment page has explicitly requested
-            // the live image; ImageAnalysis remains the sole detection input.
-            val previewUseCase = experimentPreviewSurfaceProvider?.let { surfaceProvider ->
-                Preview.Builder()
-                    .setTargetRotation(cameraTargetRotation)
-                    .build()
-                    .also { it.setSurfaceProvider(surfaceProvider) }
-            }
-            preview = previewUseCase
             activeCameraProvider = resolvedProvider
             activeImageAnalysis = imageAnalysis
-            activePreview = previewUseCase
 
             // Display rotation alone may not change when the app/device locks
             // reverse-portrait orientation. CameraX recommends an orientation listener
@@ -1752,7 +1734,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val resetTicket = resetState.first
                     val resetGeneration = resetState.second
                     imageAnalysis.targetRotation = updatedRotation
-                    previewUseCase?.targetRotation = updatedRotation
                     val orientationReset = try {
                         submitDetectorSessionReset(createIfMissing = true)
                     } catch (resetError: Throwable) {
@@ -2006,21 +1987,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.record(this, "binding front camera to service lifecycle")
             val bindStartedAtElapsedMs = SystemClock.elapsedRealtime()
             val boundCamera = withContext(Dispatchers.Main) {
-                val requestedPreview = preview
-                if (requestedPreview == null) {
-                    resolvedProvider.bindToLifecycle(
-                        this@ProtectionService,
-                        CameraSelector.DEFAULT_FRONT_CAMERA,
-                        imageAnalysis
-                    )
-                } else {
-                    resolvedProvider.bindToLifecycle(
-                        this@ProtectionService,
-                        CameraSelector.DEFAULT_FRONT_CAMERA,
-                        imageAnalysis,
-                        requestedPreview
-                    )
-                }
+                resolvedProvider.bindToLifecycle(
+                    this@ProtectionService,
+                    CameraSelector.DEFAULT_FRONT_CAMERA,
+                    imageAnalysis
+                )
             }
             val bindCompletedAtElapsedMs = SystemClock.elapsedRealtime()
             SleepMateLog.record(
@@ -2107,9 +2078,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                     val analysisUnbound = runCameraCleanupStep("unbind window use cases") {
                         provider?.let { cameraProvider ->
-                            val boundPreview = preview
-                            if (boundPreview == null) cameraProvider.unbind(useCase)
-                            else cameraProvider.unbind(useCase, boundPreview)
+                            cameraProvider.unbind(useCase)
                         } ?: throw IllegalStateException("Window camera provider reference is unavailable")
                     }
                     // Unbind is the decisive CameraX detachment boundary. A
@@ -2117,7 +2086,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // unbound use case marked as active or block executor shutdown.
                     if (analysisUnbound) {
                         if (activeImageAnalysis === useCase) activeImageAnalysis = null
-                        if (activePreview === preview) activePreview = null
                         if (activeCameraProvider === provider) activeCameraProvider = null
                     }
                     analysisUnbound
@@ -2266,16 +2234,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         runCameraCleanupStep("clear window analyzer in finally") { useCase.clearAnalyzer() }
                         val analysisUnbound = runCameraCleanupStep("unbind window use cases in finally") {
                             provider?.let { cameraProvider ->
-                            val boundPreview = preview
-                            if (boundPreview == null) cameraProvider.unbind(useCase)
-                            else cameraProvider.unbind(useCase, boundPreview)
+                            cameraProvider.unbind(useCase)
                         } ?: throw IllegalStateException("Window camera provider reference is unavailable")
                                 ?: throw IllegalStateException("Window camera provider reference is unavailable")
                         }
                         if (analysisUnbound) {
                             if (activeImageAnalysis === useCase) activeImageAnalysis = null
-                            if (activePreview === preview) activePreview = null
-                            if (activeCameraProvider === provider) activeCameraProvider = null
+                                if (activeCameraProvider === provider) activeCameraProvider = null
                         }
                     }
                 }
@@ -2486,7 +2451,55 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             "format=${proxy.format} planes=${planes.size} planeLayout=$planeLayout yLuma={$lumaSummary}"
     }
 
-    @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class, androidx.camera.view.TransformExperimental::class])
+    private fun captureExperimentFrameBitmap(proxy: ImageProxy): Bitmap? {
+        if (!experimentObserverAttached) return null
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastExperimentBitmapCaptureAtElapsedMs < 200L) return null
+        lastExperimentBitmapCaptureAtElapsedMs = now
+
+        var source: Bitmap? = null
+        var oriented: Bitmap? = null
+        var result: Bitmap? = null
+        try {
+            source = proxy.toBitmap()
+            val rotation = normalizeCameraRotationDegrees(proxy.imageInfo.rotationDegrees)
+            oriented = if (rotation == 0) {
+                source
+            } else {
+                Bitmap.createBitmap(
+                    source,
+                    0,
+                    0,
+                    source.width,
+                    source.height,
+                    Matrix().apply { postRotate(rotation.toFloat()) },
+                    true
+                )
+            }
+            val scale = minOf(1f, 640f / maxOf(oriented.width, oriented.height).toFloat())
+            val scaledWidth = (oriented.width * scale).toInt().coerceAtLeast(1)
+            val scaledHeight = (oriented.height * scale).toInt().coerceAtLeast(1)
+            result = if (scaledWidth == oriented.width && scaledHeight == oriented.height) {
+                oriented
+            } else {
+                Bitmap.createScaledBitmap(oriented, scaledWidth, scaledHeight, true)
+            }
+            return result
+        } catch (_: Exception) {
+            return null
+        } catch (_: OutOfMemoryError) {
+            return null
+        } finally {
+            if (source != null && source !== result) {
+                try { source.recycle() } catch (_: Throwable) { }
+            }
+            if (oriented != null && oriented !== source && oriented !== result) {
+                try { oriented.recycle() } catch (_: Throwable) { }
+            }
+        }
+    }
+
+    @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
     private fun analyzeFrame(
         proxy: ImageProxy,
         windowId: Long,
@@ -2790,19 +2803,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 finishDetectorTaskOnce?.invoke()
                 return
             }
-            // Preserve the exact ImageProxy-to-PreviewView transform for the
-            // optional experiment overlay. It is display-only and computed only
-            // while a page has attached a preview surface.
-            val experimentSourceTransform = if (experimentPreviewSurfaceProvider != null) {
-                try {
-                    ImageProxyTransformFactory().apply {
-                        setUsingCropRect(false)
-                        setUsingRotationDegrees(true)
-                    }.getOutputTransform(proxy)
-                } catch (_: Exception) {
-                    null
-                }
-            } else null
             // Normal formal frames stay on the direct MediaImage path; low-light
             // enhancement uses an owned NV21 buffer. Sideways recovery changes
             // rotation metadata and maps results, without materializing a Bitmap.
@@ -2846,6 +2846,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
                     if (!frameResultHandled.compareAndSet(false, true)) return@addOnSuccessListener
+                    val experimentBitmap = captureExperimentFrameBitmap(proxy)
+                    var experimentBitmapPublished = false
                     try {
                         val detection = recognizedFrame.detection
                         val currentTargetEvidenceGeneration = recognizedFrame.targetEvidenceGeneration
@@ -2872,33 +2874,36 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                         it.x in 0f..orientedWidth.toFloat() &&
                                         it.y in 0f..orientedHeight.toFloat()
                                 }?.let { it.x to it.y }
-                            experimentRecognition.value = ExperimentRecognitionSnapshot(
-                                frameWidth = orientedWidth,
-                                frameHeight = orientedHeight,
-                                faces = faces.map { face ->
-                                    val rightEye = validEyePoint(face.keypoints.getOrNull(0))
-                                    val leftEye = validEyePoint(face.keypoints.getOrNull(1))
-                                    ExperimentFaceSnapshot(
-                                        left = face.left,
-                                        top = face.top,
-                                        right = face.right,
-                                        bottom = face.bottom,
-                                        rightEyeX = rightEye?.first,
-                                        rightEyeY = rightEye?.second,
-                                        leftEyeX = leftEye?.first,
-                                        leftEyeY = leftEye?.second
-                                    )
-                                },
-                                targetIndex = experimentQuality.targetIndex,
-                                leftEyeProbability = experimentQuality.leftEyeProbability,
-                                rightEyeProbability = experimentQuality.rightEyeProbability,
-                                frameState = experimentQuality.frameState,
-                                unknownCause = experimentQuality.unknownCause,
-                                recoveryRotationDegrees = detection.recoveryRotationDegrees,
-                                recoveryAttempts = detection.recoveryAttempts,
-                                elapsedNanos = detection.elapsedNanos,
-                                sourceTransform = experimentSourceTransform
-                            )
+                            if (experimentObserverAttached && experimentBitmap != null) {
+                                experimentRecognition.value = ExperimentRecognitionSnapshot(
+                                    frameWidth = orientedWidth,
+                                    frameHeight = orientedHeight,
+                                    faces = faces.map { face ->
+                                        val rightEye = validEyePoint(face.keypoints.getOrNull(0))
+                                        val leftEye = validEyePoint(face.keypoints.getOrNull(1))
+                                        ExperimentFaceSnapshot(
+                                            left = face.left,
+                                            top = face.top,
+                                            right = face.right,
+                                            bottom = face.bottom,
+                                            rightEyeX = rightEye?.first,
+                                            rightEyeY = rightEye?.second,
+                                            leftEyeX = leftEye?.first,
+                                            leftEyeY = leftEye?.second
+                                        )
+                                    },
+                                    targetIndex = experimentQuality.targetIndex,
+                                    leftEyeProbability = experimentQuality.leftEyeProbability,
+                                    rightEyeProbability = experimentQuality.rightEyeProbability,
+                                    frameState = experimentQuality.frameState,
+                                    unknownCause = experimentQuality.unknownCause,
+                                    recoveryRotationDegrees = detection.recoveryRotationDegrees,
+                                    recoveryAttempts = detection.recoveryAttempts,
+                                    elapsedNanos = detection.elapsedNanos,
+                                    frameBitmap = experimentBitmap
+                                )
+                                experimentBitmapPublished = true
+                            }
                             // Experiment mode is a read-only mirror of this exact
                             // inference. It must not accumulate formal sleep evidence.
                             if (experimentOnly) return@synchronized
@@ -3161,6 +3166,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // Diagnostics must not block the completion listener.
                         }
                         if (error is Error) throw error
+                    } finally {
+                        if (experimentBitmap != null && !experimentBitmapPublished) {
+                            try { experimentBitmap.recycle() } catch (_: Throwable) { }
+                        }
                     }
                 }
                 .addOnFailureListener(cameraExecutor) { e ->
@@ -3871,15 +3880,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // Stop new frames before marking the detector as closing. Even if
         // CameraX rejects analyzer detachment, detector shutdown must continue.
         val analysisAtDestroy = activeImageAnalysis
-        val previewAtDestroy = activePreview
         val providerAtDestroy = activeCameraProvider
         runCameraCleanupStep("clear analyzer during service destroy") {
             analysisAtDestroy?.clearAnalyzer()
         }
         val analysisUnboundAtDestroy = runCameraCleanupStep("unbind analysis during service destroy") {
-            val activeUseCases = listOfNotNull(analysisAtDestroy, previewAtDestroy)
-            if (activeUseCases.isNotEmpty()) {
-                providerAtDestroy?.unbind(*activeUseCases.toTypedArray())
+            analysisAtDestroy?.let { analysis ->
+                providerAtDestroy?.unbind(analysis)
                     ?: throw IllegalStateException("Active camera provider reference is unavailable during service destroy")
             }
         }
@@ -3889,7 +3896,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // shutdown gate can protect callbacks queued during lifecycle teardown.
         if (analysisUnboundAtDestroy) {
             if (activeImageAnalysis === analysisAtDestroy) activeImageAnalysis = null
-            if (activePreview === previewAtDestroy) activePreview = null
             if (activeCameraProvider === providerAtDestroy) activeCameraProvider = null
         }
         synchronized(detectorLock) {
@@ -3909,15 +3915,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // lifecycle-bound use cases. Retry once after that transition before
             // deciding whether analyzer callbacks can no longer arrive.
             val lingeringAnalysis = activeImageAnalysis
-            val lingeringPreview = activePreview
-            if (lingeringAnalysis != null || lingeringPreview != null) {
+            if (lingeringAnalysis != null) {
                 val lingeringProvider = activeCameraProvider
                 val analyzerClearedAfterDestroy = runCameraCleanupStep("retry analyzer clear after lifecycle destroy") {
                     lingeringAnalysis?.clearAnalyzer()
                 }
                 val detachedAfterDestroy = runCameraCleanupStep("retry analysis unbind after lifecycle destroy") {
-                    val lingeringUseCases = listOfNotNull(lingeringAnalysis, lingeringPreview)
-                    lingeringProvider?.unbind(*lingeringUseCases.toTypedArray())
+                    lingeringProvider?.unbind(lingeringAnalysis)
                         ?: throw IllegalStateException("Camera provider reference is unavailable after lifecycle destroy")
                 }
                 // CameraX automatically removes lifecycle-bound use cases when the
@@ -3930,9 +3934,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     runCameraCleanupStep("verify analysis detached by destroyed lifecycle") {
                         if (lingeringAnalysis != null && lingeringProvider.isBound(lingeringAnalysis)) {
                             throw IllegalStateException("CameraX still reports the analysis use case as bound")
-                        }
-                        if (lingeringPreview != null && lingeringProvider.isBound(lingeringPreview)) {
-                            throw IllegalStateException("CameraX still reports the preview use case as bound")
                         }
                     }
                 } else false
@@ -3947,7 +3948,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     // callbacks already queued, while in-flight ML Kit leases are gated
                     // separately. Keep the provider unbind attempt independent.
                     if (activeImageAnalysis === lingeringAnalysis) activeImageAnalysis = null
-                    if (activePreview === lingeringPreview) activePreview = null
                     if (activeCameraProvider === lingeringProvider) activeCameraProvider = null
                 }
             }
@@ -4026,21 +4026,21 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    @Volatile private var experimentPreviewSurfaceProvider: Preview.SurfaceProvider? = null
-
     private val experimentBinder = ExperimentBinder()
 
     inner class ExperimentBinder : android.os.Binder() {
         fun service(): ProtectionService = this@ProtectionService
-        fun attachPreview(surfaceProvider: Preview.SurfaceProvider?) {
-            experimentPreviewSurfaceProvider = surfaceProvider
-            activePreview?.setSurfaceProvider(surfaceProvider)
-            if (surfaceProvider != null) {
-                experimentRecognition.value = null
-                if (!running.value && lifecycleRequests.hasExperimentHolders()) {
-                    startExperimentCamera()
-                }
+        fun attachObserver() {
+            experimentObserverAttached = true
+            lastExperimentBitmapCaptureAtElapsedMs = 0L
+            experimentRecognition.value = null
+            if (!running.value && lifecycleRequests.hasExperimentHolders()) {
+                startExperimentCamera()
             }
+        }
+        fun detachObserver() {
+            experimentObserverAttached = false
+            experimentRecognition.value = null
         }
     }
 
