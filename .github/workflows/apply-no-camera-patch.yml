@@ -6,8 +6,8 @@ on:
     branches:
       - feature/no-camera-awake-check
     paths:
-      - 'patches/no-camera-awake-check-ProtectionService.patch'
       - '.github/workflows/apply-no-camera-patch.yml'
+      - 'scripts/apply_no_camera_awake_check.py'
 
 permissions:
   contents: write
@@ -20,33 +20,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: feature/no-camera-awake-check
-          token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Apply patch if needed
+      - name: Transform ProtectionService
         id: apply
         run: |
           set -euo pipefail
-          TARGET="app/src/main/java/com/sleepmate/app/ProtectionService.kt"
-          PATCH="patches/no-camera-awake-check-ProtectionService.patch"
-          if grep -q 'AWAKE_CHECK_COUNTDOWN_SECONDS = 20' "$TARGET" && grep -q 'AwakeCheckOverlayController' "$TARGET"; then
+          python3 scripts/apply_no_camera_awake_check.py
+          if [ -f /tmp/no_camera_already_applied ]; then
             echo "already_applied=true" >> "$GITHUB_OUTPUT"
-            echo "ProtectionService already contains no-camera awake-check markers."
-            exit 0
+          else
+            echo "already_applied=false" >> "$GITHUB_OUTPUT"
           fi
-          git apply --verbose "$PATCH"
-          if ! grep -q 'AWAKE_CHECK_COUNTDOWN_SECONDS = 20' "$TARGET"; then
-            echo "Patch applied but constant marker missing" >&2
-            exit 1
-          fi
-          if ! grep -q 'AwakeCheckOverlayController' "$TARGET"; then
-            echo "Patch applied but overlay marker missing" >&2
-            exit 1
-          fi
-          if grep -n 'private fun startCameraCheck' -A80 "$TARGET" | grep -q 'runCameraWindow('; then
-            echo "startCameraCheck still calls runCameraWindow" >&2
-            exit 1
-          fi
-          echo "already_applied=false" >> "$GITHUB_OUTPUT"
 
       - name: Commit and push
         if: steps.apply.outputs.already_applied != 'true'
@@ -55,5 +39,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add app/src/main/java/com/sleepmate/app/ProtectionService.kt
+          git status
           git commit -m "feat: apply no-camera awake-check overlay to formal ProtectionService path"
           git push origin HEAD:feature/no-camera-awake-check
