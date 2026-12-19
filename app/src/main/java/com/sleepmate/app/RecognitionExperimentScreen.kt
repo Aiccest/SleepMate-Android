@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,14 +59,20 @@ internal fun RecognitionExperimentScreen(
     onRequestCamera: () -> Unit,
     onBack: () -> Unit
 ) {
+    val formalProtectionRunning by ProtectionService.running.collectAsState()
     var service by remember { mutableStateOf<ProtectionService?>(null) }
     var connectionStatus by remember { mutableStateOf("等待服务连接") }
     var recognition by remember {
         mutableStateOf<ProtectionService.ExperimentRecognitionSnapshot?>(null)
     }
 
-    DisposableEffect(activity, cameraGranted) {
-        if (!cameraGranted) {
+    DisposableEffect(activity, cameraGranted, formalProtectionRunning) {
+        if (formalProtectionRunning) {
+            service = null
+            recognition = null
+            connectionStatus = "正式保护正在运行，实验页不启动独立摄像头。"
+            onDispose { }
+        } else if (!cameraGranted) {
             service = null
             connectionStatus = "需要摄像头权限"
             onDispose { }
@@ -88,7 +95,7 @@ internal fun RecognitionExperimentScreen(
                     connectedBinder = experimentBinder
                     experimentBinder.attachObserver(activity)
                     service = experimentBinder.service()
-                    connectionStatus = "已连接摄像头服务；显示当前 Analysis 实际处理的帧和识别结果"
+                    connectionStatus = "实验摄像头已连接，正在独立识别"
                 }
 
                 override fun onServiceDisconnected(name: ComponentName?) {
@@ -189,18 +196,21 @@ internal fun RecognitionExperimentScreen(
                 Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    if (!cameraGranted) {
-                        "需要摄像头权限"
-                    } else {
-                        "显示摄像头服务当前 Analysis 帧；与正式保护使用相同识别管线"
-                    },
-                    style = MaterialTheme.typography.titleMedium
-                )
-                if (!cameraGranted) {
-                    Text("授权后，实验页会绑定摄像头识别服务；不执行正式保护决策，也不改变正式保护通知。")
+                if (formalProtectionRunning) {
+                    Text(
+                        "正式保护正在运行，实验页暂不可用。",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else if (!cameraGranted) {
+                    Text("需要摄像头权限", style = MaterialTheme.typography.titleMedium)
+                    Text("授权后，实验页会独立启动摄像头识别；不执行正式保护决策，也不改变正式保护通知。")
                     Button(onClick = onRequestCamera) { Text("授权摄像头") }
-                } else {
+                } else if (!formalProtectionRunning) {
+                    Text(
+                        "实验页独立运行摄像头识别，不累计正式睡眠证据，也不会触发锁屏或返回主页。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -306,10 +316,6 @@ internal fun RecognitionExperimentScreen(
                 }
             }
         }
-        Text(
-            "实验页显示的就是服务 ImageAnalysis 交给 ML Kit 的同一帧和同一次识别结果。保护关闭时由服务运行只读识别窗；实验模式不累计正式睡眠证据，也不会触发锁屏或返回主页。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+
     }
 }
