@@ -1409,7 +1409,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         ).apply {
             leftMargin = dp(24)
             rightMargin = dp(24)
-            topMargin = -dp(18)
         })
 
         val params = WindowManager.LayoutParams(
@@ -1451,7 +1450,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val scale = minOf(1f, widthScale, heightScale)
             content.scaleX = scale
             content.scaleY = scale
-            content.translationY = -dp(8).toFloat() * scale
+            // Keep the scaled panel centered inside the measured safe area.
+            // A second upward offset can push its top edge outside the overlay window.
+            content.translationY = 0f
             val scaledHeight = content.height * scale
             val scaledWidth = content.width * scale
             SleepMateLog.record(
