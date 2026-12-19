@@ -30,26 +30,26 @@ class ForegroundRecoveryPolicyTest {
     }
 
     @Test
-    fun preCreationResumeAtGraceBoundaryIsAccepted() {
+    fun preRecoveryResumeAtGraceBoundaryIsAccepted() {
         assertFalse(
             shouldDeferRecoveredNonTargetForeground(
                 isServiceRecovery = true,
                 selectedAppResumed = false,
                 latestResumedEventTimestamp =
-                    10_000L - RECOVERED_FOREGROUND_PRE_CREATION_GRACE_MS,
+                    10_000L - RECOVERED_FOREGROUND_PRE_RECOVERY_GRACE_MS,
                 recoveryStartedAtWallTimeMs = 10_000L
             )
         )
     }
 
     @Test
-    fun preCreationResumeOlderThanGraceBoundaryIsDeferred() {
+    fun preRecoveryResumeOlderThanGraceBoundaryIsDeferred() {
         assertTrue(
             shouldDeferRecoveredNonTargetForeground(
                 isServiceRecovery = true,
                 selectedAppResumed = false,
                 latestResumedEventTimestamp =
-                    10_000L - RECOVERED_FOREGROUND_PRE_CREATION_GRACE_MS - 1L,
+                    10_000L - RECOVERED_FOREGROUND_PRE_RECOVERY_GRACE_MS - 1L,
                 recoveryStartedAtWallTimeMs = 10_000L
             )
         )
@@ -68,7 +68,7 @@ class ForegroundRecoveryPolicyTest {
     }
 
     @Test
-    fun nonTargetResumeAtOrAfterServiceCreationIsFreshEvidence() {
+    fun nonTargetResumeAtOrAfterRecoveryStartIsFreshEvidence() {
         assertFalse(
             shouldDeferRecoveredNonTargetForeground(
                 isServiceRecovery = true,
