@@ -263,7 +263,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         } catch (error: Exception) {
             recordServiceCreationDiagnostics()
-            SleepMateLog.addCritical(this, "保护服务未能进入前台；保留用户开启意图并发布恢复提示；异常=${error.javaClass.simpleName}: ${error.message}")
+            SleepMateLog.addCritical(this, "保护服务未能进入前台；保留用户开启意图并记录恢复状态；异常=${error.javaClass.simpleName}: ${error.message}")
             lifecycleRequests.withLock {
                 // A repeated foreground transition can fail on an already-running
                 // instance (for example after a permission/policy change). Mark it
@@ -2108,11 +2108,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
 
-        /**
-         * Publishes a user-visible recovery notice only while protection is still
-         * desired but this process has no running service. It must never replace
-         * the foreground notification of a service that is actually active.
-         */
+        /** Recovery failures are logged but do not add a fourth user-visible notification. */
         fun notifyRecoveryRequired(context: Context, message: String) {
             // Recovery failures are recorded internally; the notification surface
             // is intentionally limited to the three protection states shown to users.
