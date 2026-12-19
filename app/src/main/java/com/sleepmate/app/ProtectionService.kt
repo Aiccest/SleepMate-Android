@@ -1147,7 +1147,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         lastSensorEventAtElapsedMs = sampleAtElapsedMs
         recordMotionDiagnosticSample(now, isMotion)
         if (isMotion) {
-            if (wasStill || awakeCheckOverlayController.isShowing) {
+            if (wasStill || awakeCheckOverlayController?.isShowing == true) {
                 SleepMateLog.addVerbose(this, "motion detected; sleep prompt cancelled and detection interval restarted")
             }
             lastActivityAt = now
@@ -1280,7 +1280,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     /** Shows a non-camera confirmation overlay after the normal idle + stillness gates. */
     private fun showSleepPrompt() {
         if (!screenInteractive || !foregroundStateKnown || !targetAppForeground || triggered.get() ||
-            isKeyguardLockedSafely() || awakeCheckOverlayController.isShowing
+            isKeyguardLockedSafely() || awakeCheckOverlayController?.isShowing == true
         ) return
         if (!Settings.canDrawOverlays(this)) {
             updateNotification("需要允许显示在其他应用上层，才能显示睡眠确认提示")
