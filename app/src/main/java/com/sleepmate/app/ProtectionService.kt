@@ -369,9 +369,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     /**
-     * Runtime dependencies are initialized only after Android has accepted the
-     * foreground notification. None of these are needed to construct that first
-     * notification; keep screen registration before the interactive snapshot.
+     * Formal-monitoring dependencies are initialized only after Android accepts
+     * the foreground notification. A bind-only experiment may register the shared
+     * screen receiver earlier, but does not initialize sensors or UsageStats.
      */
     private fun initializeRuntimeAfterForegroundPromotion() {
         if (runtimeInitialized) return
