@@ -1946,7 +1946,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val isUserVisibleState =
             message == "睡眠保护已启动，正在等待监测条件" ||
                 message == "已离开所选应用，睡眠检测已暂停" ||
-                Regex("^已进入所选应用；\\d+分钟后启动静止检测$").matches(message)
+                message == "手机已静止，等待连续静止约8秒" ||
+                Regex("^已进入所选应用；\\d+分钟后启动静止检测$").matches(message) ||
+                Regex("^检测到手机活动；传感器已停止，\\d+分钟后重新检测$").matches(message)
         if (!isUserVisibleState) {
             SleepMateLog.add(this, "通知状态未对用户展示；保留当前通知；内容=$message")
             return
