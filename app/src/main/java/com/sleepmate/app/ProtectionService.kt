@@ -99,8 +99,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private var detectionJob: Job? = null
     private var protectionJob: Job? = null
-    private var sleepPromptJob: Job? = null
-    private var sleepPromptView: android.view.View? = null
+    private val awakeCheckOverlayController by lazy { AwakeCheckOverlayController(this) }
     // Foreground refresh can be requested by both the monitor and service reconciliation.
     // Keep state reconstruction serialized while UsageEvents I/O runs off the main thread.
     private val foregroundRefreshMutex = Mutex()
@@ -848,7 +847,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         usageActivityState = UsageActivityState()
         processedUsageEvents.clear()
         val hasActiveDetectionResources =
-            wasKnown || detectionJob?.isActive == true || sleepPromptJob?.isActive == true || sensorRegistered
+            wasKnown || detectionJob?.isActive == true || awakeCheckOverlayController.isShowing || sensorRegistered
         if (!hasActiveDetectionResources) {
             // The first foreground query can fail before any known state exists.
             // Avoid repeating teardown/logging when there is nothing to stop, but
@@ -1148,7 +1147,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         lastSensorEventAtElapsedMs = sampleAtElapsedMs
         recordMotionDiagnosticSample(now, isMotion)
         if (isMotion) {
-            if (wasStill || sleepPromptJob?.isActive == true) {
+            if (wasStill || awakeCheckOverlayController.isShowing) {
                 SleepMateLog.addVerbose(this, "motion detected; sleep prompt cancelled and detection interval restarted")
             }
             lastActivityAt = now
@@ -1281,7 +1280,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     /** Shows a non-camera confirmation overlay after the normal idle + stillness gates. */
     private fun showSleepPrompt() {
         if (!screenInteractive || !foregroundStateKnown || !targetAppForeground || triggered.get() ||
-            isKeyguardLockedSafely() || sleepPromptJob?.isActive == true
+            isKeyguardLockedSafely() || awakeCheckOverlayController.isShowing
         ) return
         if (!Settings.canDrawOverlays(this)) {
             updateNotification("需要允许显示在其他应用上层，才能显示睡眠确认提示")
@@ -1424,13 +1423,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             dimAmount = 0f
         }
 
-        fun dismissPrompt() {
-            sleepPromptJob?.cancel(); sleepPromptJob = null
-            val old = sleepPromptView; sleepPromptView = null
-            if (old != null) try { wm.removeView(old) } catch (_: Exception) { }
-        }
         awake.setOnClickListener {
-            dismissPrompt()
+            awakeCheckOverlayController.dismiss()
             if (!isProtectionDesired(this) || !screenInteractive || !targetAppForeground || isKeyguardLockedSafely()) return@setOnClickListener
             triggered.set(false); lastActivityAt = SystemClock.elapsedRealtime(); stillSince = 0L
             unregisterMotionSensor("用户确认仍然清醒", "按设定间隔重新等待")
@@ -1494,55 +1488,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             adaptContentToWindow()
         }
-        try {
-            wm.addView(root, params)
-            sleepPromptView = root
-            root.post {
-                // Pre-draw runs after the complete view tree has been measured and laid out.
-                // This is the authoritative first sizing pass for short landscape windows.
-                root.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
-                    override fun onPreDraw(): Boolean {
-                        if (root.viewTreeObserver.isAlive) {
-                            root.viewTreeObserver.removeOnPreDrawListener(this)
-                        }
-                        adaptContentToWindow()
-                        return true
-                    }
-                })
-                adaptContentToWindow()
+        val shown = awakeCheckOverlayController.show(
+            root = root,
+            params = params,
+            onProgress = { fraction -> countdown.remainingFraction = fraction },
+            onTimeout = {
+                if (screenInteractive && targetAppForeground && foregroundStateKnown &&
+                    !isKeyguardLockedSafely() && isProtectionDesired(this@ProtectionService)
+                ) enterSleepCandidate("overlay_prompt_timeout")
+            },
+            onFailure = { error ->
+                SleepMateLog.add(this@ProtectionService, "睡眠确认全屏叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
+                updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限")
+                unregisterMotionSensor("睡眠确认叠层显示失败", "按设定间隔重试")
+                scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this@ProtectionService))
             }
-        }
-        catch (error: Exception) {
-            SleepMateLog.add(this, "睡眠确认全屏叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
-            updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限")
-            unregisterMotionSensor("睡眠确认叠层显示失败", "按设定间隔重试")
-            scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this))
-            return
-        }
+        )
+        if (!shown) return
         updateNotification("正在等待睡眠确认提示响应（最多10秒）")
         SleepMateLog.add(this, "已显示全屏睡眠确认叠层；style=deep_graphite；timeoutMs=10000")
         unregisterMotionSensor("睡眠确认叠层已显示", "等待用户响应")
-        sleepPromptJob = scope.launch {
-            val deadline = SystemClock.elapsedRealtime() + 10_000L
-            while (isActive) {
-                val remainingMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                countdown.remainingFraction = remainingMs / 10_000f
-                if (remainingMs == 0L) break
-                delay(minOf(50L, remainingMs))
-            }
-            if (sleepPromptView === root) {
-                countdown.remainingFraction = 0f
-                dismissPrompt()
-                if (screenInteractive && targetAppForeground && foregroundStateKnown && !isKeyguardLockedSafely() && isProtectionDesired(this@ProtectionService))
-                    enterSleepCandidate("overlay_prompt_timeout")
-            }
-        }
     }
 
     private fun dismissSleepPrompt() {
-        sleepPromptJob?.cancel(); sleepPromptJob = null
-        val view = sleepPromptView; sleepPromptView = null
-        if (view != null) try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view) } catch (_: Exception) { }
+        awakeCheckOverlayController.dismiss()
     }
 
     private fun launchProtectionExecution() {
