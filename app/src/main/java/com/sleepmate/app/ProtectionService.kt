@@ -1566,9 +1566,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             !isKeyguardLockedSafely()
     }
 
+    /**
+     * A pending explicit stop is authoritative even if persisting the disabled
+     * preference failed. Serialize this decision with start/stop delivery so a
+     * bound experiment client can keep its camera after formal protection stops.
+     */
+    private fun canRunExperimentCamera(): Boolean = lifecycleRequests.withLock {
+        !running.value &&
+            (lifecycleRequests.isStopPending() || !isProtectionDesired(this))
+    }
+
     private fun startExperimentCamera() {
         val owner = experimentLifecycleOwner ?: return
-        if (isProtectionDesired(this) || running.value ||
+        if (!canRunExperimentCamera() ||
             !isExperimentCameraOwnerActive(owner) ||
             experimentCameraJob?.isActive == true
         ) return
@@ -1577,10 +1587,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val thisJob = currentCoroutineContext()[Job]
             try {
                 while (isActive && isExperimentCameraOwnerActive(owner) &&
-                    !isProtectionDesired(this@ProtectionService) && !running.value
+                    canRunExperimentCamera()
                 ) {
                     runCameraWindow(experimentOnly = true, cameraLifecycleOwner = owner)
-                    if (isActive && experimentObserverAttached && experimentLifecycleOwner === owner && !running.value) {
+                    if (isActive && experimentObserverAttached &&
+                        experimentLifecycleOwner === owner && canRunExperimentCamera()
+                    ) {
                         delay(250L)
                     }
                 }
