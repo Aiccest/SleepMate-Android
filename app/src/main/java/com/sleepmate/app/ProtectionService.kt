@@ -1338,7 +1338,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             textSize = 14f
             setTextColor(android.graphics.Color.rgb(170, 178, 190))
             gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, dp(28))
+            setPadding(0, 0, 0, dp(14))
         }
         val countdownSize = dp(156)
         val countdown = object : android.view.View(this) {
@@ -1401,7 +1401,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         content.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
         content.addView(countdown, android.widget.LinearLayout.LayoutParams(countdownSize, countdownSize).apply {
             gravity = android.view.Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(30)
+            bottomMargin = dp(44)
         })
         content.addView(awake, android.widget.LinearLayout.LayoutParams(-1, dp(54)))
         root.addView(content, android.widget.FrameLayout.LayoutParams(
@@ -1409,7 +1409,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         ).apply {
             leftMargin = dp(24)
             rightMargin = dp(24)
-            topMargin = -dp(18)
+            topMargin = -dp(28)
         })
 
         val params = WindowManager.LayoutParams(
