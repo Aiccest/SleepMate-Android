@@ -1441,10 +1441,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             scheduleDetection(interval, requireIdle = true)
         }
         fun adaptContentToWindow() {
+            // Root and child layout passes are not guaranteed to finish together.
+            // Never calculate a scale from the temporary 0x0 child measurement.
+            if (root.width <= 0 || root.height <= 0 || content.width <= 0 || content.height <= 0) return
             val availableWidth = (root.width - dp(48)).coerceAtLeast(1)
             val availableHeight = (root.height - dp(32)).coerceAtLeast(1)
-            val widthScale = availableWidth.toFloat() / content.width.coerceAtLeast(1)
-            val heightScale = availableHeight.toFloat() / content.height.coerceAtLeast(1)
+            val widthScale = availableWidth.toFloat() / content.width
+            val heightScale = availableHeight.toFloat() / content.height
             val scale = minOf(1f, widthScale, heightScale)
             content.scaleX = scale
             content.scaleY = scale
@@ -1473,6 +1476,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } else {
                 root.touchDelegate = null
             }
+        }
+        // Re-run after the panel itself receives its measured wrap-content height.
+        // On short landscape windows the root can lay out before this child; listening
+        // only to root size changes can leave the initial width-only scale in place.
+        content.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            adaptContentToWindow()
         }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             adaptContentToWindow()
