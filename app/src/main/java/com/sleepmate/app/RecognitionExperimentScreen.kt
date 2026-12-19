@@ -210,7 +210,7 @@ internal fun RecognitionExperimentScreen(
                         if (snapshot?.frameBitmap != null) {
                             Image(
                                 bitmap = snapshot.frameBitmap.asImageBitmap(),
-                                contentDescription = "正式识别帧",
+                                contentDescription = "当前识别帧",
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Fit
                             )
