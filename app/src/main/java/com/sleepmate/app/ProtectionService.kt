@@ -1451,7 +1451,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 val scale = minOf(1f, widthScale, heightScale)
                 content.scaleX = scale
                 content.scaleY = scale
-                content.translationY = -dp(32).toFloat() * scale
+                content.translationY = -dp(8).toFloat() * scale
             }
         }
         catch (error: Exception) {
