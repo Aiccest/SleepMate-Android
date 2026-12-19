@@ -1084,6 +1084,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val wasAwaitingFreshForegroundResume = awaitingForegroundResumeAfterRecovery
         foregroundStateKnown = false
         targetAppForeground = false
+        // The formal camera has stopped or lost authority; never leave its last
+        // frame displayed as though it were still a live recognition result.
+        if (experimentObserverAttached) experimentRecognition.value = null
         // If recovery was already waiting for a post-recovery RESUMED event,
         // a broken UsageEvents timeline must not silently drop that requirement.
         // Restart the freshness boundary because the next reconstruction follows
@@ -1155,6 +1158,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
             }
         } else {
+            // SleepMate itself is not a selected target app. Once the formal
+            // monitor leaves its camera window, discard the mirrored frame.
+            if (experimentObserverAttached) experimentRecognition.value = null
             detectionJob?.cancel()
             dismissSleepPrompt()
             cameraJob?.cancel()
