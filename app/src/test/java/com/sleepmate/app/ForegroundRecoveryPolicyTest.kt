@@ -94,6 +94,26 @@ class ForegroundRecoveryPolicyTest {
     }
 
     @Test
+    fun delayedOldResumeDoesNotReleaseUnresolvedRecoveryWait() {
+        assertFalse(isForegroundResumeEventFresh(9_999L, 10_000L))
+    }
+
+    @Test
+    fun resumeAtWaitBoundaryIsFresh() {
+        assertTrue(isForegroundResumeEventFresh(10_000L, 10_000L))
+    }
+
+    @Test
+    fun resumeAfterWaitIsFresh() {
+        assertTrue(isForegroundResumeEventFresh(10_001L, 10_000L))
+    }
+
+    @Test
+    fun missingWaitTimestampNeverTreatsAnEventAsFresh() {
+        assertFalse(isForegroundResumeEventFresh(10_001L, 0L))
+    }
+
+    @Test
     fun ordinaryServiceStartDoesNotUseRecoveryDeferral() {
         assertFalse(
             shouldDeferRecoveredNonTargetForeground(
