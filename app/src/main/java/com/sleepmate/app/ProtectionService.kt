@@ -440,6 +440,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         )
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
         serviceRecoveryNeedsFreshForegroundEvent = isServiceRecreation
+        if (isServiceRecreation) {
+            // A recovered service must not keep publishing a foreground decision
+            // cached before its task/process was removed. Force the first successful
+            // UsageEvents reconstruction to publish the new state, even when its
+            // boolean value matches the old one.
+            foregroundStateKnown = false
+            targetAppForeground = false
+            lastNotificationMessage = "无法确认所选应用是否在前台；正在恢复前台状态"
+            SleepMateLog.add(
+                this,
+                "服务恢复：清除旧前台状态缓存，先发布恢复状态，再由新查询确认所选应用"
+            )
+        }
         val deliveredStartRequestId = intent
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
             ?.takeIf { it >= 0L }
