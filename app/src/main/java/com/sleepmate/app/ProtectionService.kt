@@ -1452,6 +1452,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             content.scaleX = scale
             content.scaleY = scale
             content.translationY = -dp(8).toFloat() * scale
+            val scaledHeight = content.height * scale
+            val scaledWidth = content.width * scale
+            SleepMateLog.record(
+                this@ProtectionService,
+                "sleep prompt layout: root=${root.width}x${root.height}px; content=${content.width}x${content.height}px; available=${availableWidth}x${availableHeight}px; scale=${"%.3f".format(java.util.Locale.US, scale)}; displayed=${scaledWidth.toInt()}x${scaledHeight.toInt()}px; density=$density"
+            )
 
             // Scaling the panel must not make the primary action harder to tap.
             val buttonLocation = IntArray(2)
@@ -1489,7 +1495,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         try {
             wm.addView(root, params)
             sleepPromptView = root
-            root.post { adaptContentToWindow() }
+            root.post {
+                // Pre-draw runs after the complete view tree has been measured and laid out.
+                // This is the authoritative first sizing pass for short landscape windows.
+                root.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        if (root.viewTreeObserver.isAlive) {
+                            root.viewTreeObserver.removeOnPreDrawListener(this)
+                        }
+                        adaptContentToWindow()
+                        return true
+                    }
+                })
+                adaptContentToWindow()
+            }
         }
         catch (error: Exception) {
             SleepMateLog.add(this, "睡眠确认全屏叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
