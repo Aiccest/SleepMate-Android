@@ -1585,10 +1585,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private fun startExperimentCamera() {
         val owner = experimentLifecycleOwner ?: return
-        if (!canRunExperimentCamera() ||
-            !isExperimentCameraOwnerActive(owner) ||
-            experimentCameraJob?.isActive == true
-        ) return
+        if (!isExperimentCameraOwnerActive(owner) || experimentCameraJob?.isActive == true) return
+        if (!canRunExperimentCamera()) {
+            experimentCameraStatus.value =
+                if (running.value) "正式保护正在运行" else "正式保护状态切换中，实验摄像头暂不可用"
+            return
+        }
         experimentRecognition.value = null
         experimentCameraStatus.value = "正在启动摄像头…"
         experimentCameraJob = scope.launch {
