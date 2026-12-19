@@ -15,9 +15,9 @@ internal fun shouldDeferRecoveredNonTargetForeground(
     isServiceRecovery: Boolean,
     selectedAppResumed: Boolean,
     latestResumedEventTimestamp: Long,
-    serviceCreatedAtWallTimeMs: Long
+    recoveryStartedAtWallTimeMs: Long
 ): Boolean =
     isServiceRecovery &&
         !selectedAppResumed &&
-        latestResumedEventTimestamp < serviceCreatedAtWallTimeMs -
+        latestResumedEventTimestamp < recoveryStartedAtWallTimeMs -
             RECOVERED_FOREGROUND_PRE_CREATION_GRACE_MS
