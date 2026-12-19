@@ -1030,7 +1030,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (observedResumeAfterUnresolvedRecovery) {
             awaitingForegroundResumeAfterRecovery = false
             awaitingForegroundResumeAfterTimestamp = 0L
-            serviceRecoveryNeedsFreshForegroundEvent = false
         }
         val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
