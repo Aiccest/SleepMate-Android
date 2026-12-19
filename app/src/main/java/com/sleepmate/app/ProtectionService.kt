@@ -4504,7 +4504,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (wasRunning) {
             // Remove only the formal foreground state. A bound experiment client
             // keeps the service alive independently and never owns this notification.
-            stopForeground(true)
+            try {
+                stopForeground(true)
+            } catch (error: Exception) {
+                Log.w(TAG, "Unable to remove formal foreground notification after stop", error)
+            }
         } else {
             // A failed formal start may have left a recovery notice even though
             // no foreground service is active. Preserve the existing clear behavior.
