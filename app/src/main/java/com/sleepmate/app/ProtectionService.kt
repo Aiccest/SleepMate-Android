@@ -557,7 +557,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val refreshGeneration = foregroundRefreshGeneration.get()
             scope.launch {
                 try {
-                    refreshForegroundState()
+                    refreshForegroundState(refreshGeneration)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -616,7 +616,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             while (isActive) {
                 val refreshGeneration = foregroundRefreshGeneration.get()
                 try {
-                    refreshForegroundState()
+                    refreshForegroundState(refreshGeneration)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -659,12 +659,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         foregroundMonitorJob = null
     }
 
-    private suspend fun refreshForegroundState(): Boolean =
-        foregroundRefreshMutex.withLock { refreshForegroundStateLocked() }
+    private suspend fun refreshForegroundState(
+        requestGeneration: Long = foregroundRefreshGeneration.get()
+    ): Boolean = foregroundRefreshMutex.withLock {
+        // A refresh queued behind an older UsageEvents read must not become
+        // current merely because it acquires the mutex after a newer recovery.
+        if (!screenInteractive || requestGeneration != foregroundRefreshGeneration.get()) {
+            return@withLock false
+        }
+        refreshForegroundStateLocked(requestGeneration)
+    }
 
-    private suspend fun refreshForegroundStateLocked(): Boolean {
-        if (!screenInteractive) return false
-        val refreshGeneration = foregroundRefreshGeneration.get()
+    private suspend fun refreshForegroundStateLocked(refreshGeneration: Long): Boolean {
+        if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) return false
         val selected = try {
             MediaAppPreferences.getSelectedPackages(this)
         } catch (error: Exception) {
@@ -742,7 +749,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     val events = usageStatsManager.queryEvents(startTime, now) ?: return@withContext null
                     val result = ArrayList<UsageEventSnapshot>()
                     val event = UsageEvents.Event()
+                    var scannedEventCount = 0
                     while (events.hasNextEvent()) {
+                        // UsageEvents iteration itself is synchronous and cannot be
+                        // cancelled by the coroutine. Stop stale large reads in
+                        // bounded batches so a fresh recovery is not held behind them.
+                        if ((scannedEventCount++ and 0x3F) == 0 &&
+                            (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get())
+                        ) {
+                            return@withContext null
+                        }
                         events.getNextEvent(event)
                         val relevantLifecycleEvent =
                             isUsageActivityResumedEvent(event.eventType, Build.VERSION.SDK_INT) ||
