@@ -1338,7 +1338,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             gravity = android.view.Gravity.CENTER
             setPadding(0, 0, 0, dp(28))
         }
-        val countdownSize = dp(156)
         val countdown = object : android.view.View(this) {
             private val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.argb(75, 210, 218, 230)
@@ -1366,9 +1365,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             var remainingFraction: Float = 1f
                 set(value) { field = value.coerceIn(0f, 1f); invalidate() }
+            var compact: Boolean = false
+                set(value) {
+                    field = value
+                    numberPaint.textSize = dp(if (value) 27 else 43).toFloat()
+                    unitPaint.textSize = dp(if (value) 9 else 11).toFloat()
+                    invalidate()
+                }
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
-                val inset = dp(9).toFloat()
+                val inset = dp(if (compact) 6 else 9).toFloat()
                 val bounds = android.graphics.RectF(inset, inset, width - inset, height - inset)
                 canvas.drawArc(bounds, 0f, 360f, false, trackPaint)
                 if (remainingFraction > 0f) {
@@ -1376,9 +1382,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 val seconds = kotlin.math.ceil(10f * remainingFraction).toInt().coerceAtLeast(0)
                 val centerX = width / 2f
-                val numberBaseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f - dp(5)
+                val numberBaseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f - dp(if (compact) 3 else 5)
                 canvas.drawText(seconds.toString(), centerX, numberBaseline, numberPaint)
-                canvas.drawText("秒", centerX, numberBaseline + dp(25), unitPaint)
+                canvas.drawText("秒", centerX, numberBaseline + dp(if (compact) 17 else 25), unitPaint)
             }
         }
         val awake = android.widget.Button(this).apply {
@@ -1394,20 +1400,126 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             elevation = dp(2).toFloat()
         }
 
-        content.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
-        content.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
-        content.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
-        content.addView(countdown, android.widget.LinearLayout.LayoutParams(countdownSize, countdownSize).apply {
-            gravity = android.view.Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(30)
-        })
-        content.addView(awake, android.widget.LinearLayout.LayoutParams(-1, dp(54)))
-        root.addView(content, android.widget.FrameLayout.LayoutParams(
-            dp(320), -2, android.view.Gravity.CENTER
-        ).apply {
-            leftMargin = dp(24)
-            rightMargin = dp(24)
-        })
+        awake.setOnClickListener {
+            awakeCheckOverlayController?.dismiss()
+            if (!isProtectionDesired(this) || !screenInteractive || !targetAppForeground || isKeyguardLockedSafely()) return@setOnClickListener
+            triggered.set(false); lastActivityAt = SystemClock.elapsedRealtime(); stillSince = 0L
+            unregisterMotionSensor("用户确认仍然清醒", "按设定间隔重新等待")
+            val interval = DetectionIntervalPreferences.getIntervalMs(this)
+            updateNotification("已确认仍然清醒；${DetectionIntervalPreferences.getMinutes(this)}分钟后重新检测")
+            SleepMateLog.add(this, "用户点击我还醒着；本轮睡眠保护取消")
+            scheduleDetection(interval, requireIdle = true)
+        }
+
+        var compactLayout: Boolean? = null
+        var lastContentWidth = 0
+        fun adaptContentToWindow() {
+            if (root.width <= 0 || root.height <= 0) return
+            val availableWidth = (
+                root.width - root.paddingLeft - root.paddingRight - dp(48)
+                ).coerceAtLeast(1)
+            val availableHeight = (
+                root.height - root.paddingTop - root.paddingBottom - dp(32)
+                ).coerceAtLeast(1)
+            // A horizontal card is used in landscape and on unusually short portrait windows.
+            // It changes the content arrangement instead of shrinking every control together.
+            val compact = root.width > root.height || availableHeight < dp(420)
+            val targetWidth = minOf(dp(if (compact) 520 else 320), availableWidth)
+            if (targetWidth <= 0) return
+
+            if (compactLayout != compact) {
+                compactLayout = compact
+                content.removeAllViews()
+                if (compact) {
+                    content.orientation = android.widget.LinearLayout.HORIZONTAL
+                    content.gravity = android.view.Gravity.CENTER_VERTICAL
+                    content.setPadding(dp(18), dp(12), dp(18), dp(12))
+                    title.textSize = 21f
+                    title.setPadding(0, dp(7), 0, dp(4))
+                    detail.textSize = 12f
+                    detail.setPadding(0, 0, 0, dp(8))
+                    countdown.compact = true
+                    val textAndTimer = android.widget.LinearLayout(this).apply {
+                        orientation = android.widget.LinearLayout.VERTICAL
+                        gravity = android.view.Gravity.CENTER
+                    }
+                    textAndTimer.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
+                    textAndTimer.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
+                    textAndTimer.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
+                    textAndTimer.addView(countdown, android.widget.LinearLayout.LayoutParams(dp(88), dp(88)).apply {
+                        gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    })
+                    content.addView(textAndTimer, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+                    content.addView(awake, android.widget.LinearLayout.LayoutParams(dp(148), dp(54)).apply {
+                        marginStart = dp(16)
+                    })
+                } else {
+                    content.orientation = android.widget.LinearLayout.VERTICAL
+                    content.gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    content.setPadding(dp(30), dp(18), dp(30), dp(18))
+                    title.textSize = 25f
+                    title.setPadding(0, dp(18), 0, dp(8))
+                    detail.textSize = 14f
+                    detail.setPadding(0, 0, 0, dp(28))
+                    countdown.compact = false
+                    content.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
+                    content.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
+                    content.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
+                    content.addView(countdown, android.widget.LinearLayout.LayoutParams(dp(156), dp(156)).apply {
+                        gravity = android.view.Gravity.CENTER_HORIZONTAL
+                        bottomMargin = dp(30)
+                    })
+                    content.addView(awake, android.widget.LinearLayout.LayoutParams(-1, dp(54)))
+                }
+            }
+
+            if (lastContentWidth != targetWidth) {
+                lastContentWidth = targetWidth
+                content.layoutParams = android.widget.FrameLayout.LayoutParams(
+                    targetWidth, -2, android.view.Gravity.CENTER
+                )
+            }
+            // Insets are represented as root padding, so the card is centered in the
+            // actually usable region. No transform is applied: text and hit targets
+            // retain their native size in landscape.
+            content.scaleX = 1f
+            content.scaleY = 1f
+            content.translationY = 0f
+            SleepMateLog.record(
+                this@ProtectionService,
+                "sleep prompt layout: root=${root.width}x${root.height}px; safePadding=${root.paddingLeft},${root.paddingTop},${root.paddingRight},${root.paddingBottom}; content=${content.width}x${content.height}px; available=${availableWidth}x${availableHeight}px; mode=${if (compact) "horizontal" else "vertical"}; targetWidth=${targetWidth}px; density=$density"
+            )
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                var left = insets.systemWindowInsetLeft
+                var top = insets.systemWindowInsetTop
+                var right = insets.systemWindowInsetRight
+                var bottom = insets.systemWindowInsetBottom
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val cutout = insets.displayCutout
+                    if (cutout != null) {
+                        left = maxOf(left, cutout.safeInsetLeft)
+                        top = maxOf(top, cutout.safeInsetTop)
+                        right = maxOf(right, cutout.safeInsetRight)
+                        bottom = maxOf(bottom, cutout.safeInsetBottom)
+                    }
+                }
+                view.setPadding(left, top, right, bottom)
+                adaptContentToWindow()
+                insets
+            }
+            root.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: android.view.View) {
+                    view.requestApplyInsets()
+                }
+                override fun onViewDetachedFromWindow(view: android.view.View) = Unit
+            })
+        }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            adaptContentToWindow()
+        }
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -1420,73 +1532,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             gravity = android.view.Gravity.CENTER
             // Do not dim the app separately; the root view supplies the designed scrim.
             dimAmount = 0f
-        }
-
-        awake.setOnClickListener {
-            awakeCheckOverlayController?.dismiss()
-            if (!isProtectionDesired(this) || !screenInteractive || !targetAppForeground || isKeyguardLockedSafely()) return@setOnClickListener
-            triggered.set(false); lastActivityAt = SystemClock.elapsedRealtime(); stillSince = 0L
-            unregisterMotionSensor("用户确认仍然清醒", "按设定间隔重新等待")
-            val interval = DetectionIntervalPreferences.getIntervalMs(this)
-            updateNotification("已确认仍然清醒；${DetectionIntervalPreferences.getMinutes(this)}分钟后重新检测")
-            SleepMateLog.add(this, "用户点击我还醒着；本轮睡眠保护取消")
-            scheduleDetection(interval, requireIdle = true)
-        }
-        fun adaptContentToWindow() {
-            // Root and child layout passes are not guaranteed to finish together.
-            // Never calculate a scale from the temporary 0x0 child measurement.
-            if (root.width <= 0 || root.height <= 0 || content.width <= 0 || content.height <= 0) return
-            val availableWidth = (root.width - dp(48)).coerceAtLeast(1)
-            val availableHeight = (root.height - dp(32)).coerceAtLeast(1)
-            val widthScale = availableWidth.toFloat() / content.width
-            val heightScale = availableHeight.toFloat() / content.height
-            val scale = minOf(1f, widthScale, heightScale)
-            content.scaleX = scale
-            content.scaleY = scale
-            // Keep the scaled panel centered inside the measured safe area.
-            // A second upward offset can push its top edge outside the overlay window.
-            // Shift the complete panel upward slightly to keep the bottom action fully visible in landscape.
-            content.translationY = -dp(10).toFloat() * scale
-            val scaledHeight = content.height * scale
-            val scaledWidth = content.width * scale
-            SleepMateLog.record(
-                this@ProtectionService,
-                "sleep prompt layout: root=${root.width}x${root.height}px; content=${content.width}x${content.height}px; available=${availableWidth}x${availableHeight}px; scale=${"%.3f".format(java.util.Locale.US, scale)}; displayed=${scaledWidth.toInt()}x${scaledHeight.toInt()}px; density=$density"
-            )
-
-            // Scaling the panel must not make the primary action harder to tap.
-            val buttonLocation = IntArray(2)
-            val rootLocation = IntArray(2)
-            awake.getLocationOnScreen(buttonLocation)
-            root.getLocationOnScreen(rootLocation)
-            val displayedWidth = awake.width * scale
-            val displayedHeight = awake.height * scale
-            val targetWidth = maxOf(displayedWidth, dp(48).toFloat())
-            val targetHeight = maxOf(displayedHeight, dp(48).toFloat())
-            if (targetWidth > displayedWidth || targetHeight > displayedHeight) {
-                val centerX = buttonLocation[0] - rootLocation[0] + displayedWidth / 2f
-                val centerY = buttonLocation[1] - rootLocation[1] + displayedHeight / 2f
-                val left = (centerX - targetWidth / 2f).toInt().coerceAtLeast(0)
-                val top = (centerY - targetHeight / 2f).toInt().coerceAtLeast(0)
-                val right = (centerX + targetWidth / 2f).toInt().coerceAtMost(root.width)
-                val bottom = (centerY + targetHeight / 2f).toInt().coerceAtMost(root.height)
-                root.touchDelegate = android.view.TouchDelegate(
-                    android.graphics.Rect(left, top, right, bottom),
-                    awake
-                )
-            } else {
-                root.touchDelegate = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        // Re-run after the panel itself receives its measured wrap-content height.
-        // On short landscape windows the root can lay out before this child; listening
-        // only to root size changes can leave the initial width-only scale in place.
-        content.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            adaptContentToWindow()
-        }
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            adaptContentToWindow()
-        }
+
         val overlayController = awakeCheckOverlayController
             ?: AwakeCheckOverlayController(this).also { awakeCheckOverlayController = it }
         val shown = overlayController.show(
