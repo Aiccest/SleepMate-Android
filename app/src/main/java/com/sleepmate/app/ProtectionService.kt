@@ -1290,7 +1290,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return
         }
 
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
         val root = android.widget.FrameLayout(this).apply {
