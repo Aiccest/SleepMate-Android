@@ -12,7 +12,7 @@ class ForegroundRecoveryPolicyTest {
                 isServiceRecovery = true,
                 selectedAppResumed = false,
                 latestResumedEventTimestamp = 8_999L,
-                serviceCreatedAtWallTimeMs = 10_000L
+                recoveryStartedAtWallTimeMs = 10_000L
             )
         )
     }
@@ -24,7 +24,7 @@ class ForegroundRecoveryPolicyTest {
                 isServiceRecovery = true,
                 selectedAppResumed = false,
                 latestResumedEventTimestamp = 9_933L,
-                serviceCreatedAtWallTimeMs = 10_000L
+                recoveryStartedAtWallTimeMs = 10_000L
             )
         )
     }
@@ -37,7 +37,7 @@ class ForegroundRecoveryPolicyTest {
                 selectedAppResumed = false,
                 latestResumedEventTimestamp =
                     10_000L - RECOVERED_FOREGROUND_PRE_CREATION_GRACE_MS,
-                serviceCreatedAtWallTimeMs = 10_000L
+                recoveryStartedAtWallTimeMs = 10_000L
             )
         )
     }
@@ -50,7 +50,7 @@ class ForegroundRecoveryPolicyTest {
                 selectedAppResumed = false,
                 latestResumedEventTimestamp =
                     10_000L - RECOVERED_FOREGROUND_PRE_CREATION_GRACE_MS - 1L,
-                serviceCreatedAtWallTimeMs = 10_000L
+                recoveryStartedAtWallTimeMs = 10_000L
             )
         )
     }
@@ -62,7 +62,7 @@ class ForegroundRecoveryPolicyTest {
                 isServiceRecovery = true,
                 selectedAppResumed = true,
                 latestResumedEventTimestamp = 8_000L,
-                serviceCreatedAtWallTimeMs = 10_000L
+                recoveryStartedAtWallTimeMs = 10_000L
             )
         )
     }
@@ -74,7 +74,7 @@ class ForegroundRecoveryPolicyTest {
                 isServiceRecovery = true,
                 selectedAppResumed = false,
                 latestResumedEventTimestamp = 10_000L,
-                serviceCreatedAtWallTimeMs = 10_000L
+                recoveryStartedAtWallTimeMs = 10_000L
             )
         )
     }
@@ -86,7 +86,7 @@ class ForegroundRecoveryPolicyTest {
                 isServiceRecovery = false,
                 selectedAppResumed = false,
                 latestResumedEventTimestamp = 8_000L,
-                serviceCreatedAtWallTimeMs = 10_000L
+                recoveryStartedAtWallTimeMs = 10_000L
             )
         )
     }
