@@ -1594,16 +1594,33 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ).also { allowed ->
                 if (allowed) {
                     updateNotification("确认符合睡眠条件；正在尝试暂停媒体")
-                    try {
+                    val mediaPauseFocusResult = try {
                         pauseForegroundMediaBestEffort()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        // Only media pause is best-effort. Other failures must stop
-                        // the protection sequence rather than being mislabeled here.
+                        // Only the media controls and focus request are best-effort.
                         Log.w(TAG, "尝试暂停媒体失败；继续执行保护流程", e)
                         SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
+                        null
                     }
+                    if (mediaPauseFocusResult == null) {
+                        if (!foregroundStateKnown || !targetAppForeground) {
+                            SleepMateLog.add(this, "前台状态不满足媒体控制条件；跳过媒体暂停，继续保护流程")
+                        }
+                    } else {
+                        val focusDescription = when (mediaPauseFocusResult) {
+                            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "已获得音频焦点"
+                            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> "音频焦点请求已延迟"
+                            AudioManager.AUDIOFOCUS_REQUEST_FAILED -> "音频焦点请求未获批准"
+                            else -> "音频焦点请求结果=$mediaPauseFocusResult"
+                        }
+                        SleepMateLog.add(
+                            this,
+                            "已通过AudioManager向Android系统分发MEDIA_PAUSE按键；$focusDescription；播放器是否暂停仍由当前媒体会话决定"
+                        )
+                    }
+                    updateNotification("媒体暂停尝试结束；正在返回桌面")
                 }
             }
         }
@@ -1765,14 +1782,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    private fun pauseForegroundMediaBestEffort() {
+    private fun pauseForegroundMediaBestEffort(): Int? {
         // Only dispatch global media controls while a selected app is confirmed
         // in front. Unknown foreground state must never pause an unrelated player.
-        if (!foregroundStateKnown || !targetAppForeground) {
-            val reason = if (!foregroundStateKnown) "前台状态未知" else "当前没有所选应用处于前台"
-            SleepMateLog.add(this, "$reason；跳过系统媒体暂停和音频焦点请求，继续保护流程")
-            return
-        }
+        if (!foregroundStateKnown || !targetAppForeground) return null
 
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.dispatchMediaKeyEvent(
@@ -1782,9 +1795,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)
         )
 
-        // Also take permanent media focus, matching the system-level strategy:
-        // this asks the active player to yield audio focus instead of relying
-        // solely on its handling of the media-button event.
+        // Also request media focus so the active player is asked to yield audio.
         val focusResult = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(
@@ -1810,18 +1821,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     focusResult == AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
-
-        val focusDescription = when (focusResult) {
-            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "已获得音频焦点"
-            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> "音频焦点请求已延迟"
-            AudioManager.AUDIOFOCUS_REQUEST_FAILED -> "音频焦点请求未获批准"
-            else -> "音频焦点请求结果=$focusResult"
-        }
-        SleepMateLog.add(
-            this,
-            "已通过AudioManager向Android系统分发MEDIA_PAUSE按键；$focusDescription；播放器是否暂停仍由当前媒体会话决定"
-        )
-        updateNotification("已向系统发送媒体暂停和音频焦点请求；正在返回桌面")
+        return focusResult
     }
 
     private fun abandonMediaPauseAudioFocus() {
