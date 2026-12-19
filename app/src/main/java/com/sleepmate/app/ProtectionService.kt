@@ -235,6 +235,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private var detectionJob: Job? = null
     private var cameraJob: Job? = null
+    private var sleepPromptJob: Job? = null
+    private var sleepPromptView: android.view.View? = null
     private var experimentCameraJob: Job? = null
     private var protectionJob: Job? = null
     private val cameraMutex = Mutex()
@@ -282,6 +284,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     triggered.set(false)
                     detectionJob?.cancel()
                     detectionJob = null
+                    dismissSleepPrompt()
                     cameraJob?.cancel()
                     cameraJob = null
                     experimentCameraJob?.cancel()
@@ -1158,6 +1161,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         } else {
             detectionJob?.cancel()
+            dismissSleepPrompt()
             cameraJob?.cancel()
             unregisterMotionSensor("离开所选应用", "暂停检测")
             // Once formal protection has been queued, leaving the selected app must not
@@ -1638,40 +1642,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
             val result = roundResult
             when {
-                result == null -> {
-                    SleepMateLog.record(
-                        this@ProtectionService,
-                        "camera round invalid; no result; reason=" + (failureReason ?: "unknown")
-                    )
-                    updateNotification("本轮摄像头检测无效；按设定间隔重新检测")
-                    scheduleDetection(retryIntervalMs)
+                result != null && result.analysisWindowValid && result.sleepCandidate -> {
+                    SleepMateLog.record(this@ProtectionService, "camera decision: reliable bilateral closed-eye evidence")
+                    enterSleepCandidate("reliable_bilateral_closed_eye_evidence")
                 }
 
-                !result.analysisWindowValid -> {
-                    SleepMateLog.record(
-                        this@ProtectionService,
-                        "camera window technically invalid; no sleep candidate; reason=" +
-                            (failureReason ?: "insufficient_valid_analysis")
-                    )
-                    updateNotification("本轮检测数据不足；按设定间隔重新检测")
-                    scheduleDetection(retryIntervalMs)
-                }
-
-                result.awakeConfirmed -> {
+                result != null && result.analysisWindowValid && result.awakeConfirmed -> {
                     val minutes = DetectionIntervalPreferences.getMinutes(this@ProtectionService)
                     SleepMateLog.record(
                         this@ProtectionService,
-                        "awake confirmed; next normal recheck in " + minutes + " minutes"
+                        "camera decision: both eyes simultaneously open; next recheck in " + minutes + " minutes"
                     )
-                    updateNotification("已连续确认双眼同时睁开；约" + minutes + "分钟后复查")
+                    updateNotification("已确认双眼同时睁开；约" + minutes + "分钟后复查")
                     scheduleDetection(retryIntervalMs)
                 }
 
                 else -> {
-                    enterSleepCandidate(
-                        if (result.sleepCandidate) "reliable_bilateral_closed_eye_evidence"
-                        else "camera_window_ended_without_awake_confirmation"
-                    )
+                    val reason = when {
+                        result == null -> "no_result:" + (failureReason ?: "unknown")
+                        !result.analysisWindowValid -> "invalid_analysis_window"
+                        else -> "eye_state_not_reliably_classified"
+                    }
+                    SleepMateLog.record(this@ProtectionService, "camera decision unresolved; showing no-camera confirmation; reason=$reason")
+                    showSleepPrompt()
                 }
             }
         }
@@ -3861,6 +3854,184 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         job.start()
     }
 
+
+    /** Final no-camera decision for every completed round without either reliable eye-state result. */
+    private fun showSleepPrompt() {
+        if (!screenInteractive || !foregroundStateKnown || !targetAppForeground || triggered.get() ||
+            isKeyguardLockedSafely() || sleepPromptJob?.isActive == true
+        ) return
+        if (!Settings.canDrawOverlays(this)) {
+            SleepMateLog.record(this, "sleep confirmation overlay unavailable: draw-overlays permission not granted")
+            updateNotification("无法显示睡眠确认提示；请允许显示在其他应用上层")
+            scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
+            return
+        }
+
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val root = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.argb(150, 9, 11, 15))
+            isClickable = true
+            systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                )
+        }
+        val content = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(dp(30), dp(34), dp(30), dp(34))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.argb(220, 25, 29, 36))
+                cornerRadius = dp(28).toFloat()
+            }
+            elevation = dp(18).toFloat()
+        }
+        val title = android.widget.TextView(this).apply {
+            text = "你还醒着吗？"
+            textSize = 25f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(30))
+        }
+        val countdownSize = dp(156)
+        val countdown = object : android.view.View(this) {
+            private val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(75, 210, 218, 230)
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = dp(5).toFloat()
+                strokeCap = android.graphics.Paint.Cap.ROUND
+            }
+            private val progressPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.rgb(222, 228, 238)
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = dp(5).toFloat()
+                strokeCap = android.graphics.Paint.Cap.ROUND
+            }
+            private val numberPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                textSize = dp(43).toFloat()
+                textAlign = android.graphics.Paint.Align.CENTER
+                typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+            }
+            private val unitPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.rgb(157, 165, 178)
+                textSize = dp(11).toFloat()
+                textAlign = android.graphics.Paint.Align.CENTER
+            }
+            var remainingFraction: Float = 1f
+                set(value) { field = value.coerceIn(0f, 1f); invalidate() }
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val inset = dp(9).toFloat()
+                val bounds = android.graphics.RectF(inset, inset, width - inset, height - inset)
+                canvas.drawArc(bounds, 0f, 360f, false, trackPaint)
+                if (remainingFraction > 0f) canvas.drawArc(bounds, -90f, 360f * remainingFraction, false, progressPaint)
+                val seconds = kotlin.math.ceil(10f * remainingFraction).toInt().coerceAtLeast(0)
+                val centerX = width / 2f
+                val baseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f - dp(5)
+                canvas.drawText(seconds.toString(), centerX, baseline, numberPaint)
+                canvas.drawText("秒", centerX, baseline + dp(25), unitPaint)
+            }
+        }
+        val awake = android.widget.Button(this).apply {
+            text = "我还醒着"
+            textSize = 16f
+            isAllCaps = false
+            setTextColor(android.graphics.Color.rgb(20, 23, 29))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(232, 236, 243))
+                cornerRadius = dp(16).toFloat()
+            }
+            minHeight = dp(54)
+            elevation = dp(2).toFloat()
+        }
+        content.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
+        content.addView(countdown, android.widget.LinearLayout.LayoutParams(countdownSize, countdownSize).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(30)
+        })
+        content.addView(awake, android.widget.LinearLayout.LayoutParams(-1, dp(54)))
+        root.addView(content, android.widget.FrameLayout.LayoutParams(dp(320), -2, android.view.Gravity.CENTER).apply {
+            leftMargin = dp(24)
+            rightMargin = dp(24)
+        })
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.TRANSLUCENT
+        ).apply { gravity = android.view.Gravity.CENTER }
+
+        fun removePrompt(cancelTimer: Boolean) {
+            if (cancelTimer) {
+                sleepPromptJob?.cancel()
+                sleepPromptJob = null
+            }
+            if (sleepPromptView === root) sleepPromptView = null
+            try { wm.removeView(root) } catch (_: Exception) { }
+        }
+
+        awake.setOnClickListener {
+            if (sleepPromptView !== root) return@setOnClickListener
+            removePrompt(cancelTimer = true)
+            if (!isProtectionDesired(this) || !screenInteractive || !foregroundStateKnown ||
+                !targetAppForeground || isKeyguardLockedSafely()
+            ) return@setOnClickListener
+            lastActivityAt = SystemClock.elapsedRealtime()
+            stillSince = 0L
+            unregisterMotionSensor("用户点击我还醒着", "按设定间隔重新等待")
+            val interval = DetectionIntervalPreferences.getIntervalMs(this)
+            updateNotification("已确认仍然清醒；" + DetectionIntervalPreferences.getMinutes(this) + "分钟后重新检测")
+            SleepMateLog.record(this, "sleep prompt answered awake; this sleep-protection decision cancelled")
+            scheduleDetection(interval, requireIdle = true)
+        }
+
+        try {
+            wm.addView(root, params)
+            sleepPromptView = root
+        } catch (error: Exception) {
+            SleepMateLog.record(this, "sleep confirmation overlay display failed: " + error.javaClass.simpleName + ":" + error.message)
+            updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限")
+            scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this), requireIdle = true)
+            return
+        }
+        updateNotification("正在等待睡眠确认；10秒内点击表示仍然清醒")
+        SleepMateLog.record(this, "no-camera sleep confirmation prompt shown; timeoutMs=10000")
+        unregisterMotionSensor("睡眠确认叠层已显示", "等待用户响应")
+        sleepPromptJob = scope.launch {
+            val deadline = SystemClock.elapsedRealtime() + 10_000L
+            while (isActive) {
+                val remainingMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                countdown.remainingFraction = remainingMs / 10_000f
+                if (remainingMs == 0L) break
+                delay(minOf(50L, remainingMs))
+            }
+            if (isActive && sleepPromptView === root) {
+                countdown.remainingFraction = 0f
+                removePrompt(cancelTimer = false)
+                sleepPromptJob = null
+                SleepMateLog.record(this@ProtectionService, "sleep prompt timed out without response; treating as closed eyes")
+                enterSleepCandidate("no_camera_prompt_timeout")
+            }
+        }
+    }
+
+    private fun dismissSleepPrompt() {
+        sleepPromptJob?.cancel()
+        sleepPromptJob = null
+        val view = sleepPromptView
+        sleepPromptView = null
+        if (view != null) {
+            try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view) } catch (_: Exception) { }
+        }
+    }
+
     private fun enterSleepCandidate(reason: String) {
         if (!screenInteractive || !foregroundStateKnown || !targetAppForeground ||
             isKeyguardLockedSafely() || !isProtectionDesired(this)
@@ -4185,6 +4356,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // paths own the transitions; clearing them during this instance's teardown
         // could erase a newer start already queued for its replacement.
         detectionJob?.cancel()
+        dismissSleepPrompt()
         cameraJob?.cancel()
         experimentCameraJob?.cancel()
         protectionJob?.cancel()
@@ -4318,6 +4490,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         stopForegroundMonitor()
         detectionJob?.cancel()
         detectionJob = null
+        dismissSleepPrompt()
         cameraJob?.cancel()
         cameraJob = null
         protectionJob?.cancel()
