@@ -875,7 +875,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // A foreground transition after formal sleep-candidate commitment must
             // not erase that commitment or restart detection during HOME/lock.
             if (protectionJob?.isActive == true) {
-                SleepMateLog.add(this, "所选应用重新进入前台；正式保护流程仍在执行，不清除睡眠候选状态")
+                SleepMateLog.add(this, "所选应用重新进入前台；省电执行流程仍在运行，不重置本轮状态")
                 return
             }
             lastActivityAt = SystemClock.elapsedRealtime()
@@ -1531,7 +1531,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 try {
                     SleepMateLog.addCritical(
                         this@ProtectionService,
-                        "保护执行发生未处理异常；已解除睡眠候选锁定；failure=$failure"
+                        "保护执行发生未处理异常；已解除睡眠省电执行状态；failure=$failure"
                     )
                     Log.e(TAG, "保护流程发生未处理异常；将按正常检测间隔恢复", e)
                 } catch (_: Exception) {
@@ -1575,11 +1575,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private suspend fun performProtection() {
         val currentJob = currentCoroutineContext()[Job]
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-        // The prompt timeout commits the sleep candidate. Leaving the selected
+        // The prompt timeout confirms sleep. Leaving the selected
         // app is expected during the subsequent HOME handoff; state changes that
         // can invalidate side effects are checked atomically at each action gate.
         detectionJob?.cancel()
-        unregisterMotionSensor("进入睡眠候选保护", "执行媒体暂停与返回桌面流程")
+        unregisterMotionSensor("已判定睡着", "执行媒体暂停与返回桌面流程")
 
         // Serialize the media side effect with explicit stop. A stop that wins
         // this lock must prevent a late pause command from reaching the player.
@@ -1737,13 +1737,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                     triggered.set(false)
                     updateNotification("设备管理员权限已不可用；无法自动锁屏，等待恢复")
-                    SleepMateLog.add(this, "最终锁屏闸门发现设备管理员权限已撤销；取消本次锁屏并解除候选锁定")
+                    SleepMateLog.add(this, "最终锁屏闸门发现设备管理员权限已撤销；取消本次锁屏并结束本轮省电执行")
                     return
                 }
                 SleepMateLog.add(this, "设备管理员锁屏请求已调用")
             } catch (e: Exception) {
                 Log.e(TAG, "返回桌面诊断：设备管理员锁屏失败", e)
-                SleepMateLog.add(this, "设备管理员锁屏调用失败：${e.javaClass.simpleName}: ${e.message}；解除睡眠候选锁定，等待前台状态恢复后重试")
+                SleepMateLog.add(this, "设备管理员锁屏调用失败：${e.javaClass.simpleName}: ${e.message}；结束本轮省电执行，等待前台状态恢复后重试")
                 triggered.set(false)
                 updateNotification("自动锁屏失败；请检查设备管理员权限，返回应用后将恢复检测")
             }
