@@ -1500,25 +1500,28 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
+    private fun isExperimentCameraOwnerActive(owner: LifecycleOwner): Boolean {
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return experimentObserverAttached &&
+            experimentLifecycleOwner === owner &&
+            owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
+            power.isInteractive &&
+            screenInteractive &&
+            !isKeyguardLockedSafely()
+    }
+
     private fun startExperimentCamera() {
         val owner = experimentLifecycleOwner ?: return
-        if (isProtectionDesired(this) || running.value || !experimentObserverAttached ||
-            !owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) ||
+        if (isProtectionDesired(this) || running.value ||
+            !isExperimentCameraOwnerActive(owner) ||
             experimentCameraJob?.isActive == true
         ) return
-        if (isKeyguardLockedSafely()) {
-            experimentRecognition.value = null
-            return
-        }
         experimentRecognition.value = null
         experimentCameraJob = scope.launch {
             val thisJob = currentCoroutineContext()[Job]
             try {
-                while (isActive && experimentObserverAttached &&
-                    experimentLifecycleOwner === owner &&
-                    owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
-                    !isProtectionDesired(this@ProtectionService) && !running.value &&
-                    !isKeyguardLockedSafely()
+                while (isActive && isExperimentCameraOwnerActive(owner) &&
+                    !isProtectionDesired(this@ProtectionService) && !running.value
                 ) {
                     runCameraWindow(experimentOnly = true, cameraLifecycleOwner = owner)
                     if (isActive && experimentObserverAttached && experimentLifecycleOwner === owner && !running.value) {
