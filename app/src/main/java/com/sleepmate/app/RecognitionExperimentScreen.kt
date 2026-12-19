@@ -48,9 +48,9 @@ import java.util.Locale
 import kotlin.math.min
 
 /**
- * The service owns the only CameraX session and ML Kit detector.
- * This screen observes the exact Analysis frame and result produced by that session.
- * It never creates a Preview, analyzer, or detector.
+ * When formal protection is stopped, the bound service owns the experiment CameraX
+ * session and ML Kit detector. While formal protection runs, this screen only shows
+ * an availability notice and does not attach an observer or start a camera.
  */
 @Composable
 internal fun RecognitionExperimentScreen(
@@ -205,7 +205,7 @@ internal fun RecognitionExperimentScreen(
                     Text("需要摄像头权限", style = MaterialTheme.typography.titleMedium)
                     Text("授权后，实验页会独立启动摄像头识别；不执行正式保护决策，也不改变正式保护通知。")
                     Button(onClick = onRequestCamera) { Text("授权摄像头") }
-                } else if (!formalProtectionRunning) {
+                } else {
                     Text(
                         "实验页独立运行摄像头识别，不累计正式睡眠证据，也不会触发锁屏或返回主页。",
                         style = MaterialTheme.typography.bodySmall,
