@@ -444,6 +444,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // boolean value matches the old one.
             foregroundStateKnown = false
             targetAppForeground = false
+            // A new service-recovery request starts a fresh reconstruction.
+            // Do not carry forward a wait that belonged to an earlier failed
+            // or unresolved UsageEvents timeline; if this replay is still empty,
+            // the normal unknown-state path will establish a new wait.
+            awaitingForegroundResumeAfterRecovery = false
+            awaitingForegroundResumeAfterTimestamp = 0L
             lastNotificationMessage = "无法确认所选应用是否在前台；正在恢复前台状态"
             SleepMateLog.add(
                 this,
