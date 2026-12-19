@@ -27,3 +27,9 @@ internal fun isForegroundResumeEventFresh(
     eventTimestamp: Long,
     waitingStartedAtWallTimeMs: Long
 ): Boolean = waitingStartedAtWallTimeMs > 0L && eventTimestamp >= waitingStartedAtWallTimeMs
+
+/** A fresh RESUMED event is useful only if the reconstructed stream still has an active Activity. */
+internal fun shouldResolveForegroundRecoveryWait(
+    observedFreshResume: Boolean,
+    hasActiveResumedActivity: Boolean
+): Boolean = observedFreshResume && hasActiveResumedActivity
