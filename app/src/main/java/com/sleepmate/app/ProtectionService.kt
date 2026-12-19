@@ -1440,19 +1440,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.add(this, "用户点击我还醒着；本轮睡眠保护取消")
             scheduleDetection(interval, requireIdle = true)
         }
+        fun adaptContentToWindow() {
+            val availableWidth = (root.width - dp(48)).coerceAtLeast(1)
+            val availableHeight = (root.height - dp(32)).coerceAtLeast(1)
+            val widthScale = availableWidth.toFloat() / content.width.coerceAtLeast(1)
+            val heightScale = availableHeight.toFloat() / content.height.coerceAtLeast(1)
+            val scale = minOf(1f, widthScale, heightScale)
+            content.scaleX = scale
+            content.scaleY = scale
+            content.translationY = -dp(8).toFloat() * scale
+        }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            adaptContentToWindow()
+        }
         try {
             wm.addView(root, params)
             sleepPromptView = root
-            root.post {
-                val availableWidth = (root.width - dp(48)).coerceAtLeast(1)
-                val availableHeight = (root.height - dp(32)).coerceAtLeast(1)
-                val widthScale = availableWidth.toFloat() / content.width.coerceAtLeast(1)
-                val heightScale = availableHeight.toFloat() / content.height.coerceAtLeast(1)
-                val scale = minOf(1f, widthScale, heightScale)
-                content.scaleX = scale
-                content.scaleY = scale
-                content.translationY = -dp(8).toFloat() * scale
-            }
+            root.post { adaptContentToWindow() }
         }
         catch (error: Exception) {
             SleepMateLog.add(this, "睡眠确认全屏叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
