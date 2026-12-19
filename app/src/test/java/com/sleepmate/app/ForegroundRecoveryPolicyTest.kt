@@ -114,6 +114,21 @@ class ForegroundRecoveryPolicyTest {
     }
 
     @Test
+    fun transientResumeThatIsAlreadyPausedDoesNotResolveRecoveryWait() {
+        assertFalse(shouldResolveForegroundRecoveryWait(true, false))
+    }
+
+    @Test
+    fun freshResumeWithAnActiveActivityResolvesRecoveryWait() {
+        assertTrue(shouldResolveForegroundRecoveryWait(true, true))
+    }
+
+    @Test
+    fun noFreshResumeDoesNotResolveRecoveryWaitEvenIfOldActivityRemains() {
+        assertFalse(shouldResolveForegroundRecoveryWait(false, true))
+    }
+
+    @Test
     fun ordinaryServiceStartDoesNotUseRecoveryDeferral() {
         assertFalse(
             shouldDeferRecoveredNonTargetForeground(
