@@ -223,33 +223,35 @@ internal fun RecognitionExperimentScreen(
                                 )
                                 val offsetX = (size.width - snapshot.frameWidth * scale) / 2f
                                 val offsetY = (size.height - snapshot.frameHeight * scale) / 2f
-                                snapshot.targetIndex
-                                    ?.let { snapshot.faces.getOrNull(it) }
-                                    ?.let { face ->
-                                        val left = offsetX + face.left * scale
-                                        val top = offsetY + face.top * scale
-                                        val right = offsetX + face.right * scale
-                                        val bottom = offsetY + face.bottom * scale
-                                        drawRect(
-                                            color = Color.Yellow,
-                                            topLeft = Offset(left, top),
-                                            size = Size(right - left, bottom - top),
-                                            style = Stroke(width = 0.7f)
-                                        )
-                                        listOfNotNull(
-                                            face.leftEyeX?.let { x -> face.leftEyeY?.let { y -> x to y } },
-                                            face.rightEyeX?.let { x -> face.rightEyeY?.let { y -> x to y } }
-                                        ).forEach { eye ->
-                                            drawCircle(
-                                                color = Color.Yellow,
-                                                radius = 1.5f,
-                                                center = Offset(
-                                                    offsetX + eye.first * scale,
-                                                    offsetY + eye.second * scale
-                                                )
+                                snapshot.faces.forEachIndexed { index, face ->
+                                    val isTarget = index == snapshot.targetIndex
+                                    val left = offsetX + face.left * scale
+                                    val top = offsetY + face.top * scale
+                                    val right = offsetX + face.right * scale
+                                    val bottom = offsetY + face.bottom * scale
+                                    // Show every detected face; the selected sleep-evidence
+                                    // target remains visually distinct without hiding others.
+                                    val markerColor = if (isTarget) Color.Yellow else Color.LightGray
+                                    drawRect(
+                                        color = markerColor,
+                                        topLeft = Offset(left, top),
+                                        size = Size(right - left, bottom - top),
+                                        style = Stroke(width = if (isTarget) 0.65f else 0.5f)
+                                    )
+                                    listOfNotNull(
+                                        face.leftEyeX?.let { x -> face.leftEyeY?.let { y -> x to y } },
+                                        face.rightEyeX?.let { x -> face.rightEyeY?.let { y -> x to y } }
+                                    ).forEach { eye ->
+                                        drawCircle(
+                                            color = markerColor,
+                                            radius = if (isTarget) 1.2f else 0.9f,
+                                            center = Offset(
+                                                offsetX + eye.first * scale,
+                                                offsetY + eye.second * scale
                                             )
-                                        }
+                                        )
                                     }
+                                }
                             }
                         }
                     }
