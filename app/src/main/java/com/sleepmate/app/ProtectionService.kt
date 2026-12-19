@@ -90,6 +90,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     // After an empty 24-hour reconstruction, do not convert "no known Activity"
     // into a confirmed background state until a new RESUMED event arrives.
     private var awaitingForegroundResumeAfterRecovery = false
+    // A delayed historical RESUMED record must not release a recovery wait.
+    private var awaitingForegroundResumeAfterTimestamp = 0L
     // After ACTION_RECOVER, a historical non-target RESUMED page alone is not enough
     // to publish "left selected app"; wait for a post-recovery foreground event.
     private var serviceRecoveryNeedsFreshForegroundEvent = false
@@ -274,6 +276,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     lastUsageEventQueryAt = 0L
                     lastInitialUsageRecoveryAttemptElapsedMs = 0L
                     awaitingForegroundResumeAfterRecovery = false
+                    awaitingForegroundResumeAfterTimestamp = 0L
                     lastForegroundEventTimestamp = 0L
                     usageActivityState = UsageActivityState()
                     processedUsageEvents.clear()
@@ -679,6 +682,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             usageActivityState = UsageActivityState()
             processedUsageEvents.clear()
             awaitingForegroundResumeAfterRecovery = false
+            awaitingForegroundResumeAfterTimestamp = 0L
             serviceRecoveryNeedsFreshForegroundEvent = false
             lastForegroundPackage = null
             lastLoggedForegroundPackage = null
@@ -919,6 +923,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         }
                     processedUsageEvents.addAll(buildUsageEventDeduplicationKeys(overlapKeys))
                     awaitingForegroundResumeAfterRecovery = true
+                    awaitingForegroundResumeAfterTimestamp = now
                     SleepMateLog.add(
                         this,
                         "前台历史回放已建立增量续接点；后续仅查询新事件及5秒重叠区，不重复回放完整历史"
@@ -971,7 +976,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
 
             if (!isInitialRecovery && awaitingForegroundResumeAfterRecovery &&
-                isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT)
+                isUsageActivityResumedEvent(item.eventType, Build.VERSION.SDK_INT) &&
+                isForegroundResumeEventFresh(item.timestamp, awaitingForegroundResumeAfterTimestamp)
             ) {
                 observedResumeAfterUnresolvedRecovery = true
             }
@@ -1038,6 +1044,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // that the user actually moved to another app during recovery.
             serviceRecoveryNeedsFreshForegroundEvent = false
             awaitingForegroundResumeAfterRecovery = true
+            awaitingForegroundResumeAfterTimestamp = now
             SleepMateLog.add(
                 this,
                 "服务恢复后历史回放仅找到非所选应用页面；暂不判定已离开，等待恢复后的新RESUMED事件；latest=${foreground ?: "无/未知"}"
@@ -1076,6 +1083,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         foregroundStateKnown = false
         targetAppForeground = false
         awaitingForegroundResumeAfterRecovery = false
+        awaitingForegroundResumeAfterTimestamp = 0L
         // The event stream can no longer be trusted as a continuous timeline.
         // Force a fresh bounded reconstruction on the next successful query.
         lastUsageEventQueryAt = 0L
