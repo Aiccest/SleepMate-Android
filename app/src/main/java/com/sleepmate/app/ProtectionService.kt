@@ -1439,43 +1439,51 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.add(this, "用户点击我还醒着；本轮睡眠保护取消")
             scheduleDetection(interval, requireIdle = true)
         }
-        var compactVerticalLayout = false
         fun adaptContentToWindow() {
-            // Measure the panel with an unbounded height. A wrap-content child inside
-            // the full-screen FrameLayout is otherwise capped by the window height;
-            // using content.height here can mistake a clipped panel for its true size.
-            if (root.width <= 0 || root.height <= 0 || content.width <= 0) return
+            // Root and child layout passes are not guaranteed to finish together.
+            // Never calculate a scale from the temporary 0x0 child measurement.
+            if (root.width <= 0 || root.height <= 0 || content.width <= 0 || content.height <= 0) return
             val availableWidth = (root.width - dp(48)).coerceAtLeast(1)
             val availableHeight = (root.height - dp(32)).coerceAtLeast(1)
-            content.measure(
-                android.view.View.MeasureSpec.makeMeasureSpec(content.width, android.view.View.MeasureSpec.EXACTLY),
-                android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
-            )
-            val naturalHeight = content.measuredHeight
-            val needsCompactLayout = naturalHeight > availableHeight
-            if (needsCompactLayout != compactVerticalLayout) {
-                compactVerticalLayout = needsCompactLayout
-                content.setPadding(dp(30), dp(if (compactVerticalLayout) 12 else 18), dp(30), dp(if (compactVerticalLayout) 12 else 18))
-                title.setPadding(0, dp(if (compactVerticalLayout) 10 else 18), 0, dp(8))
-                detail.setPadding(0, 0, 0, dp(if (compactVerticalLayout) 12 else 28))
-                (countdown.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
-                    bottomMargin = dp(if (compactVerticalLayout) 12 else 30)
-                }
-                content.requestLayout()
-                return
-            }
-
-            val widthScale = minOf(1f, availableWidth.toFloat() / content.width)
-            // Never shrink the countdown or primary button to fit vertically.
-            content.scaleX = widthScale
-            content.scaleY = 1f
-            content.translationY = 0f
-            val fitsHeight = naturalHeight <= availableHeight
+            val widthScale = availableWidth.toFloat() / content.width
+            val heightScale = availableHeight.toFloat() / content.height
+            val scale = minOf(1f, widthScale, heightScale)
+            content.scaleX = scale
+            content.scaleY = scale
+            // Keep the scaled panel centered inside the measured safe area.
+            // A second upward offset can push its top edge outside the overlay window.
+            // Shift the complete panel upward slightly to keep the bottom action fully visible in landscape.
+            content.translationY = -dp(10).toFloat() * scale
+            val scaledHeight = content.height * scale
+            val scaledWidth = content.width * scale
             SleepMateLog.record(
                 this@ProtectionService,
-                "sleep prompt layout: root=${root.width}x${root.height}px; measured=${content.width}x${naturalHeight}px; available=${availableWidth}x${availableHeight}px; widthScale=${"%.3f".format(java.util.Locale.US, widthScale)}; verticalFit=$fitsHeight; compact=$compactVerticalLayout; density=$density"
+                "sleep prompt layout: root=${root.width}x${root.height}px; content=${content.width}x${content.height}px; available=${availableWidth}x${availableHeight}px; scale=${"%.3f".format(java.util.Locale.US, scale)}; displayed=${scaledWidth.toInt()}x${scaledHeight.toInt()}px; density=$density"
             )
-            root.touchDelegate = null
+
+            // Scaling the panel must not make the primary action harder to tap.
+            val buttonLocation = IntArray(2)
+            val rootLocation = IntArray(2)
+            awake.getLocationOnScreen(buttonLocation)
+            root.getLocationOnScreen(rootLocation)
+            val displayedWidth = awake.width * scale
+            val displayedHeight = awake.height * scale
+            val targetWidth = maxOf(displayedWidth, dp(48).toFloat())
+            val targetHeight = maxOf(displayedHeight, dp(48).toFloat())
+            if (targetWidth > displayedWidth || targetHeight > displayedHeight) {
+                val centerX = buttonLocation[0] - rootLocation[0] + displayedWidth / 2f
+                val centerY = buttonLocation[1] - rootLocation[1] + displayedHeight / 2f
+                val left = (centerX - targetWidth / 2f).toInt().coerceAtLeast(0)
+                val top = (centerY - targetHeight / 2f).toInt().coerceAtLeast(0)
+                val right = (centerX + targetWidth / 2f).toInt().coerceAtMost(root.width)
+                val bottom = (centerY + targetHeight / 2f).toInt().coerceAtMost(root.height)
+                root.touchDelegate = android.view.TouchDelegate(
+                    android.graphics.Rect(left, top, right, bottom),
+                    awake
+                )
+            } else {
+                root.touchDelegate = null
+            }
         }
         // Re-run after the panel itself receives its measured wrap-content height.
         // On short landscape windows the root can lay out before this child; listening
