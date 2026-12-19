@@ -2250,6 +2250,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     Log.e(TAG, "Unable to persist protection-disabled state; stopping the current service anyway", error)
                 } finally {
                     lifecycleRequests.clear()
+                    // Remove the confirmation overlay immediately on an explicit stop.
+                    // onDestroy() keeps the same cleanup as a lifecycle fallback.
+                    activeInstance?.dismissSleepPrompt()
                     try {
                         context.stopService(Intent(context, ProtectionService::class.java))
                     } catch (error: Exception) {
