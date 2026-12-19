@@ -1494,7 +1494,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             params = params,
             onProgress = { fraction -> countdown.remainingFraction = fraction },
             onTimeout = {
-                enterSleepCandidate("overlay_prompt_timeout")
+                onSleepConfirmed("overlay_prompt_timeout")
             },
             onFailure = { error ->
                 SleepMateLog.add(this@ProtectionService, "睡眠确认提示未能保持显示：${error.javaClass.simpleName}: ${error.message}")
@@ -1563,17 +1563,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         job.start()
     }
 
-    private fun enterSleepCandidate(reason: String) {
-        // The prompt is dismissed whenever its owning monitoring conditions end.
-        // Its timeout is therefore the sleep-candidate event, not a second
-        // foreground/lock/protection eligibility evaluation.
-        if (triggered.compareAndSet(false, true)) {
-            SleepMateLog.record(this, "sleep candidate confirmed by fail-closed rule reason=$reason")
-            updateNotification("10秒内未收到清醒确认；进入睡眠候选保护流程")
-            launchProtectionExecution()
-        } else {
-            SleepMateLog.record(this, "sleep candidate already triggered; additional reason=$reason")
-        }
+    private fun onSleepConfirmed(reason: String) {
+        // The overlay owns a single timeout callback. No second sleep-trigger
+        // arbitration is needed: unanswered confirmation means sleep is confirmed.
+        triggered.set(true)
+        SleepMateLog.record(this, "sleep confirmed after no awake response reason=${reason}")
+        updateNotification("10秒内未收到清醒确认；判定睡着，正在执行省电操作")
+        launchProtectionExecution()
     }
 
     private suspend fun performProtection() {
@@ -1587,36 +1583,38 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         // Serialize the media side effect with explicit stop. A stop that wins
         // this lock must prevent a late pause command from reaching the player.
-        try {
-            val mediaPauseAllowed = lifecycleRequests.withLock {
-                shouldExecuteProtectionAction(
-                    protectionJobActive = currentJob?.isActive == true,
-                    screenInteractive = screenInteractive,
-                    deviceInteractive = power.isInteractive,
-                    protectionDesired = isProtectionDesired(this),
-                    stopPending = lifecycleRequests.isStopPending(),
-                    keyguardUnlocked = !isKeyguardLockedSafely()
-                ).also { allowed ->
-                    if (allowed) {
-                        updateNotification("确认符合睡眠条件；正在尝试暂停媒体")
+        val mediaPauseAllowed = lifecycleRequests.withLock {
+            shouldExecuteProtectionAction(
+                protectionJobActive = currentJob?.isActive == true,
+                screenInteractive = screenInteractive,
+                deviceInteractive = power.isInteractive,
+                protectionDesired = isProtectionDesired(this),
+                stopPending = lifecycleRequests.isStopPending(),
+                keyguardUnlocked = !isKeyguardLockedSafely()
+            ).also { allowed ->
+                if (allowed) {
+                    updateNotification("确认符合睡眠条件；正在尝试暂停媒体")
+                    try {
                         pauseForegroundMediaBestEffort()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Only media pause is best-effort. Other failures must stop
+                        // the protection sequence rather than being mislabeled here.
+                        Log.w(TAG, "尝试暂停媒体失败；继续执行保护流程", e)
+                        SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
                     }
                 }
             }
-            if (!mediaPauseAllowed) {
-                triggered.set(false)
-                SleepMateLog.add(this, "暂停媒体前的最终闸门发现保护已停止或设备状态变化；取消后续HOME/锁屏动作")
-                return
-            }
-            // Media pause is best-effort. A player may not expose a media-button
-            // receiver; that must never block HOME or the device-admin lock.
-            delay(MEDIA_PAUSE_SETTLE_MS)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "尝试暂停媒体失败；继续执行保护流程", e)
-            SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
         }
+        if (!mediaPauseAllowed) {
+            triggered.set(false)
+            SleepMateLog.add(this, "暂停媒体前的最终闸门发现保护已停止或设备状态变化；取消后续HOME/锁屏动作")
+            return
+        }
+        // Media pause is best-effort; allow the player a brief moment to react.
+        // Cancellation during this wait must end the protection sequence.
+        delay(MEDIA_PAUSE_SETTLE_MS)
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val adminActive = dpm.isAdminActive(ComponentName(this, SleepGuardAdminReceiver::class.java))
         val overlayAllowed = Settings.canDrawOverlays(this)
