@@ -1306,9 +1306,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
         }
         val content = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER_HORIZONTAL
-            setPadding(dp(30), dp(18), dp(30), dp(18))
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(12))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(android.graphics.Color.argb(185, 25, 29, 36))
                 cornerRadius = dp(28).toFloat()
@@ -1325,18 +1325,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         val title = android.widget.TextView(this).apply {
             text = "你还醒着吗？"
-            textSize = 25f
+            textSize = 21f
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             setTextColor(android.graphics.Color.WHITE)
             gravity = android.view.Gravity.CENTER
-            setPadding(0, dp(18), 0, dp(8))
+            setPadding(0, dp(7), 0, dp(4))
         }
         val detail = android.widget.TextView(this).apply {
             text = "轻触下方按钮，继续保持清醒"
-            textSize = 14f
+            textSize = 12f
             setTextColor(android.graphics.Color.rgb(170, 178, 190))
             gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, dp(28))
+            setPadding(0, 0, 0, dp(8))
         }
         val countdown = object : android.view.View(this) {
             private val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -1365,16 +1365,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             var remainingFraction: Float = 1f
                 set(value) { field = value.coerceIn(0f, 1f); invalidate() }
-            var compact: Boolean = false
-                set(value) {
-                    field = value
-                    numberPaint.textSize = dp(if (value) 27 else 43).toFloat()
-                    unitPaint.textSize = dp(if (value) 9 else 11).toFloat()
-                    invalidate()
-                }
+            init {
+                numberPaint.textSize = dp(27).toFloat()
+                unitPaint.textSize = dp(9).toFloat()
+            }
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
-                val inset = dp(if (compact) 6 else 9).toFloat()
+                val inset = dp(6).toFloat()
                 val bounds = android.graphics.RectF(inset, inset, width - inset, height - inset)
                 canvas.drawArc(bounds, 0f, 360f, false, trackPaint)
                 if (remainingFraction > 0f) {
@@ -1382,9 +1379,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 val seconds = kotlin.math.ceil(10f * remainingFraction).toInt().coerceAtLeast(0)
                 val centerX = width / 2f
-                val numberBaseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f - dp(if (compact) 3 else 5)
+                val numberBaseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f - dp(3)
                 canvas.drawText(seconds.toString(), centerX, numberBaseline, numberPaint)
-                canvas.drawText("秒", centerX, numberBaseline + dp(if (compact) 17 else 25), unitPaint)
+                canvas.drawText("秒", centerX, numberBaseline + dp(17), unitPaint)
             }
         }
         val awake = android.widget.Button(this).apply {
@@ -1411,11 +1408,24 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             scheduleDetection(interval, requireIdle = true)
         }
 
+        val textAndTimer = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+        }
+        textAndTimer.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
+        textAndTimer.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
+        textAndTimer.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
+        textAndTimer.addView(countdown, android.widget.LinearLayout.LayoutParams(dp(88), dp(88)).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+        })
+        content.addView(textAndTimer, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(awake, android.widget.LinearLayout.LayoutParams(dp(148), dp(54)).apply {
+            marginStart = dp(16)
+        })
         root.addView(content, android.widget.FrameLayout.LayoutParams(
             dp(320), -2, android.view.Gravity.CENTER
         ))
 
-        var compactLayout: Boolean? = null
         var lastContentWidth = 0
         fun adaptContentToWindow() {
             if (root.width <= 0 || root.height <= 0) return
@@ -1423,59 +1433,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 root.width - root.paddingLeft - root.paddingRight - dp(48)
                 ).coerceAtLeast(1)
             val availableHeight = (
-                root.height - root.paddingTop - root.paddingBottom - dp(32)
+                root.height - root.paddingTop - root.paddingBottom - dp(24)
                 ).coerceAtLeast(1)
-            // A horizontal card is used in landscape and on unusually short portrait windows.
-            // It changes the content arrangement instead of shrinking every control together.
-            val compact = root.width > root.height || availableHeight < dp(420)
-            val targetWidth = minOf(dp(if (compact) 520 else 320), availableWidth)
+            val targetWidth = minOf(dp(520), availableWidth)
             if (targetWidth <= 0) return
-
-            if (compactLayout != compact) {
-                compactLayout = compact
-                content.removeAllViews()
-                if (compact) {
-                    content.orientation = android.widget.LinearLayout.HORIZONTAL
-                    content.gravity = android.view.Gravity.CENTER_VERTICAL
-                    content.setPadding(dp(18), dp(12), dp(18), dp(12))
-                    title.textSize = 21f
-                    title.setPadding(0, dp(7), 0, dp(4))
-                    detail.textSize = 12f
-                    detail.setPadding(0, 0, 0, dp(8))
-                    countdown.compact = true
-                    val textAndTimer = android.widget.LinearLayout(this).apply {
-                        orientation = android.widget.LinearLayout.VERTICAL
-                        gravity = android.view.Gravity.CENTER
-                    }
-                    textAndTimer.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
-                    textAndTimer.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
-                    textAndTimer.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
-                    textAndTimer.addView(countdown, android.widget.LinearLayout.LayoutParams(dp(88), dp(88)).apply {
-                        gravity = android.view.Gravity.CENTER_HORIZONTAL
-                    })
-                    content.addView(textAndTimer, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
-                    content.addView(awake, android.widget.LinearLayout.LayoutParams(dp(148), dp(54)).apply {
-                        marginStart = dp(16)
-                    })
-                } else {
-                    content.orientation = android.widget.LinearLayout.VERTICAL
-                    content.gravity = android.view.Gravity.CENTER_HORIZONTAL
-                    content.setPadding(dp(30), dp(18), dp(30), dp(18))
-                    title.textSize = 25f
-                    title.setPadding(0, dp(18), 0, dp(8))
-                    detail.textSize = 14f
-                    detail.setPadding(0, 0, 0, dp(28))
-                    countdown.compact = false
-                    content.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
-                    content.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
-                    content.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
-                    content.addView(countdown, android.widget.LinearLayout.LayoutParams(dp(156), dp(156)).apply {
-                        gravity = android.view.Gravity.CENTER_HORIZONTAL
-                        bottomMargin = dp(30)
-                    })
-                    content.addView(awake, android.widget.LinearLayout.LayoutParams(-1, dp(54)))
-                }
-            }
 
             if (lastContentWidth != targetWidth) {
                 lastContentWidth = targetWidth
@@ -1483,15 +1444,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     targetWidth, -2, android.view.Gravity.CENTER
                 )
             }
-            // Insets are represented as root padding, so the card is centered in the
-            // actually usable region. No transform is applied: text and hit targets
-            // retain their native size in landscape.
             content.scaleX = 1f
             content.scaleY = 1f
             content.translationY = 0f
             SleepMateLog.record(
                 this@ProtectionService,
-                "sleep prompt layout: root=${root.width}x${root.height}px; safePadding=${root.paddingLeft},${root.paddingTop},${root.paddingRight},${root.paddingBottom}; content=${content.width}x${content.height}px; available=${availableWidth}x${availableHeight}px; mode=${if (compact) "horizontal" else "vertical"}; targetWidth=${targetWidth}px; density=$density"
+                "sleep prompt layout: root=${root.width}x${root.height}px; safePadding=${root.paddingLeft},${root.paddingTop},${root.paddingRight},${root.paddingBottom}; content=${content.width}x${content.height}px; available=${availableWidth}x${availableHeight}px; mode=horizontal; targetWidth=${targetWidth}px; density=$density"
             )
         }
 
