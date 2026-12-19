@@ -4271,6 +4271,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             } catch (error: Exception) {
                 Log.w(TAG, "Unable to clear protection notice after explicit stop", error)
             }
+            // Drop any lingering started-service state. If the experiment page is
+            // bound, Android keeps this instance alive for that client; if not,
+            // the service can be destroyed normally.
+            stopSelf()
             if (experimentObserverAttached) startExperimentCamera()
             return
         }
