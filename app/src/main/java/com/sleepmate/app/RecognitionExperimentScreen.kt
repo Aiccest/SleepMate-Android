@@ -54,7 +54,6 @@ import kotlin.math.min
 @Composable
 internal fun RecognitionExperimentScreen(
     activity: ComponentActivity,
-    protectionRunning: Boolean,
     cameraGranted: Boolean,
     onRequestCamera: () -> Unit,
     onBack: () -> Unit
