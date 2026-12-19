@@ -1019,7 +1019,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         lastUsageEventQueryAt = advanceUsageEventQueryAnchor(lastUsageEventQueryAt, now)
-        if (awaitingForegroundResumeAfterRecovery && !observedResumeAfterUnresolvedRecovery) {
+        if (awaitingForegroundResumeAfterRecovery &&
+            !shouldResolveForegroundRecoveryWait(
+                observedFreshResume = observedResumeAfterUnresolvedRecovery,
+                hasActiveResumedActivity = latestResumedActivityKey != null
+            )
+        ) {
             // Incremental reads are succeeding, but an empty reconstructed state
             // is not proof that the selected app is in the background. Stay unknown
             // until the event stream supplies a new foreground Activity.
