@@ -4674,6 +4674,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 }
 
+/** A RESUMED record is fresh only when it occurred after the current unresolved wait began. */
+internal fun isForegroundResumeEventFresh(
+    eventTimestamp: Long,
+    waitingStartedAtWallTimeMs: Long
+): Boolean = waitingStartedAtWallTimeMs > 0L && eventTimestamp >= waitingStartedAtWallTimeMs
+
+/** A fresh RESUMED event is useful only if the reconstructed stream still has an active Activity. */
+internal fun shouldResolveForegroundRecoveryWait(
+    observedFreshResume: Boolean,
+    hasActiveResumedActivity: Boolean
+): Boolean = observedFreshResume && hasActiveResumedActivity
+
 // Small predicates used only by ProtectionService stay beside their call sites.
 // They remain internal so JVM tests can verify the exact safety conditions.
 internal fun shouldAdmitForegroundCameraFrame(
