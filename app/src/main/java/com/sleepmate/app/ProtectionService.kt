@@ -523,67 +523,74 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        initializeRuntimeAfterForegroundPromotion()
-        // A formal start takes over the service-owned camera. The cancelled
-        // experiment window detaches and drains before formal monitoring binds.
-        experimentCameraJob?.cancel()
-        experimentCameraJob = null
-        experimentRecognition.value = null
-        // Let refreshForegroundState() load the selected targets first. With an
-        // explicitly empty selection, Usage Access is unnecessary and must not
-        // trigger a permission warning; non-empty selections are gated there.
-        // A live monitor may currently be sleeping in its polling delay. A
-        // changed target list must invalidate the old foreground decision now,
-        // not keep analyzing an app that the user has just deselected.
-        val requiresImmediateForegroundRefresh = intent == null ||
-            intent.action == ACTION_RECOVER ||
-            intent.action == ACTION_SELECTION_CHANGED ||
-            intent.action == ACTION_RECONCILE
-        if (requiresImmediateForegroundRefresh) {
-            // Invalidate any poll already suspended in UsageEvents before starting
-            // this refresh, so an older result cannot publish after the recovery.
-            foregroundRefreshGeneration.incrementAndGet()
-            if (
-                intent == null ||
-                intent.action == ACTION_RECOVER ||
-                intent.action == ACTION_SELECTION_CHANGED
+        // Serialize the formal takeover with explicit stop. A stop can arrive
+        // after startForeground() succeeds but before this setup runs; without
+        // this second gate, the stale start would cancel the bound experiment
+        // camera and restart formal monitoring after the user had stopped it.
+        val formalSetupAccepted = lifecycleRequests.withLock {
+            if (lifecycleRequests.isStopPending() ||
+                !isProtectionDesired(this@ProtectionService) ||
+                !running.value
             ) {
-                // An explicit service recovery is a new recovery attempt, not
-                // another periodic retry. Do not inherit the previous instance's
-                // 15-second failure backoff when the user expects protection back.
-                lastInitialUsageRecoveryAttemptElapsedMs = 0L
-            }
-        }
-        if (requiresImmediateForegroundRefresh && foregroundMonitorJob?.isActive == true) {
-            // Capture before launch so a later recovery can invalidate even a
-            // coroutine that has not yet been scheduled.
-            val refreshGeneration = foregroundRefreshGeneration.get()
-            scope.launch {
-                try {
-                    refreshForegroundState(refreshGeneration)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    // Do not let an exception from this refresh overwrite a newer
-                    // recovery/selection/screen transition.
-                    if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
-                        return@launch
+                false
+            } else {
+                initializeRuntimeAfterForegroundPromotion()
+                // Formal protection takes the single service-owned camera. The
+                // experiment observer remains attached and resumes after formal stop.
+                experimentCameraJob?.cancel()
+                experimentCameraJob = null
+                experimentRecognition.value = null
+
+                // Let refreshForegroundState() load the selected targets first.
+                // A changed target list invalidates any older foreground decision.
+                val requiresImmediateForegroundRefresh = intent == null ||
+                    intent.action == ACTION_RECOVER ||
+                    intent.action == ACTION_SELECTION_CHANGED ||
+                    intent.action == ACTION_RECONCILE
+                if (requiresImmediateForegroundRefresh) {
+                    foregroundRefreshGeneration.incrementAndGet()
+                    if (
+                        intent == null ||
+                        intent.action == ACTION_RECOVER ||
+                        intent.action == ACTION_SELECTION_CHANGED
+                    ) {
+                        lastInitialUsageRecoveryAttemptElapsedMs = 0L
                     }
-                    SleepMateLog.add(
-                        this@ProtectionService,
-                        "服务恢复/监测应用列表变更后立即刷新前台状态失败；转为未知并暂停检测：" +
-                            "${error.javaClass.simpleName}: ${error.message}"
-                    )
-                    markForegroundStateUnknown(
-                        reason = "服务恢复/监测应用列表变更后的前台刷新异常：${error.javaClass.simpleName}",
-                        notificationMessage = "无法确认所选应用是否在前台；睡眠检测已暂停，正在重试"
-                    )
                 }
+                if (requiresImmediateForegroundRefresh && foregroundMonitorJob?.isActive == true) {
+                    val refreshGeneration = foregroundRefreshGeneration.get()
+                    scope.launch {
+                        try {
+                            refreshForegroundState(refreshGeneration)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            if (!screenInteractive || refreshGeneration != foregroundRefreshGeneration.get()) {
+                                return@launch
+                            }
+                            SleepMateLog.add(
+                                this@ProtectionService,
+                                "服务恢复/监测应用列表变更后立即刷新前台状态失败；转为未知并暂停检测：" +
+                                    "${error.javaClass.simpleName}: ${error.message}"
+                            )
+                            markForegroundStateUnknown(
+                                reason = "服务恢复/监测应用列表变更后的前台刷新异常：${error.javaClass.simpleName}",
+                                notificationMessage = "无法确认所选应用是否在前台；睡眠检测已暂停，正在重试"
+                            )
+                        }
+                    }
+                }
+                startForegroundMonitor()
+                true
             }
         }
-        // When no monitor is active, startForegroundMonitor() launches the
-        // initial refresh; UsageEvents retrieval is suspended onto Dispatchers.IO.
-        startForegroundMonitor()
+        if (!formalSetupAccepted) {
+            SleepMateLog.add(
+                this,
+                "正式服务已收到停止请求；跳过过期启动命令的监测初始化；startId=$startId"
+            )
+            return START_NOT_STICKY
+        }
         scope.launch(Dispatchers.IO) {
             recordServiceCreationDiagnostics()
             SleepMateLog.add(
