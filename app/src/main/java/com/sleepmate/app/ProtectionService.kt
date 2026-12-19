@@ -1086,10 +1086,16 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         notificationMessage: String = "无法确认所选应用是否在前台；请检查使用情况访问权限"
     ) {
         val wasKnown = foregroundStateKnown
+        val wasAwaitingFreshForegroundResume = awaitingForegroundResumeAfterRecovery
         foregroundStateKnown = false
         targetAppForeground = false
-        awaitingForegroundResumeAfterRecovery = false
-        awaitingForegroundResumeAfterTimestamp = 0L
+        // If recovery was already waiting for a post-recovery RESUMED event,
+        // a broken UsageEvents timeline must not silently drop that requirement.
+        // Restart the freshness boundary because the next reconstruction follows
+        // this unknown interval and must be followed by a genuinely new event.
+        awaitingForegroundResumeAfterRecovery = wasAwaitingFreshForegroundResume
+        awaitingForegroundResumeAfterTimestamp =
+            if (wasAwaitingFreshForegroundResume) System.currentTimeMillis() else 0L
         // The event stream can no longer be trusted as a continuous timeline.
         // Force a fresh bounded reconstruction on the next successful query.
         lastUsageEventQueryAt = 0L
