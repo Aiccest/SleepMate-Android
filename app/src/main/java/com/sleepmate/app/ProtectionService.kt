@@ -92,9 +92,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private var awaitingForegroundResumeAfterRecovery = false
     // A delayed historical RESUMED record must not release a recovery wait.
     private var awaitingForegroundResumeAfterTimestamp = 0L
-    // After ACTION_RECOVER, a historical non-target RESUMED page alone is not enough
-    // to publish "left selected app"; wait for a post-recovery foreground event.
-    private var serviceRecoveryNeedsFreshForegroundEvent = false
     // Shared lifecycle state for startup replay and incremental UsageEvents.
     private var usageActivityState = UsageActivityState()
     private val resumedActivities get() = usageActivityState.resumedCounts
@@ -226,9 +223,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var mlKitCompleteCountInWindow = 0
     @Volatile private var framesWithFaceInWindow = 0
     private var serviceCreatedAtElapsed = 0L
-    // Recovery freshness is measured from each recovery command, not service creation:
-    // a bind-created experiment service may predate formal protection by hours.
-    private var serviceRecoveryStartedAtWallTimeMs = 0L
     private val triggered = AtomicBoolean(false)
 
     // Read diagnostic switches once per admitted frame. A user toggle takes
@@ -443,10 +437,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             "保护服务 onStartCommand 入口；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；flags=$flags；实例创建至命令入口耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；thread=${Thread.currentThread().name}"
         )
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
-        serviceRecoveryNeedsFreshForegroundEvent = isServiceRecreation
-        if (isServiceRecreation) {
-            serviceRecoveryStartedAtWallTimeMs = System.currentTimeMillis()
-        }
         if (isServiceRecreation) {
             // A recovered service must not keep publishing a foreground decision
             // cached before its task/process was removed. Force the first successful
@@ -690,7 +680,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             processedUsageEvents.clear()
             awaitingForegroundResumeAfterRecovery = false
             awaitingForegroundResumeAfterTimestamp = 0L
-            serviceRecoveryNeedsFreshForegroundEvent = false
             lastForegroundPackage = null
             lastLoggedForegroundPackage = null
             setTargetAppForeground(false)
@@ -1046,12 +1035,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
         val selectedAppResumed = foreground in selected
-        // Match the established 1781 recovery behavior: once UsageEvents has
-        // reconstructed a current resumed Activity, publish that foreground
-        // result immediately. Requiring an additional post-recovery RESUMED event
-        // can leave the notification stuck in "恢复中" even though the latest
-        // known Activity already identifies the current foreground package.
-        serviceRecoveryNeedsFreshForegroundEvent = false
         if (lastLoggedForegroundPackage != foreground) {
             SleepMateLog.add(
                 this,
