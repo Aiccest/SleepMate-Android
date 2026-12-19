@@ -18,7 +18,7 @@ internal class AwakeCheckOverlayController(context: Context) {
         context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var attachedView: View? = null
+    @Volatile private var attachedView: View? = null
     private var ticker: Runnable? = null
 
     val isShowing: Boolean
@@ -73,7 +73,12 @@ internal class AwakeCheckOverlayController(context: Context) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             dismissOnMainThread()
         } else {
-            mainHandler.post { dismissOnMainThread() }
+            // A delayed background dismissal must not remove a newer prompt
+            // that was shown after this request was queued.
+            val expectedView = attachedView
+            mainHandler.post {
+                if (attachedView === expectedView) dismissOnMainThread()
+            }
         }
     }
 
