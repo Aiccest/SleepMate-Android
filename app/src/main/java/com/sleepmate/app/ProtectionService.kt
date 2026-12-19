@@ -528,10 +528,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // this second gate, the stale start would cancel the bound experiment
         // camera and restart formal monitoring after the user had stopped it.
         val formalSetupAccepted = lifecycleRequests.withLock {
-            if (lifecycleRequests.isStopPending() ||
-                !isProtectionDesired(this@ProtectionService) ||
-                !running.value
-            ) {
+            if (lifecycleRequests.isStopPending() || !running.value) {
                 false
             } else {
                 initializeRuntimeAfterForegroundPromotion()
