@@ -544,7 +544,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             // Invalidate any poll already suspended in UsageEvents before starting
             // this refresh, so an older result cannot publish after the recovery.
             foregroundRefreshGeneration.incrementAndGet()
-            if (intent?.action == ACTION_SELECTION_CHANGED) {
+            if (
+                intent == null ||
+                intent.action == ACTION_RECOVER ||
+                intent.action == ACTION_SELECTION_CHANGED
+            ) {
+                // An explicit service recovery is a new recovery attempt, not
+                // another periodic retry. Do not inherit the previous instance's
+                // 15-second failure backoff when the user expects protection back.
                 lastInitialUsageRecoveryAttemptElapsedMs = 0L
             }
         }
@@ -1039,25 +1046,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val foreground = latestResumedActivityKey?.substringBefore('\u0000')
         lastForegroundPackage = foreground
         val selectedAppResumed = foreground in selected
-        if (shouldDeferRecoveredNonTargetForeground(
-                isServiceRecovery = serviceRecoveryNeedsFreshForegroundEvent,
-                selectedAppResumed = selectedAppResumed,
-                latestResumedEventTimestamp = lastForegroundEventTimestamp,
-                recoveryStartedAtWallTimeMs = serviceRecoveryStartedAtWallTimeMs
-            )) {
-            // A restored desktop/other-app Activity may predate service recreation.
-            // Only a RESUMED event at or just before this recovery command can prove
-            // that the user actually moved to another app during recovery.
-            serviceRecoveryNeedsFreshForegroundEvent = false
-            awaitingForegroundResumeAfterRecovery = true
-            awaitingForegroundResumeAfterTimestamp = now
-            SleepMateLog.add(
-                this,
-                "服务恢复后历史回放仅找到非所选应用页面；暂不判定已离开，等待恢复后的新RESUMED事件；latest=${foreground ?: "无/未知"}"
-            )
-            updateNotificationIfChanged("无法确认所选应用是否在前台；正在恢复前台状态")
-            return false
-        }
+        // Match the established 1781 recovery behavior: once UsageEvents has
+        // reconstructed a current resumed Activity, publish that foreground
+        // result immediately. Requiring an additional post-recovery RESUMED event
+        // can leave the notification stuck in "恢复中" even though the latest
+        // known Activity already identifies the current foreground package.
         serviceRecoveryNeedsFreshForegroundEvent = false
         if (lastLoggedForegroundPackage != foreground) {
             SleepMateLog.add(
