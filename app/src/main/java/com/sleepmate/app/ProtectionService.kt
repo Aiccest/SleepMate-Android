@@ -2346,7 +2346,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 null
             }
             activeExposureController = exposureController
-            if (experimentOnly) experimentCameraStatus.value = "摄像头已启动，正在识别"
+            if (experimentOnly) experimentCameraStatus.value = "摄像头已启动，等待首帧识别"
             SleepMateLog.record(this, if (experimentOnly) {
                 "experiment camera bound; shared ML Kit recognition active; formal evidence and protection actions disabled"
             } else {
@@ -3196,6 +3196,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                             // Publish only in the independent experiment mode, before formal protection's
                             // foreground gates. Experiment recognition remains read-only and
                             // never contributes formal sleep evidence.
+                            if (experimentOnly && !running.value && experimentObserverAttached) {
+                                experimentCameraStatus.value = "摄像头已启动，正在识别"
+                            }
                             val experimentQuality = recognizedFrame.quality
                             fun validEyePoint(point: MlKitFacePoint?): Pair<Float, Float>? =
                                 point?.takeIf {
