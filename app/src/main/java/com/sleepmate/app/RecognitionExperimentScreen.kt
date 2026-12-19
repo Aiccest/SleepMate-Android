@@ -60,6 +60,7 @@ internal fun RecognitionExperimentScreen(
     onBack: () -> Unit
 ) {
     val formalProtectionRunning by ProtectionService.running.collectAsState()
+    val formalProtectionEnabled = formalProtectionRunning || ProtectionService.isProtectionDesired(activity)
     var service by remember { mutableStateOf<ProtectionService?>(null) }
     var connectionStatus by remember { mutableStateOf("等待服务连接") }
     var cameraStatus by remember { mutableStateOf("等待摄像头启动") }
@@ -67,11 +68,11 @@ internal fun RecognitionExperimentScreen(
         mutableStateOf<ProtectionService.ExperimentRecognitionSnapshot?>(null)
     }
 
-    DisposableEffect(activity, cameraGranted, formalProtectionRunning) {
-        if (formalProtectionRunning) {
+    DisposableEffect(activity, cameraGranted, formalProtectionEnabled) {
+        if (formalProtectionEnabled) {
             service = null
             recognition = null
-            connectionStatus = "正式保护正在运行，实验页不启动独立摄像头。"
+            connectionStatus = "正式保护已开启，实验页暂不可用。"
             onDispose { }
         } else if (!cameraGranted) {
             service = null
@@ -204,9 +205,9 @@ internal fun RecognitionExperimentScreen(
                 Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (formalProtectionRunning) {
+                if (formalProtectionEnabled) {
                     Text(
-                        "正式保护正在运行，实验页暂不可用。",
+                        "正式保护已开启，实验页暂不可用。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 } else if (!cameraGranted) {
