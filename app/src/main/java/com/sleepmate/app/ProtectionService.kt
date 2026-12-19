@@ -470,10 +470,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             ) {
                 // Re-delivered reconcile/selection-change requests must not replace
                 // an active detection or sleep-confirmation status with the startup text.
-                val initialNotificationMessage = if (running.value) {
-                    lastNotificationMessage ?: "睡眠保护已启动，正在等待监测条件"
-                } else {
-                    "睡眠保护已启动，正在等待监测条件"
+                val initialNotificationMessage = when {
+                    isServiceRecreation ->
+                        "无法确认所选应用是否在前台；正在恢复前台状态"
+                    running.value ->
+                        lastNotificationMessage ?: "睡眠保护已启动，正在等待监测条件"
+                    else ->
+                        "睡眠保护已启动，正在等待监测条件"
                 }
                 lastNotificationMessage = initialNotificationMessage
                 startForeground(NOTIFICATION_ID, notification(initialNotificationMessage))
