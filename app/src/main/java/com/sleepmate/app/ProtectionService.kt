@@ -1034,7 +1034,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 recoveryStartedAtWallTimeMs = serviceRecoveryStartedAtWallTimeMs
             )) {
             // A restored desktop/other-app Activity may predate service recreation.
-            // Only a RESUMED event at or after this instance was created can prove
+            // Only a RESUMED event at or just before this recovery command can prove
             // that the user actually moved to another app during recovery.
             serviceRecoveryNeedsFreshForegroundEvent = false
             awaitingForegroundResumeAfterRecovery = true
