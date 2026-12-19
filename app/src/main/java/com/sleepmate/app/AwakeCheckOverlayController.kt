@@ -51,6 +51,12 @@ internal class AwakeCheckOverlayController(context: Context) {
         val task = object : Runnable {
             override fun run() {
                 if (attachedView !== root) return
+                if (!root.isAttachedToWindow) {
+                    ticker = null
+                    removeAttachedView(root)
+                    onFailure(IllegalStateException("Awake confirmation overlay was detached before timeout"))
+                    return
+                }
 
                 val remainingMs =
                     (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
