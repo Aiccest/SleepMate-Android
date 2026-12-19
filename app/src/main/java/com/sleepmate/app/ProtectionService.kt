@@ -4484,26 +4484,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun stopFormalProtection() {
-        // A bind-created experiment service may already be active while formal
-        // protection is off. Do not tear down its read-only camera window merely
-        // because the user presses the formal stop control again.
-        if (!running.value) {
-            // A failed formal start may have left an ordinary recovery notice
-            // under the protection notification ID even though no FGS is active.
-            // Explicitly stopping protection must clear it even with a bound
-            // experiment observer.
-            try {
-                getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-            } catch (error: Exception) {
-                Log.w(TAG, "Unable to clear protection notice after explicit stop", error)
-            }
-            // Drop any lingering started-service state. If the experiment page is
-            // bound, Android keeps this instance alive for that client; if not,
-            // the service can be destroyed normally.
-            stopSelf()
-            if (experimentObserverAttached) startExperimentCamera()
-            return
-        }
+        val wasRunning = running.value
+        // Invalidate every foreground UsageEvents read, including the one-shot
+        // refresh launched during service startup, before stopping the monitor.
+        foregroundRefreshGeneration.incrementAndGet()
         stopForegroundMonitor()
         detectionJob?.cancel()
         detectionJob = null
@@ -4520,9 +4504,23 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         if (sensorRegistered) unregisterMotionSensor("正式保护已关闭", "保留实验页摄像头观察")
         running.value = false
-        // Remove only the formal foreground state. A bound experiment client
-        // keeps the service alive independently and never owns this notification.
-        stopForeground(true)
+
+        if (wasRunning) {
+            // Remove only the formal foreground state. A bound experiment client
+            // keeps the service alive independently and never owns this notification.
+            stopForeground(true)
+        } else {
+            // A failed formal start may have left a recovery notice even though
+            // no foreground service is active. Preserve the existing clear behavior.
+            try {
+                getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+            } catch (error: Exception) {
+                Log.w(TAG, "Unable to clear protection notice after explicit stop", error)
+            }
+        }
+
+        // stopSelf() drops only the started-service state. An experiment page
+        // still bound to this service keeps it alive and owns its own camera window.
         stopSelf()
         if (experimentObserverAttached) startExperimentCamera()
     }
