@@ -1306,8 +1306,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 )
         }
         val content = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
             setPadding(dp(18), dp(12), dp(18), dp(12))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(android.graphics.Color.argb(185, 25, 29, 36))
@@ -1408,20 +1408,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             scheduleDetection(interval, requireIdle = true)
         }
 
-        val textAndTimer = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
-        }
-        textAndTimer.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
-        textAndTimer.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
-        textAndTimer.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
-        textAndTimer.addView(countdown, android.widget.LinearLayout.LayoutParams(dp(88), dp(88)).apply {
+        content.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
+        content.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
+        content.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
+        content.addView(countdown, android.widget.LinearLayout.LayoutParams(dp(88), dp(88)).apply {
             gravity = android.view.Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(12)
         })
-        content.addView(textAndTimer, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
-        content.addView(awake, android.widget.LinearLayout.LayoutParams(dp(148), dp(54)).apply {
-            marginStart = dp(16)
-        })
+        content.addView(awake, android.widget.LinearLayout.LayoutParams(-1, dp(54)))
         root.addView(content, android.widget.FrameLayout.LayoutParams(
             dp(320), -2, android.view.Gravity.CENTER
         ))
@@ -1432,10 +1426,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val availableWidth = (
                 root.width - root.paddingLeft - root.paddingRight - dp(48)
                 ).coerceAtLeast(1)
-            val availableHeight = (
-                root.height - root.paddingTop - root.paddingBottom - dp(24)
-                ).coerceAtLeast(1)
-            val targetWidth = minOf(dp(520), availableWidth)
+            val targetWidth = minOf(dp(320), availableWidth)
             if (targetWidth <= 0) return
 
             if (lastContentWidth != targetWidth) {
@@ -1449,7 +1440,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             content.translationY = 0f
             SleepMateLog.record(
                 this@ProtectionService,
-                "sleep prompt layout: root=${root.width}x${root.height}px; safePadding=${root.paddingLeft},${root.paddingTop},${root.paddingRight},${root.paddingBottom}; content=${content.width}x${content.height}px; available=${availableWidth}x${availableHeight}px; mode=horizontal; targetWidth=${targetWidth}px; density=$density"
+                "sleep prompt layout: root=${root.width}x${root.height}px; safePadding=${root.paddingLeft},${root.paddingTop},${root.paddingRight},${root.paddingBottom}; content=${content.width}x${content.height}px; availableWidth=${availableWidth}px; mode=original-vertical-compact; targetWidth=${targetWidth}px; density=$density"
             )
         }
 
