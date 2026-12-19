@@ -1310,7 +1310,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val content = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER_HORIZONTAL
-            setPadding(dp(30), dp(34), dp(30), dp(34))
+            setPadding(dp(30), dp(18), dp(30), dp(18))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(android.graphics.Color.argb(185, 25, 29, 36))
                 cornerRadius = dp(28).toFloat()
