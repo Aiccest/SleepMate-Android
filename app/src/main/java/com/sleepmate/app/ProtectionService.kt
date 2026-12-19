@@ -193,6 +193,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     )
     @Volatile private var cameraTaskDrainTimedOutInWindow = false
     internal val experimentRecognition = MutableStateFlow<ExperimentRecognitionSnapshot?>(null)
+    internal val experimentCameraStatus = MutableStateFlow("未连接")
     @Volatile private var experimentObserverAttached = false
     @Volatile private var experimentLifecycleOwner: LifecycleOwner? = null
     @Volatile private var lastExperimentBitmapCaptureAtElapsedMs = 0L
@@ -1588,6 +1589,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             experimentCameraJob?.isActive == true
         ) return
         experimentRecognition.value = null
+        experimentCameraStatus.value = "正在启动摄像头…"
         experimentCameraJob = scope.launch {
             val thisJob = currentCoroutineContext()[Job]
             try {
@@ -1607,8 +1609,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.add(this@ProtectionService,
                     "实验摄像头识别停止：${error.javaClass.simpleName}: ${error.message ?: "no message"}")
                 experimentRecognition.value = null
+                experimentCameraStatus.value = "摄像头启动或识别失败：${error.javaClass.simpleName}"
             } finally {
-                if (experimentCameraJob === thisJob) experimentCameraJob = null
+                if (experimentCameraJob === thisJob) {
+                    experimentCameraJob = null
+                    if (experimentCameraStatus.value == "正在启动摄像头…" ||
+                        experimentCameraStatus.value == "摄像头已启动，正在识别") {
+                        experimentCameraStatus.value = "摄像头已暂停"
+                    }
+                }
             }
         }
     }
@@ -2334,6 +2343,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 null
             }
             activeExposureController = exposureController
+            if (experimentOnly) experimentCameraStatus.value = "摄像头已启动，正在识别"
             SleepMateLog.record(this, if (experimentOnly) {
                 "experiment camera bound; shared ML Kit recognition active; formal evidence and protection actions disabled"
             } else {
@@ -4595,6 +4605,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             experimentObserverAttached = true
             lastExperimentBitmapCaptureAtElapsedMs = 0L
             experimentRecognition.value = null
+            experimentCameraStatus.value = "正在启动摄像头…"
             if (!running.value) startExperimentCamera()
         }
         fun detachObserver() {
@@ -4603,6 +4614,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             experimentCameraJob?.cancel()
             experimentCameraJob = null
             experimentRecognition.value = null
+            experimentCameraStatus.value = "未连接"
         }
     }
 
