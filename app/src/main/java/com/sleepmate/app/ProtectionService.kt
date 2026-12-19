@@ -377,19 +377,34 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         if (runtimeInitialized) return
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        registerScreenReceiverIfNeeded()
+        runtimeInitialized = true
+    }
+
+    // A bind-created experiment service needs screen transitions even though it
+    // has not entered formal foreground monitoring.
+    private fun registerScreenReceiverIfNeeded() {
+        if (screenReceiverRegistered) return
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(screenReceiver, filter)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        } catch (error: Exception) {
+            SleepMateLog.add(
+                this,
+                "屏幕状态接收器注册失败；实验页仍由 Activity 生命周期控制；${error.javaClass.simpleName}: ${error.message}"
+            )
+            Log.w(TAG, "Unable to register screen-state receiver", error)
         }
-        screenReceiverRegistered = true
         screenInteractive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-        runtimeInitialized = true
     }
 
     private fun recordServiceCreationDiagnostics() {
@@ -4338,6 +4353,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
+        registerScreenReceiverIfNeeded()
         SleepMateLog.addCritical(
             this,
             "保护服务 onBind；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent.action}；实例创建后=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；已有启动命令=$lastStartId"
