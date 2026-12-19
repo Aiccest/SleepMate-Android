@@ -80,6 +80,20 @@ class ForegroundRecoveryPolicyTest {
     }
 
     @Test
+    fun eventAfterOldServiceCreationButBeforeThisRecoveryIsNotFresh() {
+        // A bind-created service may exist long before formal protection starts.
+        // Events from that interval must not count as post-recovery evidence.
+        assertTrue(
+            shouldDeferRecoveredNonTargetForeground(
+                isServiceRecovery = true,
+                selectedAppResumed = false,
+                latestResumedEventTimestamp = 30_000L,
+                recoveryStartedAtWallTimeMs = 50_000L
+            )
+        )
+    }
+
+    @Test
     fun ordinaryServiceStartDoesNotUseRecoveryDeferral() {
         assertFalse(
             shouldDeferRecoveredNonTargetForeground(
