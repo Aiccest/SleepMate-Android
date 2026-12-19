@@ -291,6 +291,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     experimentCameraJob?.cancel()
                     experimentCameraJob = null
                     experimentRecognition.value = null
+                    experimentCameraStatus.value = "摄像头已暂停"
                     stillSince = 0L
                     synchronized(cameraWindowStateLock) {
                         cameraWindowAcceptingFrames = false
