@@ -1535,7 +1535,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.record(this@ProtectionService, "camera start skipped: screen is off")
                 return@launch
             }
-            SleepMateLog.record(this@ProtectionService, "phone still for ${stillFor}ms; starting camera window")
+            SleepMateLog.record(this@ProtectionService, "phone still for ${stillFor}ms; starting no-camera awake-check overlay")
             startCameraCheck()
         }
     }
@@ -1594,10 +1594,12 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun startCameraCheck() {
+        // No-camera variant (plan A): stillness still gates the check, but the
+        // camera window is replaced by an overlay countdown + "I'm awake".
         if (cameraJob?.isActive == true || !screenInteractive || !targetAppForeground || triggered.get()) return
         if (isKeyguardLockedSafely()) {
             markForegroundStateUnknown(
-                reason = "设备在相机窗口启动前进入锁屏状态",
+                reason = "设备在清醒确认启动前进入锁屏状态",
                 resetRecoveryThrottle = true,
                 notificationMessage = "等待解锁后恢复前台监测"
             )
@@ -1606,28 +1608,32 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         cameraJob = scope.launch {
             if (isKeyguardLockedSafely()) {
                 markForegroundStateUnknown(
-                    reason = "设备在相机窗口启动前进入锁屏状态",
+                    reason = "设备在清醒确认启动前进入锁屏状态",
                     resetRecoveryThrottle = true,
                     notificationMessage = "等待解锁后恢复前台监测"
                 )
                 return@launch
             }
-            updateNotification("正在进行最多10秒双眼睁开确认")
-            SleepMateLog.record(this@ProtectionService, "camera round started; maximumAnalysisMs=$CAMERA_WINDOW_MS")
-            var roundResult: CameraWindowResult? = null
-            var failureReason: String? = null
+            val countdownSeconds = AWAKE_CHECK_COUNTDOWN_SECONDS
+            updateNotification("正在进行最多${countdownSeconds}秒清醒确认（无摄像头）")
+            SleepMateLog.record(
+                this@ProtectionService,
+                "awake-check overlay started; countdownSeconds=$countdownSeconds"
+            )
+            var outcome = AwakeCheckOutcome.CANCELLED
             try {
-                roundResult = runCameraWindow()
+                outcome = AwakeCheckOverlayController(this@ProtectionService)
+                    .awaitConfirmation(countdownSeconds)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failureReason = e.javaClass.simpleName + ": " + (e.message ?: "no message")
                 SleepMateLog.record(
                     this@ProtectionService,
-                    "camera round technical failure: $failureReason"
+                    "awake-check overlay failure: ${e.javaClass.simpleName}: ${e.message ?: "no message"}"
                 )
+                outcome = AwakeCheckOutcome.UNAVAILABLE
             } finally {
-                if (!triggered.get()) unregisterMotionSensor("摄像头检测结束", "根据检测结果安排下一轮")
+                if (!triggered.get()) unregisterMotionSensor("清醒确认结束", "根据确认结果安排下一轮")
             }
 
             if (!isActive || !screenInteractive || !foregroundStateKnown ||
@@ -1637,42 +1643,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
 
             val retryIntervalMs = DetectionIntervalPreferences.getIntervalMs(this@ProtectionService)
-            val result = roundResult
-            when {
-                result == null -> {
-                    SleepMateLog.record(
-                        this@ProtectionService,
-                        "camera round invalid; no result; reason=" + (failureReason ?: "unknown")
-                    )
-                    updateNotification("本轮摄像头检测无效；按设定间隔重新检测")
-                    scheduleDetection(retryIntervalMs)
-                }
-
-                !result.analysisWindowValid -> {
-                    SleepMateLog.record(
-                        this@ProtectionService,
-                        "camera window technically invalid; no sleep candidate; reason=" +
-                            (failureReason ?: "insufficient_valid_analysis")
-                    )
-                    updateNotification("本轮检测数据不足；按设定间隔重新检测")
-                    scheduleDetection(retryIntervalMs)
-                }
-
-                result.awakeConfirmed -> {
+            when (outcome) {
+                AwakeCheckOutcome.CONFIRMED_AWAKE -> {
                     val minutes = DetectionIntervalPreferences.getMinutes(this@ProtectionService)
                     SleepMateLog.record(
                         this@ProtectionService,
-                        "awake confirmed; next normal recheck in " + minutes + " minutes"
+                        "awake confirmed via overlay tap; next normal recheck in $minutes minutes"
                     )
-                    updateNotification("已连续确认双眼同时睁开；约" + minutes + "分钟后复查")
+                    updateNotification("已确认仍醒着；约${minutes}分钟后复查")
                     scheduleDetection(retryIntervalMs)
                 }
-
-                else -> {
-                    enterSleepCandidate(
-                        if (result.sleepCandidate) "reliable_bilateral_closed_eye_evidence"
-                        else "camera_window_ended_without_awake_confirmation"
+                AwakeCheckOutcome.TIMED_OUT -> {
+                    enterSleepCandidate("awake_check_overlay_timed_out")
+                }
+                AwakeCheckOutcome.UNAVAILABLE -> {
+                    SleepMateLog.record(
+                        this@ProtectionService,
+                        "awake-check overlay unavailable; require SYSTEM_ALERT_WINDOW; reschedule"
                     )
+                    updateNotification("需要悬浮窗权限才能清醒确认；按设定间隔重试")
+                    scheduleDetection(retryIntervalMs)
+                }
+                AwakeCheckOutcome.CANCELLED -> {
+                    SleepMateLog.record(this@ProtectionService, "awake-check overlay cancelled")
+                    scheduleDetection(retryIntervalMs)
                 }
             }
         }
@@ -4534,6 +4528,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val USAGE_EVENT_OVERLAP_MS = 5_000L
         const val MONITOR_HEARTBEAT_LOG_INTERVAL_MS = 5 * 60_000L
         private const val CAMERA_WINDOW_MS = 10_000L
+        /** No-camera plan A: overlay reaction window (seconds). */
+        private const val AWAKE_CHECK_COUNTDOWN_SECONDS = 20
         private const val CAMERA_PROVIDER_TIMEOUT_MS = 10_000L
         private const val SENSOR_INITIAL_SAMPLE_TIMEOUT_MS = 10_000L
         private const val SENSOR_EVENT_STALE_TIMEOUT_MS = 5_000L
