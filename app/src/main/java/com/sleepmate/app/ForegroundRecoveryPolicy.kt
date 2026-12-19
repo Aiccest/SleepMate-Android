@@ -21,3 +21,9 @@ internal fun shouldDeferRecoveredNonTargetForeground(
         !selectedAppResumed &&
         latestResumedEventTimestamp < recoveryStartedAtWallTimeMs -
             RECOVERED_FOREGROUND_PRE_RECOVERY_GRACE_MS
+
+/** A RESUMED record is fresh only when it occurred after the current unresolved wait began. */
+internal fun isForegroundResumeEventFresh(
+    eventTimestamp: Long,
+    waitingStartedAtWallTimeMs: Long
+): Boolean = waitingStartedAtWallTimeMs > 0L && eventTimestamp >= waitingStartedAtWallTimeMs
