@@ -4343,6 +4343,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     override fun onUnbind(intent: Intent): Boolean {
+        // A bound-only experiment service must not retain the Activity or camera
+        // session if Android drops the final client without a normal UI dispose.
+        if (experimentObserverAttached) experimentBinder.detachObserver()
         SleepMateLog.addCritical(
             this,
             "保护服务 onUnbind；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；action=${intent.action}；实例创建后=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；已有启动命令=$lastStartId"
