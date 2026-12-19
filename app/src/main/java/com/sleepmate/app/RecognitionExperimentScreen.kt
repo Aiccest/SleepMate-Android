@@ -190,15 +190,15 @@ internal fun RecognitionExperimentScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    when {
-                        !cameraGranted -> "需要摄像头权限"
-                        protectionRunning -> "正式保护运行中：实验页只观察正式 Analysis 帧"
-                        else -> "正式保护未启用：请求服务开启只读 Analysis 识别窗"
+                    if (!cameraGranted) {
+                        "需要摄像头权限"
+                    } else {
+                        "显示摄像头服务当前 Analysis 帧；与正式保护使用相同识别管线"
                     },
                     style = MaterialTheme.typography.titleMedium
                 )
                 if (!cameraGranted) {
-                    Text("授权后，实验页会请求服务开启只读识别窗；不执行正式保护决策。")
+                    Text("授权后，实验页会绑定摄像头识别服务；不执行正式保护决策，也不改变正式保护通知。")
                     Button(onClick = onRequestCamera) { Text("授权摄像头") }
                 } else {
                     Box(
@@ -263,8 +263,7 @@ internal fun RecognitionExperimentScreen(
                     )
                     Text(
                         if (snapshot == null) {
-                            if (protectionRunning) "人脸：--    目标：--    状态：等待正式监测帧"
-                            else "人脸：--    目标：--    状态：等待只读识别帧"
+                            "人脸：--    目标：--    状态：等待摄像头分析帧"
                         } else {
                             "人脸：${snapshot.faces.size}    目标：${snapshot.targetIndex?.let { "F${it + 1}" } ?: "--"}    状态：${snapshot.frameState}"
                         },
