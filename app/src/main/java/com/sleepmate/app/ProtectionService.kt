@@ -44,6 +44,7 @@ import androidx.camera.core.CameraSelector
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -194,6 +195,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var cameraTaskDrainTimedOutInWindow = false
     internal val experimentRecognition = MutableStateFlow<ExperimentRecognitionSnapshot?>(null)
     @Volatile private var experimentObserverAttached = false
+    @Volatile private var experimentLifecycleOwner: LifecycleOwner? = null
     @Volatile private var lastExperimentBitmapCaptureAtElapsedMs = 0L
     private val cameraWindowStateLock = Any()
     private var lastActivityAt = 0L
@@ -293,12 +295,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         resetOpenEyeConfirmationLocked()
                     }
                     unregisterMotionSensor("屏幕关闭", "暂停全部检测")
-                    updateNotification(if (lifecycleRequests.hasExperimentHolders() && !running.value) {
-                        "实验摄像头已暂停；等待屏幕亮起"
-                    } else "屏幕已关闭；睡眠检测与摄像头已停止")
+                    updateNotification("屏幕已关闭；睡眠检测与摄像头已停止")
                 }
                 Intent.ACTION_USER_PRESENT -> {
-                    if (!running.value && lifecycleRequests.hasExperimentHolders()) {
+                    if (!running.value && experimentObserverAttached) {
                         startExperimentCamera()
                     }
                 }
@@ -317,7 +317,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         // the recovery result with a stale "left selected app" notice.
                         updateNotification("无法确认所选应用是否在前台；正在恢复前台状态")
                         startForegroundMonitor()
-                    } else if (lifecycleRequests.hasExperimentHolders()) {
+                    } else if (experimentObserverAttached) {
                         startExperimentCamera()
                     }
                 }
@@ -428,8 +428,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val deliveredStartRequestId = intent
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
             ?.takeIf { it >= 0L }
-        val experimentStartAction = intent?.action == ACTION_EXPERIMENT_START
-        var experimentOnlyStart = false
         // Keep the request marked pending until the foreground transition has
         // succeeded or the saved desired state / experiment holder has rejected it.
         // Serialize that decision with explicit start/stop calls so a stop
@@ -440,18 +438,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             createNotificationChannel()
             lifecycleRequests.acceptStartDelivery(
                 deliveredStartRequestId,
-                {
-                    val protectionDesired = isProtectionDesired(this)
-                    experimentOnlyStart = experimentStartAction && (lifecycleRequests.isStopPending() || !protectionDesired)
-                    if (experimentOnlyStart) lifecycleRequests.hasExperimentHolders() else protectionDesired
-                },
-                allowWhenStopPending = experimentStartAction
+                { isProtectionDesired(this) }
             ) {
                 // Re-delivered reconcile/selection-change requests must not replace
                 // an active detection or sleep-confirmation status with the startup text.
-                val initialNotificationMessage = if (experimentOnlyStart) {
-                    "识别实验运行中"
-                } else if (running.value) {
+                val initialNotificationMessage = if (running.value) {
                     lastNotificationMessage ?: "睡眠保护已启动，正在等待监测条件"
                 } else {
                     "睡眠保护已启动，正在等待监测条件"
@@ -462,17 +453,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     SystemClock.elapsedRealtime() - startCommandEnteredAtElapsedMs
                 // Publish running only after Android has accepted the foreground-service
                 // transition. If startForeground throws, callers must not see a live service.
-                if (!experimentOnlyStart) running.value = true
+                running.value = true
             }
         } catch (error: Exception) {
             recordServiceCreationDiagnostics()
             SleepMateLog.addCritical(
                 this,
-                if (experimentOnlyStart) {
-                    "识别实验服务未能进入前台；不改变正式保护意图；异常=${error.javaClass.simpleName}: ${error.message}"
-                } else {
-                    "保护服务未能进入前台；保留用户开启意图并发布恢复提示；异常=${error.javaClass.simpleName}: ${error.message}"
-                }
+                "保护服务未能进入前台；保留用户开启意图并发布恢复提示；异常=${error.javaClass.simpleName}: ${error.message}"
             )
             lifecycleRequests.withLock {
                 // A repeated foreground transition can fail on an already-running
@@ -488,9 +475,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         Log.w(TAG, "Unable to remove the failed foreground notification", cleanupError)
                     }
                 }
-                if (!experimentOnlyStart) {
-                    notifyRecoveryRequired(this@ProtectionService, "等待系统允许恢复")
-                }
+                notifyRecoveryRequired(this@ProtectionService, "等待系统允许恢复")
                 stopSelf(startId)
             }
             return START_NOT_STICKY
@@ -502,24 +487,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return START_NOT_STICKY
         }
         initializeRuntimeAfterForegroundPromotion()
-        if (experimentOnlyStart) {
-            if (running.value) {
-                stopFormalMonitoringForExperiment()
-            } else if (experimentObserverAttached && lifecycleRequests.hasExperimentHolders()) {
-                startExperimentCamera()
-            }
-            scope.launch(Dispatchers.IO) {
-                recordServiceCreationDiagnostics()
-                SleepMateLog.add(
-                    this@ProtectionService,
-                    "onStartCommand已完成前台提升；instance=${System.identityHashCode(this@ProtectionService)}；pid=${Process.myPid()}；startId=$startId；action=$lastStartAction；服务重建=$isServiceRecreation；onStartCommand到startForeground耗时=${foregroundPromotionElapsedMs}毫秒；服务实例创建后耗时=${SystemClock.elapsedRealtime() - serviceCreatedAtElapsed}毫秒；监测循环活动=${foregroundMonitorJob?.isActive == true}"
-                )
-                SleepMateLog.add(this@ProtectionService, "识别实验已独立启动；使用服务唯一摄像头与正式识别核心；不累计正式保护证据")
-            }
-            // When the experiment alone started the service, wait for the UI's
-            // read-only observer attachment before opening its Analysis window.
-            return START_NOT_STICKY
-        }
         // A formal start takes over the service-owned camera. The cancelled
         // experiment window detaches and drains before formal monitoring binds.
         experimentCameraJob?.cancel()
@@ -1534,39 +1501,29 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun startExperimentCamera() {
-        // With protection disabled, the service opens a read-only Analysis window
-        // for the attached observer. The experiment page never owns a CameraX use case.
+        val owner = experimentLifecycleOwner ?: return
         if (isProtectionDesired(this) || running.value || !experimentObserverAttached ||
-            !lifecycleRequests.hasExperimentHolders() ||
+            !owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) ||
             experimentCameraJob?.isActive == true
         ) return
-        if (!screenInteractive) {
-            updateNotification("实验摄像头已暂停；等待屏幕亮起")
-            return
-        }
         if (isKeyguardLockedSafely()) {
-            updateNotification("实验摄像头已暂停；等待解锁")
+            experimentRecognition.value = null
             return
         }
-        updateNotification("识别实验运行中")
         experimentRecognition.value = null
         experimentCameraJob = scope.launch {
             val thisJob = currentCoroutineContext()[Job]
             try {
-                while (isActive && experimentObserverAttached && lifecycleRequests.hasExperimentHolders() &&
+                while (isActive && experimentObserverAttached &&
+                    experimentLifecycleOwner === owner &&
+                    owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
                     !isProtectionDesired(this@ProtectionService) && !running.value &&
-                    screenInteractive && !isKeyguardLockedSafely()
+                    !isKeyguardLockedSafely()
                 ) {
-                    runCameraWindow(experimentOnly = true)
-                    if (isActive && experimentObserverAttached && lifecycleRequests.hasExperimentHolders() && !running.value) {
+                    runCameraWindow(experimentOnly = true, cameraLifecycleOwner = owner)
+                    if (isActive && experimentObserverAttached && experimentLifecycleOwner === owner && !running.value) {
                         delay(250L)
                     }
-                }
-                if (isActive && experimentObserverAttached && lifecycleRequests.hasExperimentHolders() && !running.value) {
-                    experimentRecognition.value = null
-                    if (!screenInteractive) updateNotification("实验摄像头已暂停；等待屏幕亮起")
-                    else if (isKeyguardLockedSafely()) updateNotification("实验摄像头已暂停；等待解锁")
-                    if (experimentCameraJob === thisJob) experimentCameraJob = null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1574,14 +1531,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 SleepMateLog.add(this@ProtectionService,
                     "实验摄像头识别停止：${error.javaClass.simpleName}: ${error.message ?: "no message"}")
                 experimentRecognition.value = null
-                if (!running.value && lifecycleRequests.hasExperimentHolders()) {
-                    updateNotification("实验摄像头启动失败；重新进入实验页重试")
-                }
             } finally {
-                if (!running.value && experimentCameraJob === thisJob) {
-                    experimentRecognition.value = null
-                    experimentCameraJob = null
-                }
+                if (experimentCameraJob === thisJob) experimentCameraJob = null
             }
         }
     }
@@ -1672,7 +1623,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
-    private suspend fun runCameraWindow(experimentOnly: Boolean = false): CameraWindowResult = cameraMutex.withLock {
+    private suspend fun runCameraWindow(
+        experimentOnly: Boolean = false,
+        cameraLifecycleOwner: LifecycleOwner = this
+    ): CameraWindowResult = cameraMutex.withLock {
         // The previous window closes frame admission before draining. Wait for
         // leases on its active detector session; on timeout, retire that session.
         // Its outstanding Tasks keep their own leases and remain isolated from a
@@ -2281,7 +2235,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             val bindStartedAtElapsedMs = SystemClock.elapsedRealtime()
             val boundCamera = withContext(Dispatchers.Main) {
                 resolvedProvider.bindToLifecycle(
-                    this@ProtectionService,
+                    cameraLifecycleOwner,
                     CameraSelector.DEFAULT_FRONT_CAMERA,
                     imageAnalysis
                 )
@@ -4298,10 +4252,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
-        unregisterMotionSensor("正式保护已关闭", "实验页仍持有服务")
+        if (sensorRegistered) unregisterMotionSensor("正式保护已关闭", "实验页仍在前台")
         running.value = false
-        updateNotification("识别实验运行中")
-        if (lifecycleRequests.hasExperimentHolders()) startExperimentCamera()
+        // The Activity binding keeps this service alive for the experiment camera.
+        // Drop the formal foreground state and its notification without replacing
+        // it with experiment text.
+        stopForeground(true)
+        stopSelf()
+        if (experimentObserverAttached) startExperimentCamera()
     }
 
     private fun createNotificationChannel() {
@@ -4359,16 +4317,18 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     inner class ExperimentBinder : android.os.Binder() {
         fun service(): ProtectionService = this@ProtectionService
-        fun attachObserver() {
+        fun attachObserver(owner: LifecycleOwner) {
+            experimentLifecycleOwner = owner
             experimentObserverAttached = true
             lastExperimentBitmapCaptureAtElapsedMs = 0L
             experimentRecognition.value = null
-            if (!running.value && lifecycleRequests.hasExperimentHolders()) {
-                startExperimentCamera()
-            }
+            if (!running.value) startExperimentCamera()
         }
         fun detachObserver() {
             experimentObserverAttached = false
+            experimentLifecycleOwner = null
+            experimentCameraJob?.cancel()
+            experimentCameraJob = null
             experimentRecognition.value = null
         }
     }
@@ -4447,7 +4407,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         const val ACTION_START = "com.sleepmate.app.START"
         const val ACTION_RECOVER = "com.sleepmate.app.RECOVER"
-        private const val ACTION_EXPERIMENT_START = "com.sleepmate.app.EXPERIMENT_START"
         const val ACTION_SELECTION_CHANGED = "com.sleepmate.app.SELECTION_CHANGED"
         private const val ACTION_RECONCILE = "com.sleepmate.app.RECONCILE"
         private const val ACTIVE_FOREGROUND_POLL_MS = 2500L
@@ -4492,11 +4451,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             explicitRestartAfterStop: Boolean = false
         ) {
             lifecycleRequests.withLock {
-                // An experiment holder can attach to the already-running formal
-                // service. Delivering ACTION_EXPERIMENT_START to that instance
-                // would replace its protection notification with experiment text
-                // and take the experiment-only early return in onStartCommand().
-                if (action == ACTION_EXPERIMENT_START && running.value && !lifecycleRequests.isStopPending()) return@withLock
                 if (lifecycleRequests.shouldSkipStart(
                         action == ACTION_RECONCILE,
                         running.value,
@@ -4614,39 +4568,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
 
-        fun acquireExperiment(context: Context, token: String) {
-            val shouldStartService = lifecycleRequests.withLock {
-                val added = lifecycleRequests.acquireExperimentHolder(token)
-                added && (activeInstance == null || lifecycleRequests.isStopPending())
-            }
-            if (shouldStartService) {
-                try {
-                    val action = if (lifecycleRequests.isStopPending() || !isProtectionDesired(context)) {
-                        ACTION_EXPERIMENT_START
-                    } else ACTION_RECOVER
-                    requestServiceStart(context, action)
-                } catch (error: Exception) {
-                    lifecycleRequests.releaseExperimentHolder(token)
-                    throw error
-                }
-            }
-        }
-
-        fun releaseExperiment(context: Context, token: String) {
-            lifecycleRequests.withLock {
-                lifecycleRequests.releaseExperimentHolder(token)
-                val protectionStillDesired = isProtectionDesired(context) && !lifecycleRequests.isStopPending()
-                if (!lifecycleRequests.shouldKeepService(protectionStillDesired)) {
-                    // Serialize stopService with a later acquire. A new page that
-                    // arrives while Android is processing this stop sees the gate
-                    // and reissues an experiment start instead of binding a dying service.
-                    lifecycleRequests.markStopPending()
-                    lifecycleRequests.clear()
-                    context.stopService(Intent(context, ProtectionService::class.java))
-                }
-            }
-        }
-
         fun stop(context: Context): Boolean {
             return lifecycleRequests.withLock {
                 lifecycleRequests.markStopPending()
@@ -4659,13 +4580,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 } finally {
                     lifecycleRequests.clear()
                     try {
-                        if (lifecycleRequests.hasExperimentHolders()) {
-                            val service = activeInstance
-                            if (service != null) {
-                                service.stopFormalMonitoringForExperiment()
-                            } else {
-                                requestServiceStart(context, ACTION_EXPERIMENT_START)
-                            }
+                        val service = activeInstance
+                        if (service != null && service.experimentObserverAttached) {
+                            service.stopFormalMonitoringForExperiment()
                         } else {
                             context.stopService(Intent(context, ProtectionService::class.java))
                         }
@@ -4674,11 +4591,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         Log.e(TAG, "Unable to stop protection service", error)
                         throw error
                     }
-                    // When neither formal protection nor an experiment holder
-                    // retains the service, the shared ID may still hold an ordinary
-                    // recovery notice and can be cleared. Otherwise the foreground
-                    // service still owns this ID and its ongoing notification.
-                    if (!running.value && !lifecycleRequests.hasExperimentHolders()) {
+                    // Clear any stale recovery notice after formal protection stops.
+                    if (!running.value && activeInstance?.experimentObserverAttached != true) {
                         try {
                             context.getSystemService(NotificationManager::class.java)
                                 .cancel(NOTIFICATION_ID)
