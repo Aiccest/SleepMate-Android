@@ -128,7 +128,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     processedUsageEvents.clear()
                     stopForegroundMonitor()
                     // Screen-off is an explicit termination condition for a committed
-                    // protection run; cancel it before clearing the candidate state.
+                    // protection run; cancel it before clearing the sleep-execution state.
                     protectionJob?.cancel()
                     protectionJob = null
                     triggered.set(false)
@@ -872,7 +872,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         targetAppForeground = active
         SleepMateLog.add(this, if (active) "所选监测应用进入前台；恢复睡眠检测" else "已离开全部所选监测应用；暂停睡眠检测")
         if (active) {
-            // A foreground transition after formal sleep-candidate commitment must
+            // A foreground transition after sleep has been confirmed must
             // not erase that commitment or restart detection during HOME/lock.
             if (protectionJob?.isActive == true) {
                 SleepMateLog.add(this, "所选应用重新进入前台；省电执行流程仍在运行，不重置本轮状态")
@@ -1774,7 +1774,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             else
                 "未确认返回桌面；设备管理员未启用，本次无法自动锁屏")
 
-            // Locking was unavailable. Release the candidate latch whether HOME
+            // Locking was unavailable. Clear the sleep-execution latch whether HOME
             // succeeded or not. If the selected app is currently foreground, the
             // protection-job completion handler schedules the normal retry; if it
             // is in the background, the next foreground transition will do so.
