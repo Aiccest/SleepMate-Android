@@ -1943,13 +1943,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun updateNotification(message: String) {
+        val isUserVisibleState =
+            message == "睡眠保护已启动，正在等待监测条件" ||
+                message == "已离开所选应用，睡眠检测已暂停" ||
+                Regex("^已进入所选应用；\\d+分钟后启动静止检测$").matches(message)
+        if (!isUserVisibleState) {
+            SleepMateLog.add(this, "通知状态未对用户展示；保留当前通知；内容=$message")
+            return
+        }
         val instance = System.identityHashCode(this)
         SleepMateLog.add(this, "通知刷新请求；instance=$instance；pid=${Process.myPid()}；内容=$message")
         try {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
             lastNotificationMessage = message
-            // notify() returning without an exception confirms only that the
-            // update request was submitted; Android/OEM policy may still hide it.
             SleepMateLog.add(this, "通知更新请求已提交；instance=$instance；内容=$message")
         } catch (e: SecurityException) {
             SleepMateLog.add(
@@ -2108,67 +2114,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
          * the foreground notification of a service that is actually active.
          */
         fun notifyRecoveryRequired(context: Context, message: String) {
-            // Serialize the final state check and notification replacement with
-            // startForeground(). Otherwise a delayed recovery notice can overwrite
-            // the foreground notification after a concurrent service startup.
-            lifecycleRequests.withLock {
-                // A failed preference write leaves the previous enabled value in
-                // storage, but an explicit stop still wins in this process.
-                if (!lifecycleRequests.shouldRestore(isProtectionDesired(context)) || running.value) {
-                    return@withLock
-                }
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val channel = NotificationChannel(
-                            PROTECTION_NOTIFICATION_CHANNEL_ID,
-                            "SleepMate 保护状态",
-                            NotificationManager.IMPORTANCE_LOW
-                        )
-                        context.getSystemService(NotificationManager::class.java)
-                            .createNotificationChannel(channel)
-                    }
-                    val openAppIntent = Intent(context, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    }
-                    val contentPendingIntent = PendingIntent.getActivity(
-                        context,
-                        0,
-                        openAppIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                    val notificationManager = context.getSystemService(NotificationManager::class.java)
-                    val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
-                    val runtimePermissionGranted = Build.VERSION.SDK_INT < 33 ||
-                        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                        PackageManager.PERMISSION_GRANTED
-                    val channelEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                        notificationManager.getNotificationChannel(PROTECTION_NOTIFICATION_CHANNEL_ID)
-                            ?.importance?.let { it != NotificationManager.IMPORTANCE_NONE } == true
-                    if (!notificationsEnabled || !runtimePermissionGranted || !channelEnabled) {
-                        SleepMateLog.add(
-                            context,
-                            "保护恢复通知未能显示；通知开关=$notificationsEnabled；运行时权限=$runtimePermissionGranted；通知渠道=$channelEnabled；内容=$message"
-                        )
-                        return@withLock
-                    }
-                    val notice = NotificationCompat.Builder(context, PROTECTION_NOTIFICATION_CHANNEL_ID)
-                        .setContentIntent(contentPendingIntent)
-                        .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-                        .setContentTitle("SleepMate")
-                        .setContentText(message)
-                        .setOngoing(true)
-                        .setOnlyAlertOnce(true)
-                        .build()
-                    notificationManager.notify(NOTIFICATION_ID, notice)
-                    SleepMateLog.add(context, "保护恢复通知发布请求已提交；内容=$message")
-                } catch (error: Exception) {
-                    SleepMateLog.add(
-                        context,
-                        "保护恢复通知发布失败；内容=$message；异常=${error.javaClass.simpleName}: ${error.message}"
-                    )
-                    Log.w(TAG, "Unable to publish protection recovery notification", error)
-                }
-            }
+            // Recovery failures are recorded internally; the notification surface
+            // is intentionally limited to the three protection states shown to users.
+            SleepMateLog.add(context, "保护恢复未完成；不发布额外通知；原因=$message")
         }
 
         // Recovery never changes the saved preference; it only reconciles a missing service.
