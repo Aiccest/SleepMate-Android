@@ -1411,6 +1411,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             scheduleDetection(interval, requireIdle = true)
         }
 
+        root.addView(content, android.widget.FrameLayout.LayoutParams(
+            dp(320), -2, android.view.Gravity.CENTER
+        ))
+
         var compactLayout: Boolean? = null
         var lastContentWidth = 0
         fun adaptContentToWindow() {
