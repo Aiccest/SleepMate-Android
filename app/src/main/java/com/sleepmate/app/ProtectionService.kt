@@ -4256,7 +4256,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    private fun stopFormalMonitoringForExperiment() {
+    private fun stopFormalProtection() {
+        // A bind-created experiment service may already be active while formal
+        // protection is off. Do not tear down its read-only camera window merely
+        // because the user presses the formal stop control again.
+        if (!running.value) {
+            if (experimentObserverAttached) startExperimentCamera()
+            return
+        }
         stopForegroundMonitor()
         detectionJob?.cancel()
         detectionJob = null
@@ -4270,11 +4277,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             cameraWindowId++
             resetOpenEyeConfirmationLocked()
         }
-        if (sensorRegistered) unregisterMotionSensor("正式保护已关闭", "实验页仍在前台")
+        if (sensorRegistered) unregisterMotionSensor("正式保护已关闭", "保留实验页摄像头观察")
         running.value = false
-        // The Activity binding keeps this service alive for the experiment camera.
-        // Drop the formal foreground state and its notification without replacing
-        // it with experiment text.
+        // Remove only the formal foreground state. A bound experiment client
+        // keeps the service alive independently and never owns this notification.
         stopForeground(true)
         stopSelf()
         if (experimentObserverAttached) startExperimentCamera()
@@ -4603,8 +4609,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     lifecycleRequests.clear()
                     try {
                         val service = activeInstance
-                        if (service != null && service.experimentObserverAttached) {
-                            service.stopFormalMonitoringForExperiment()
+                        val service = activeInstance
+                        if (service != null) {
+                            // Stop formal monitoring even if the experiment bind has
+                            // not delivered onServiceConnected/attachObserver yet.
+                            service.stopFormalProtection()
                         } else {
                             context.stopService(Intent(context, ProtectionService::class.java))
                         }
