@@ -1449,6 +1449,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             content.scaleX = scale
             content.scaleY = scale
             content.translationY = -dp(8).toFloat() * scale
+
+            // Scaling the panel must not make the primary action harder to tap.
+            val buttonLocation = IntArray(2)
+            val rootLocation = IntArray(2)
+            awake.getLocationOnScreen(buttonLocation)
+            root.getLocationOnScreen(rootLocation)
+            val displayedWidth = awake.width * scale
+            val displayedHeight = awake.height * scale
+            val targetWidth = maxOf(displayedWidth, dp(48).toFloat())
+            val targetHeight = maxOf(displayedHeight, dp(48).toFloat())
+            if (targetWidth > displayedWidth || targetHeight > displayedHeight) {
+                val centerX = buttonLocation[0] - rootLocation[0] + displayedWidth / 2f
+                val centerY = buttonLocation[1] - rootLocation[1] + displayedHeight / 2f
+                val left = (centerX - targetWidth / 2f).toInt().coerceAtLeast(0)
+                val top = (centerY - targetHeight / 2f).toInt().coerceAtLeast(0)
+                val right = (centerX + targetWidth / 2f).toInt().coerceAtMost(root.width)
+                val bottom = (centerY + targetHeight / 2f).toInt().coerceAtMost(root.height)
+                root.touchDelegate = android.view.TouchDelegate(
+                    android.graphics.Rect(left, top, right, bottom),
+                    awake
+                )
+            } else {
+                root.touchDelegate = null
+            }
         }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             adaptContentToWindow()
