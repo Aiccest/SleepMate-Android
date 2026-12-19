@@ -99,8 +99,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private var detectionJob: Job? = null
     private var protectionJob: Job? = null
-    private var sleepPromptJob: Job? = null
-    private var sleepPromptView: android.view.View? = null
+    private var awakeCheckOverlayController: AwakeCheckOverlayController? = null
     // Foreground refresh can be requested by both the monitor and service reconciliation.
     // Keep state reconstruction serialized while UsageEvents I/O runs off the main thread.
     private val foregroundRefreshMutex = Mutex()
@@ -129,7 +128,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     processedUsageEvents.clear()
                     stopForegroundMonitor()
                     // Screen-off is an explicit termination condition for a committed
-                    // protection run; cancel it before clearing the candidate state.
+                    // protection run; cancel it before clearing the sleep-execution state.
                     protectionJob?.cancel()
                     protectionJob = null
                     triggered.set(false)
@@ -264,7 +263,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         } catch (error: Exception) {
             recordServiceCreationDiagnostics()
-            SleepMateLog.addCritical(this, "保护服务未能进入前台；保留用户开启意图并发布恢复提示；异常=${error.javaClass.simpleName}: ${error.message}")
+            SleepMateLog.addCritical(this, "保护服务未能进入前台；保留用户开启意图并记录恢复状态；异常=${error.javaClass.simpleName}: ${error.message}")
             lifecycleRequests.withLock {
                 // A repeated foreground transition can fail on an already-running
                 // instance (for example after a permission/policy change). Mark it
@@ -848,7 +847,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         usageActivityState = UsageActivityState()
         processedUsageEvents.clear()
         val hasActiveDetectionResources =
-            wasKnown || detectionJob?.isActive == true || sleepPromptJob?.isActive == true || sensorRegistered
+            wasKnown || detectionJob?.isActive == true || awakeCheckOverlayController?.isShowing == true || sensorRegistered
         if (!hasActiveDetectionResources) {
             // The first foreground query can fail before any known state exists.
             // Avoid repeating teardown/logging when there is nothing to stop, but
@@ -873,10 +872,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         targetAppForeground = active
         SleepMateLog.add(this, if (active) "所选监测应用进入前台；恢复睡眠检测" else "已离开全部所选监测应用；暂停睡眠检测")
         if (active) {
-            // A foreground transition after formal sleep-candidate commitment must
+            // A foreground transition after sleep has been confirmed must
             // not erase that commitment or restart detection during HOME/lock.
             if (protectionJob?.isActive == true) {
-                SleepMateLog.add(this, "所选应用重新进入前台；正式保护流程仍在执行，不清除睡眠候选状态")
+                SleepMateLog.add(this, "所选应用重新进入前台；省电执行流程仍在运行，不重置本轮状态")
                 return
             }
             lastActivityAt = SystemClock.elapsedRealtime()
@@ -1148,7 +1147,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         lastSensorEventAtElapsedMs = sampleAtElapsedMs
         recordMotionDiagnosticSample(now, isMotion)
         if (isMotion) {
-            if (wasStill || sleepPromptJob?.isActive == true) {
+            if (wasStill || awakeCheckOverlayController?.isShowing == true) {
                 SleepMateLog.addVerbose(this, "motion detected; sleep prompt cancelled and detection interval restarted")
             }
             lastActivityAt = now
@@ -1281,7 +1280,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     /** Shows a non-camera confirmation overlay after the normal idle + stillness gates. */
     private fun showSleepPrompt() {
         if (!screenInteractive || !foregroundStateKnown || !targetAppForeground || triggered.get() ||
-            isKeyguardLockedSafely() || sleepPromptJob?.isActive == true
+            isKeyguardLockedSafely() || awakeCheckOverlayController?.isShowing == true
         ) return
         if (!Settings.canDrawOverlays(this)) {
             updateNotification("需要允许显示在其他应用上层，才能显示睡眠确认提示")
@@ -1291,7 +1290,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             return
         }
 
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
         val root = android.widget.FrameLayout(this).apply {
@@ -1310,7 +1308,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val content = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER_HORIZONTAL
-            setPadding(dp(30), dp(18), dp(30), dp(18))
+            setPadding(dp(18), dp(12), dp(18), dp(12))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(android.graphics.Color.argb(185, 25, 29, 36))
                 cornerRadius = dp(28).toFloat()
@@ -1327,20 +1325,19 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
         val title = android.widget.TextView(this).apply {
             text = "你还醒着吗？"
-            textSize = 25f
+            textSize = 21f
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             setTextColor(android.graphics.Color.WHITE)
             gravity = android.view.Gravity.CENTER
-            setPadding(0, dp(18), 0, dp(8))
+            setPadding(0, dp(7), 0, dp(4))
         }
         val detail = android.widget.TextView(this).apply {
             text = "轻触下方按钮，继续保持清醒"
-            textSize = 14f
+            textSize = 12f
             setTextColor(android.graphics.Color.rgb(170, 178, 190))
             gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, dp(28))
+            setPadding(0, 0, 0, dp(8))
         }
-        val countdownSize = dp(156)
         val countdown = object : android.view.View(this) {
             private val trackPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.argb(75, 210, 218, 230)
@@ -1368,9 +1365,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
             var remainingFraction: Float = 1f
                 set(value) { field = value.coerceIn(0f, 1f); invalidate() }
+            init {
+                numberPaint.textSize = dp(27).toFloat()
+                unitPaint.textSize = dp(9).toFloat()
+            }
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
-                val inset = dp(9).toFloat()
+                val inset = dp(6).toFloat()
                 val bounds = android.graphics.RectF(inset, inset, width - inset, height - inset)
                 canvas.drawArc(bounds, 0f, 360f, false, trackPaint)
                 if (remainingFraction > 0f) {
@@ -1378,9 +1379,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 }
                 val seconds = kotlin.math.ceil(10f * remainingFraction).toInt().coerceAtLeast(0)
                 val centerX = width / 2f
-                val numberBaseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f - dp(5)
+                val numberBaseline = height / 2f - (numberPaint.ascent() + numberPaint.descent()) / 2f - dp(3)
                 canvas.drawText(seconds.toString(), centerX, numberBaseline, numberPaint)
-                canvas.drawText("秒", centerX, numberBaseline + dp(25), unitPaint)
+                canvas.drawText("秒", centerX, numberBaseline + dp(17), unitPaint)
             }
         }
         val awake = android.widget.Button(this).apply {
@@ -1396,20 +1397,82 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             elevation = dp(2).toFloat()
         }
 
+        awake.setOnClickListener {
+            awakeCheckOverlayController?.dismiss()
+            if (!isProtectionDesired(this) || !screenInteractive || !targetAppForeground || isKeyguardLockedSafely()) return@setOnClickListener
+            triggered.set(false); lastActivityAt = SystemClock.elapsedRealtime(); stillSince = 0L
+            unregisterMotionSensor("用户确认仍然清醒", "按设定间隔重新等待")
+            val interval = DetectionIntervalPreferences.getIntervalMs(this)
+            updateNotification("已确认仍然清醒；${DetectionIntervalPreferences.getMinutes(this)}分钟后重新检测")
+            SleepMateLog.add(this, "用户点击我还醒着；本轮睡眠保护取消")
+            scheduleDetection(interval, requireIdle = true)
+        }
+
         content.addView(eyebrow, android.widget.LinearLayout.LayoutParams(-1, -2))
         content.addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
         content.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
-        content.addView(countdown, android.widget.LinearLayout.LayoutParams(countdownSize, countdownSize).apply {
+        content.addView(countdown, android.widget.LinearLayout.LayoutParams(dp(88), dp(88)).apply {
             gravity = android.view.Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(30)
+            bottomMargin = dp(12)
         })
         content.addView(awake, android.widget.LinearLayout.LayoutParams(-1, dp(54)))
         root.addView(content, android.widget.FrameLayout.LayoutParams(
             dp(320), -2, android.view.Gravity.CENTER
-        ).apply {
-            leftMargin = dp(24)
-            rightMargin = dp(24)
-        })
+        ))
+
+        var lastContentWidth = 0
+        fun adaptContentToWindow() {
+            if (root.width <= 0 || root.height <= 0) return
+            val availableWidth = (
+                root.width - root.paddingLeft - root.paddingRight - dp(48)
+                ).coerceAtLeast(1)
+            val targetWidth = minOf(dp(320), availableWidth)
+            if (targetWidth <= 0) return
+
+            if (lastContentWidth != targetWidth) {
+                lastContentWidth = targetWidth
+                content.layoutParams = android.widget.FrameLayout.LayoutParams(
+                    targetWidth, -2, android.view.Gravity.CENTER
+                )
+            }
+            content.scaleX = 1f
+            content.scaleY = 1f
+            content.translationY = 0f
+            SleepMateLog.record(
+                this@ProtectionService,
+                "sleep prompt layout: root=${root.width}x${root.height}px; safePadding=${root.paddingLeft},${root.paddingTop},${root.paddingRight},${root.paddingBottom}; content=${content.width}x${content.height}px; availableWidth=${availableWidth}px; mode=original-vertical-compact; targetWidth=${targetWidth}px; density=$density"
+            )
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                var left = insets.systemWindowInsetLeft
+                var top = insets.systemWindowInsetTop
+                var right = insets.systemWindowInsetRight
+                var bottom = insets.systemWindowInsetBottom
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val cutout = insets.displayCutout
+                    if (cutout != null) {
+                        left = maxOf(left, cutout.safeInsetLeft)
+                        top = maxOf(top, cutout.safeInsetTop)
+                        right = maxOf(right, cutout.safeInsetRight)
+                        bottom = maxOf(bottom, cutout.safeInsetBottom)
+                    }
+                }
+                view.setPadding(left, top, right, bottom)
+                adaptContentToWindow()
+                insets
+            }
+            root.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: android.view.View) {
+                    view.requestApplyInsets()
+                }
+                override fun onViewDetachedFromWindow(view: android.view.View) = Unit
+            })
+        }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            adaptContentToWindow()
+        }
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -1422,127 +1485,35 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             gravity = android.view.Gravity.CENTER
             // Do not dim the app separately; the root view supplies the designed scrim.
             dimAmount = 0f
-        }
-
-        fun dismissPrompt() {
-            sleepPromptJob?.cancel(); sleepPromptJob = null
-            val old = sleepPromptView; sleepPromptView = null
-            if (old != null) try { wm.removeView(old) } catch (_: Exception) { }
-        }
-        awake.setOnClickListener {
-            dismissPrompt()
-            if (!isProtectionDesired(this) || !screenInteractive || !targetAppForeground || isKeyguardLockedSafely()) return@setOnClickListener
-            triggered.set(false); lastActivityAt = SystemClock.elapsedRealtime(); stillSince = 0L
-            unregisterMotionSensor("用户确认仍然清醒", "按设定间隔重新等待")
-            val interval = DetectionIntervalPreferences.getIntervalMs(this)
-            updateNotification("已确认仍然清醒；${DetectionIntervalPreferences.getMinutes(this)}分钟后重新检测")
-            SleepMateLog.add(this, "用户点击我还醒着；本轮睡眠保护取消")
-            scheduleDetection(interval, requireIdle = true)
-        }
-        fun adaptContentToWindow() {
-            // Root and child layout passes are not guaranteed to finish together.
-            // Never calculate a scale from the temporary 0x0 child measurement.
-            if (root.width <= 0 || root.height <= 0 || content.width <= 0 || content.height <= 0) return
-            val availableWidth = (root.width - dp(48)).coerceAtLeast(1)
-            val availableHeight = (root.height - dp(32)).coerceAtLeast(1)
-            val widthScale = availableWidth.toFloat() / content.width
-            val heightScale = availableHeight.toFloat() / content.height
-            val scale = minOf(1f, widthScale, heightScale)
-            content.scaleX = scale
-            content.scaleY = scale
-            // Keep the scaled panel centered inside the measured safe area.
-            // A second upward offset can push its top edge outside the overlay window.
-            // Shift the complete panel upward slightly to keep the bottom action fully visible in landscape.
-            content.translationY = -dp(10).toFloat() * scale
-            val scaledHeight = content.height * scale
-            val scaledWidth = content.width * scale
-            SleepMateLog.record(
-                this@ProtectionService,
-                "sleep prompt layout: root=${root.width}x${root.height}px; content=${content.width}x${content.height}px; available=${availableWidth}x${availableHeight}px; scale=${"%.3f".format(java.util.Locale.US, scale)}; displayed=${scaledWidth.toInt()}x${scaledHeight.toInt()}px; density=$density"
-            )
-
-            // Scaling the panel must not make the primary action harder to tap.
-            val buttonLocation = IntArray(2)
-            val rootLocation = IntArray(2)
-            awake.getLocationOnScreen(buttonLocation)
-            root.getLocationOnScreen(rootLocation)
-            val displayedWidth = awake.width * scale
-            val displayedHeight = awake.height * scale
-            val targetWidth = maxOf(displayedWidth, dp(48).toFloat())
-            val targetHeight = maxOf(displayedHeight, dp(48).toFloat())
-            if (targetWidth > displayedWidth || targetHeight > displayedHeight) {
-                val centerX = buttonLocation[0] - rootLocation[0] + displayedWidth / 2f
-                val centerY = buttonLocation[1] - rootLocation[1] + displayedHeight / 2f
-                val left = (centerX - targetWidth / 2f).toInt().coerceAtLeast(0)
-                val top = (centerY - targetHeight / 2f).toInt().coerceAtLeast(0)
-                val right = (centerX + targetWidth / 2f).toInt().coerceAtMost(root.width)
-                val bottom = (centerY + targetHeight / 2f).toInt().coerceAtMost(root.height)
-                root.touchDelegate = android.view.TouchDelegate(
-                    android.graphics.Rect(left, top, right, bottom),
-                    awake
-                )
-            } else {
-                root.touchDelegate = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        // Re-run after the panel itself receives its measured wrap-content height.
-        // On short landscape windows the root can lay out before this child; listening
-        // only to root size changes can leave the initial width-only scale in place.
-        content.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            adaptContentToWindow()
-        }
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            adaptContentToWindow()
-        }
-        try {
-            wm.addView(root, params)
-            sleepPromptView = root
-            root.post {
-                // Pre-draw runs after the complete view tree has been measured and laid out.
-                // This is the authoritative first sizing pass for short landscape windows.
-                root.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
-                    override fun onPreDraw(): Boolean {
-                        if (root.viewTreeObserver.isAlive) {
-                            root.viewTreeObserver.removeOnPreDrawListener(this)
-                        }
-                        adaptContentToWindow()
-                        return true
-                    }
-                })
-                adaptContentToWindow()
+
+        val overlayController = awakeCheckOverlayController
+            ?: AwakeCheckOverlayController(this).also { awakeCheckOverlayController = it }
+        val shown = overlayController.show(
+            root = root,
+            params = params,
+            onProgress = { fraction -> countdown.remainingFraction = fraction },
+            onTimeout = {
+                onSleepConfirmed("overlay_prompt_timeout")
+            },
+            onFailure = { error ->
+                SleepMateLog.add(this@ProtectionService, "睡眠确认提示未能保持显示：${error.javaClass.simpleName}: ${error.message}")
+                updateNotification("睡眠确认提示未能保持显示；将按设定间隔重试")
+                unregisterMotionSensor("睡眠确认叠层显示失败", "按设定间隔重试")
+                scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this@ProtectionService))
             }
-        }
-        catch (error: Exception) {
-            SleepMateLog.add(this, "睡眠确认全屏叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
-            updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限")
-            unregisterMotionSensor("睡眠确认叠层显示失败", "按设定间隔重试")
-            scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this))
-            return
-        }
+        )
+        if (!shown) return
         updateNotification("正在等待睡眠确认提示响应（最多10秒）")
         SleepMateLog.add(this, "已显示全屏睡眠确认叠层；style=deep_graphite；timeoutMs=10000")
         unregisterMotionSensor("睡眠确认叠层已显示", "等待用户响应")
-        sleepPromptJob = scope.launch {
-            val deadline = SystemClock.elapsedRealtime() + 10_000L
-            while (isActive) {
-                val remainingMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                countdown.remainingFraction = remainingMs / 10_000f
-                if (remainingMs == 0L) break
-                delay(minOf(50L, remainingMs))
-            }
-            if (sleepPromptView === root) {
-                countdown.remainingFraction = 0f
-                dismissPrompt()
-                if (screenInteractive && targetAppForeground && foregroundStateKnown && !isKeyguardLockedSafely() && isProtectionDesired(this@ProtectionService))
-                    enterSleepCandidate("overlay_prompt_timeout")
-            }
-        }
     }
 
     private fun dismissSleepPrompt() {
-        sleepPromptJob?.cancel(); sleepPromptJob = null
-        val view = sleepPromptView; sleepPromptView = null
-        if (view != null) try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view) } catch (_: Exception) { }
+        awakeCheckOverlayController?.dismiss()
     }
 
     private fun launchProtectionExecution() {
@@ -1563,7 +1534,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 try {
                     SleepMateLog.addCritical(
                         this@ProtectionService,
-                        "保护执行发生未处理异常；已解除睡眠候选锁定；failure=$failure"
+                        "保护执行发生未处理异常；已解除睡眠省电执行状态；failure=$failure"
                     )
                     Log.e(TAG, "保护流程发生未处理异常；将按正常检测间隔恢复", e)
                 } catch (_: Exception) {
@@ -1595,83 +1566,75 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         job.start()
     }
 
-    private fun enterSleepCandidate(reason: String) {
-        if (!screenInteractive || !foregroundStateKnown || !targetAppForeground ||
-            isKeyguardLockedSafely() || !isProtectionDesired(this)
-        ) {
-            SleepMateLog.record(
-                this,
-                "sleep candidate not started because monitoring is no longer eligible reason=$reason screenOn=$screenInteractive foreground=$targetAppForeground"
-            )
-            return
-        }
-        if (triggered.compareAndSet(false, true)) {
-            SleepMateLog.record(this, "sleep candidate confirmed by fail-closed rule reason=$reason")
-            updateNotification("10秒内未收到清醒确认；进入睡眠候选保护流程")
-            launchProtectionExecution()
-        } else {
-            SleepMateLog.record(this, "sleep candidate already triggered; additional reason=$reason")
-        }
+    private fun onSleepConfirmed(reason: String) {
+        // The overlay owns a single timeout callback. No second sleep-trigger
+        // arbitration is needed: unanswered confirmation means sleep is confirmed.
+        triggered.set(true)
+        SleepMateLog.record(this, "sleep confirmed after no awake response reason=${reason}")
+        updateNotification("10秒内未收到清醒确认；判定睡着，正在执行省电操作")
+        launchProtectionExecution()
     }
 
     private suspend fun performProtection() {
         val currentJob = currentCoroutineContext()[Job]
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-        // enterSleepCandidate() is the single foreground-eligibility gate.
-        // Once it commits the candidate, leaving the selected app is expected
-        // during the HOME flow and must not abort the protection execution.
-        if (!screenInteractive || !power.isInteractive || isKeyguardLockedSafely() ||
-            !isProtectionDesired(this)
-        ) {
-            triggered.set(false)
-            SleepMateLog.record(
-                this,
-                "committed protection execution aborted before media pause because a termination condition changed screenOn=$screenInteractive interactive=${power.isInteractive} desired=${isProtectionDesired(this)}"
-            )
-            return
-        }
+        // The prompt timeout confirms sleep. Leaving the selected
+        // app is expected during the subsequent HOME handoff; state changes that
+        // can invalidate side effects are checked atomically at each action gate.
         detectionJob?.cancel()
-        unregisterMotionSensor("进入睡眠候选保护", "执行媒体暂停与返回桌面流程")
+        unregisterMotionSensor("已判定睡着", "执行媒体暂停与返回桌面流程")
 
         // Serialize the media side effect with explicit stop. A stop that wins
         // this lock must prevent a late pause command from reaching the player.
-        try {
-            val mediaPauseAllowed = lifecycleRequests.withLock {
-                shouldExecuteProtectionAction(
-                    protectionJobActive = currentJob?.isActive == true,
-                    screenInteractive = screenInteractive,
-                    deviceInteractive = power.isInteractive,
-                    protectionDesired = isProtectionDesired(this),
-                    stopPending = lifecycleRequests.isStopPending(),
-                    keyguardUnlocked = !isKeyguardLockedSafely()
-                ).also { allowed ->
-                    if (allowed) {
-                        updateNotification("确认符合睡眠条件；正在尝试暂停媒体")
+        val mediaPauseAllowed = lifecycleRequests.withLock {
+            shouldExecuteProtectionAction(
+                protectionJobActive = currentJob?.isActive == true,
+                screenInteractive = screenInteractive,
+                deviceInteractive = power.isInteractive,
+                protectionDesired = isProtectionDesired(this),
+                stopPending = lifecycleRequests.isStopPending(),
+                keyguardUnlocked = !isKeyguardLockedSafely()
+            ).also { allowed ->
+                if (allowed) {
+                    updateNotification("确认符合睡眠条件；正在尝试暂停媒体")
+                    val mediaPauseFocusResult = try {
                         pauseForegroundMediaBestEffort()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Only the media controls and focus request are best-effort.
+                        Log.w(TAG, "尝试暂停媒体失败；继续执行保护流程", e)
+                        SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
+                        null
                     }
+                    if (mediaPauseFocusResult == null) {
+                        if (!foregroundStateKnown || !targetAppForeground) {
+                            SleepMateLog.add(this, "前台状态不满足媒体控制条件；跳过媒体暂停，继续保护流程")
+                        }
+                    } else {
+                        val focusDescription = when (mediaPauseFocusResult) {
+                            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "已获得音频焦点"
+                            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> "音频焦点请求已延迟"
+                            AudioManager.AUDIOFOCUS_REQUEST_FAILED -> "音频焦点请求未获批准"
+                            else -> "音频焦点请求结果=$mediaPauseFocusResult"
+                        }
+                        SleepMateLog.add(
+                            this,
+                            "已通过AudioManager向Android系统分发MEDIA_PAUSE按键；$focusDescription；播放器是否暂停仍由当前媒体会话决定"
+                        )
+                    }
+                    updateNotification("媒体暂停尝试结束；正在返回桌面")
                 }
             }
-            if (!mediaPauseAllowed) {
-                triggered.set(false)
-                SleepMateLog.add(this, "暂停媒体前的最终闸门发现保护已停止或设备状态变化；取消后续HOME/锁屏动作")
-                return
-            }
-            // Media pause is best-effort. A player may not expose a media-button
-            // receiver; that must never block HOME or the device-admin lock.
-            delay(MEDIA_PAUSE_SETTLE_MS)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "尝试暂停媒体失败；继续执行保护流程", e)
-            SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
         }
-        if (!screenInteractive || !power.isInteractive || isKeyguardLockedSafely() ||
-            !isProtectionDesired(this)
-        ) {
+        if (!mediaPauseAllowed) {
             triggered.set(false)
-            SleepMateLog.add(this, "媒体暂停阶段结束后检测到保护终止条件（含锁屏状态）；停止后续HOME/锁屏动作")
+            SleepMateLog.add(this, "暂停媒体前的最终闸门发现保护已停止或设备状态变化；取消后续HOME/锁屏动作")
             return
         }
+        // Media pause is best-effort; allow the player a brief moment to react.
+        // Cancellation during this wait must end the protection sequence.
+        delay(MEDIA_PAUSE_SETTLE_MS)
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val adminActive = dpm.isAdminActive(ComponentName(this, SleepGuardAdminReceiver::class.java))
         val overlayAllowed = Settings.canDrawOverlays(this)
@@ -1794,13 +1757,13 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     }
                     triggered.set(false)
                     updateNotification("设备管理员权限已不可用；无法自动锁屏，等待恢复")
-                    SleepMateLog.add(this, "最终锁屏闸门发现设备管理员权限已撤销；取消本次锁屏并解除候选锁定")
+                    SleepMateLog.add(this, "最终锁屏闸门发现设备管理员权限已撤销；取消本次锁屏并结束本轮省电执行")
                     return
                 }
                 SleepMateLog.add(this, "设备管理员锁屏请求已调用")
             } catch (e: Exception) {
                 Log.e(TAG, "返回桌面诊断：设备管理员锁屏失败", e)
-                SleepMateLog.add(this, "设备管理员锁屏调用失败：${e.javaClass.simpleName}: ${e.message}；解除睡眠候选锁定，等待前台状态恢复后重试")
+                SleepMateLog.add(this, "设备管理员锁屏调用失败：${e.javaClass.simpleName}: ${e.message}；结束本轮省电执行，等待前台状态恢复后重试")
                 triggered.set(false)
                 updateNotification("自动锁屏失败；请检查设备管理员权限，返回应用后将恢复检测")
             }
@@ -1814,7 +1777,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             else
                 "未确认返回桌面；设备管理员未启用，本次无法自动锁屏")
 
-            // Locking was unavailable. Release the candidate latch whether HOME
+            // Locking was unavailable. Clear the sleep-execution latch whether HOME
             // succeeded or not. If the selected app is currently foreground, the
             // protection-job completion handler schedules the normal retry; if it
             // is in the background, the next foreground transition will do so.
@@ -1822,14 +1785,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
     }
 
-    private fun pauseForegroundMediaBestEffort() {
+    private fun pauseForegroundMediaBestEffort(): Int? {
         // Only dispatch global media controls while a selected app is confirmed
         // in front. Unknown foreground state must never pause an unrelated player.
-        if (!foregroundStateKnown || !targetAppForeground) {
-            val reason = if (!foregroundStateKnown) "前台状态未知" else "当前没有所选应用处于前台"
-            SleepMateLog.add(this, "$reason；跳过系统媒体暂停和音频焦点请求，继续保护流程")
-            return
-        }
+        if (!foregroundStateKnown || !targetAppForeground) return null
 
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.dispatchMediaKeyEvent(
@@ -1839,9 +1798,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)
         )
 
-        // Also take permanent media focus, matching the system-level strategy:
-        // this asks the active player to yield audio focus instead of relying
-        // solely on its handling of the media-button event.
+        // Also request media focus so the active player is asked to yield audio.
         val focusResult = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(
@@ -1867,18 +1824,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     focusResult == AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
-
-        val focusDescription = when (focusResult) {
-            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "已获得音频焦点"
-            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> "音频焦点请求已延迟"
-            AudioManager.AUDIOFOCUS_REQUEST_FAILED -> "音频焦点请求未获批准"
-            else -> "音频焦点请求结果=$focusResult"
-        }
-        SleepMateLog.add(
-            this,
-            "已通过AudioManager向Android系统分发MEDIA_PAUSE按键；$focusDescription；播放器是否暂停仍由当前媒体会话决定"
-        )
-        updateNotification("已向系统发送媒体暂停和音频焦点请求；正在返回桌面")
+        return focusResult
     }
 
     private fun abandonMediaPauseAudioFocus() {
@@ -2000,13 +1946,30 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun updateNotification(message: String) {
+        val isUserVisibleState =
+            message == "睡眠保护已启动，正在等待监测条件" ||
+                message == "已离开所选应用，睡眠检测已暂停" ||
+                message == "手机已静止，等待连续静止约8秒" ||
+                Regex("^已进入所选应用；\\d+分钟后启动静止检测$").matches(message) ||
+                Regex("^检测到手机活动；传感器已停止，\\d+分钟后重新检测$").matches(message) ||
+                message == "需要允许显示在其他应用上层，才能显示睡眠确认提示" ||
+                Regex("^已确认仍然清醒；\\d+分钟后重新检测$").matches(message) ||
+                message == "保护流程未完成；按设定间隔恢复检测" ||
+                message == "设备管理员权限已不可用；无法自动锁屏，等待恢复" ||
+                message == "自动锁屏失败；请检查设备管理员权限，返回应用后将恢复检测" ||
+                message == "已返回桌面；设备管理员未启用，无法自动锁屏" ||
+                message == "未确认返回桌面；设备管理员未启用，无法自动锁屏" ||
+                message == "等待系统允许恢复" ||
+                message == "需要打开应用恢复"
+        if (!isUserVisibleState) {
+            SleepMateLog.add(this, "通知状态未对用户展示；保留当前通知；内容=$message")
+            return
+        }
         val instance = System.identityHashCode(this)
         SleepMateLog.add(this, "通知刷新请求；instance=$instance；pid=${Process.myPid()}；内容=$message")
         try {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
             lastNotificationMessage = message
-            // notify() returning without an exception confirms only that the
-            // update request was submitted; Android/OEM policy may still hide it.
             SleepMateLog.add(this, "通知更新请求已提交；instance=$instance；内容=$message")
         } catch (e: SecurityException) {
             SleepMateLog.add(
@@ -2159,72 +2122,53 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
 
-        /**
-         * Publishes a user-visible recovery notice only while protection is still
-         * desired but this process has no running service. It must never replace
-         * the foreground notification of a service that is actually active.
-         */
+        /** Recovery failures remain visible using the same persistent notification. */
         fun notifyRecoveryRequired(context: Context, message: String) {
-            // Serialize the final state check and notification replacement with
-            // startForeground(). Otherwise a delayed recovery notice can overwrite
-            // the foreground notification after a concurrent service startup.
-            lifecycleRequests.withLock {
-                // A failed preference write leaves the previous enabled value in
-                // storage, but an explicit stop still wins in this process.
-                if (!lifecycleRequests.shouldRestore(isProtectionDesired(context)) || running.value) {
-                    return@withLock
+            if (message != "等待系统允许恢复" && message != "需要打开应用恢复") {
+                SleepMateLog.add(context, "拒绝发布非白名单恢复通知；内容=$message")
+                return
+            }
+            SleepMateLog.add(context, "保护恢复未完成；发布E类通知；原因=$message")
+            try {
+                val active = activeInstance
+                if (active != null) {
+                    active.updateNotification(message)
+                    return
                 }
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val channel = NotificationChannel(
-                            PROTECTION_NOTIFICATION_CHANNEL_ID,
-                            "SleepMate 保护状态",
-                            NotificationManager.IMPORTANCE_LOW
-                        )
-                        context.getSystemService(NotificationManager::class.java)
-                            .createNotificationChannel(channel)
-                    }
-                    val openAppIntent = Intent(context, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    }
-                    val contentPendingIntent = PendingIntent.getActivity(
-                        context,
-                        0,
-                        openAppIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val channel = NotificationChannel(
+                        PROTECTION_NOTIFICATION_CHANNEL_ID,
+                        "SleepMate 保护状态",
+                        NotificationManager.IMPORTANCE_LOW
                     )
-                    val notificationManager = context.getSystemService(NotificationManager::class.java)
-                    val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
-                    val runtimePermissionGranted = Build.VERSION.SDK_INT < 33 ||
-                        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                        PackageManager.PERMISSION_GRANTED
-                    val channelEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                        notificationManager.getNotificationChannel(PROTECTION_NOTIFICATION_CHANNEL_ID)
-                            ?.importance?.let { it != NotificationManager.IMPORTANCE_NONE } == true
-                    if (!notificationsEnabled || !runtimePermissionGranted || !channelEnabled) {
-                        SleepMateLog.add(
-                            context,
-                            "保护恢复通知未能显示；通知开关=$notificationsEnabled；运行时权限=$runtimePermissionGranted；通知渠道=$channelEnabled；内容=$message"
-                        )
-                        return@withLock
-                    }
-                    val notice = NotificationCompat.Builder(context, PROTECTION_NOTIFICATION_CHANNEL_ID)
-                        .setContentIntent(contentPendingIntent)
-                        .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-                        .setContentTitle("SleepMate")
-                        .setContentText(message)
-                        .setOngoing(true)
-                        .setOnlyAlertOnce(true)
-                        .build()
-                    notificationManager.notify(NOTIFICATION_ID, notice)
-                    SleepMateLog.add(context, "保护恢复通知发布请求已提交；内容=$message")
-                } catch (error: Exception) {
-                    SleepMateLog.add(
-                        context,
-                        "保护恢复通知发布失败；内容=$message；异常=${error.javaClass.simpleName}: ${error.message}"
-                    )
-                    Log.w(TAG, "Unable to publish protection recovery notification", error)
+                    context.getSystemService(NotificationManager::class.java)
+                        .createNotificationChannel(channel)
                 }
+                val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val contentPendingIntent = PendingIntent.getActivity(
+                    context,
+                    0,
+                    openAppIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notification = NotificationCompat.Builder(context, PROTECTION_NOTIFICATION_CHANNEL_ID)
+                    .setContentIntent(contentPendingIntent)
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                    .setContentTitle("SleepMate")
+                    .setContentText(message)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .build()
+                context.getSystemService(NotificationManager::class.java)
+                    .notify(NOTIFICATION_ID, notification)
+            } catch (error: Exception) {
+                SleepMateLog.add(
+                    context,
+                    "保护恢复通知发布失败；内容=$message；异常=${error.javaClass.simpleName}: ${error.message}"
+                )
+                Log.w(TAG, "Unable to publish protection recovery notification", error)
             }
         }
 
