@@ -1948,7 +1948,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 message == "已离开所选应用，睡眠检测已暂停" ||
                 message == "手机已静止，等待连续静止约8秒" ||
                 Regex("^已进入所选应用；\\d+分钟后启动静止检测$").matches(message) ||
-                Regex("^检测到手机活动；传感器已停止，\\d+分钟后重新检测$").matches(message)
+                Regex("^检测到手机活动；传感器已停止，\\d+分钟后重新检测$").matches(message) ||
+                message == "需要允许显示在其他应用上层，才能显示睡眠确认提示" ||
+                Regex("^已确认仍然清醒；\\d+分钟后重新检测$").matches(message)
         if (!isUserVisibleState) {
             SleepMateLog.add(this, "通知状态未对用户展示；保留当前通知；内容=$message")
             return
@@ -2110,10 +2112,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
 
-        /** Recovery failures are logged but do not add a fourth user-visible notification. */
+        /** Recovery failures are logged without adding an unapproved user-visible notification. */
         fun notifyRecoveryRequired(context: Context, message: String) {
             // Recovery failures are recorded internally; the notification surface
-            // is intentionally limited to the three protection states shown to users.
+            // is intentionally limited to the explicitly allowlisted A/B/C states.
             SleepMateLog.add(context, "保护恢复未完成；不发布额外通知；原因=$message")
         }
 
