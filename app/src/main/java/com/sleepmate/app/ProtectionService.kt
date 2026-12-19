@@ -225,6 +225,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var framesWithFaceInWindow = 0
     private var serviceCreatedAtElapsed = 0L
     private var serviceCreatedAtWallTimeMs = 0L
+    // Recovery freshness is measured from each recovery command, not service creation:
+    // a bind-created experiment service may predate formal protection by hours.
+    private var serviceRecoveryStartedAtWallTimeMs = 0L
     private val triggered = AtomicBoolean(false)
 
     // Read diagnostic switches once per admitted frame. A user toggle takes
@@ -440,6 +443,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         )
         val isServiceRecreation = intent == null || intent.action == ACTION_RECOVER
         serviceRecoveryNeedsFreshForegroundEvent = isServiceRecreation
+        if (isServiceRecreation) {
+            serviceRecoveryStartedAtWallTimeMs = System.currentTimeMillis()
+        }
         if (isServiceRecreation) {
             // A recovered service must not keep publishing a foreground decision
             // cached before its task/process was removed. Force the first successful
@@ -1027,7 +1033,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 isServiceRecovery = serviceRecoveryNeedsFreshForegroundEvent,
                 selectedAppResumed = selectedAppResumed,
                 latestResumedEventTimestamp = lastForegroundEventTimestamp,
-                serviceCreatedAtWallTimeMs = serviceCreatedAtWallTimeMs
+                serviceCreatedAtWallTimeMs = serviceRecoveryStartedAtWallTimeMs
             )) {
             // A restored desktop/other-app Activity may predate service recreation.
             // Only a RESUMED event at or after this instance was created can prove
