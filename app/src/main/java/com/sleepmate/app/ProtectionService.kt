@@ -1579,19 +1579,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     private suspend fun performProtection() {
         val currentJob = currentCoroutineContext()[Job]
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-        // enterSleepCandidate() is the single foreground-eligibility gate.
-        // Once it commits the candidate, leaving the selected app is expected
-        // during the HOME flow and must not abort the protection execution.
-        if (!screenInteractive || !power.isInteractive || isKeyguardLockedSafely() ||
-            !isProtectionDesired(this)
-        ) {
-            triggered.set(false)
-            SleepMateLog.record(
-                this,
-                "committed protection execution aborted before media pause because a termination condition changed screenOn=$screenInteractive interactive=${power.isInteractive} desired=${isProtectionDesired(this)}"
-            )
-            return
-        }
+        // The prompt timeout commits the sleep candidate. Leaving the selected
+        // app is expected during the subsequent HOME handoff; state changes that
+        // can invalidate side effects are checked atomically at each action gate.
         detectionJob?.cancel()
         unregisterMotionSensor("进入睡眠候选保护", "执行媒体暂停与返回桌面流程")
 
@@ -1626,13 +1616,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         } catch (e: Exception) {
             Log.w(TAG, "尝试暂停媒体失败；继续执行保护流程", e)
             SleepMateLog.add(this, "主动暂停媒体尝试失败：${e.javaClass.simpleName}: ${e.message}；继续返回桌面和锁屏")
-        }
-        if (!screenInteractive || !power.isInteractive || isKeyguardLockedSafely() ||
-            !isProtectionDesired(this)
-        ) {
-            triggered.set(false)
-            SleepMateLog.add(this, "媒体暂停阶段结束后检测到保护终止条件（含锁屏状态）；停止后续HOME/锁屏动作")
-            return
         }
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val adminActive = dpm.isAdminActive(ComponentName(this, SleepGuardAdminReceiver::class.java))
