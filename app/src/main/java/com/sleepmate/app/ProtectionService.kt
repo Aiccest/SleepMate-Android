@@ -1294,7 +1294,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
-        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val root = android.widget.FrameLayout(this).apply {
             // Deep graphite scrim: the app remains faintly visible underneath,
             // while the confirmation becomes the only visual focus.
@@ -1311,8 +1310,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val content = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER_HORIZONTAL
-            val verticalPadding = if (isLandscape) dp(16) else dp(34)
-            setPadding(dp(30), verticalPadding, dp(30), verticalPadding)
+            setPadding(dp(30), dp(34), dp(30), dp(34))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(android.graphics.Color.argb(185, 25, 29, 36))
                 cornerRadius = dp(28).toFloat()
@@ -1333,14 +1331,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             setTextColor(android.graphics.Color.WHITE)
             gravity = android.view.Gravity.CENTER
-            setPadding(0, dp(if (isLandscape) 8 else 18), 0, dp(if (isLandscape) 4 else 8))
+            setPadding(0, dp(18), 0, dp(8))
         }
         val detail = android.widget.TextView(this).apply {
             text = "轻触下方按钮，继续保持清醒"
             textSize = 14f
             setTextColor(android.graphics.Color.rgb(170, 178, 190))
             gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, dp(if (isLandscape) 8 else 28))
+            setPadding(0, 0, 0, dp(28))
         }
         val countdownSize = dp(156)
         val countdown = object : android.view.View(this) {
@@ -1403,7 +1401,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         content.addView(detail, android.widget.LinearLayout.LayoutParams(-1, -2))
         content.addView(countdown, android.widget.LinearLayout.LayoutParams(countdownSize, countdownSize).apply {
             gravity = android.view.Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(if (isLandscape) 12 else 30)
+            bottomMargin = dp(30)
         })
         content.addView(awake, android.widget.LinearLayout.LayoutParams(-1, dp(54)))
         root.addView(content, android.widget.FrameLayout.LayoutParams(
@@ -1411,9 +1409,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         ).apply {
             leftMargin = dp(24)
             rightMargin = dp(24)
-            topMargin = if (isLandscape) 0 else -dp(18)
+            topMargin = -dp(18)
         })
-        content.translationY = if (isLandscape) 0f else -dp(32).toFloat()
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -1443,7 +1440,20 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             SleepMateLog.add(this, "用户点击我还醒着；本轮睡眠保护取消")
             scheduleDetection(interval, requireIdle = true)
         }
-        try { wm.addView(root, params); sleepPromptView = root }
+        try {
+            wm.addView(root, params)
+            sleepPromptView = root
+            root.post {
+                val availableWidth = (root.width - dp(48)).coerceAtLeast(1)
+                val availableHeight = (root.height - dp(32)).coerceAtLeast(1)
+                val widthScale = availableWidth.toFloat() / content.width.coerceAtLeast(1)
+                val heightScale = availableHeight.toFloat() / content.height.coerceAtLeast(1)
+                val scale = minOf(1f, widthScale, heightScale)
+                content.scaleX = scale
+                content.scaleY = scale
+                content.translationY = -dp(32).toFloat() * scale
+            }
+        }
         catch (error: Exception) {
             SleepMateLog.add(this, "睡眠确认全屏叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
             updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限")
