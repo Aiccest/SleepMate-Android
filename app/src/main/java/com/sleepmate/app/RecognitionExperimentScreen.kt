@@ -89,11 +89,7 @@ internal fun RecognitionExperimentScreen(
                     connectedBinder = experimentBinder
                     experimentBinder.attachObserver(activity)
                     service = experimentBinder.service()
-                    connectionStatus = if (protectionRunning) {
-                        "已连接正式保护服务；显示正式 Analysis 实际处理的帧和识别结果"
-                    } else {
-                        "只读识别窗已连接；使用正式 Analysis 和 ML Kit 管线"
-                    }
+                    connectionStatus = "已连接摄像头服务；显示当前 Analysis 实际处理的帧和识别结果"
                 }
 
                 override fun onServiceDisconnected(name: ComponentName?) {
@@ -107,9 +103,7 @@ internal fun RecognitionExperimentScreen(
                 override fun onBindingDied(name: ComponentName?) {
                     stopExperimentPageSession()
                     connectionStatus = "服务绑定已失效，正在重新连接…"
-                    // Android requires a fresh bind after onBindingDied. Reacquire
-                    // the holder as well so a dying service cannot leave a stale
-                    // experiment request behind.
+                    // Android requires a fresh bind after onBindingDied.
                     startExperimentPageSession()
                 }
 
