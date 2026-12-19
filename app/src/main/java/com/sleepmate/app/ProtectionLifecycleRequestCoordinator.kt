@@ -37,6 +37,14 @@ internal class ProtectionLifecycleRequestCoordinator {
 
     fun isStopPending(): Boolean = synchronized(requestLock) { stopPending }
 
+    /** The explicit stop gate wins over a stale enabled preference after a failed write. */
+    fun canRunExperimentCamera(
+        formalRunning: () -> Boolean,
+        desiredEnabled: () -> Boolean
+    ): Boolean = synchronized(requestLock) {
+        !formalRunning() && (stopPending || !desiredEnabled())
+    }
+
     fun markStopPending() = synchronized(requestLock) {
         stopPending = true
     }
