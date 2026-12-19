@@ -4655,7 +4655,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         private const val KEY_PROTECTION_DESIRED = "protection_enabled"
         private const val EXTRA_START_REQUEST_ID = "protection_start_request_id"
 
-        private fun isProtectionDesired(context: Context): Boolean {
+        internal fun isProtectionDesired(context: Context): Boolean {
             return try {
                 context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
                     .getBoolean(KEY_PROTECTION_DESIRED, false)
