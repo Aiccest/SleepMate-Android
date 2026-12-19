@@ -44,7 +44,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.ContentScale
 import java.util.Locale
-import java.util.UUID
 import kotlin.math.min
 
 /**
@@ -60,7 +59,6 @@ internal fun RecognitionExperimentScreen(
     onRequestCamera: () -> Unit,
     onBack: () -> Unit
 ) {
-    val holderToken = remember(activity) { "experiment-ui-${UUID.randomUUID()}" }
     var service by remember { mutableStateOf<ProtectionService?>(null) }
     var connectionStatus by remember { mutableStateOf("等待服务连接") }
     var recognition by remember {
@@ -73,7 +71,6 @@ internal fun RecognitionExperimentScreen(
             connectionStatus = "需要摄像头权限"
             onDispose { }
         } else {
-            var acquired = false
             var bound = false
             var disposed = false
             var connectedBinder: ProtectionService.ExperimentBinder? = null
@@ -90,7 +87,7 @@ internal fun RecognitionExperimentScreen(
                         return
                     }
                     connectedBinder = experimentBinder
-                    experimentBinder.attachObserver()
+                    experimentBinder.attachObserver(activity)
                     service = experimentBinder.service()
                     connectionStatus = if (protectionRunning) {
                         "已连接正式保护服务；显示正式 Analysis 实际处理的帧和识别结果"
@@ -131,26 +128,20 @@ internal fun RecognitionExperimentScreen(
                     try { activity.unbindService(connection) } catch (_: IllegalArgumentException) { }
                     bound = false
                 }
-                if (acquired) {
-                    try { ProtectionService.releaseExperiment(activity, holderToken) } catch (_: Exception) { }
-                    acquired = false
-                }
             }
 
             startExperimentPageSession = start@{
-                if (disposed || acquired ||
+                if (disposed || bound ||
                     !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
                 ) return@start
                 try {
-                    ProtectionService.acquireExperiment(activity, holderToken)
-                    acquired = true
                     bound = activity.bindService(
                         Intent(activity, ProtectionService::class.java),
                         connection,
                         Context.BIND_AUTO_CREATE
                     )
                     if (bound) {
-                        connectionStatus = "正在连接唯一摄像头服务…"
+                        connectionStatus = "正在连接摄像头识别服务…"
                     } else {
                         connectionStatus = "无法绑定摄像头服务"
                         stopExperimentPageSession()
