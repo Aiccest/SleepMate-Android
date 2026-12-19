@@ -62,6 +62,7 @@ internal fun RecognitionExperimentScreen(
     val formalProtectionRunning by ProtectionService.running.collectAsState()
     var service by remember { mutableStateOf<ProtectionService?>(null) }
     var connectionStatus by remember { mutableStateOf("等待服务连接") }
+    var cameraStatus by remember { mutableStateOf("等待摄像头启动") }
     var recognition by remember {
         mutableStateOf<ProtectionService.ExperimentRecognitionSnapshot?>(null)
     }
@@ -95,7 +96,8 @@ internal fun RecognitionExperimentScreen(
                     connectedBinder = experimentBinder
                     experimentBinder.attachObserver(activity)
                     service = experimentBinder.service()
-                    connectionStatus = "实验摄像头已连接，正在独立识别"
+                    connectionStatus = "实验服务已连接"
+                    cameraStatus = experimentBinder.service().experimentCameraStatus.value
                 }
 
                 override fun onServiceDisconnected(name: ComponentName?) {
@@ -104,6 +106,7 @@ internal fun RecognitionExperimentScreen(
                     service = null
                     recognition = null
                     connectionStatus = "服务连接中断，等待恢复"
+                    cameraStatus = "摄像头已暂停"
                 }
 
                 override fun onBindingDied(name: ComponentName?) {
@@ -122,6 +125,7 @@ internal fun RecognitionExperimentScreen(
             stopExperimentPageSession = {
                 connectedBinder?.detachObserver()
                 connectedBinder = null
+                cameraStatus = "未连接"
                 service = null
                 recognition = null
                 if (bound) {
@@ -175,6 +179,10 @@ internal fun RecognitionExperimentScreen(
     LaunchedEffect(service) {
         recognition = null
         service?.experimentRecognition?.collect { recognition = it }
+    }
+
+    LaunchedEffect(service) {
+        service?.experimentCameraStatus?.collect { cameraStatus = it }
     }
 
     val snapshot = recognition
@@ -266,7 +274,7 @@ internal fun RecognitionExperimentScreen(
                         }
                     }
                     Text(
-                        connectionStatus,
+                        "$connectionStatus · $cameraStatus",
                         modifier = Modifier.height(24.dp),
                         maxLines = 1,
                         softWrap = false,
