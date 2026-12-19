@@ -224,7 +224,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     @Volatile private var mlKitCompleteCountInWindow = 0
     @Volatile private var framesWithFaceInWindow = 0
     private var serviceCreatedAtElapsed = 0L
-    private var serviceCreatedAtWallTimeMs = 0L
     // Recovery freshness is measured from each recovery command, not service creation:
     // a bind-created experiment service may predate formal protection by hours.
     private var serviceRecoveryStartedAtWallTimeMs = 0L
@@ -332,7 +331,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         super.onCreate()
         activeInstance = this
         serviceCreatedAtElapsed = SystemClock.elapsedRealtime()
-        serviceCreatedAtWallTimeMs = System.currentTimeMillis()
         SleepMateLog.addCritical(
             this,
             "保护服务 onCreate；instance=${System.identityHashCode(this)}；pid=${Process.myPid()}；elapsedRealtime=$serviceCreatedAtElapsed；thread=${Thread.currentThread().name}；说明=单独记录创建时刻，用于区分绑定创建与启动命令交付延迟"
