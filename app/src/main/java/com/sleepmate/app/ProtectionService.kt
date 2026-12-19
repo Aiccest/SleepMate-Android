@@ -99,7 +99,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
     private var detectionJob: Job? = null
     private var protectionJob: Job? = null
-    private val awakeCheckOverlayController by lazy { AwakeCheckOverlayController(this) }
+    private var awakeCheckOverlayController: AwakeCheckOverlayController? = null
     // Foreground refresh can be requested by both the monitor and service reconciliation.
     // Keep state reconstruction serialized while UsageEvents I/O runs off the main thread.
     private val foregroundRefreshMutex = Mutex()
@@ -847,7 +847,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         usageActivityState = UsageActivityState()
         processedUsageEvents.clear()
         val hasActiveDetectionResources =
-            wasKnown || detectionJob?.isActive == true || awakeCheckOverlayController.isShowing || sensorRegistered
+            wasKnown || detectionJob?.isActive == true || awakeCheckOverlayController?.isShowing == true || sensorRegistered
         if (!hasActiveDetectionResources) {
             // The first foreground query can fail before any known state exists.
             // Avoid repeating teardown/logging when there is nothing to stop, but
@@ -1423,7 +1423,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         }
 
         awake.setOnClickListener {
-            awakeCheckOverlayController.dismiss()
+            awakeCheckOverlayController?.dismiss()
             if (!isProtectionDesired(this) || !screenInteractive || !targetAppForeground || isKeyguardLockedSafely()) return@setOnClickListener
             triggered.set(false); lastActivityAt = SystemClock.elapsedRealtime(); stillSince = 0L
             unregisterMotionSensor("用户确认仍然清醒", "按设定间隔重新等待")
@@ -1487,7 +1487,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             adaptContentToWindow()
         }
-        val shown = awakeCheckOverlayController.show(
+        val overlayController = awakeCheckOverlayController
+            ?: AwakeCheckOverlayController(this).also { awakeCheckOverlayController = it }
+        val shown = overlayController.show(
             root = root,
             params = params,
             onProgress = { fraction -> countdown.remainingFraction = fraction },
@@ -1510,7 +1512,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun dismissSleepPrompt() {
-        awakeCheckOverlayController.dismiss()
+        awakeCheckOverlayController?.dismiss()
     }
 
     private fun launchProtectionExecution() {
