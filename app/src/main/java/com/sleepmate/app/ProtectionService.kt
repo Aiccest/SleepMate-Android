@@ -2121,6 +2121,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
 
         /** Recovery failures remain visible using the same persistent notification. */
         fun notifyRecoveryRequired(context: Context, message: String) {
+            if (message != "等待系统允许恢复" && message != "需要打开应用恢复") {
+                SleepMateLog.add(context, "拒绝发布非白名单恢复通知；内容=$message")
+                return
+            }
             SleepMateLog.add(context, "保护恢复未完成；发布E类通知；原因=$message")
             try {
                 val active = activeInstance
