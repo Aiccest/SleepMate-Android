@@ -75,7 +75,7 @@ internal class AwakeCheckOverlayController(
                     elevation = dp(8).toFloat()
                 }
 
-                val title = TextView(appContext).apply {
+                val titleView = TextView(appContext).apply {
                     text = "还醒着吗？"
                     setTextColor(Color.WHITE)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
@@ -104,7 +104,7 @@ internal class AwakeCheckOverlayController(
                     setOnClickListener { finish(AwakeCheckOutcome.CONFIRMED_AWAKE) }
                 }
 
-                card.addView(title)
+                card.addView(titleView)
                 card.addView(body)
                 card.addView(countdownView)
                 card.addView(
