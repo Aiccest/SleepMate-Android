@@ -2243,6 +2243,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     cameraWindowAcceptingFrames &&
                     screenInteractive &&
                     (experimentOnly || targetAppForeground) &&
+                    (!experimentOnly || isExperimentCameraOwnerActive(cameraLifecycleOwner)) &&
                     !isKeyguardLockedSafely() &&
                     !triggered.get()
             }
@@ -2299,7 +2300,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 !sleepCandidateInWindow &&
                 !triggered.get() &&
                 !cameraWindowInvalidated.get() &&
-                (!experimentOnly || !isKeyguardLockedSafely())
+                (!experimentOnly || isExperimentCameraOwnerActive(cameraLifecycleOwner))
             ) {
                 delay(50L)
             }
