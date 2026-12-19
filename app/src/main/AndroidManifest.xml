@@ -32,7 +32,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled sleep protection monitors the selected foreground app and device motion, presents a brief awake-confirmation prompt when needed, and pauses media and locks the device when the user does not respond." />
+                android:value="User-enabled continuous sleep protection monitors the selected foreground app and device motion; no standard foreground-service category covers this app-usage monitoring. It keeps a visible notification, can be stopped by the user at any time, shows a brief awake-confirmation prompt after inactivity, and pauses media and locks the device if unanswered." />
         </service>
         <receiver
             android:name=".ProtectionBootReceiver"
