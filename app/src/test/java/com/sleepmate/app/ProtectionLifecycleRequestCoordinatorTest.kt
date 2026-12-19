@@ -237,4 +237,49 @@ class ProtectionLifecycleRequestCoordinatorTest {
         assertTrue(maxActive.get() == 1)
     }
 
+
+    @Test
+    fun experimentCameraCanContinueWhenExplicitStopWinsFailedPreferenceWrite() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+        coordinator.markStopPending()
+
+        // The stored preference can remain enabled when its write fails, but
+        // the in-process explicit stop must still release the experiment camera.
+        assertTrue(
+            coordinator.canRunExperimentCamera(
+                formalRunning = { false },
+                desiredEnabled = { true }
+            )
+        )
+        assertFalse(
+            coordinator.canRunExperimentCamera(
+                formalRunning = { true },
+                desiredEnabled = { true }
+            )
+        )
+    }
+
+    @Test
+    fun experimentCameraRunsOnlyWhenFormalProtectionIsNotWantedOrRunning() {
+        val coordinator = ProtectionLifecycleRequestCoordinator()
+
+        assertTrue(
+            coordinator.canRunExperimentCamera(
+                formalRunning = { false },
+                desiredEnabled = { false }
+            )
+        )
+        assertFalse(
+            coordinator.canRunExperimentCamera(
+                formalRunning = { false },
+                desiredEnabled = { true }
+            )
+        )
+        assertFalse(
+            coordinator.canRunExperimentCamera(
+                formalRunning = { true },
+                desiredEnabled = { false }
+            )
+        )
+    }
 }
