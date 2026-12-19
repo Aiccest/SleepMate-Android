@@ -1494,9 +1494,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             params = params,
             onProgress = { fraction -> countdown.remainingFraction = fraction },
             onTimeout = {
-                if (screenInteractive && targetAppForeground && foregroundStateKnown &&
-                    !isKeyguardLockedSafely() && isProtectionDesired(this@ProtectionService)
-                ) enterSleepCandidate("overlay_prompt_timeout")
+                enterSleepCandidate("overlay_prompt_timeout")
             },
             onFailure = { error ->
                 SleepMateLog.add(this@ProtectionService, "睡眠确认提示未能保持显示：${error.javaClass.simpleName}: ${error.message}")
@@ -1566,15 +1564,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     private fun enterSleepCandidate(reason: String) {
-        if (!screenInteractive || !foregroundStateKnown || !targetAppForeground ||
-            isKeyguardLockedSafely() || !isProtectionDesired(this)
-        ) {
-            SleepMateLog.record(
-                this,
-                "sleep candidate not started because monitoring is no longer eligible reason=$reason screenOn=$screenInteractive foreground=$targetAppForeground"
-            )
-            return
-        }
+        // The prompt is dismissed whenever its owning monitoring conditions end.
+        // Its timeout is therefore the sleep-candidate event, not a second
+        // foreground/lock/protection eligibility evaluation.
         if (triggered.compareAndSet(false, true)) {
             SleepMateLog.record(this, "sleep candidate confirmed by fail-closed rule reason=$reason")
             updateNotification("10秒内未收到清醒确认；进入睡眠候选保护流程")
