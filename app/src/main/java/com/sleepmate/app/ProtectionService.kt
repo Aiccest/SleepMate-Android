@@ -1499,8 +1499,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 ) enterSleepCandidate("overlay_prompt_timeout")
             },
             onFailure = { error ->
-                SleepMateLog.add(this@ProtectionService, "睡眠确认全屏叠层显示失败：${error.javaClass.simpleName}: ${error.message}")
-                updateNotification("睡眠确认提示无法显示；请检查悬浮窗权限")
+                SleepMateLog.add(this@ProtectionService, "睡眠确认提示未能保持显示：${error.javaClass.simpleName}: ${error.message}")
+                updateNotification("睡眠确认提示未能保持显示；将按设定间隔重试")
                 unregisterMotionSensor("睡眠确认叠层显示失败", "按设定间隔重试")
                 scheduleDetection(DetectionIntervalPreferences.getIntervalMs(this@ProtectionService))
             }
