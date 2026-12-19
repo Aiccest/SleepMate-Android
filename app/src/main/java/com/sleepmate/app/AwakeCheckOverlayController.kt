@@ -47,14 +47,25 @@ internal class AwakeCheckOverlayController(context: Context) {
             return false
         }
 
-        val deadline = SystemClock.elapsedRealtime() + CONFIRMATION_TIMEOUT_MS
+        val startedAt = SystemClock.elapsedRealtime()
+        val deadline = startedAt + CONFIRMATION_TIMEOUT_MS
+        val attachmentDeadline = startedAt + ATTACHMENT_GRACE_PERIOD_MS
+        var attachedOnce = false
         val task = object : Runnable {
             override fun run() {
                 if (attachedView !== root) return
-                if (!root.isAttachedToWindow) {
+                if (root.isAttachedToWindow) {
+                    attachedOnce = true
+                } else if (attachedOnce || SystemClock.elapsedRealtime() >= attachmentDeadline) {
                     ticker = null
                     removeAttachedView(root)
                     onFailure(IllegalStateException("Awake confirmation overlay was detached before timeout"))
+                    return
+                } else {
+                    // WindowManager attachment is completed by the next view traversal.
+                    // Allow that initial traversal before treating a missing attachment
+                    // as a real system detach.
+                    mainHandler.postDelayed(this, TICK_INTERVAL_MS)
                     return
                 }
 
@@ -107,5 +118,6 @@ internal class AwakeCheckOverlayController(context: Context) {
     private companion object {
         const val CONFIRMATION_TIMEOUT_MS = 10_000L
         const val TICK_INTERVAL_MS = 50L
+        const val ATTACHMENT_GRACE_PERIOD_MS = 1_000L
     }
 }
