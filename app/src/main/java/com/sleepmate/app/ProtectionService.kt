@@ -1571,10 +1571,11 @@ class ProtectionService : LifecycleService(), SensorEventListener {
      * preference failed. Serialize this decision with start/stop delivery so a
      * bound experiment client can keep its camera after formal protection stops.
      */
-    private fun canRunExperimentCamera(): Boolean = lifecycleRequests.withLock {
-        !running.value &&
-            (lifecycleRequests.isStopPending() || !isProtectionDesired(this))
-    }
+    private fun canRunExperimentCamera(): Boolean =
+        lifecycleRequests.canRunExperimentCamera(
+            formalRunning = { running.value },
+            desiredEnabled = { isProtectionDesired(this) }
+        )
 
     private fun startExperimentCamera() {
         val owner = experimentLifecycleOwner ?: return
