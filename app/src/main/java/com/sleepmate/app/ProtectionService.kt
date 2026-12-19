@@ -2763,8 +2763,10 @@ class ProtectionService : LifecycleService(), SensorEventListener {
     }
 
     @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
-    private fun captureExperimentFrameBitmap(proxy: ImageProxy): Bitmap? {
-        if (!experimentObserverAttached) return null
+    private fun captureExperimentFrameBitmap(proxy: ImageProxy, experimentOnly: Boolean): Bitmap? {
+        // Formal protection must never pay for or publish experiment preview frames.
+        // Also reject late experiment callbacks after formal protection takes over.
+        if (!experimentOnly || running.value || !experimentObserverAttached) return null
         val now = SystemClock.elapsedRealtime()
         if (now - lastExperimentBitmapCaptureAtElapsedMs < 200L) return null
         lastExperimentBitmapCaptureAtElapsedMs = now
@@ -3161,7 +3163,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             mlKitTask
                 .addOnSuccessListener(cameraExecutor) { recognizedFrame ->
                     if (!frameResultHandled.compareAndSet(false, true)) return@addOnSuccessListener
-                    val experimentBitmap = captureExperimentFrameBitmap(proxy)
+                    val experimentBitmap = captureExperimentFrameBitmap(proxy, experimentOnly)
                     var experimentBitmapPublished = false
                     try {
                         val detection = recognizedFrame.detection
@@ -3178,10 +3180,9 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                     orientationAdmission.isGenerationCurrent(it)
                                 } != true
                             ) return@synchronized
-                            // Publish the current, orientation-valid recognition result before
-                            // formal protection's foreground/screen gates. The experiment is a
-                            // read-only view of this inference and must work while no target app
-                            // is selected in the foreground; it never contributes sleep evidence.
+                            // Publish only in the independent experiment mode, before formal protection's
+                            // foreground gates. Experiment recognition remains read-only and
+                            // never contributes formal sleep evidence.
                             val experimentQuality = recognizedFrame.quality
                             fun validEyePoint(point: MlKitFacePoint?): Pair<Float, Float>? =
                                 point?.takeIf {
@@ -3189,7 +3190,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                                         it.x in 0f..orientedWidth.toFloat() &&
                                         it.y in 0f..orientedHeight.toFloat()
                                 }?.let { it.x to it.y }
-                            if (experimentObserverAttached && experimentBitmap != null) {
+                            if (experimentOnly && !running.value && experimentObserverAttached && experimentBitmap != null) {
                                 experimentRecognition.value = ExperimentRecognitionSnapshot(
                                     frameWidth = orientedWidth,
                                     frameHeight = orientedHeight,
