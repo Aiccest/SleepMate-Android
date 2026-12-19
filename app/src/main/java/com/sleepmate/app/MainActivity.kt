@@ -63,7 +63,7 @@ data class InstalledMonitorApp(
 )
 
 private enum class Screen {
-    HOME, SETTINGS, MONITOR_APPS, STRATEGY, ABOUT, LOGS, THEME, RECOGNITION_EXPERIMENT
+    HOME, SETTINGS, MONITOR_APPS, STRATEGY, ABOUT, LOGS, THEME
 }
 
 private enum class ThemeMode(val label: String) {
@@ -141,7 +141,6 @@ private object ThemePreferences {
 }
 
 class MainActivity : ComponentActivity() {
-    var cameraGranted by mutableStateOf(false)
     var adminActive by mutableStateOf(false)
     var usageAccessGranted by mutableStateOf(false)
     var overlayPermissionGranted by mutableStateOf(false)
@@ -160,9 +159,6 @@ class MainActivity : ComponentActivity() {
         onSystemHomePressed?.invoke()
     }
 
-    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        cameraGranted = it
-    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationsGranted = granted
         SleepMateLog.record(
@@ -251,7 +247,6 @@ class MainActivity : ComponentActivity() {
     }
 
     fun refreshPermissions(refreshAppList: Boolean = false) {
-        cameraGranted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val previousNotificationsGranted = notificationsGranted
         val appNotificationsEnabled = try {
             androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
@@ -404,7 +399,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun requestCamera() = cameraPermission.launch(android.Manifest.permission.CAMERA)
     fun requestNotificationsIfNeeded() {
         val runtimePermissionGranted = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -559,7 +553,7 @@ private fun SleepMateApp(activity: MainActivity) {
 
     MaterialTheme(colorScheme = if (useDarkTheme) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            when (Screen.valueOf(screen)) {
+            when (Screen.entries.firstOrNull { it.name == screen } ?: Screen.HOME) {
                 Screen.HOME -> HomeScreen(
                     activity = activity,
                     running = running,
@@ -573,8 +567,8 @@ private fun SleepMateApp(activity: MainActivity) {
                                 "请先选择需要监测的应用。",
                                 android.widget.Toast.LENGTH_LONG
                             ).show()
-                        } else if (!activity.cameraGranted) activity.requestCamera()
-                        else if (!activity.usageAccessGranted) activity.openUsageAccess()
+                        } else if (!activity.usageAccessGranted) activity.openUsageAccess()
+                        else if (!activity.overlayPermissionGranted) activity.openOverlayPermission()
                         else {
                             if (!activity.adminActive) {
                                 android.widget.Toast.makeText(
@@ -633,7 +627,6 @@ private fun SleepMateApp(activity: MainActivity) {
                     onAbout = { screen = Screen.ABOUT.name },
                     onLogs = { screen = Screen.LOGS.name },
                     onTheme = { screen = Screen.THEME.name },
-                    onRecognitionExperiment = { screen = Screen.RECOGNITION_EXPERIMENT.name },
                     onTestLock = {
                         try {
                             activity.refreshPermissions()
@@ -663,13 +656,6 @@ private fun SleepMateApp(activity: MainActivity) {
                 Screen.STRATEGY -> StrategyScreen(onBack = { screen = Screen.SETTINGS.name })
                 Screen.ABOUT -> AboutScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
                 Screen.LOGS -> LogsScreen(activity = activity, onBack = { screen = Screen.SETTINGS.name })
-                Screen.RECOGNITION_EXPERIMENT -> RecognitionExperimentScreen(
-                    activity = activity,
-                    protectionRunning = running,
-                    cameraGranted = activity.cameraGranted,
-                    onRequestCamera = { activity.requestCamera() },
-                    onBack = { screen = Screen.SETTINGS.name }
-                )
                 Screen.THEME -> ThemeScreen(
                     selected = themeMode,
                     onBack = { screen = Screen.SETTINGS.name },
@@ -837,7 +823,7 @@ private fun HomeScreen(
                     }
                 }
                 Text(
-                    "此间隔同时用于首次等待和每次正常复查。手机连续静止约8秒后启动摄像头；单次检测最多10秒。",
+                    "此间隔同时用于首次等待和每次正常复查。手机连续静止约8秒后显示睡眠确认叠层；等待响应最多10秒。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -863,9 +849,6 @@ private fun HomeScreen(
                         { activity.requestNotificationsIfNeeded() }
                     } else null
                 )
-                PermissionLine("授权摄像头", activity.cameraGranted) {
-                    activity.requestCamera()
-                }
                 PermissionLine("开启使用情况访问", activity.usageAccessGranted) {
                     activity.openUsageAccess()
                 }
@@ -881,7 +864,7 @@ private fun HomeScreen(
                     color = if (activity.adminActive) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
                 )
                 Text(
-                    "悬浮窗权限用于申请 Android 后台启动桌面的例外；SleepMate 不会创建悬浮按钮或遮挡其他应用。是否生效仍取决于手机系统。",
+                    "悬浮窗权限用于显示睡眠确认提示；手机静止达到条件后，SleepMate 会显示“你还醒着吗？”，10秒内未点击仍然清醒则执行保护流程。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -935,7 +918,6 @@ private fun SettingsScreen(
     onAbout: () -> Unit,
     onLogs: () -> Unit,
     onTheme: () -> Unit,
-    onRecognitionExperiment: () -> Unit,
     onTestLock: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -947,7 +929,6 @@ private fun SettingsScreen(
             SettingsEntry("监测应用管理", "选择需要纳入睡眠保护的应用", onMonitorApps)
             SettingsEntry("低功耗监测策略", "查看监测流程、权限用途与隐私限制", onStrategy)
             SettingsEntry("外观主题", "跟随系统或手动选择浅色、深色", onTheme)
-            SettingsEntry("正式识别监视", "实时画面与识别参数", onRecognitionExperiment)
             SettingsEntry("运行日志", "查看最近运行记录，方便排查问题", onLogs)
             SettingsEntry("关于 SleepMate", "项目用途、版本状态、隐私说明与项目介绍", onAbout)
             Spacer(Modifier.height(8.dp))
@@ -1102,25 +1083,25 @@ private fun StrategyScreen(onBack: () -> Unit) {
         ) {
             PageContentCard {
                 Text("权限用途说明", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("摄像头：用于在等待间隔和手机静止条件满足后，短暂采集前置画面并在本机判断人脸与双眼状态。")
+                Text("睡眠确认：等待间隔和手机静止条件满足后，显示悬浮提示“你还醒着吗？”，不采集图像或使用摄像头。")
                 Text("使用情况访问：用于识别当前处于前台的应用，以便只在你选择的应用中启动监测。")
                 Text("运行通知：用于显示前台服务运行通知。Android 13及以上可能询问通知权限，但它不是启动监测的前置条件；未开启时不主动弹出授权请求。")
-                Text("悬浮窗：用于辅助申请返回桌面的后台启动例外，不创建悬浮按钮；属于可选的系统特殊访问权限，不能由应用静默授予。")
+                Text("悬浮窗：用于显示“你还醒着吗？”确认叠层；这是无摄像头确认流程所需的系统特殊访问权限，必须由用户在系统界面授予。")
                 Text("设备管理员：用于在确认符合保护条件后锁定屏幕；属于可选的系统授权，必须由用户在系统界面确认。")
             }
             PageContentCard {
                 Text("工作流程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("1. 只在你选择的应用处于前台时进行睡眠监测；离开所选应用或屏幕熄灭时，暂停睡眠检测。")
-                Text("2. 应用进入前台后，先按设定间隔等待，再通过运动传感器判断手机是否静止。满足条件后，短暂启动前置摄像头进行检测。")
-                Text("3. 系统根据人脸和双眼状态判断是否有可靠的清醒证据。确认清醒则结束本轮并安排下一次检测；检测技术性无效则不判定入睡，按设定间隔重试。")
-                Text("4. 检测窗口有效但未能确认清醒时，进入睡眠候选保护流程：尝试暂停媒体、返回桌面，并在满足设备管理员和屏幕状态等条件时锁定屏幕。")
-                Text("5. 每轮检测结束后关闭摄像头和运动传感器，避免它们持续运行。")
+                Text("2. 应用进入前台后，先按设定间隔等待，再通过运动传感器判断手机是否静止。满足条件后显示睡眠确认叠层。")
+                Text("3. 叠层显示“你还醒着吗？”。点击“我还醒着”会结束本轮并按设定间隔重新检测；10秒内没有响应则进入保护流程。")
+                Text("4. 10秒内未收到“我还醒着”的响应时，进入睡眠候选保护流程：尝试暂停媒体、返回桌面，并在满足设备管理员和屏幕状态等条件时锁定屏幕。")
+                Text("5. 每轮提示结束后撤销叠层并停止运动传感器，避免无必要的后台运行。")
             }
             PageContentCard {
                 Text("隐私与系统限制", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("摄像头只在满足检测条件时短暂调用，画面设计为在本机处理，不上传。")
+                Text("无摄像头版本不会申请摄像头权限，不采集、处理或上传摄像头画面及人脸数据。")
                 Text("普通应用无法可靠读取其他应用内的全部触摸或按键操作；因此首页选择的首次等待间隔只是等待时长，不代表系统精确识别了这段时间内完全没有触摸。此流程不增加无障碍权限。")
-                Text("Android 对后台摄像头访问有严格限制。屏幕关闭或应用处于后台时，系统可能不允许启动摄像头；实际行为受 Android 版本和厂商系统影响。前台应用识别依赖 Android 使用情况访问权限；系统多窗口和厂商后台策略可能影响识别。")
+                Text("叠层提示依赖 Android 悬浮窗权限；前台应用识别依赖 Android 使用情况访问权限。系统多窗口和厂商后台策略可能影响识别与叠层显示。")
                 Text("以上为当前实现策略，不代表睡眠识别准确率、后台准点运行或省电效果已经通过真机验证。")
             }
         }
@@ -1146,9 +1127,6 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
     var periodMenuExpanded by remember { mutableStateOf(false) }
     var loggingEnabled by remember { mutableStateOf(SleepMateLog.isLoggingEnabled(activity)) }
     var keyLogsEnabled by remember { mutableStateOf(SleepMateLog.isKeyLogsEnabled(activity)) }
-    var verboseCameraDiagnostics by remember {
-        mutableStateOf(SleepMateLog.isVerboseCameraDiagnosticsEnabled(activity))
-    }
     var verboseRuntimeDiagnostics by remember {
         mutableStateOf(SleepMateLog.isVerboseRuntimeDiagnosticsEnabled(activity))
     }
@@ -1168,25 +1146,6 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         }
     }
     val filteredEntries = entries.filter { line ->
-        // Pending entries may still be in their original English form; the
-        // background writer translates them only when persisting. Recognize the
-        // source markers as well so category membership does not change on flush.
-        val isEyeDiagnostic = line.contains("确认睁眼比例") ||
-            line.contains("本轮检测已确认清醒") ||
-            line.contains("双眼同时达到睁眼标准") ||
-            line.contains("双眼同时睁开") ||
-            line.contains("双眼未同时达到睁眼标准") ||
-            line.contains("技术性无效") ||
-            line.contains("双眼睁开帧数") ||
-            line.contains("awake confirmed in window") ||
-            line.contains("openFrames=") ||
-            line.contains("validEyeFrames=") ||
-            line.contains("unknownEyeFrames=") ||
-            line.contains("awakeRatio=") ||
-            line.contains("awakePct=") ||
-            line.contains("lastLeft=") ||
-            line.contains("lastRight=") ||
-            Regex("""\bclass=(?:OPEN|NOT_BOTH_OPEN|TECHNICAL_INVALID)\b""").containsMatchIn(line)
         val explicitFailure = listOf("异常", "失败", "错误", "无效", "不可用")
             .any { line.contains(it) }
         val failureCount = Regex("""(?:失败次数|失败数量)\s*[=:：]\s*(?:[1-9]\d*(?:\.\d+)?|是)""")
@@ -1203,8 +1162,7 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
         val isException = explicitFailure || failureCount || errorValue || timeoutValue ||
             technicalFailureMarker
         val categoryMatches = when (category) {
-            "运行" -> !isEyeDiagnostic && !isException
-            "眼睛" -> isEyeDiagnostic
+            "运行" -> !isException
             "异常" -> isException
             else -> true
         }
@@ -1270,27 +1228,13 @@ private fun LogsScreen(activity: MainActivity, onBack: () -> Unit) {
                         }
                     )
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("摄像头逐帧诊断", modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = verboseCameraDiagnostics,
-                        onCheckedChange = { enabled ->
-                            if (SleepMateLog.setVerboseCameraDiagnosticsEnabled(activity, enabled)) {
-                                verboseCameraDiagnostics = enabled
-                            } else {
-                                android.widget.Toast.makeText(activity, "摄像头诊断设置保存失败，请重试", android.widget.Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    )
-                }
-
                 HorizontalDivider(Modifier.padding(vertical = 2.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("全部", "运行", "眼睛", "异常").forEach { item ->
+                    listOf("全部", "运行", "异常").forEach { item ->
                         FilterChip(
                             selected = category == item,
                             onClick = {
@@ -1489,8 +1433,8 @@ private fun AboutScreen(activity: MainActivity, onBack: () -> Unit) {
                 HorizontalDivider()
                 AboutLine("项目用途", "适合看手机容易犯困的你。看视频、刷短视频、阅读时，不知不觉就容易睡着？SleepMate 帮助监测你的使用状态，在符合条件时自动采取保护措施，减少手机一直亮屏运行的情况。")
                 AboutLine("版本", versionName)
-                AboutLine("项目状态", "当前代码已通过自动化单元测试、Android Lint 与 ARM64 Release 构建；尚未完成全面真机验证。")
-                AboutLine("隐私原则", "以本机处理为设计目标，不上传摄像头画面或人脸数据。")
+                AboutLine("项目状态", "自动化单元测试、Android Lint 与 ARM64 Release 构建状态以当前分支 CI 结果为准；尚未完成全面真机验证。")
+                AboutLine("隐私原则", "无摄像头版本不采集摄像头画面或人脸数据；监测状态在本机处理。")
                 TextButton(
                     onClick = {
                         activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aiccest.github.io/SleepMate/")))

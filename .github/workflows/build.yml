@@ -3,9 +3,13 @@ name: Build and publish SleepMate ARM64 APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
+      - variant/2506-no-camera-overlay
       - experiment/four-path-exposure-enhancement
       - fix/build617-restore-mlkit-r8-rules
       - experiment/build645-locked-roll-recovery
@@ -18,6 +22,7 @@ on:
       - test/1781-250ms-bind-recovery
       - fix/recovery-unknown-until-fresh-foreground
       - fix/task-removed-service-recovery
+      - change/system-media-key-dispatch
 
 # Builds and artifact uploads need no repository write access.
 permissions:
@@ -91,6 +96,21 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk SleepMate-arm64-v8a.apk
           test -s SleepMate-arm64-v8a.apk
+
+      - name: Verify APK and runtime graph contain no camera components
+        run: |
+          aapt="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt"
+          "$aapt" dump permissions SleepMate-arm64-v8a.apk | tee /tmp/sleepmate-apk-permissions.txt
+          if grep -E 'android\.permission\.(CAMERA|FOREGROUND_SERVICE_CAMERA)' /tmp/sleepmate-apk-permissions.txt; then
+            echo "::error::No-camera APK unexpectedly declares a camera permission"
+            exit 1
+          fi
+          gradle --no-daemon :app:dependencies --configuration releaseRuntimeClasspath > /tmp/sleepmate-runtime-dependencies.txt
+          if grep -E 'androidx\.camera|com\.google\.mlkit' /tmp/sleepmate-runtime-dependencies.txt; then
+            echo "::error::No-camera APK unexpectedly includes CameraX or ML Kit"
+            exit 1
+          fi
+          echo "Verified: no camera permission, CameraX, or ML Kit runtime dependency."
 
       - name: Upload signed APK as a downloadable Actions artifact
         uses: actions/upload-artifact@v4

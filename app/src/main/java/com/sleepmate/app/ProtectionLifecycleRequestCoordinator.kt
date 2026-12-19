@@ -12,9 +12,6 @@ internal class ProtectionLifecycleRequestCoordinator {
     private var nextStartRequestId = 0L
     private var pendingStartRequest: Long? = null
     private var stopPending = false
-    // Experiment holders keep the service alive without changing the persisted
-    // protection intent. Tokens make acquire/release idempotent across recomposition.
-    private val experimentHolders = LinkedHashSet<String>()
 
     fun <T> withLock(block: () -> T): T = synchronized(requestLock, block)
 
@@ -41,27 +38,6 @@ internal class ProtectionLifecycleRequestCoordinator {
 
     fun isStopPending(): Boolean = synchronized(requestLock) { stopPending }
 
-    fun acquireExperimentHolder(token: String): Boolean = synchronized(requestLock) {
-        require(token.isNotBlank()) { "Experiment holder token must not be blank" }
-        experimentHolders.add(token)
-    }
-
-    fun releaseExperimentHolder(token: String): Boolean = synchronized(requestLock) {
-        experimentHolders.remove(token)
-    }
-
-    fun hasExperimentHolders(): Boolean = synchronized(requestLock) {
-        experimentHolders.isNotEmpty()
-    }
-
-    fun experimentHolderCount(): Int = synchronized(requestLock) {
-        experimentHolders.size
-    }
-
-    fun shouldKeepService(protectionDesired: Boolean): Boolean = synchronized(requestLock) {
-        protectionDesired || experimentHolders.isNotEmpty()
-    }
-
     fun markStopPending() = synchronized(requestLock) {
         stopPending = true
     }
@@ -79,16 +55,14 @@ internal class ProtectionLifecycleRequestCoordinator {
 
     /**
      * Applies the serialized decision used when Android delivers a queued start.
-     * Formal starts remain rejected after an explicit stop. An experiment-only
-     * start may keep the service alive while that stop gate remains closed.
+     * Any queued start is rejected after an explicit stop.
      */
     fun acceptStartDelivery(
         requestId: Long?,
         desiredEnabled: () -> Boolean,
-        allowWhenStopPending: Boolean = false,
         startForeground: () -> Unit
     ): Boolean = withLock {
-        if ((stopPending && !allowWhenStopPending) || !desiredEnabled()) {
+        if (stopPending || !desiredEnabled()) {
             clearDelivered(requestId)
             false
         } else {
@@ -102,11 +76,7 @@ internal class ProtectionLifecycleRequestCoordinator {
     }
 
     fun shouldSkipStart(
-        isReconcile: Boolean,
         running: Boolean,
         explicitRestartAfterStop: Boolean = false
-    ): Boolean {
-        if (explicitRestartAfterStop) return false
-        return if (isReconcile) !running else running && !stopPending
-    }
+    ): Boolean = running && !stopPending && !explicitRestartAfterStop
 }
