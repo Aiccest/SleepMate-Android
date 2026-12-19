@@ -65,7 +65,7 @@ internal fun RecognitionExperimentScreen(
         mutableStateOf<ProtectionService.ExperimentRecognitionSnapshot?>(null)
     }
 
-    DisposableEffect(activity, cameraGranted, holderToken) {
+    DisposableEffect(activity, cameraGranted) {
         if (!cameraGranted) {
             service = null
             connectionStatus = "需要摄像头权限"
@@ -79,7 +79,7 @@ internal fun RecognitionExperimentScreen(
 
             val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, binder: android.os.IBinder?) {
-                    if (disposed || !acquired || !bound) return
+                    if (disposed || !bound) return
                     val experimentBinder = binder as? ProtectionService.ExperimentBinder
                     if (experimentBinder == null) {
                         stopExperimentPageSession()
