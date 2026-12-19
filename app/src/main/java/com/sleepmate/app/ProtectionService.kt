@@ -4497,10 +4497,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         protectionJob?.cancel()
         protectionJob = null
         triggered.set(false)
-        synchronized(cameraWindowStateLock) {
-            cameraWindowAcceptingFrames = false
-            cameraWindowId++
-            resetOpenEyeConfirmationLocked()
+        // cameraWindowId and frame admission are shared with the experiment
+        // Analysis window. A repeated formal stop must not invalidate that
+        // window when formal protection is already off and the experiment owns it.
+        if (wasRunning || experimentCameraJob?.isActive != true) {
+            synchronized(cameraWindowStateLock) {
+                cameraWindowAcceptingFrames = false
+                cameraWindowId++
+                resetOpenEyeConfirmationLocked()
+            }
         }
         if (sensorRegistered) unregisterMotionSensor("正式保护已关闭", "保留实验页摄像头观察")
         running.value = false
