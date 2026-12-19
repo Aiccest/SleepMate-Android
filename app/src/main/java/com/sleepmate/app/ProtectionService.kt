@@ -295,7 +295,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                         resetOpenEyeConfirmationLocked()
                     }
                     unregisterMotionSensor("屏幕关闭", "暂停全部检测")
-                    updateNotification("屏幕已关闭；睡眠检测与摄像头已停止")
+                    if (running.value) updateNotification("屏幕已关闭；睡眠检测与摄像头已停止")
                 }
                 Intent.ACTION_USER_PRESENT -> {
                     if (!running.value && experimentObserverAttached) {
@@ -428,8 +428,8 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         val deliveredStartRequestId = intent
             ?.getLongExtra(EXTRA_START_REQUEST_ID, -1L)
             ?.takeIf { it >= 0L }
-        // Keep the request marked pending until the foreground transition has
-        // succeeded or the saved desired state / experiment holder has rejected it.
+        // Keep the request pending until the foreground transition succeeds
+        // or the saved protection intent rejects it.
         // Serialize that decision with explicit start/stop calls so a stop
         // cannot slip between the desired-state check and foreground startup.
         val foregroundStarted = try {
@@ -2231,7 +2231,7 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             if (!windowStillEligible) {
                 throw CancellationException("Camera window was invalidated before CameraX bind")
             }
-            SleepMateLog.record(this, "binding front camera to service lifecycle")
+            SleepMateLog.record(this, "binding front camera to selected lifecycle owner")
             val bindStartedAtElapsedMs = SystemClock.elapsedRealtime()
             val boundCamera = withContext(Dispatchers.Main) {
                 resolvedProvider.bindToLifecycle(
