@@ -4261,6 +4261,15 @@ class ProtectionService : LifecycleService(), SensorEventListener {
         // protection is off. Do not tear down its read-only camera window merely
         // because the user presses the formal stop control again.
         if (!running.value) {
+            // A failed formal start may have left an ordinary recovery notice
+            // under the protection notification ID even though no FGS is active.
+            // Explicitly stopping protection must clear it even with a bound
+            // experiment observer.
+            try {
+                getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+            } catch (error: Exception) {
+                Log.w(TAG, "Unable to clear protection notice after explicit stop", error)
+            }
             if (experimentObserverAttached) startExperimentCamera()
             return
         }
