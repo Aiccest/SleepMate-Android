@@ -1950,7 +1950,14 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                 Regex("^已进入所选应用；\\d+分钟后启动静止检测$").matches(message) ||
                 Regex("^检测到手机活动；传感器已停止，\\d+分钟后重新检测$").matches(message) ||
                 message == "需要允许显示在其他应用上层，才能显示睡眠确认提示" ||
-                Regex("^已确认仍然清醒；\\d+分钟后重新检测$").matches(message)
+                Regex("^已确认仍然清醒；\\d+分钟后重新检测$").matches(message) ||
+                message == "保护流程未完成；按设定间隔恢复检测" ||
+                message == "设备管理员权限已不可用；无法自动锁屏，等待恢复" ||
+                message == "自动锁屏失败；请检查设备管理员权限，返回应用后将恢复检测" ||
+                message == "已返回桌面；设备管理员未启用，无法自动锁屏" ||
+                message == "未确认返回桌面；设备管理员未启用，无法自动锁屏" ||
+                message == "等待系统允许恢复" ||
+                message == "需要打开应用恢复"
         if (!isUserVisibleState) {
             SleepMateLog.add(this, "通知状态未对用户展示；保留当前通知；内容=$message")
             return
@@ -2112,11 +2119,46 @@ class ProtectionService : LifecycleService(), SensorEventListener {
             }
         }
 
-        /** Recovery failures are logged without adding an unapproved user-visible notification. */
+        /** Recovery failures remain visible using the same persistent notification. */
         fun notifyRecoveryRequired(context: Context, message: String) {
-            // Recovery failures are recorded internally; the notification surface
-            // is intentionally limited to the explicitly allowlisted A/B/C states.
-            SleepMateLog.add(context, "保护恢复未完成；不发布额外通知；原因=$message")
+            SleepMateLog.add(context, "保护恢复未完成；发布E类通知；原因=$message")
+            val active = activeInstance
+            if (active != null) {
+                active.updateNotification(message)
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    PROTECTION_NOTIFICATION_CHANNEL_ID,
+                    "SleepMate 保护状态",
+                    NotificationManager.IMPORTANCE_LOW
+                )
+                context.getSystemService(NotificationManager::class.java)
+                    .createNotificationChannel(channel)
+            }
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val contentPendingIntent = PendingIntent.getActivity(
+                context,
+                0,
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(context, PROTECTION_NOTIFICATION_CHANNEL_ID)
+                .setContentIntent(contentPendingIntent)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                .setContentTitle("SleepMate")
+                .setContentText(message)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .build()
+            try {
+                context.getSystemService(NotificationManager::class.java)
+                    .notify(NOTIFICATION_ID, notification)
+            } catch (error: Exception) {
+                SleepMateLog.add(context, "E类恢复通知发布失败；异常=${error.javaClass.simpleName}: ${error.message}")
+            }
         }
 
         // Recovery never changes the saved preference; it only reconciles a missing service.
