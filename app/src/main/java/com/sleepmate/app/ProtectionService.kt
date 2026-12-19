@@ -4609,7 +4609,6 @@ class ProtectionService : LifecycleService(), SensorEventListener {
                     lifecycleRequests.clear()
                     try {
                         val service = activeInstance
-                        val service = activeInstance
                         if (service != null) {
                             // Stop formal monitoring even if the experiment bind has
                             // not delivered onServiceConnected/attachObserver yet.
