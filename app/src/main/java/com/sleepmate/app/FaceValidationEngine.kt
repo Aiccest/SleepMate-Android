@@ -1,0 +1,176 @@
+package com.sleepmate.app
+
+import android.graphics.Rect
+import com.google.mlkit.vision.face.Face
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+internal data class FaceCandidateValidation(
+    val index: Int,
+    val accepted: Boolean,
+    val rejectionReason: String?,
+    val faceWidthRatio: Float?
+)
+
+internal data class FaceFrameValidation(
+    val acceptedIndexes: Set<Int>,
+    val candidates: List<FaceCandidateValidation>
+)
+
+/**
+ * Validates face boxes and tracks one stable face for a single camera window.
+ * A target is selected only after it has appeared consistently; ambiguity or
+ * a missed target frame produces UNKNOWN rather than switching to another face.
+ */
+internal class FaceValidationEngine(
+    private val minimumVisibleAreaRatio: Float = 1f
+) {
+    init {
+        require(minimumVisibleAreaRatio in 0.45f..1f) {
+            "minimumVisibleAreaRatio must be between 0.45 and 1"
+        }
+    }
+    private data class Track(
+        val id: Int,
+        var box: Rect,
+        var hits: Int,
+        var missed: Int,
+        var lastIndex: Int
+    )
+
+    private val tracks = mutableListOf<Track>()
+    private var nextTrackId = 1
+    private var targetTrackId: Int? = null
+
+    fun resetTracking() {
+        tracks.clear()
+        nextTrackId = 1
+        targetTrackId = null
+    }
+
+    fun targetIndexForFrame(candidates: List<Face>, acceptedIndexes: Set<Int>): Int? {
+        val eligible = acceptedIndexes.mapNotNull { index ->
+            candidates.getOrNull(index)?.let { index to Rect(it.boundingBox) }
+        }
+        // Match each existing track to at most one candidate using best IoU.
+        val used = mutableSetOf<Int>()
+        for (track in tracks) {
+            val options = eligible.filter { it.first !in used }
+                .map { it.first to overlap(track.box, it.second) }
+                .filter { it.second >= MIN_TRACK_IOU }
+                .sortedByDescending { it.second }
+            if (options.isNotEmpty() &&
+                (options.size == 1 || options[0].second - options[1].second >= AMBIGUITY_MARGIN)
+            ) {
+                val index = options[0].first
+                track.box = Rect(candidates[index].boundingBox)
+                track.hits++
+                track.missed = 0
+                track.lastIndex = index
+                used += index
+            } else {
+                track.missed++
+                track.lastIndex = -1
+            }
+        }
+        tracks.removeAll { it.missed > MAX_MISSED_FRAMES }
+        for ((index, box) in eligible) {
+            if (index in used) continue
+            tracks += Track(nextTrackId++, Rect(box), 1, 0, index)
+        }
+
+        val lockedId = targetTrackId
+        if (lockedId != null) {
+            val target = tracks.firstOrNull { it.id == lockedId } ?: return null.also {
+                targetTrackId = null
+            }
+            if (target.missed != 0 || target.lastIndex < 0) return null
+            // A second candidate close to the target match makes identity ambiguous.
+            val competitors = eligible.filter { it.first != target.lastIndex }
+                .map { overlap(target.box, it.second) }
+                .filter { it >= COMPETING_IOU }
+            if (competitors.isNotEmpty()) return null
+            return target.lastIndex
+        }
+
+        val stable = tracks.filter { it.hits >= REQUIRED_STABLE_HITS && it.missed == 0 }
+            .sortedByDescending { it.hits }
+        if (stable.isEmpty()) return null
+        if (stable.size > 1 && stable[0].hits - stable[1].hits < STABLE_TRACK_MARGIN) return null
+        targetTrackId = stable[0].id
+        return stable[0].lastIndex.takeIf { it >= 0 }
+    }
+
+    fun diagnosticSnapshot(candidates: List<Face>, frameWidth: Int, frameHeight: Int): String {
+        if (candidates.isEmpty()) return "candidates=0"
+        return candidates.take(4).mapIndexed { index, face ->
+            val box = face.boundingBox
+            val ratio = if (frameWidth > 0) box.width().toFloat() / frameWidth else null
+            "face$index{box=[${box.left},${box.top},${box.right},${box.bottom}]," +
+                "size=${box.width()}x${box.height()},widthPct=${ratio?.let { String.format(java.util.Locale.US, "%.2f", it * 100f) } ?: "n/a"}}"
+        }.joinToString(";")
+    }
+
+    fun validateFrame(candidates: List<Face>, frameWidth: Int, frameHeight: Int): Set<Int> =
+        validateFrameDetailed(candidates, frameWidth, frameHeight).acceptedIndexes
+
+    fun validateFrameDetailed(candidates: List<Face>, frameWidth: Int, frameHeight: Int): FaceFrameValidation {
+        if (candidates.isEmpty()) return FaceFrameValidation(emptySet(), emptyList())
+        val accepted = linkedSetOf<Int>()
+        val reports = candidates.mapIndexed { index, face ->
+            val box = face.boundingBox
+            val width = box.width()
+            val height = box.height()
+            val ratio = if (frameWidth > 0) width.toFloat() / frameWidth else null
+            val centerX = (box.left.toLong() + box.right.toLong()) / 2L
+            val centerY = (box.top.toLong() + box.bottom.toLong()) / 2L
+            val centerInside = centerX >= 0L && centerX < frameWidth.toLong() &&
+                centerY >= 0L && centerY < frameHeight.toLong()
+            val boxArea = width.toLong() * height.toLong()
+            val visibleWidth = max(0, min(frameWidth, box.right) - max(0, box.left))
+            val visibleHeight = max(0, min(frameHeight, box.bottom) - max(0, box.top))
+            val visibleArea = visibleWidth.toLong() * visibleHeight.toLong()
+            val visibleRatio = if (boxArea > 0L) visibleArea.toFloat() / boxArea.toFloat() else 0f
+            // The default 100% requirement preserves production's strict boundary behavior
+            // (including its original 1px allowance). The experiment can accept partial crops.
+            val boundaryAccepted = if (minimumVisibleAreaRatio >= 1f) {
+                box.left >= -1 && box.top >= -1 &&
+                    box.right <= frameWidth + 1 && box.bottom <= frameHeight + 1
+            } else {
+                visibleRatio >= minimumVisibleAreaRatio
+            }
+            val reason = when {
+                frameWidth <= 0 || frameHeight <= 0 -> "invalid_frame_dimensions"
+                width <= 0 || height <= 0 -> "invalid_face_bounds"
+                box.right <= 0 || box.bottom <= 0 || box.left >= frameWidth || box.top >= frameHeight -> "face_bounds_outside_image"
+                !boundaryAccepted -> "face_bounds_exceed_image"
+                ratio == null || ratio < MIN_FACE_WIDTH_RATIO -> "face_too_small"
+                else -> null
+            }
+            if (reason == null) accepted += index
+            FaceCandidateValidation(index, reason == null, reason, ratio)
+        }
+        return FaceFrameValidation(accepted, reports)
+    }
+
+    private fun overlap(a: Rect, b: Rect): Float {
+        val left = max(a.left, b.left)
+        val top = max(a.top, b.top)
+        val right = min(a.right, b.right)
+        val bottom = min(a.bottom, b.bottom)
+        val intersection = max(0, right - left) * max(0, bottom - top)
+        val union = a.width() * a.height() + b.width() * b.height() - intersection
+        return if (union > 0) intersection.toFloat() / union else 0f
+    }
+
+    companion object {
+        private const val MIN_FACE_WIDTH_RATIO = 0.05f
+        private const val MIN_TRACK_IOU = 0.20f
+        private const val COMPETING_IOU = 0.35f
+        private const val AMBIGUITY_MARGIN = 0.10f
+        private const val REQUIRED_STABLE_HITS = 3
+        private const val STABLE_TRACK_MARGIN = 2
+        private const val MAX_MISSED_FRAMES = 1
+    }
+}
