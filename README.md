@@ -1,8 +1,10 @@
 # SleepMate
 
-**让用户安心入睡，让手机及时休息。**
+**SleepMate — Open-source Android sleep protection and battery-saving app.** It monitors user-selected apps, detects periods of device inactivity, and uses a brief front-camera check to help recognize when you may have fallen asleep. When the sleep-protection conditions are met, it attempts to lock the screen and reduce unnecessary battery use.
 
-SleepMate 是一款面向 Android 的开源睡眠保护与省电应用。用户在自己选择的应用中使用手机时，SleepMate 根据设备活动和短时前置摄像头检测判断是否可能入睡；满足睡眠判定条件后尝试锁定屏幕，减少不必要的亮屏耗电。
+**SleepMate — Android 开源智能睡眠保护与省电应用。** 它监测用户主动选择的应用，检测手机静止状态，并通过短时前置摄像头辅助判断是否可能入睡；满足睡眠保护条件后尝试锁定屏幕，减少手机不必要的亮屏耗电。
+
+SleepMate is not medical diagnostic software and does not replace a physician, sleep laboratory, PAP titration, or professional medical advice. SleepMate 不是医疗诊断软件，不能替代医生、睡眠实验室、PAP 压力滴定或专业医疗建议。
 
 > **项目状态：开发原型，尚未达到可公开发布的稳定版本。** 当前自动睡眠检测链路尚未完成全面构建与真机验证。仓库中的实现、界面说明和设计目标不代表所有功能已经可靠可用。
 
